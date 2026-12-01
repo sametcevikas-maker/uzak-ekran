@@ -1,0 +1,139 @@
+export interface Computer {
+  id: string;
+  name: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  version: string;
+  publicKey: string;
+  endpoints: string[];
+  derpRegion: string;
+  tags: string[];
+  capabilities: string[];
+  lastSeen: string;
+  registeredAt: string;
+  online: boolean;
+  metadata: Record<string, string>;
+  // Runtime state
+  connected?: boolean;
+  connectionQuality?: 'excellent' | 'good' | 'fair' | 'poor';
+  stats?: ComputerStats;
+}
+
+export interface ComputerStats {
+  cpuUsage: number;
+  memoryUsage: number;
+  diskUsage: DiskUsage[];
+  uptime: number;
+  topProcesses: ProcessInfo[];
+  networkRx: number;
+  networkTx: number;
+}
+
+export interface DiskUsage {
+  device: string;
+  mountpoint: string;
+  total: number;
+  used: number;
+  free: number;
+  percent: number;
+}
+
+export interface ProcessInfo {
+  pid: number;
+  name: string;
+  cpuPercent: number;
+  memoryPercent: number;
+}
+
+export interface ConnectionState {
+  computerId: string;
+  status: 'connecting' | 'connected' | 'disconnected' | 'failed';
+  peerId?: string;
+  quality?: 'excellent' | 'good' | 'fair' | 'poor';
+  latency?: number;
+  bitrate?: number;
+  fps?: number;
+  error?: string;
+}
+
+export interface FileTransfer {
+  id: string;
+  computerId: string;
+  fileName: string;
+  fileSize: number;
+  progress: number;
+  speed: number;
+  status: 'pending' | 'transferring' | 'completed' | 'failed' | 'cancelled';
+  direction: 'upload' | 'download';
+  localPath?: string;
+  remotePath?: string;
+  startedAt: string;
+  completedAt?: string;
+  error?: string;
+}
+
+export interface ClipboardItem {
+  id: string;
+  type: 'text' | 'image' | 'files';
+  content: string;
+  timestamp: string;
+  sourceComputerId: string;
+  synced: boolean;
+}
+
+export interface Screenshot {
+  id: string;
+  computerId: string;
+  dataUrl: string;
+  timestamp: string;
+  width: number;
+  height: number;
+}
+
+export interface InviteCode {
+  code: string;
+  expiresAt: string;
+  computerId?: string;
+  used: boolean;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  twoFactorEnabled: boolean;
+  createdAt: string;
+}
+
+export interface AuthState {
+  user: User | null;
+  token: string | null;
+  refreshToken: string | null;
+  authenticated: boolean;
+}
+
+export interface Notification {
+  id: string;
+  type: 'info' | 'success' | 'warning' | 'error';
+  title: string;
+  message: string;
+  timestamp: string;
+  read: boolean;
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
+}
+
+export interface Settings {
+  theme: 'light' | 'dark' | 'system';
+  language: 'tr' | 'en';
+  autoConnect: boolean;
+  clipboardSync: boolean;
+  fileTransferNotifications: boolean;
+  screenshotQuality: number;
+  bandwidthLimit: number;
+  preferredCodec: 'h264' | 'vp9' | 'av1';
+  hardwareAcceleration: boolean;
+}

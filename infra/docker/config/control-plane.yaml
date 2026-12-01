@@ -1,0 +1,62 @@
+server:
+  grpc_addr: ":50051"
+  http_addr: ":8080"
+  tls:
+    cert_file: ""
+    key_file: ""
+    auto: true
+
+auth:
+  jwt_secret: "change-me-in-production-use-strong-random-secret"
+  token_expiry: "15m"
+  refresh_expiry: "168h"
+  issuer: "uzek-control-plane"
+
+derp:
+  default_region: "fra"
+  stun_servers:
+    - "stun.l.google.com:19302"
+    - "stun1.l.google.com:19302"
+  regions:
+    - region_id: 1
+      region_code: "fra"
+      region_name: "Frankfurt"
+      nodes:
+        - name: "fra-1"
+          hostname: "derp-fra.uzek.local"
+          ipv4: "10.0.1.1"
+          insecure: true
+    - region_id: 2
+      region_code: "sin"
+      region_name: "Singapore"
+      nodes:
+        - name: "sin-1"
+          hostname: "derp-sin.uzek.local"
+          ipv4: "10.0.2.1"
+          insecure: true
+    - region_id: 3
+      region_code: "nyc"
+      region_name: "New York"
+      nodes:
+        - name: "nyc-1"
+          hostname: "derp-nyc.uzek.local"
+          ipv4: "10.0.3.1"
+          insecure: true
+
+policy:
+  default_acl:
+    - action: "accept"
+      src: ["tag:owner"]
+      dst: ["tag:owner"]
+      ports: ["*"]
+      protocol: "*"
+  tag_owners: {}
+  subnet_routers: []
+  exit_nodes: []
+
+telemetry:
+  enabled: false
+  service_name: "uzek-control-plane"
+  otlp_endpoint: "http://localhost:4317"
+  metrics_port: 9090
+  sampling_rate: 1.0

@@ -1,0 +1,174 @@
+syntax = "proto3";
+
+package uzak_ekran.control.v1;
+
+option go_package = "uzek.local/control-plane/proto;controlpb";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/empty.proto";
+
+// NodeService handles node registration, heartbeats, and peer discovery
+service NodeService {
+  // RegisterNode registers a new node or updates an existing one
+  rpc RegisterNode(RegisterNodeRequest) returns (RegisterNodeResponse);
+
+  // Heartbeat updates node's last seen time and endpoints
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+
+  // GetNode retrieves a node by ID
+  rpc GetNode(GetNodeRequest) returns (Node);
+
+  // ListNodes lists all registered nodes
+  rpc ListNodes(ListNodesRequest) returns (ListNodesResponse);
+
+  // DeleteNode removes a node from the registry
+  rpc DeleteNode(DeleteNodeRequest) returns (google.protobuf.Empty);
+
+  // GetPeers returns nodes that the requesting node can communicate with (based on ACL)
+  rpc GetPeers(GetPeersRequest) returns (GetPeersResponse);
+}
+
+// PolicyService manages ACL policies
+service PolicyService {
+  // GetPolicy returns the current policy
+  rpc GetPolicy(GetPolicyRequest) returns (Policy);
+
+  // UpdatePolicy updates the policy (admin only)
+  rpc UpdatePolicy(UpdatePolicyRequest) returns (Policy);
+}
+
+// DERPService manages DERP relay map distribution
+service DERPService {
+  // GetMap returns the DERP map
+  rpc GetMap(GetMapRequest) returns (DERPMap);
+
+  // UpdateMap updates the DERP map (admin only)
+  rpc UpdateMap(UpdateMapRequest) returns (DERPMap);
+}
+
+// Node represents a device in the mesh
+message Node {
+  string id = 1;
+  string public_key = 2;
+  string name = 3;
+  string hostname = 4;
+  string os = 5;
+  string arch = 6;
+  string version = 7;
+  repeated string endpoints = 8;
+  string derp_region = 9;
+  repeated string tags = 10;
+  repeated string capabilities = 11;
+  map<string, string> metadata = 12;
+  google.protobuf.Timestamp registered_at = 13;
+  google.protobuf.Timestamp last_seen = 14;
+  bool online = 15;
+}
+
+message RegisterNodeRequest {
+  string node_id = 1;
+  string public_key = 2;
+  string name = 3;
+  string hostname = 4;
+  string os = 5;
+  string arch = 6;
+  string version = 7;
+  repeated string endpoints = 8;
+  string derp_region = 9;
+  repeated string tags = 10;
+  repeated string capabilities = 11;
+  map<string, string> metadata = 12;
+}
+
+message RegisterNodeResponse {
+  Node node = 1;
+  bool is_new = 2;
+}
+
+message HeartbeatRequest {
+  string node_id = 1;
+  repeated string endpoints = 2;
+}
+
+message HeartbeatResponse {
+  bool ok = 1;
+}
+
+message GetNodeRequest {
+  string node_id = 1;
+}
+
+message ListNodesRequest {
+  bool online_only = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListNodesResponse {
+  repeated Node nodes = 1;
+  string next_page_token = 2;
+}
+
+message DeleteNodeRequest {
+  string node_id = 1;
+}
+
+message GetPeersRequest {
+  string node_id = 1;
+}
+
+message GetPeersResponse {
+  repeated Node peers = 1;
+  repeated DERPNode derp_nodes = 2;
+}
+
+// Policy messages
+message Policy {
+  repeated ACLRule rules = 1;
+  map<string, string> tag_owners = 2;
+  repeated string subnet_routers = 3;
+  repeated string exit_nodes = 4;
+  google.protobuf.Timestamp updated_at = 5;
+}
+
+message ACLRule {
+  string action = 1; // accept, deny
+  repeated string src = 2;    // tags, CIDRs
+  repeated string dst = 3;    // tags, CIDRs
+  repeated string ports = 4;  // port ranges
+  string protocol = 5;        // tcp, udp, icmp, *
+}
+
+message GetPolicyRequest {}
+
+message UpdatePolicyRequest {
+  Policy policy = 1;
+}
+
+// DERP messages
+message DERPMap {
+  repeated DERPRegion regions = 1;
+  string default_region = 2;
+  repeated string stun_servers = 3;
+}
+
+message DERPRegion {
+  int32 region_id = 1;
+  string region_code = 2;
+  string region_name = 3;
+  repeated DERPNode nodes = 4;
+}
+
+message DERPNode {
+  string name = 1;
+  string hostname = 2;
+  string ipv4 = 3;
+  string ipv6 = 4;
+  bool insecure = 5;
+}
+
+message GetMapRequest {}
+
+message UpdateMapRequest {
+  DERPMap map = 1;
+}

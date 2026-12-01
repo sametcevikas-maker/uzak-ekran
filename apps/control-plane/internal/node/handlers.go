@@ -1,0 +1,82 @@
+package node
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+	"uzek.local/control-plane/internal/auth"
+)
+
+func ListNodesHandler(registry *Registry) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		onlineOnly := c.Query("online_only") == "true"
+		var nodes []*Node
+		if onlineOnly {
+			nodes = registry.ListOnline()
+		} else {
+			nodes = registry.List()
+		}
+		c.JSON(http.StatusOK, gin.H{"nodes": nodes})
+	}
+}
+
+func RegisterNodeHandler(registry *Registry, authMgr *auth.Manager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		// In a real implementation, this would parse the request body
+		// and register the node
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "not implemented"})
+	}
+}
+
+func GetNodeHandler(registry *Registry) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		node, ok := registry.Get(id)
+		if !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+			return
+		}
+		c.JSON(http.StatusOK, node)
+	}
+}
+
+func DeleteNodeHandler(registry *Registry, authMgr *auth.Manager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		err := registry.Delete(id)
+		if err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "deleted"})
+	}
+}
+
+func WebSocketHandler(registry *Registry, authMgr *auth.Manager, log *zap.SugaredLogger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		// Authenticate via query param token
+		token := c.Query("token")
+		if token == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing token"})
+			return
+		}
+
+		claims, err := authMgr.ValidateToken(token)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+			return
+		}
+
+		nodeID := claims.NodeID
+		_, ok := registry.Get(nodeID)
+		if !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+			return
+		}
+
+		// WebSocket upgrade would be handled by the main.go
+		// This is just a placeholder for the handler signature
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "websocket handler not implemented here"})
+	}
+}

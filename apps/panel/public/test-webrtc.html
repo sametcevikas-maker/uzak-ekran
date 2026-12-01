@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>UzakEkran WebRTC Test</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; }
+        .status { padding: 10px; margin: 10px 0; border-radius: 4px; }
+        .connected { background: #d4edda; color: #155724; }
+        .disconnected { background: #f8d7da; color: #721c24; }
+        .connecting { background: #fff3cd; color: #856404; }
+        video { width: 640px; height: 480px; background: black; border: 1px solid #ccc; }
+        button { padding: 8px 16px; margin: 5px; cursor: pointer; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        #logs { height: 200px; overflow-y: auto; background: #f5f5f5; padding: 10px; font-family: monospace; font-size: 12px; }
+    </style>
+</head>
+<body>
+    <h1>UzakEkran WebRTC Test</h1>
+
+    <div>
+        <button id="btnConnect" onclick="connect()">Connect to Agent</button>
+        <button id="btnDisconnect" onclick="disconnect()" disabled>Disconnect</button>
+    </div>
+
+    <div id="status" class="status disconnected">Disconnected</div>
+
+    <video id="video" autoplay playsinline></video>
+
+    <div>
+        <h3>Logs</h3>
+        <div id="logs"></div>
+    </div>
+
+    <script>
+        const log = (msg) => {
+            const logs = document.getElementById('logs');
+            logs.innerHTML += '[' + new Date().toLocaleTimeString() + '] ' + msg + '<br>';
+            logs.scrollTop = logs.scrollHeight;
+        };
+
+        let pc = null;
+        let ws = null;
+        const VIDEO_ELEMENT = document.getElementById('video');
+        const STATUS = document.getElementById('status');
+
+        function setStatus(text, className) {
+            STATUS.textContent = text;
+            STATUS.className = 'status ' + className;
+        }
+
+        async function connect() {
+            log('Starting connection...');
+            setStatus('Connecting...', 'connecting');
+
+            try {
+                // Create peer connection
+                pc = new RTCPeerConnection({
+                    iceServers: [
+                        { urls: 'stun:stun.l.google.com:19302' },
+                        { urls: 'stun:stun1.l.google.com:19302' },
+                    ],
+                    bundlePolicy: 'max-bundle',
+                });
+
+                pc.onconnectionstatechange = () => {
+                    log('Connection state: ' + pc.connectionState);
+                    if (pc.connectionState === 'connected') {
+                        setStatus('Connected', 'connected');
+                        document.getElementById('btnConnect').disabled = true;
+                        document.getElementById('btnDisconnect').disabled = false;
+                    } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+                        setStatus('Disconnected: ' + pc.connectionState, 'disconnected');
+                        document.getElementById('btnConnect').disabled = false;
+                        document.getElementById('btnDisconnect').disabled = true;
+                    }
+                };
+
+                pc.oniceconnectionstatechange = () => {
+                    log('ICE state: ' + pc.iceConnectionState);
+                };
+
+                pc.onicecandidate = (event) => {
+                    if (event.candidate && ws && ws.readyState === WebSocket.OPEN) {
+                        log('ICE candidate: ' + event.candidate.candidate.substring(0, 50) + '...');
+                        ws.send(JSON.stringify({
+                            type: 'ice-candidate',
+                            target: 'test-node-001',
+                            payload: {
+                                candidate: event.candidate.candidate,
+                                sdpMid: event.candidate.sdpMid,
+                                sdpMLineIndex: event.candidate.sdpMLineIndex,
+                            }
+                        }));
+                    }
+                };
+
+                pc.ontrack = (event) => {
+                    log('Track received: ' + event.track.kind);
+                    if (event.track.kind === 'video') {
+                        VIDEO_ELEMENT.srcObject = new MediaStream([event.track]);
+                    }
+                };
+
+                // Create data channels
+                const inputChannel = pc.createDataChannel('input', { ordered: true });
+                inputChannel.onopen = () => log('Input channel opened');
+                inputChannel.onclose = () => log('Input channel closed');
+
+                const fileChannel = pc.createDataChannel('file', { ordered: true });
+                fileChannel.onopen = () => log('File channel opened');
+
+                const clipboardChannel = pc.createDataChannel('clipboard', { ordered: true });
+                clipboardChannel.onopen = () => log('Clipboard channel opened');
+
+                // Connect to control plane via WebSocket
+                const token = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ1emVrLWNvbnRyb2wtcGxhbmUiLCJzdWIiOiJ0ZXN0LW5vZGUtMDAxIiwiZXhwIjoxNzk1ODU4MDg3LCJpYXQiOjE3OTU4NTcxODcsIm5vZGVfaWQiOiJ0ZXN0LW5vZGUtMDAxIn0.od4id3pNEKQB1slENokXf-t4gMRBHx7iTX4-kG6Ul3I';
+                ws = new WebSocket('ws://localhost:8080/api/v1/ws?token=' + token);
+
+                ws.onopen = async () => {
+                    log('Signaling WebSocket connected');
+
+                    // Create offer
+                    const offer = await pc.createOffer();
+                    await pc.setLocalDescription(offer);
+
+                    ws.send(JSON.stringify({
+                        type: 'offer',
+                        target: 'test-node-001',
+                        payload: offer
+                    }));
+                    log('Offer sent');
+                };
+
+                ws.onmessage = async (event) => {
+                    try {
+                        const msg = JSON.parse(event.data);
+                        log('Received: ' + msg.type);
+
+                        if (msg.type === 'answer') {
+                            await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
+                            log('Answer set');
+                        } else if (msg.type === 'offer') {
+                            await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
+                            const answer = await pc.createAnswer();
+                            await pc.setLocalDescription(answer);
+                            ws.send(JSON.stringify({
+                                type: 'answer',
+                                target: 'test-node-001',
+                                payload: answer
+                            }));
+                            log('Answer sent');
+                        } else if (msg.type === 'ice-candidate' && msg.payload) {
+                            await pc.addIceCandidate(new RTCIceCandidate(msg.payload));
+                            log('ICE candidate added');
+                        } else if (msg.type === 'peer-connected') {
+                            log('Peer connected: ' + msg.peerId);
+                        } else if (msg.type === 'ack') {
+                            log('Ack for: ' + msg.original_type);
+                        }
+                    } catch (e) {
+                        log('Error: ' + e.message);
+                    }
+                };
+
+                ws.onclose = () => {
+                    log('Signaling disconnected');
+                    setStatus('Signaling disconnected', 'disconnected');
+                };
+
+                ws.onerror = (error) => {
+                    log('WebSocket error');
+                    setStatus('WebSocket error', 'disconnected');
+                };
+
+            } catch (e) {
+                log('Error: ' + e.message);
+                setStatus('Error: ' + e.message, 'disconnected');
+            }
+        }
+
+        function disconnect() {
+            if (pc) {
+                pc.close();
+                pc = null;
+            }
+            if (ws) {
+                ws.close();
+                ws = null;
+            }
+            VIDEO_ELEMENT.srcObject = null;
+            setStatus('Disconnected', 'disconnected');
+            document.getElementById('btnConnect').disabled = false;
+            document.getElementById('btnDisconnect').disabled = true;
+            log('Disconnected');
+        }
+    </script>
+</body>
+</html>

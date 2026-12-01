@@ -1,0 +1,85 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { useAppStore } from '@/store';
+import type { Notification } from '@/types';
+import { X, CheckCircle, AlertCircle, AlertTriangle, Info } from 'lucide-react';
+
+export function Toaster() {
+  const { notifications, removeNotification, markNotificationRead } = useAppStore();
+  const [visibleNotifications, setVisibleNotifications] = useState<Notification[]>([]);
+
+  useEffect(() => {
+    const unread = notifications.filter((n) => !n.read).slice(0, 5);
+    setVisibleNotifications(unread);
+  }, [notifications]);
+
+  const getIcon = (type: Notification['type']) => {
+    switch (type) {
+      case 'success': return <CheckCircle className="w-5 h-5 text-green-500" />;
+      case 'error': return <AlertCircle className="w-5 h-5 text-red-500" />;
+      case 'warning': return <AlertTriangle className="w-5 h-5 text-yellow-500" />;
+      default: return <Info className="w-5 h-5 text-blue-500" />;
+    }
+  };
+
+  const getBgColor = (type: Notification['type']) => {
+    switch (type) {
+      case 'success': return 'bg-green-50 border-green-200';
+      case 'error': return 'bg-red-50 border-red-200';
+      case 'warning': return 'bg-yellow-50 border-yellow-200';
+      default: return 'bg-blue-50 border-blue-200';
+    }
+  };
+
+  if (visibleNotifications.length === 0) return null;
+
+  return (
+    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-80">
+      {visibleNotifications.map((notification) => (
+        <div
+          key={notification.id}
+          className={`flex items-start gap-3 p-4 rounded-lg border shadow-lg animate-slide-in ${getBgColor(notification.type)}`}
+        >
+          {getIcon(notification.type)}
+          <div className="flex-1 min-w-0">
+            <p className="font-medium text-foreground">{notification.title}</p>
+            <p className="text-sm text-muted-foreground mt-1">{notification.message}</p>
+            {notification.action && (
+              <button
+                onClick={() => {
+                  notification.action?.onClick();
+                  removeNotification(notification.id);
+                }}
+                className="mt-2 text-sm text-primary hover:underline"
+              >
+                {notification.action.label}
+              </button>
+            )}
+          </div>
+          <button
+            onClick={() => removeNotification(notification.id)}
+            className="text-muted-foreground hover:text-foreground p-1"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ))}
+      <style jsx>{`
+        @keyframes slide-in {
+          from {
+            opacity: 0;
+            transform: translateX(100%);
+          }
+          to {
+            opacity: 1;
+            transform: translateX(0);
+          }
+        }
+        .animate-slide-in {
+          animation: slide-in 0.3s ease-out;
+        }
+      `}</style>
+    </div>
+  );
+}

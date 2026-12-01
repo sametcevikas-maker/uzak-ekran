@@ -1,0 +1,187 @@
+import { create } from 'zustand';
+import { persist, devtools } from 'zustand/middleware';
+import type { Computer, ConnectionState, FileTransfer, ClipboardItem, Screenshot, Notification, Settings, AuthState } from '@/types';
+
+interface AppState {
+  // Auth
+  auth: AuthState;
+  setAuth: (auth: Partial<AuthState>) => void;
+  logout: () => void;
+
+  // Computers
+  computers: Computer[];
+  setComputers: (computers: Computer[]) => void;
+  addComputer: (computer: Computer) => void;
+  updateComputer: (id: string, updates: Partial<Computer>) => void;
+  removeComputer: (id: string) => void;
+  getComputer: (id: string) => Computer | undefined;
+
+  // Connections
+  connections: Map<string, ConnectionState>;
+  setConnection: (computerId: string, state: ConnectionState) => void;
+  removeConnection: (computerId: string) => void;
+  getConnection: (computerId: string) => ConnectionState | undefined;
+
+  // File transfers
+  fileTransfers: FileTransfer[];
+  addFileTransfer: (transfer: FileTransfer) => void;
+  updateFileTransfer: (id: string, updates: Partial<FileTransfer>) => void;
+  removeFileTransfer: (id: string) => void;
+
+  // Clipboard
+  clipboardHistory: ClipboardItem[];
+  addClipboardItem: (item: ClipboardItem) => void;
+  setClipboardSynced: (id: string, synced: boolean) => void;
+
+  // Screenshots
+  screenshots: Screenshot[];
+  addScreenshot: (screenshot: Screenshot) => void;
+  removeScreenshot: (id: string) => void;
+
+  // Notifications
+  notifications: Notification[];
+  addNotification: (notification: Omit<Notification, 'id' | 'timestamp' | 'read'>) => void;
+  markNotificationRead: (id: string) => void;
+  removeNotification: (id: string) => void;
+  clearNotifications: () => void;
+
+  // Settings
+  settings: Settings;
+  updateSettings: (settings: Partial<Settings>) => void;
+
+  // UI State
+  sidebarOpen: boolean;
+  setSidebarOpen: (open: boolean) => void;
+  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots';
+  setActiveView: (view: AppState['activeView']) => void;
+  selectedComputerId: string | null;
+  setSelectedComputerId: (id: string | null) => void;
+}
+
+const defaultSettings: Settings = {
+  theme: 'system',
+  language: 'tr',
+  autoConnect: false,
+  clipboardSync: true,
+  fileTransferNotifications: true,
+  screenshotQuality: 90,
+  bandwidthLimit: 0,
+  preferredCodec: 'h264',
+  hardwareAcceleration: true,
+};
+
+const defaultAuth: AuthState = {
+  user: null,
+  token: null,
+  refreshToken: null,
+  authenticated: false,
+};
+
+export const useAppStore = create<AppState>()(
+  devtools(
+    persist(
+      (set, get) => ({
+        // Auth
+        auth: defaultAuth,
+        setAuth: (auth) => set((state) => ({ auth: { ...state.auth, ...auth } })),
+        logout: () => set({ auth: defaultAuth }),
+
+        // Computers
+        computers: [],
+        setComputers: (computers) => set({ computers }),
+        addComputer: (computer) => set((state) => ({ computers: [...state.computers, computer] })),
+        updateComputer: (id, updates) =>
+          set((state) => ({
+            computers: state.computers.map((c) => (c.id === id ? { ...c, ...updates } : c)),
+          })),
+        removeComputer: (id) =>
+          set((state) => ({ computers: state.computers.filter((c) => c.id !== id) })),
+        getComputer: (id) => get().computers.find((c) => c.id === id),
+
+        // Connections
+        connections: new Map(),
+        setConnection: (computerId, state) =>
+          set((prev) => {
+            const newConnections = new Map(prev.connections);
+            newConnections.set(computerId, state);
+            return { connections: newConnections };
+          }),
+        removeConnection: (computerId) =>
+          set((prev) => {
+            const newConnections = new Map(prev.connections);
+            newConnections.delete(computerId);
+            return { connections: newConnections };
+          }),
+        getConnection: (computerId) => get().connections.get(computerId),
+
+        // File transfers
+        fileTransfers: [],
+        addFileTransfer: (transfer) => set((state) => ({ fileTransfers: [transfer, ...state.fileTransfers] })),
+        updateFileTransfer: (id, updates) =>
+          set((state) => ({
+            fileTransfers: state.fileTransfers.map((t) => (t.id === id ? { ...t, ...updates } : t)),
+          })),
+        removeFileTransfer: (id) =>
+          set((state) => ({ fileTransfers: state.fileTransfers.filter((t) => t.id !== id) })),
+
+        // Clipboard
+        clipboardHistory: [],
+        addClipboardItem: (item) => set((state) => ({ clipboardHistory: [item, ...state.clipboardHistory].slice(0, 100) })),
+        setClipboardSynced: (id, synced) =>
+          set((state) => ({
+            clipboardHistory: state.clipboardHistory.map((i) => (i.id === id ? { ...i, synced } : i)),
+          })),
+
+        // Screenshots
+        screenshots: [],
+        addScreenshot: (screenshot) => set((state) => ({ screenshots: [screenshot, ...state.screenshots].slice(0, 50) })),
+        removeScreenshot: (id) =>
+          set((state) => ({ screenshots: state.screenshots.filter((s) => s.id !== id) })),
+
+        // Notifications
+        notifications: [],
+        addNotification: (notification) =>
+          set((state) => ({
+            notifications: [
+              {
+                ...notification,
+                id: crypto.randomUUID(),
+                timestamp: new Date().toISOString(),
+                read: false,
+              },
+              ...state.notifications,
+            ].slice(0, 50),
+          })),
+        markNotificationRead: (id) =>
+          set((state) => ({
+            notifications: state.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
+          })),
+        removeNotification: (id) =>
+          set((state) => ({ notifications: state.notifications.filter((n) => n.id !== id) })),
+        clearNotifications: () => set({ notifications: [] }),
+
+        // Settings
+        settings: defaultSettings,
+        updateSettings: (settings) => set((state) => ({ settings: { ...state.settings, ...settings } })),
+
+        // UI State
+        sidebarOpen: true,
+        setSidebarOpen: (open) => set({ sidebarOpen: open }),
+        activeView: 'computers',
+        setActiveView: (view) => set({ activeView: view }),
+        selectedComputerId: null,
+        setSelectedComputerId: (id) => set({ selectedComputerId: id }),
+      }),
+      {
+        name: 'uzek-panel-storage',
+        partialize: (state) => ({
+          settings: state.settings,
+          auth: state.auth,
+          clipboardHistory: state.clipboardHistory.slice(0, 20),
+          screenshots: state.screenshots.slice(0, 10),
+        }),
+      }
+    ),
+    { name: 'AppStore' }
+  )
+);

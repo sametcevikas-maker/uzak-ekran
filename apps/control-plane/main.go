@@ -1,0 +1,1351 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/zishang520/socket.io/v2/socket"
+	"go.uber.org/zap"
+	"golang.org/x/sync/errgroup"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/health"
+	healthgrpc "google.golang.org/grpc/health/grpc_health_v1"
+
+	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/config"
+	"uzek.local/control-plane/internal/derp"
+	"uzek.local/control-plane/internal/node"
+	"uzek.local/control-plane/internal/policy"
+	"uzek.local/control-plane/internal/telemetry"
+)
+
+var (
+	version   = "dev"
+	commit    = "none"
+	buildTime = "unknown"
+)
+
+// testPageHTML contains the WebRTC test page HTML
+const testPageHTML = `<!DOCTYPE html>
+<html>
+<head>
+    <title>UzakEkran WebRTC Auto Test</title>
+    <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+    <style>
+        body { font-family: sans-serif; padding: 20px; background: #f5f5f5; }
+        .container { max-width: 800px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        .status { padding: 15px; margin: 15px 0; border-radius: 6px; font-weight: bold; text-align: center; }
+        .connected { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .disconnected { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+        .connecting { background: #fff3cd; color: #856404; border: 1px solid #ffeeba; }
+        .error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+        video { width: 100%; max-width: 800px; height: auto; background: black; border: 1px solid #ddd; border-radius: 4px; }
+        button { padding: 12px 24px; margin: 5px; cursor: pointer; border: none; border-radius: 4px; font-size: 14px; font-weight: 500; transition: all 0.2s; }
+        .btn-primary { background: #007bff; color: white; }
+        .btn-primary:hover:not(:disabled) { background: #0056b3; }
+        .btn-danger { background: #dc3545; color: white; }
+        .btn-danger:hover:not(:disabled) { background: #c82333; }
+        .btn-secondary { background: #6c757d; color: white; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        #logs { height: 300px; overflow-y: auto; background: #1e1e1e; color: #d4d4d4; padding: 15px; font-family: 'Monaco', 'Consolas', monospace; font-size: 12px; border-radius: 4px; white-space: pre-wrap; }
+        .log-entry { margin: 2px 0; }
+        .log-info { color: #4fc3f7; }
+        .log-success { color: #81c784; }
+        .log-error { color: #e57373; }
+        .log-warning { color: #ffb74d; }
+        .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 15px 0; }
+        .stat-box { background: #f8f9fa; padding: 10px; border-radius: 4px; text-align: center; border: 1px solid #e9ecef; }
+        .stat-label { font-size: 11px; color: #6c757d; text-transform: uppercase; }
+        .stat-value { font-size: 18px; font-weight: bold; color: #343a40; }
+        h1 { color: #343a40; margin-bottom: 5px; }
+        h2 { color: #495057; font-size: 18px; margin: 20px 0 10px; }
+        .token-info { background: #e7f3ff; border: 1px solid #b6d4fe; padding: 10px; border-radius: 4px; font-family: monospace; font-size: 12px; margin-bottom: 15px; word-break: break-all; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>UzakEkran WebRTC Connection Test</h1>
+        <p>Connect to the running agent and view the remote desktop stream.</p>
+
+        <div class="token-info" id="tokenInfo">Loading agent token...</div>
+
+        <div>
+            <button id="btnConnect" class="btn-primary" onclick="connect()">Connect to Agent</button>
+            <button id="btnDisconnect" class="btn-danger" onclick="disconnect()" disabled>Disconnect</button>
+            <button id="btnScreenshot" class="btn-secondary" onclick="takeScreenshot()" disabled>Screenshot</button>
+        </div>
+
+        <div id="status" class="status disconnected">Waiting to connect...</div>
+
+        <div class="stats">
+            <div class="stat-box">
+                <div class="stat-label">Connection State</div>
+                <div class="stat-value" id="statConnection">-</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">ICE State</div>
+                <div class="stat-value" id="statIce">-</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">Video</div>
+                <div class="stat-value" id="statVideo">-</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">Data Channels</div>
+                <div class="stat-value" id="statChannels">0/3</div>
+            </div>
+        </div>
+
+        <video id="video" autoplay playsinline muted></video>
+
+        <h2>Input Test Controls</h2>
+        <div style="margin: 15px 0; padding: 15px; background: #f8f9fa; border-radius: 4px;">
+            <div style="margin-bottom: 10px;">
+                <label style="display: block; margin-bottom: 5px; font-weight: bold;">Test Input Injection:</label>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+                    <button id="btnTestMouseMove" class="btn-secondary" onclick="testMouseMove()" disabled>Test Mouse Move (100,100)</button>
+                    <button id="btnTestMouseClick" class="btn-secondary" onclick="testMouseClick()" disabled>Test Mouse Click</button>
+                    <button id="btnTestMouseWheel" class="btn-secondary" onclick="testMouseWheel()" disabled>Test Mouse Wheel</button>
+                    <button id="btnTestKeyPress" class="btn-secondary" onclick="testKeyPress()" disabled>Test Key Press (A)</button>
+                    <button id="btnTestTextInput" class="btn-secondary" onclick="testTextInput()" disabled>Test Text Input</button>
+                </div>
+            </div>
+            <div style="font-size: 12px; color: #6c757d;">
+                <strong>Tip:</strong> You can also use the video element directly - move mouse, click, scroll, and type on it to test real-time input injection.
+            </div>
+        </div>
+
+        <h2>File Transfer Test</h2>
+        <div style="margin: 15px 0; padding: 15px; background: #f8f9fa; border-radius: 4px;">
+            <div style="margin-bottom: 10px;">
+                <label style="display: block; margin-bottom: 5px; font-weight: bold;">Test File Transfer:</label>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+                    <button id="btnTestFileTransfer" class="btn-secondary" onclick="testFileTransfer()" disabled>Test File Transfer (test-transfer.txt)</button>
+                </div>
+            </div>
+            <div style="font-size: 12px; color: #6c757d;">
+                <strong>Tip:</strong> Sends a small text file via the file data channel (FileStart -> FileChunk -> FileEnd).
+            </div>
+        </div>
+
+        <h2>Connection Logs</h2>
+        <div id="logs"></div>
+    </div>
+
+    <script>
+        // Configuration
+        const CONTROL_PLANE_URL = 'http://localhost:8080';
+        const TARGET_NODE_ID = 'test-node-001';
+
+        // State
+        let pc = null;
+        let socket = null;
+        let currentToken = null;
+        let currentNodeId = null;
+        let pendingRemoteCandidates = [];
+        const VIDEO = document.getElementById('video');
+        const STATUS = document.getElementById('status');
+        const LOGS = document.getElementById('logs');
+        const BTN_CONNECT = document.getElementById('btnConnect');
+        const BTN_DISCONNECT = document.getElementById('btnDisconnect');
+        const BTN_SCREENSHOT = document.getElementById('btnScreenshot');
+        const TOKEN_INFO = document.getElementById('tokenInfo');
+
+        // Stats elements
+        const STAT_CONNECTION = document.getElementById('statConnection');
+        const STAT_ICE = document.getElementById('statIce');
+        const STAT_VIDEO = document.getElementById('statVideo');
+        const STAT_CHANNELS = document.getElementById('statChannels');
+
+        // Logging
+        function log(message, type) {
+            type = type || 'info';
+            const time = new Date().toLocaleTimeString();
+            const entry = document.createElement('div');
+            entry.className = 'log-entry log-' + type;
+            entry.textContent = '[' + time + '] ' + message;
+            LOGS.appendChild(entry);
+            LOGS.scrollTop = LOGS.scrollHeight;
+            console.log('[' + time + '] ' + message);
+        }
+
+        function setStatus(text, className) {
+            STATUS.textContent = text;
+            STATUS.className = 'status ' + className;
+        }
+
+        function updateStat(element, value, good) {
+            good = (good !== false);
+            element.textContent = value;
+            element.style.color = good ? '#28a745' : '#dc3545';
+        }
+
+        function setButtons(connecting, connected) {
+            BTN_CONNECT.disabled = connecting || connected;
+            BTN_DISCONNECT.disabled = !connected;
+            BTN_SCREENSHOT.disabled = !connected;
+            setInputButtons(connected);
+        }
+
+        async function setRemoteDescriptionAndFlush(description) {
+            await pc.setRemoteDescription(new RTCSessionDescription(description));
+            while (pendingRemoteCandidates.length > 0) {
+                await pc.addIceCandidate(new RTCIceCandidate(pendingRemoteCandidates.shift()));
+            }
+        }
+
+        async function fetchAgentToken() {
+            try {
+                // Try to register a new node to get a fresh token
+                const response = await fetch('/api/v1/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        node_id: 'panel-test-' + Date.now(),
+                        public_key: 'test-public-key-panel',
+                        hostname: 'panel-browser'
+                    })
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    currentToken = data.access_token;
+                    currentNodeId = data.node_id;
+                    TOKEN_INFO.textContent = 'Token ready for ' + currentNodeId;
+                    log('Got fresh token from control plane', 'success');
+                    return true;
+                } else {
+                    log('Failed to get token: ' + response.status, 'error');
+                    return false;
+                }
+            } catch (e) {
+                log('Token fetch error: ' + e.message, 'error');
+                return false;
+            }
+        }
+
+        async function connect() {
+            if (!currentToken) {
+                log('No token available; retrying token request...', 'warning');
+                setStatus('Getting access token...', 'connecting');
+                setButtons(true, false);
+                const gotToken = await fetchAgentToken();
+                if (!gotToken) {
+                    setStatus('Could not get access token. Check the control plane.', 'error');
+                    setButtons(false, false);
+                    return;
+                }
+            }
+
+            log('Starting connection to agent...', 'info');
+            setStatus('Connecting...', 'connecting');
+            setButtons(true, false);
+            updateStat(STAT_CONNECTION, 'connecting', false);
+            updateStat(STAT_ICE, 'checking', false);
+            updateStat(STAT_VIDEO, 'pending', false);
+            updateStat(STAT_CHANNELS, '0/3', false);
+
+            try {
+                pendingRemoteCandidates = [];
+                // Create peer connection
+                pc = new RTCPeerConnection({
+                    iceServers: [
+                        { urls: 'stun:stun.l.google.com:19302' },
+                        { urls: 'stun:stun1.l.google.com:19302' },
+                    ],
+                    bundlePolicy: 'max-bundle',
+                });
+
+                pc.oniceconnectionstatechange = function() {
+                    log('ICE state: ' + pc.iceConnectionState, 'info');
+                    updateStat(STAT_ICE, pc.iceConnectionState, pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed');
+                };
+
+                pc.onicecandidate = function(event) {
+                    if (event.candidate && socket && socket.connected) {
+                        log('ICE candidate: ' + event.candidate.candidate.substring(0, 60) + '...', 'info');
+                        socket.emit('ice-candidate', {
+                            target: TARGET_NODE_ID,
+                            payload: {
+                                candidate: event.candidate.candidate,
+                                sdpMid: event.candidate.sdpMid,
+                                sdpMLineIndex: event.candidate.sdpMLineIndex,
+                            }
+                        });
+                    }
+                };
+
+                pc.ontrack = function(event) {
+                    log('Track received: ' + event.track.kind, 'success');
+                    updateStat(STAT_VIDEO, event.track.kind === 'video' ? 'playing' : 'audio', true);
+                    if (event.track.kind === 'video') {
+                        VIDEO.srcObject = new MediaStream([event.track]);
+                        VIDEO.play().catch(function(e) { log('Video play error: ' + e.message, 'error'); });
+                    }
+                };
+
+                // Request the agent's video track in the SDP offer.
+                pc.addTransceiver('video', { direction: 'recvonly' });
+
+                // Create data channels
+                var channels = [
+                    { name: 'input', label: 'Input' },
+                    { name: 'file', label: 'File' },
+                    { name: 'clipboard', label: 'Clipboard' }
+                ];
+
+                var openChannels = 0;
+                channels.forEach(function(ch) {
+                    var channel = pc.createDataChannel(ch.name, { ordered: true });
+                    if (ch.name === 'input') {
+                        window.inputDataChannel = channel; // Store reference for input sending
+                    }
+                    if (ch.name === 'file') {
+                        window.fileDataChannel = channel; // Store reference for file sending
+                    }
+                    channel.onopen = function() {
+                        openChannels++;
+                        log(ch.label + ' channel opened', 'success');
+                        updateStat(STAT_CHANNELS, openChannels + '/3', openChannels === 3);
+                    };
+                    channel.onclose = function() {
+                        openChannels--;
+                        log(ch.label + ' channel closed', 'warning');
+                        updateStat(STAT_CHANNELS, openChannels + '/3', false);
+                    };
+                    channel.onmessage = function(e) {
+                        log(ch.label + ' message: ' + (e.data.byteLength || e.data.length) + ' bytes', 'info');
+                    };
+                });
+
+                // Set up video input handlers after connection
+                pc.onconnectionstatechange = function() {
+                    log('Connection state: ' + pc.connectionState, pc.connectionState === 'connected' ? 'success' : 'info');
+                    updateStat(STAT_CONNECTION, pc.connectionState, pc.connectionState === 'connected');
+                    if (pc.connectionState === 'connected') {
+                        setStatus('Connected to Agent!', 'connected');
+                        setButtons(false, true);
+                        setupVideoInputHandlers();
+                    } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+                        setStatus('Disconnected: ' + pc.connectionState, 'disconnected');
+                        setButtons(false, false);
+                    }
+                };
+
+                // Use Socket.IO signaling (same origin, no CORS issues)
+                socket = io(CONTROL_PLANE_URL + '/signaling', {
+                    path: '/socket.io',
+                    query: { token: currentToken },
+                    transports: ['websocket', 'polling'],
+                    reconnection: false,
+                    timeout: 10000,
+                });
+
+                socket.on('connect', async function() {
+                    log('Socket.IO signaling connected', 'success');
+                    setStatus('Signaling connected; creating offer...', 'connecting');
+
+                    try {
+                        var offer = await pc.createOffer();
+                        await pc.setLocalDescription(offer);
+                        socket.emit('offer', {
+                            target: TARGET_NODE_ID,
+                            payload: pc.localDescription,
+                        });
+                        log('Offer sent to agent', 'info');
+                    } catch (e) {
+                        log('Could not create/send offer: ' + e.message, 'error');
+                    }
+                });
+
+                socket.on('answer', async function(msg) {
+                    try {
+                        if (!msg || !msg.payload) throw new Error('Answer payload is missing');
+                        await setRemoteDescriptionAndFlush(msg.payload);
+                        log('Answer received and applied', 'success');
+                    } catch (e) {
+                        log('Answer error: ' + e.message, 'error');
+                    }
+                });
+
+                socket.on('offer', async function(msg) {
+                    try {
+                        if (!msg || !msg.payload) throw new Error('Offer payload is missing');
+                        await setRemoteDescriptionAndFlush(msg.payload);
+                        var answer = await pc.createAnswer();
+                        await pc.setLocalDescription(answer);
+                        socket.emit('answer', {
+                            target: msg.peerId || TARGET_NODE_ID,
+                            payload: pc.localDescription,
+                        });
+                        log('Answer sent', 'info');
+                    } catch (e) {
+                        log('Offer error: ' + e.message, 'error');
+                    }
+                });
+
+                socket.on('ice-candidate', async function(msg) {
+                    try {
+                        if (msg && msg.payload) {
+                            if (!pc.remoteDescription) {
+                                pendingRemoteCandidates.push(msg.payload);
+                                log('Queued ICE candidate until remote description is set', 'info');
+                            } else {
+                                await pc.addIceCandidate(new RTCIceCandidate(msg.payload));
+                                log('ICE candidate added', 'success');
+                            }
+                        }
+                    } catch (e) {
+                        log('ICE candidate error: ' + e.message, 'error');
+                    }
+                });
+
+                socket.on('peer-connected', function(msg) {
+                    log('Peer connected: ' + (msg && msg.peerId || 'unknown'), 'success');
+                });
+
+                socket.on('connect_error', function(error) {
+                    log('Socket.IO signaling error: ' + error.message, 'error');
+                    setStatus('Signaling connection failed', 'error');
+                    setButtons(false, false);
+                });
+
+                socket.on('disconnect', function(reason) {
+                    log('Socket.IO signaling disconnected: ' + reason, 'warning');
+                    if (!pc || pc.connectionState !== 'connected') {
+                        setStatus('Signaling disconnected', 'disconnected');
+                        setButtons(false, false);
+                    }
+                });
+
+            } catch (e) {
+                log('Connection error: ' + e.message, 'error');
+                setStatus('Error: ' + e.message, 'error');
+                setButtons(false, false);
+            }
+        }
+
+        function disconnect() {
+            log('Disconnecting...', 'info');
+            if (pc) {
+                pc.close();
+                pc = null;
+            }
+            if (socket) {
+                socket.disconnect();
+                socket = null;
+            }
+            VIDEO.srcObject = null;
+            setStatus('Disconnected', 'disconnected');
+            setButtons(false, false);
+            updateStat(STAT_CONNECTION, '-', false);
+            updateStat(STAT_ICE, '-', false);
+            updateStat(STAT_VIDEO, '-', false);
+            updateStat(STAT_CHANNELS, '0/3', false);
+        }
+
+        function takeScreenshot() {
+            if (VIDEO.srcObject) {
+                var canvas = document.createElement('canvas');
+                canvas.width = VIDEO.videoWidth;
+                canvas.height = VIDEO.videoHeight;
+                var ctx = canvas.getContext('2d');
+                ctx.drawImage(VIDEO, 0, 0);
+                var link = document.createElement('a');
+                link.download = 'uzek-screenshot-' + Date.now() + '.png';
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+                log('Screenshot saved', 'success');
+            }
+        }
+
+        // Data channel message types (must match agent's DataChannelMessageType enum)
+        const InputMsgType = {
+            MouseMove: 0x01,
+            MouseDown: 0x02,
+            MouseUp: 0x03,
+            MouseWheel: 0x04,
+            KeyDown: 0x05,
+            KeyUp: 0x06,
+            TextInput: 0x07,
+            Hotkey: 0x08,
+        };
+
+        const FileMsgType = {
+            FileStart: 0x10,
+            FileChunk: 0x11,
+            FileEnd: 0x12,
+            FileRequest: 0x13,
+            FileAck: 0x14,
+        };
+
+        function getInputChannel() {
+            var channels = pc ? pc.getSenders().map(function(s) { return s.dtmf; }) : [];
+            // Find the input data channel from the peer connection
+            if (pc && pc.sctp) {
+                // Data channels are not directly accessible from pc in all browsers
+                // We'll track them when created
+                return window.inputDataChannel;
+            }
+            return window.inputDataChannel;
+        }
+
+        function getFileChannel() {
+            return window.fileDataChannel;
+        }
+
+        function sendFile(msgType, payload) {
+            var channel = getFileChannel();
+            if (!channel || channel.readyState !== 'open') {
+                log('File channel not open', 'error');
+                return false;
+            }
+            var buffer = new ArrayBuffer(1 + payload.byteLength);
+            var view = new DataView(buffer);
+            view.setUint8(0, msgType);
+            new Uint8Array(buffer, 1).set(new Uint8Array(payload));
+            channel.send(buffer);
+            return true;
+        }
+
+        function sendInput(msgType, payload) {
+            var channel = getInputChannel();
+            if (!channel || channel.readyState !== 'open') {
+                log('Input channel not open', 'error');
+                return false;
+            }
+            var buffer = new ArrayBuffer(1 + payload.byteLength);
+            var view = new DataView(buffer);
+            view.setUint8(0, msgType);
+            new Uint8Array(buffer, 1).set(new Uint8Array(payload));
+            channel.send(buffer);
+            return true;
+        }
+
+        function testMouseMove() {
+            // MouseMove: x (int32), y (int32) = 8 bytes
+            var buffer = new ArrayBuffer(8);
+            var view = new DataView(buffer);
+            view.setInt32(0, 100, true);  // x
+            view.setInt32(4, 100, true);  // y
+            if (sendInput(InputMsgType.MouseMove, buffer)) {
+                log('Sent MouseMove: (100, 100)', 'success');
+            }
+        }
+
+        function testMouseClick() {
+            // MouseDown: button (uint8) = 1 byte (0=left, 1=right, 2=middle)
+            // Then MouseUp
+            var bufferDown = new ArrayBuffer(1);
+            var viewDown = new DataView(bufferDown);
+            viewDown.setUint8(0, 0); // Left button
+
+            var bufferUp = new ArrayBuffer(1);
+            var viewUp = new DataView(bufferUp);
+            viewUp.setUint8(0, 0); // Left button
+
+            if (sendInput(InputMsgType.MouseDown, bufferDown)) {
+                log('Sent MouseDown: left button', 'success');
+            }
+            setTimeout(function() {
+                if (sendInput(InputMsgType.MouseUp, bufferUp)) {
+                    log('Sent MouseUp: left button', 'success');
+                }
+            }, 100);
+        }
+
+        function testMouseWheel() {
+            // MouseWheel: delta (int32) = 4 bytes
+            var buffer = new ArrayBuffer(4);
+            var view = new DataView(buffer);
+            view.setInt32(0, 120, true); // Positive = scroll up
+            if (sendInput(InputMsgType.MouseWheel, buffer)) {
+                log('Sent MouseWheel: delta=120 (scroll up)', 'success');
+            }
+        }
+
+        function testKeyPress() {
+            // KeyDown: vk (uint16), scanCode (uint16), extended (uint8) = 5 bytes
+            // 'A' key: VK_A = 0x41, scanCode = 0x1E
+            var bufferDown = new ArrayBuffer(5);
+            var viewDown = new DataView(bufferDown);
+            viewDown.setUint16(0, 0x41, true);   // VK_A
+            viewDown.setUint16(2, 0x1E, true);   // scanCode
+            viewDown.setUint8(4, 0);             // not extended
+
+            var bufferUp = new ArrayBuffer(5);
+            var viewUp = new DataView(bufferUp);
+            viewUp.setUint16(0, 0x41, true);
+            viewUp.setUint16(2, 0x1E, true);
+            viewUp.setUint8(4, 0);
+
+            if (sendInput(InputMsgType.KeyDown, bufferDown)) {
+                log('Sent KeyDown: VK_A (0x41)', 'success');
+            }
+            setTimeout(function() {
+                if (sendInput(InputMsgType.KeyUp, bufferUp)) {
+                    log('Sent KeyUp: VK_A (0x41)', 'success');
+                }
+            }, 100);
+        }
+
+        function testTextInput() {
+            // TextInput: UTF-8 string
+            var text = 'Hello from WebRTC!';
+            var encoder = new TextEncoder();
+            var payload = encoder.encode(text);
+            if (sendInput(InputMsgType.TextInput, payload.buffer)) {
+                log('Sent TextInput: "' + text + '"', 'success');
+            }
+        }
+
+        function testFileTransfer() {
+            var fileContent = 'Hello from file transfer test! This is a test file.\nLine 2\nLine 3';
+            var encoder = new TextEncoder();
+            var fileBytes = encoder.encode(fileContent);
+
+            // Send FileStart
+            var nameBytes = encoder.encode('test-transfer.txt');
+            var startBuffer = new ArrayBuffer(1 + 2 + nameBytes.length + 8);
+            var startView = new DataView(startBuffer);
+            startView.setUint8(0, FileMsgType.FileStart);
+            startView.setUint16(1, nameBytes.length, true);
+            new Uint8Array(startBuffer, 3, nameBytes.length).set(nameBytes);
+            startView.setBigUint64(3 + nameBytes.length, BigInt(fileBytes.length), true);
+
+            if (sendFile(FileMsgType.FileStart, startBuffer)) {
+                log('Sent FileStart: test-transfer.txt (' + fileBytes.length + ' bytes)', 'success');
+            }
+
+            // Send FileChunk
+            var chunkBuffer = new ArrayBuffer(1 + 8 + fileBytes.length);
+            var chunkView = new DataView(chunkBuffer);
+            chunkView.setUint8(0, FileMsgType.FileChunk);
+            chunkView.setBigUint64(1, BigInt(0), true);
+            new Uint8Array(chunkBuffer, 9, fileBytes.length).set(fileBytes);
+
+            if (sendFile(FileMsgType.FileChunk, chunkBuffer)) {
+                log('Sent FileChunk: ' + fileBytes.length + ' bytes', 'success');
+            }
+
+            // Send FileEnd
+            var endBuffer = new ArrayBuffer(1);
+            var endView = new DataView(endBuffer);
+            endView.setUint8(0, FileMsgType.FileEnd);
+            if (sendFile(FileMsgType.FileEnd, endBuffer)) {
+                log('Sent FileEnd', 'success');
+            }
+        }
+
+        // Set up real-time input handlers on video element
+        function setupVideoInputHandlers() {
+            if (!VIDEO) return;
+
+            // Mouse move
+            VIDEO.addEventListener('mousemove', function(e) {
+                if (!pc || pc.connectionState !== 'connected') return;
+                var rect = VIDEO.getBoundingClientRect();
+                var x = Math.round(e.clientX - rect.left);
+                var y = Math.round(e.clientY - rect.top);
+
+                var buffer = new ArrayBuffer(8);
+                var view = new DataView(buffer);
+                view.setInt32(0, x, true);
+                view.setInt32(4, y, true);
+                sendInput(InputMsgType.MouseMove, buffer);
+            });
+
+            // Mouse down
+            VIDEO.addEventListener('mousedown', function(e) {
+                if (!pc || pc.connectionState !== 'connected') return;
+                e.preventDefault();
+                var buffer = new ArrayBuffer(1);
+                var view = new DataView(buffer);
+                // e.button: 0=left, 1=middle, 2=right
+                view.setUint8(0, e.button);
+                sendInput(InputMsgType.MouseDown, buffer);
+            });
+
+            // Mouse up
+            VIDEO.addEventListener('mouseup', function(e) {
+                if (!pc || pc.connectionState !== 'connected') return;
+                e.preventDefault();
+                var buffer = new ArrayBuffer(1);
+                var view = new DataView(buffer);
+                view.setUint8(0, e.button);
+                sendInput(InputMsgType.MouseUp, buffer);
+            });
+
+            // Mouse wheel
+            VIDEO.addEventListener('wheel', function(e) {
+                if (!pc || pc.connectionState !== 'connected') return;
+                e.preventDefault();
+                var buffer = new ArrayBuffer(4);
+                var view = new DataView(buffer);
+                // deltaY is negative for scroll up, positive for scroll down
+                // Convert to Windows convention (positive = up)
+                view.setInt32(0, -Math.round(e.deltaY), true);
+                sendInput(InputMsgType.MouseWheel, buffer);
+            }, { passive: false });
+
+            // Keyboard events
+            VIDEO.addEventListener('keydown', function(e) {
+                if (!pc || pc.connectionState !== 'connected') return;
+                // Only send for printable keys and some special keys
+                if (e.key.length === 1 || ['Enter', 'Escape', 'Tab', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                    var buffer = new ArrayBuffer(5);
+                    var view = new DataView(buffer);
+                    // Map common keys to virtual key codes
+                    var vk = getVirtualKeyCode(e.key);
+                    var scanCode = getScanCode(e.key);
+                    view.setUint16(0, vk, true);
+                    view.setUint16(2, scanCode, true);
+                    view.setUint8(4, e.location === KeyboardEvent.DOM_KEY_LOCATION_RIGHT ? 1 : 0);
+                    sendInput(InputMsgType.KeyDown, buffer);
+                }
+            });
+
+            VIDEO.addEventListener('keyup', function(e) {
+                if (!pc || pc.connectionState !== 'connected') return;
+                if (e.key.length === 1 || ['Enter', 'Escape', 'Tab', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                    var buffer = new ArrayBuffer(5);
+                    var view = new DataView(buffer);
+                    var vk = getVirtualKeyCode(e.key);
+                    var scanCode = getScanCode(e.key);
+                    view.setUint16(0, vk, true);
+                    view.setUint16(2, scanCode, true);
+                    view.setUint8(4, e.location === KeyboardEvent.DOM_KEY_LOCATION_RIGHT ? 1 : 0);
+                    sendInput(InputMsgType.KeyUp, buffer);
+                }
+            });
+
+            // Make video focusable for keyboard events
+            VIDEO.setAttribute('tabindex', '0');
+            VIDEO.style.outline = 'none';
+
+            // Focus video on click for keyboard input
+            VIDEO.addEventListener('click', function() {
+                VIDEO.focus();
+            });
+        }
+
+        // Map keys to Windows Virtual Key Codes
+        function getVirtualKeyCode(key) {
+            var keyMap = {
+                'Enter': 0x0D, 'Escape': 0x1B, 'Tab': 0x09, 'Backspace': 0x08, 'Delete': 0x2E,
+                'ArrowUp': 0x26, 'ArrowDown': 0x28, 'ArrowLeft': 0x25, 'ArrowRight': 0x27,
+                'Shift': 0x10, 'Control': 0x11, 'Alt': 0x12, 'Meta': 0x5B,
+                ' ': 0x20,
+            };
+            if (keyMap[key]) return keyMap[key];
+            if (key.length === 1) {
+                return key.toUpperCase().charCodeAt(0);
+            }
+            return 0;
+        }
+
+        function getScanCode(key) {
+            var scanMap = {
+                'Enter': 0x1C, 'Escape': 0x01, 'Tab': 0x0F, 'Backspace': 0x0E, 'Delete': 0x53,
+                'ArrowUp': 0x48, 'ArrowDown': 0x50, 'ArrowLeft': 0x4B, 'ArrowRight': 0x4D,
+                'Shift': 0x2A, 'Control': 0x1D, 'Alt': 0x38, 'Meta': 0x5B,
+                ' ': 0x39,
+            };
+            if (scanMap[key]) return scanMap[key];
+            // For letter keys, approximate scan codes
+            if (key.length === 1 && /[a-zA-Z]/.test(key)) {
+                var letter = key.toUpperCase();
+                var base = 'QWERTYUIOPASDFGHJKLZXCVBNM'.indexOf(letter);
+                if (base >= 0) {
+                    var scanCodes = [0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,  // Q-P
+                                    0x1E,0x1F,0x20,0x21,0x22,0x23,0x24,0x25,0x26,      // A-L
+                                    0x2C,0x2D,0x2E,0x2F,0x30,0x31,0x32];               // Z-M
+                    return scanCodes[base] || 0;
+                }
+            }
+            return 0;
+        }
+
+        // Enable test buttons when connected
+        function setInputButtons(enabled) {
+            var buttons = ['btnTestMouseMove', 'btnTestMouseClick', 'btnTestMouseWheel', 'btnTestKeyPress', 'btnTestTextInput', 'btnTestFileTransfer'];
+            buttons.forEach(function(id) {
+                var btn = document.getElementById(id);
+                if (btn) btn.disabled = !enabled;
+            });
+        }
+
+        // Initialize
+        (async function() {
+            var gotToken = await fetchAgentToken();
+            setButtons(false, false);
+            if (!gotToken) {
+                TOKEN_INFO.textContent = 'Automatic token request failed. Click Connect to Agent to retry.';
+                TOKEN_INFO.style.color = '#dc3545';
+            }
+        })();
+    </script>
+</body>
+</html>`
+
+func main() {
+	var configPath string
+	flag.StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
+	flag.Parse()
+
+	logger, _ := zap.NewProduction()
+	defer logger.Sync()
+	log := logger.Sugar()
+
+	log.Infof("Starting Uzak Ekran Control Plane v%s (commit: %s, built: %s)", version, commit, buildTime)
+
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		log.Fatalw("Failed to load config", "error", err)
+	}
+
+	// Initialize telemetry
+	tel, err := telemetry.New(telemetry.Config{
+		Enabled:        cfg.Telemetry.Enabled,
+		ServiceName:    cfg.Telemetry.ServiceName,
+		OTLPEndpoint:   cfg.Telemetry.OTLPEndpoint,
+		MetricsPort:    cfg.Telemetry.MetricsPort,
+		SamplingRate:   cfg.Telemetry.SamplingRate,
+	}, log)
+	if err != nil {
+		log.Fatalw("Failed to initialize telemetry", "error", err)
+	}
+	defer tel.Shutdown()
+
+	// Initialize node registry
+	registry := node.NewRegistry(log)
+
+	// Initialize DERP map manager
+	derpMap := derp.NewMapManager(cfg.DERP, log)
+
+	// Initialize policy engine
+	policyEngine := policy.NewEngine(cfg.Policy, log)
+
+	// Initialize auth manager
+	authMgr := auth.NewManager(cfg.Auth, log)
+
+	// gRPC server
+	grpcServer := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(&tls.Config{
+			MinVersion: tls.VersionTLS12,
+		})),
+		grpc.UnaryInterceptor(authMgr.UnaryInterceptor()),
+		grpc.StreamInterceptor(authMgr.StreamInterceptor()),
+	)
+
+	// Health check
+	healthServer := health.NewServer()
+	healthgrpc.RegisterHealthServer(grpcServer, healthServer)
+	healthServer.SetServingStatus("", healthgrpc.HealthCheckResponse_SERVING)
+
+	// HTTP server for REST API and WebSocket
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	router.Use(gin.Recovery())
+	router.Use(telemetry.GinMiddleware(tel))
+
+	// Simple CORS middleware for API endpoints
+	router.Use(func(c *gin.Context) {
+		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
+		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization")
+		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
+		if c.Request.Method == "OPTIONS" {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	})
+
+	// Metrics endpoint (no auth)
+	router.GET("/metrics", gin.WrapH(promhttp.Handler()))
+
+	// Health endpoint (no auth)
+	router.GET("/healthz", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "version": version})
+	})
+
+	// Signaling bridge: maps nodeID to both Socket.IO socket and legacy WebSocket connection
+	type SignalingBridge struct {
+		mu                sync.RWMutex
+		socketIOConns     map[string]*socket.Socket // nodeID -> Socket.IO socket
+		legacyWSConns     map[string]*websocket.Conn // nodeID -> legacy WebSocket
+		wsNodeIDs         map[*websocket.Conn]string // WebSocket -> nodeID
+		socketIONodeIDs   map[*socket.Socket]string  // Socket.IO socket -> nodeID
+	}
+
+	bridge := &SignalingBridge{
+		socketIOConns:   make(map[string]*socket.Socket),
+		legacyWSConns:   make(map[string]*websocket.Conn),
+		wsNodeIDs:       make(map[*websocket.Conn]string),
+		socketIONodeIDs: make(map[*socket.Socket]string),
+	}
+
+	// Initialize Socket.IO server for signaling
+	ioServer := socket.NewServer(nil, nil)
+
+	// Get signaling namespace - provide a no-op connection handler for initialization
+	signalingNsp := ioServer.Of("/signaling", func(args ...any) {
+		// No-op initialization handler
+	})
+
+	// Set up connection handler
+	signalingNsp.On("connection", func(args ...any) {
+		// First arg is the socket
+		cli := args[0].(*socket.Socket)
+
+		// Extract token from query
+		handshake := cli.Handshake()
+		query := handshake.Query
+		tokenVals, ok := query["token"]
+		if !ok || len(tokenVals) == 0 {
+			log.Warnw("Socket.IO connection missing token")
+			cli.Disconnect(true)
+			return
+		}
+		token := tokenVals[0]
+
+		claims, err := authMgr.ValidateToken(token)
+		if err != nil {
+			log.Warnw("Socket.IO invalid token", "error", err)
+			cli.Disconnect(true)
+			return
+		}
+
+		nodeID := claims.NodeID
+		node, ok := registry.Get(nodeID)
+		if !ok {
+			log.Warnw("Socket.IO node not found", "nodeID", nodeID)
+			cli.Disconnect(true)
+			return
+		}
+
+		// Attach node info to socket data
+		cli.SetData(map[string]interface{}{
+			"nodeID": nodeID,
+			"node":   node,
+		})
+
+		log.Infof("Socket.IO signaling connected for node: %s", nodeID)
+
+		// Register this Socket.IO socket in the bridge
+		bridge.mu.Lock()
+		bridge.socketIOConns[nodeID] = cli
+		bridge.socketIONodeIDs[cli] = nodeID
+		bridge.mu.Unlock()
+
+		// Join room for this node
+		cli.Join(socket.Room(nodeID))
+
+		// Forward panel signaling to either another Socket.IO peer or a legacy WebSocket agent.
+		forwardSocketSignal := func(eventType string, args ...any) {
+			if len(args) == 0 {
+				log.Warnw("Socket.IO signaling event missing payload", "type", eventType, "from", nodeID)
+				return
+			}
+			msg, ok := args[0].(map[string]interface{})
+			if !ok {
+				log.Warnw("Socket.IO signaling payload has unexpected type", "type", eventType, "from", nodeID)
+				return
+			}
+			target, ok := msg["target"].(string)
+			if !ok || target == "" {
+				log.Warnw("Socket.IO signaling payload missing target", "type", eventType, "from", nodeID)
+				return
+			}
+
+			forwarded := make(map[string]interface{}, len(msg)+2)
+			for key, value := range msg {
+				forwarded[key] = value
+			}
+			forwarded["type"] = eventType
+			forwarded["peerId"] = nodeID
+
+			log.Infow("Bridging signaling from Socket.IO", "type", eventType, "from", nodeID, "target", target)
+			signalingNsp.To(socket.Room(target)).Emit(eventType, forwarded)
+
+			bridge.mu.RLock()
+			ws := bridge.legacyWSConns[target]
+			if ws == nil {
+				bridge.mu.RUnlock()
+				log.Warnw("No legacy WebSocket connected for signaling target", "type", eventType, "target", target)
+				return
+			}
+			jsonBytes, marshalErr := json.Marshal(forwarded)
+			if marshalErr == nil {
+				if writeErr := ws.WriteMessage(websocket.TextMessage, jsonBytes); writeErr != nil {
+					log.Warnw("Failed to forward Socket.IO signaling to legacy WebSocket", "type", eventType, "target", target, "error", writeErr)
+				}
+			}
+			bridge.mu.RUnlock()
+		}
+
+		cli.On("offer", func(args ...any) { forwardSocketSignal("offer", args...) })
+		cli.On("answer", func(args ...any) { forwardSocketSignal("answer", args...) })
+		cli.On("ice-candidate", func(args ...any) { forwardSocketSignal("ice-candidate", args...) })
+
+		cli.On("peer-connected", func(args ...any) {
+			msg := args[0].(map[string]interface{})
+			if target, ok := msg["target"].(string); ok {
+				signalingNsp.To(socket.Room(target)).Emit("peer-connected", msg)
+
+				bridge.mu.RLock()
+				if ws, ok := bridge.legacyWSConns[target]; ok {
+					jsonBytes, _ := json.Marshal(args[0])
+					ws.WriteMessage(websocket.TextMessage, jsonBytes)
+				}
+				bridge.mu.RUnlock()
+			}
+		})
+
+		cli.On("peer-disconnected", func(args ...any) {
+			msg := args[0].(map[string]interface{})
+			if target, ok := msg["target"].(string); ok {
+				signalingNsp.To(socket.Room(target)).Emit("peer-disconnected", msg)
+
+				bridge.mu.RLock()
+				if ws, ok := bridge.legacyWSConns[target]; ok {
+					jsonBytes, _ := json.Marshal(args[0])
+					ws.WriteMessage(websocket.TextMessage, jsonBytes)
+				}
+				bridge.mu.RUnlock()
+			}
+		})
+
+		cli.On("disconnect", func(reason ...any) {
+			log.Infof("Socket.IO signaling disconnected for node: %s, reason: %v", nodeID, reason)
+			bridge.mu.Lock()
+			delete(bridge.socketIOConns, nodeID)
+			delete(bridge.socketIONodeIDs, cli)
+			bridge.mu.Unlock()
+		})
+	})
+
+	// Wrap Socket.IO handler with CORS headers
+	socketIOHandler := ioServer.ServeHandler(nil)
+	corsSocketIOHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization")
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+		if r.Method == "OPTIONS" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		socketIOHandler.ServeHTTP(w, r)
+	})
+
+	// Attach Socket.IO to Gin router with CORS wrapper
+	router.Any("/socket.io/*any", gin.WrapH(corsSocketIOHandler))
+
+	// Legacy WebSocket signaling endpoint (token in query param) - kept for backward compatibility
+	var upgrader = websocket.Upgrader{
+		CheckOrigin: func(r *http.Request) bool { return true },
+	}
+
+	router.GET("/api/v1/ws", func(c *gin.Context) {
+		token := c.Query("token")
+		if token == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing token"})
+			return
+		}
+
+		claims, err := authMgr.ValidateToken(token)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+			return
+		}
+
+		nodeID := claims.NodeID
+		_, ok := registry.Get(nodeID)
+		if !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+			return
+		}
+
+		ws, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		log.Errorw("WebSocket upgrade failed", "error", err)
+		return
+	}
+
+	// Set WebSocket timeouts - short read deadline to detect dead connections
+	ws.SetReadDeadline(time.Now().Add(30 * time.Second))
+	ws.SetWriteDeadline(time.Time{})
+	ws.EnableWriteCompression(false)
+
+	// Track last activity for idle timeout
+	lastActivity := time.Now()
+	activityMu := sync.Mutex{}
+
+	updateActivity := func() {
+		activityMu.Lock()
+		lastActivity = time.Now()
+		ws.SetReadDeadline(time.Now().Add(30 * time.Second))
+		activityMu.Unlock()
+	}
+
+	// Enable keep-alive ping handler - respond to pings immediately
+	ws.SetPingHandler(func(appData string) error {
+		updateActivity()
+		return ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+	})
+
+	// Send periodic pings to keep connection alive (every 10 seconds)
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			if err := ws.WriteControl(websocket.PingMessage, []byte{}, time.Now().Add(15*time.Second)); err != nil {
+				log.Debugw("Failed to send ping", "error", err)
+				return
+			}
+		}
+	}()
+
+	// Idle timeout monitor (close if no activity for 60 seconds)
+	go func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			activityMu.Lock()
+			idle := time.Since(lastActivity)
+			activityMu.Unlock()
+			if idle > 60*time.Second {
+				log.Infow("Closing idle WebSocket", "nodeID", nodeID, "idle", idle)
+				ws.Close()
+				return
+			}
+		}
+	}()
+
+	defer ws.Close()
+
+	log.Infof("WebSocket connected for node: %s", nodeID)
+
+	// Register this legacy WebSocket in the bridge
+	bridge.mu.Lock()
+	bridge.legacyWSConns[nodeID] = ws
+	bridge.wsNodeIDs[ws] = nodeID
+	bridge.mu.Unlock()
+
+	// Cleanup on disconnect
+	defer func() {
+		bridge.mu.Lock()
+		delete(bridge.legacyWSConns, nodeID)
+		delete(bridge.wsNodeIDs, ws)
+		bridge.mu.Unlock()
+	}()
+
+	// Handle WebSocket messages - bridge between legacy WS and Socket.IO
+	for {
+		_, msg, err := ws.ReadMessage()
+		if err != nil {
+			log.Infow("Legacy WebSocket closed", "nodeID", nodeID, "error", err)
+			break
+		}
+
+		// Parse and route signaling message
+		var signalMsg map[string]interface{}
+		if err := json.Unmarshal(msg, &signalMsg); err != nil {
+			log.Errorw("Failed to parse signaling message", "error", err)
+			continue
+		}
+
+		msgType, _ := signalMsg["type"].(string)
+		log.Debugw("Received signaling message (legacy WS)", "nodeID", nodeID, "type", msgType)
+
+		// Handle ping/pong for keepalive
+		if msgType == "ping" {
+			pongMsg := map[string]interface{}{
+				"type": "pong",
+			}
+			pongBytes, _ := json.Marshal(pongMsg)
+			if err := ws.WriteMessage(websocket.TextMessage, pongBytes); err != nil {
+				log.Errorw("WebSocket write failed", "error", err)
+				break
+			}
+			continue
+		}
+
+
+			// Forward to target via Socket.IO bridge AND legacy WS bridge
+			if target, ok := signalMsg["target"].(string); ok && target != "" {
+				log.Infow("Bridging message from legacy WS", "from", nodeID, "target", target, "type", msgType)
+
+				// 1. Send to Socket.IO target room (for Socket.IO clients)
+				signalingNsp.To(socket.Room(target)).Emit(msgType, signalMsg)
+
+				// 2. Forward to legacy WebSocket target (for legacy WS agents)
+				bridge.mu.RLock()
+				targetWS := bridge.legacyWSConns[target]
+				if targetWS != nil {
+					// Add peerId to forwarded message
+					forwarded := make(map[string]interface{}, len(signalMsg)+1)
+					for key, value := range signalMsg {
+						forwarded[key] = value
+					}
+					forwarded["peerId"] = nodeID
+					jsonBytes, marshalErr := json.Marshal(forwarded)
+					if marshalErr == nil {
+						if writeErr := targetWS.WriteMessage(websocket.TextMessage, jsonBytes); writeErr != nil {
+							log.Warnw("Failed to forward legacy WS signaling to legacy WS target", "type", msgType, "target", target, "error", writeErr)
+						} else {
+							log.Infow("Forwarded legacy WS signaling to legacy WS target", "from", nodeID, "target", target, "type", msgType)
+						}
+					}
+				} else {
+					log.Warnw("No legacy WebSocket connected for signaling target", "type", msgType, "target", target)
+				}
+				bridge.mu.RUnlock()
+			} else {
+				log.Infow("Signaling message received (no target)", "from", nodeID, "type", msgType)
+			}
+
+		// Acknowledge all messages to keep connection alive
+		if msgType != "ping" && msgType != "pong" {
+			ackMsg := map[string]interface{}{
+				"type": "ack",
+				"original_type": msgType,
+			}
+			ackBytes, _ := json.Marshal(ackMsg)
+			if err := ws.WriteMessage(websocket.TextMessage, ackBytes); err != nil {
+				log.Errorw("WebSocket write failed for ack", "error", err)
+				break
+			}
+		}
+	}
+	})
+
+	// Node registration endpoint (no auth for initial registration)
+	router.POST("/api/v1/register", func(c *gin.Context) {
+		var req struct {
+			NodeID  string `json:"node_id" binding:"required"`
+			PublicKey string `json:"public_key" binding:"required"`
+			Hostname string `json:"hostname"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		// Register or update node
+		node := registry.RegisterSimple(req.NodeID, req.PublicKey, req.Hostname)
+
+		// Generate token for the node
+		accessToken, refreshToken, err := authMgr.GenerateToken(node.ID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"node_id":      node.ID,
+			"access_token": accessToken,
+			"refresh_token": refreshToken,
+		})
+	})
+
+	// REST API
+	api := router.Group("/api/v1")
+	api.Use(authMgr.GinMiddleware())
+	{
+		api.GET("/nodes", node.ListNodesHandler(registry))
+		api.POST("/nodes", node.RegisterNodeHandler(registry, authMgr))
+		api.GET("/nodes/:id", node.GetNodeHandler(registry))
+		api.DELETE("/nodes/:id", node.DeleteNodeHandler(registry, authMgr))
+
+		api.GET("/policy", policy.GetPolicyHandler(policyEngine))
+		api.POST("/policy", policy.UpdatePolicyHandler(policyEngine, authMgr))
+
+		api.GET("/derp/map", derp.GetMapHandler(derpMap))
+	}
+
+	// Serve WebRTC test page at /test-webrtc-auto.html (same-origin, no CORS issues)
+	router.GET("/test-webrtc-auto.html", func(c *gin.Context) {
+		c.Header("Content-Type", "text/html; charset=utf-8")
+		c.String(http.StatusOK, testPageHTML)
+	})
+
+	httpServer := &http.Server{
+		Addr:              cfg.Server.HTTPAddr,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	// gRPC listener
+	grpcListener, err := net.Listen("tcp", cfg.Server.GRPCAddr)
+	if err != nil {
+		log.Fatalw("Failed to listen on gRPC address", "addr", cfg.Server.GRPCAddr, "error", err)
+	}
+
+	// HTTP listener
+	httpListener, err := net.Listen("tcp", cfg.Server.HTTPAddr)
+	if err != nil {
+		log.Fatalw("Failed to listen on HTTP address", "addr", cfg.Server.HTTPAddr, "error", err)
+	}
+
+	g, ctx := errgroup.WithContext(context.Background())
+
+	// Start gRPC server
+	g.Go(func() error {
+		log.Infof("gRPC server listening on %s", cfg.Server.GRPCAddr)
+		if err := grpcServer.Serve(grpcListener); err != nil {
+			return fmt.Errorf("gRPC server error: %w", err)
+		}
+		return nil
+	})
+
+	// Start HTTP server
+	g.Go(func() error {
+		log.Infof("HTTP server listening on %s", cfg.Server.HTTPAddr)
+		if err := httpServer.Serve(httpListener); err != nil && err != http.ErrServerClosed {
+			return fmt.Errorf("HTTP server error: %w", err)
+		}
+		return nil
+	})
+
+	// Wait for shutdown signal
+	g.Go(func() error {
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case sig := <-sigCh:
+			log.Infof("Received signal %s, shutting down...", sig)
+			grpcServer.GracefulStop()
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			return httpServer.Shutdown(shutdownCtx)
+		}
+	})
+
+	if err := g.Wait(); err != nil {
+		log.Errorw("Server error", "error", err)
+		os.Exit(1)
+	}
+
+	log.Info("Control plane stopped gracefully")
+}

@@ -1,0 +1,291 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+		"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"go.uber.org/zap"
+	"golang.org/x/time/rate"
+
+	pb "uzek.local/control-plane/proto"
+)
+
+// getPubKeyPreview returns a safe preview of the public key (first 16 chars or less)
+func getPubKeyPreview(pubKey interface{}) string {
+	var keyStr string
+	switch v := pubKey.(type) {
+	case string:
+		keyStr = v
+	case []byte:
+		keyStr = string(v)
+	default:
+		keyStr = fmt.Sprintf("%v", v)
+	}
+	if len(keyStr) > 16 {
+		return keyStr[:16]
+	}
+	return keyStr
+}
+
+type Node struct {
+	ID           string            `json:"id"`
+	PublicKey    string            `json:"public_key"`
+	Name         string            `json:"name"`
+	Hostname     string            `json:"hostname"`
+	OS           string            `json:"os"`
+	Arch         string            `json:"arch"`
+	Version      string            `json:"version"`
+	IPv4         string            `json:"ipv4,omitempty"`
+	IPv6         string            `json:"ipv6,omitempty"`
+	Endpoints    []string          `json:"endpoints"`
+	DERPRegion   string            `json:"derp_region"`
+	Tags         []string          `json:"tags"`
+	Capabilities []string          `json:"capabilities"`
+	LastSeen     time.Time         `json:"last_seen"`
+	RegisteredAt time.Time         `json:"registered_at"`
+	Metadata     map[string]string `json:"metadata"`
+	Online       bool              `json:"online"`
+}
+
+type Registry struct {
+	mu       sync.RWMutex
+	nodes    map[string]*Node
+	byPubKey map[string]*Node
+	log      *zap.SugaredLogger
+	limiter  *rate.Limiter
+}
+
+func NewRegistry(log *zap.SugaredLogger) *Registry {
+	return &Registry{
+		nodes:    make(map[string]*Node),
+		byPubKey: make(map[string]*Node),
+		log:      log,
+		limiter:  rate.NewLimiter(rate.Every(time.Second), 100),
+	}
+}
+
+func (r *Registry) Register(ctx context.Context, req *pb.RegisterNodeRequest) (*Node, error) {
+	if !r.limiter.Allow() {
+		return nil, fmt.Errorf("rate limited")
+	}
+
+	node := &Node{
+		ID:           req.NodeId,
+		PublicKey:    req.PublicKey,
+		Name:         req.Name,
+		Hostname:     req.Hostname,
+		OS:           req.Os,
+		Arch:         req.Arch,
+		Version:      req.Version,
+		Endpoints:    req.Endpoints,
+		DERPRegion:   req.DerpRegion,
+		Tags:         req.Tags,
+		Capabilities: req.Capabilities,
+		Metadata:     req.Metadata,
+		RegisteredAt: time.Now(),
+		LastSeen:     time.Now(),
+		Online:       true,
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Check for existing node with same public key
+	if existing, ok := r.byPubKey[node.PublicKey]; ok {
+		// Update existing node
+		existing.Name = node.Name
+		existing.Hostname = node.Hostname
+		existing.OS = node.OS
+		existing.Arch = node.Arch
+		existing.Version = node.Version
+		existing.Endpoints = node.Endpoints
+		existing.DERPRegion = node.DERPRegion
+		existing.Tags = node.Tags
+		existing.Capabilities = node.Capabilities
+		existing.Metadata = node.Metadata
+		existing.LastSeen = time.Now()
+		existing.Online = true
+		r.log.Infow("Node re-registered", "id", existing.ID, "pubkey", node.PublicKey[:16]+"...")
+		return existing, nil
+	}
+
+	r.nodes[node.ID] = node
+	r.byPubKey[node.PublicKey] = node
+	r.log.Infow("Node registered", "id", node.ID, "name", node.Name, "pubkey", node.PublicKey[:16]+"...")
+	return node, nil
+}
+
+func (r *Registry) Heartbeat(ctx context.Context, nodeID string, endpoints []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	node, ok := r.nodes[nodeID]
+	if !ok {
+		return fmt.Errorf("node not found: %s", nodeID)
+	}
+
+	node.Endpoints = endpoints
+	node.LastSeen = time.Now()
+	node.Online = true
+	return nil
+}
+
+func (r *Registry) Get(nodeID string) (*Node, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	node, ok := r.nodes[nodeID]
+	return node, ok
+}
+
+func (r *Registry) GetByPublicKey(pubKey string) (*Node, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	node, ok := r.byPubKey[pubKey]
+	return node, ok
+}
+
+func (r *Registry) List() []*Node {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	nodes := make([]*Node, 0, len(r.nodes))
+	for _, n := range r.nodes {
+		nodes = append(nodes, n)
+	}
+	return nodes
+}
+
+func (r *Registry) ListOnline() []*Node {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	nodes := make([]*Node, 0, len(r.nodes))
+	for _, n := range r.nodes {
+		if n.Online && time.Since(n.LastSeen) < 2*time.Minute {
+			nodes = append(nodes, n)
+		}
+	}
+	return nodes
+}
+
+func (r *Registry) Delete(nodeID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	node, ok := r.nodes[nodeID]
+	if !ok {
+		return fmt.Errorf("node not found: %s", nodeID)
+	}
+
+	delete(r.nodes, nodeID)
+	delete(r.byPubKey, node.PublicKey)
+	r.log.Infow("Node deleted", "id", nodeID)
+	return nil
+}
+
+func (r *Registry) MarkOffline(nodeID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if node, ok := r.nodes[nodeID]; ok {
+		node.Online = false
+	}
+}
+
+// RegisterSimple registers a node without proto request
+func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) *Node {
+	node := &Node{
+		ID:            nodeID,
+		PublicKey:     publicKey,
+		Name:          nodeID,
+		Hostname:      hostname,
+		OS:            "windows",
+		Arch:          "amd64",
+		Version:       "1.0.0",
+		Endpoints:     []string{},
+		DERPRegion:    "",
+		Tags:          []string{},
+		Capabilities:  []string{},
+		Metadata:      map[string]string{},
+		RegisteredAt:  time.Now(),
+		LastSeen:      time.Now(),
+		Online:        true,
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Check for existing node with same public key
+	if existing, ok := r.byPubKey[node.PublicKey]; ok {
+		// Update existing node
+		existing.Name = node.Name
+		existing.Hostname = node.Hostname
+		existing.OS = node.OS
+		existing.Arch = node.Arch
+		existing.Version = node.Version
+		existing.Endpoints = node.Endpoints
+		existing.DERPRegion = node.DERPRegion
+		existing.Tags = node.Tags
+		existing.Capabilities = node.Capabilities
+		existing.Metadata = node.Metadata
+		existing.LastSeen = time.Now()
+		existing.Online = true
+	pubkeyPreview := getPubKeyPreview(node.PublicKey)
+	r.log.Infow("Node re-registered", "id", existing.ID, "pubkey", pubkeyPreview+"...")
+	return existing
+}
+
+	r.nodes[node.ID] = node
+	r.byPubKey[node.PublicKey] = node
+	pubkeyPreview := getPubKeyPreview(node.PublicKey)
+	r.log.Infow("Node registered", "id", node.ID, "name", node.Name, "pubkey", pubkeyPreview+"...")
+	return node
+}
+
+// Background cleanup of stale nodes
+func (r *Registry) StartCleanup(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.cleanupStaleNodes()
+		}
+	}
+}
+
+func (r *Registry) cleanupStaleNodes() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	cutoff := time.Now().Add(-10 * time.Minute)
+	for id, node := range r.nodes {
+		if node.Online && node.LastSeen.Before(cutoff) {
+			node.Online = false
+			r.log.Infow("Node marked offline (stale)", "id", id, "last_seen", node.LastSeen)
+		}
+	}
+}
+
+// WebSocket upgrader
+var upgrader = websocket.Upgrader{
+	CheckOrigin: func(r *http.Request) bool { return true },
+	ReadBufferSize:  1024,
+	WriteBufferSize: 1024,
+}
+
+type WSMessage struct {
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
+}
+
+func mustMarshal(v any) json.RawMessage {
+	data, _ := json.Marshal(v)
+	return data
+}

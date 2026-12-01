@@ -1,0 +1,102 @@
+package config
+
+import (
+	"os"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Config struct {
+	Server    ServerConfig    `yaml:"server"`
+	TLS       TLSConfig       `yaml:"tls"`
+	Region    RegionConfig    `yaml:"region"`
+	STUN      string          `yaml:"stun"`
+	PrivateKey string         `yaml:"private_key"`
+	VerifyClients bool        `yaml:"verify_clients"`
+	Metrics   MetricsConfig   `yaml:"metrics"`
+}
+
+type ServerConfig struct {
+	HTTPAddr string `yaml:"http_addr"`
+}
+
+type TLSConfig struct {
+	Mode             string `yaml:"mode"` // manual, letsencrypt
+	CertFile         string `yaml:"cert_file"`
+	KeyFile          string `yaml:"key_file"`
+	CertDir          string `yaml:"cert_dir"`
+	LetsEncryptCache string `yaml:"letsencrypt_cache"`
+}
+
+type RegionConfig struct {
+	ID          int    `yaml:"id"`
+	Code        string `yaml:"code"`
+	Name        string `yaml:"name"`
+}
+
+type MetricsConfig struct {
+	Enabled bool   `yaml:"enabled"`
+	Port    int    `yaml:"port"`
+}
+
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Default(), nil
+		}
+		return nil, err
+	}
+
+	var cfg Config
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return nil, err
+	}
+
+	cfg.applyDefaults()
+	return &cfg, nil
+}
+
+func Default() *Config {
+	return &Config{
+		Server: ServerConfig{
+			HTTPAddr: ":8081",
+		},
+		TLS: TLSConfig{
+			Mode:     "manual",
+			CertDir:  "/app/certs",
+		},
+		Region: RegionConfig{
+			ID:   1,
+			Code: "fra",
+			Name: "Frankfurt",
+		},
+		STUN: ":3478",
+		VerifyClients: true,
+		Metrics: MetricsConfig{
+			Enabled: true,
+			Port:    9091,
+		},
+	}
+}
+
+func (c *Config) applyDefaults() {
+	if c.Server.HTTPAddr == "" {
+		c.Server.HTTPAddr = ":8081"
+	}
+	if c.TLS.Mode == "" {
+		c.TLS.Mode = "manual"
+	}
+	if c.Region.ID == 0 {
+		c.Region.ID = 1
+	}
+	if c.Region.Code == "" {
+		c.Region.Code = "fra"
+	}
+	if c.STUN == "" {
+		c.STUN = ":3478"
+	}
+	if c.Metrics.Port == 0 {
+		c.Metrics.Port = 9091
+	}
+}

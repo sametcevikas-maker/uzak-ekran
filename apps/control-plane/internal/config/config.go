@@ -1,0 +1,182 @@
+package config
+
+import (
+	"os"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Config struct {
+	Server    ServerConfig    `yaml:"server"`
+	Auth      AuthConfig      `yaml:"auth"`
+	DERP      DERPConfig      `yaml:"derp"`
+	Policy    PolicyConfig    `yaml:"policy"`
+	Telemetry TelemetryConfig `yaml:"telemetry"`
+}
+
+type ServerConfig struct {
+	GRPCAddr string `yaml:"grpc_addr"`
+	HTTPAddr string `yaml:"http_addr"`
+	TLS      TLSConfig `yaml:"tls"`
+}
+
+type TLSConfig struct {
+	CertFile string `yaml:"cert_file"`
+	KeyFile  string `yaml:"key_file"`
+	Auto     bool   `yaml:"auto"` // Use Let's Encrypt
+}
+
+type AuthConfig struct {
+	JWTSecret     string        `yaml:"jwt_secret"`
+	TokenExpiry   time.Duration `yaml:"token_expiry"`
+	RefreshExpiry time.Duration `yaml:"refresh_expiry"`
+	Issuer        string        `yaml:"issuer"`
+}
+
+type DERPConfig struct {
+	Regions       []DERPRegion `yaml:"regions"`
+	DefaultRegion string       `yaml:"default_region"`
+	STUNServers   []string     `yaml:"stun_servers"`
+}
+
+type DERPRegion struct {
+	RegionID   int      `yaml:"region_id"`
+	RegionCode string   `yaml:"region_code"`
+	RegionName string   `yaml:"region_name"`
+	Nodes      []DERPNode `yaml:"nodes"`
+}
+
+type DERPNode struct {
+	Name     string `yaml:"name"`
+	HostName string `yaml:"hostname"`
+	IPv4     string `yaml:"ipv4"`
+	IPv6     string `yaml:"ipv6"`
+	Insecure bool   `yaml:"insecure"` // For self-signed certs in dev
+}
+
+type PolicyConfig struct {
+	DefaultACL      []ACLRule `yaml:"default_acl"`
+	TagOwners       map[string]string `yaml:"tag_owners"`
+	SubnetRouters   []string `yaml:"subnet_routers"`
+	ExitNodes       []string `yaml:"exit_nodes"`
+}
+
+type ACLRule struct {
+	Action   string   `yaml:"action"` // accept, deny
+	Src      []string `yaml:"src"`    // tags, CIDRs
+	Dst      []string `yaml:"dst"`    // tags, CIDRs
+	Ports    []string `yaml:"ports"`  // port ranges
+	Protocol string   `yaml:"protocol"` // tcp, udp, icmp
+}
+
+type TelemetryConfig struct {
+	Enabled        bool   `yaml:"enabled"`
+	ServiceName    string `yaml:"service_name"`
+	OTLPEndpoint   string `yaml:"otlp_endpoint"`
+	MetricsPort    int    `yaml:"metrics_port"`
+	SamplingRate   float64 `yaml:"sampling_rate"`
+}
+
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		// Return default config if file doesn't exist
+		if os.IsNotExist(err) {
+			return Default(), nil
+		}
+		return nil, err
+	}
+
+	var cfg Config
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return nil, err
+	}
+
+	// Apply defaults for missing values
+	cfg.applyDefaults()
+	return &cfg, nil
+}
+
+func Default() *Config {
+	cfg := &Config{
+		Server: ServerConfig{
+			GRPCAddr: ":50051",
+			HTTPAddr: ":8080",
+			TLS: TLSConfig{
+				Auto: true,
+			},
+		},
+		Auth: AuthConfig{
+			JWTSecret:     "change-me-in-production",
+			TokenExpiry:   15 * time.Minute,
+			RefreshExpiry: 7 * 24 * time.Hour,
+			Issuer:        "uzak-ekran-control-plane",
+		},
+		DERP: DERPConfig{
+			DefaultRegion: "fra",
+			STUNServers:   []string{"stun.l.google.com:19302", "stun1.l.google.com:19302"},
+			Regions: []DERPRegion{
+				{
+					RegionID:   1,
+					RegionCode: "fra",
+					RegionName: "Frankfurt",
+					Nodes: []DERPNode{
+						{Name: "fra-1", HostName: "derp-fra-1.uzak-ekran.local", IPv4: "10.0.1.1"},
+					},
+				},
+				{
+					RegionID:   2,
+					RegionCode: "sin",
+					RegionName: "Singapore",
+					Nodes: []DERPNode{
+						{Name: "sin-1", HostName: "derp-sin-1.uzak-ekran.local", IPv4: "10.0.2.1"},
+					},
+				},
+			},
+		},
+		Policy: PolicyConfig{
+			DefaultACL: []ACLRule{
+				{Action: "accept", Src: []string{"tag:owner"}, Dst: []string{"tag:owner"}, Ports: []string{"*"}},
+			},
+		},
+		Telemetry: TelemetryConfig{
+			Enabled:      true,
+			ServiceName:  "uzak-ekran-control-plane",
+			OTLPEndpoint: "http://localhost:4317",
+			MetricsPort:  9090,
+			SamplingRate: 1.0,
+		},
+	}
+	return cfg
+}
+
+func (c *Config) applyDefaults() {
+	if c.Server.GRPCAddr == "" {
+		c.Server.GRPCAddr = ":50051"
+	}
+	if c.Server.HTTPAddr == "" {
+		c.Server.HTTPAddr = ":8080"
+	}
+	if c.Auth.JWTSecret == "" {
+		c.Auth.JWTSecret = "change-me-in-production"
+	}
+	if c.Auth.TokenExpiry == 0 {
+		c.Auth.TokenExpiry = 15 * time.Minute
+	}
+	if c.Auth.RefreshExpiry == 0 {
+		c.Auth.RefreshExpiry = 7 * 24 * time.Hour
+	}
+	if c.DERP.DefaultRegion == "" {
+		c.DERP.DefaultRegion = "fra"
+	}
+	if len(c.DERP.STUNServers) == 0 {
+		c.DERP.STUNServers = []string{"stun.l.google.com:19302"}
+	}
+	if c.Telemetry.ServiceName == "" {
+		c.Telemetry.ServiceName = "uzak-ekran-control-plane"
+	}
+	if c.Telemetry.MetricsPort == 0 {
+		c.Telemetry.MetricsPort = 9090
+	}
+}

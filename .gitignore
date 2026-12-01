@@ -1,0 +1,43 @@
+# Build outputs
+bin/
+obj/
+publish/
+*.dll
+*.exe
+*.pdb
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Logs
+*.log
+logs/
+*.tmp
+
+# Generated files
+*.pdf
+*.md.pdf
+
+# Keys
+private_key.txt
+public_key.txt
+
+# Node modules
+node_modules/
+
+# Temp
+temp/
+tmp/
+*.temp
+
+# Environment
+.env
+.env.local
+*.local

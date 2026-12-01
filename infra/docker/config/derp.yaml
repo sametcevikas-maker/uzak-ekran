@@ -1,0 +1,24 @@
+server:
+  http_addr: ":8081"
+
+region:
+  id: 1
+  code: "fra"
+  name: "Frankfurt"
+
+tls:
+  mode: "manual"
+  cert_file: "/app/certs/derp.crt"
+  key_file: "/app/certs/derp.key"
+  cert_dir: "/app/certs"
+  letsencrypt_cache: "/app/certs/letsencrypt"
+
+stun: ":3478"
+
+private_key: ""
+
+verify_clients: true
+
+metrics:
+  enabled: true
+  port: 9091

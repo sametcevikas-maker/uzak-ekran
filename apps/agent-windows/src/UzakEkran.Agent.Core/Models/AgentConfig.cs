@@ -1,0 +1,237 @@
+namespace UzakEkran.Agent.Core.Models;
+
+/// <summary>
+/// Agent configuration containing all settings for the remote desktop agent.
+/// </summary>
+public class AgentConfig
+{
+    /// <summary>
+    /// Unique identifier for this agent node.
+    /// </summary>
+    public string NodeId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Private key for authentication (Ed25519).
+    /// </summary>
+    public string PrivateKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Public key for authentication (Ed25519).
+    /// </summary>
+    public string PublicKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Control plane HTTP/REST API URL.
+    /// </summary>
+    public string ControlPlaneUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Control plane gRPC URL.
+    /// </summary>
+    public string ControlPlaneGrpcUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Human-readable name for this agent.
+    /// </summary>
+    public string NodeName { get; set; } = Environment.MachineName;
+
+    /// <summary>
+    /// Tags for ACL policy matching.
+    /// </summary>
+    public List<string> Tags { get; set; } = new();
+
+    /// <summary>
+    /// Screen capture configuration.
+    /// </summary>
+    public CaptureConfig Capture { get; set; } = new();
+
+    /// <summary>
+    /// Input injection configuration.
+    /// </summary>
+    public InputConfig Input { get; set; } = new();
+
+    /// <summary>
+    /// Network configuration (STUN, DERP, ICE).
+    /// </summary>
+    public NetworkConfig Network { get; set; } = new();
+
+    /// <summary>
+    /// Auto-updater configuration.
+    /// </summary>
+    public UpdaterConfig Updater { get; set; } = new();
+
+    /// <summary>
+    /// Logging configuration.
+    /// </summary>
+    public LoggingConfig Logging { get; set; } = new();
+}
+
+/// <summary>
+/// Screen capture configuration settings.
+/// </summary>
+public class CaptureConfig
+{
+    /// <summary>
+    /// Target frames per second for capture.
+    /// </summary>
+    public int TargetFps { get; set; } = 60;
+
+    /// <summary>
+    /// Maximum bitrate in kbps.
+    /// </summary>
+    public int MaxBitrateKbps { get; set; } = 30000;
+
+    /// <summary>
+    /// Minimum bitrate in kbps.
+    /// </summary>
+    public int MinBitrateKbps { get; set; } = 500;
+
+    /// <summary>
+    /// Preferred video codec (h264, vp9, av1).
+    /// </summary>
+    public string PreferredCodec { get; set; } = "h264";
+
+    /// <summary>
+    /// Use hardware encoding if available.
+    /// </summary>
+    public bool HardwareEncoding { get; set; } = true;
+
+    /// <summary>
+    /// Capture mouse cursor.
+    /// </summary>
+    public bool CursorCapture { get; set; } = true;
+
+    /// <summary>
+    /// Track dirty regions for delta encoding.
+    /// </summary>
+    public bool DirtyRegionTracking { get; set; } = true;
+
+    /// <summary>
+    /// Keyframe interval in frames.
+    /// </summary>
+    public int KeyframeInterval { get; set; } = 60;
+}
+
+/// <summary>
+/// Input injection configuration settings.
+/// </summary>
+public class InputConfig
+{
+    /// <summary>
+    /// Enable input injection.
+    /// </summary>
+    public bool EnableInjection { get; set; } = true;
+
+    /// <summary>
+    /// High DPI awareness.
+    /// </summary>
+    public bool HighDpiAware { get; set; } = true;
+
+    /// <summary>
+    /// IME (Input Method Editor) support.
+    /// </summary>
+    public bool ImeSupport { get; set; } = true;
+
+    /// <summary>
+    /// Maximum input queue size.
+    /// </summary>
+    public int MaxQueueSize { get; set; } = 1000;
+}
+
+/// <summary>
+/// Network configuration settings.
+/// </summary>
+public class NetworkConfig
+{
+    /// <summary>
+    /// STUN servers for NAT traversal.
+    /// </summary>
+    public string StunServers { get; set; } = "stun.l.google.com:19302,stun1.l.google.com:19302";
+
+    /// <summary>
+    /// ICE timeout in milliseconds.
+    /// </summary>
+    public int IceTimeoutMs { get; set; } = 10000;
+
+    /// <summary>
+    /// Reconnection interval in milliseconds.
+    /// </summary>
+    public int ReconnectIntervalMs { get; set; } = 5000;
+
+    /// <summary>
+    /// Maximum reconnection attempts.
+    /// </summary>
+    public int MaxReconnectAttempts { get; set; } = 10;
+
+    /// <summary>
+    /// Prefer IPv6 over IPv4.
+    /// </summary>
+    public bool PreferIpv6 { get; set; } = false;
+
+    /// <summary>
+    /// DERP relay servers.
+    /// </summary>
+    public List<string> DerpServers { get; set; } = new();
+
+    /// <summary>
+    /// Public key for authentication.
+    /// </summary>
+    public string PublicKey { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// Auto-updater configuration settings.
+/// </summary>
+public class UpdaterConfig
+{
+    /// <summary>
+    /// Update server URL.
+    /// </summary>
+    public string UpdateUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Public key for update signature verification.
+    /// </summary>
+    public string PublicKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Update check interval in hours.
+    /// </summary>
+    public int CheckIntervalHours { get; set; } = 1;
+
+    /// <summary>
+    /// Enable automatic updates.
+    /// </summary>
+    public bool AutoUpdate { get; set; } = true;
+
+    /// <summary>
+    /// Update channel (stable, beta, alpha, canary).
+    /// </summary>
+    public string Channel { get; set; } = "stable";
+}
+
+/// <summary>
+/// Logging configuration settings.
+/// </summary>
+public class LoggingConfig
+{
+    /// <summary>
+    /// Log level (Debug, Information, Warning, Error).
+    /// </summary>
+    public string Level { get; set; } = "Information";
+
+    /// <summary>
+    /// Log file path.
+    /// </summary>
+    public string FilePath { get; set; } = @"C:\ProgramData\UzakEkran\Logs\agent-.log";
+
+    /// <summary>
+    /// Maximum log file size in bytes.
+    /// </summary>
+    public long MaxFileSizeBytes { get; set; } = 10 * 1024 * 1024;
+
+    /// <summary>
+    /// Maximum number of retained log files.
+    /// </summary>
+    public int MaxRetainedFiles { get; set; } = 7;
+}

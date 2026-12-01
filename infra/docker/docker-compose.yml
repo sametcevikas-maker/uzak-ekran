@@ -1,0 +1,184 @@
+version: '3.8'
+
+services:
+  # Control Plane
+  control-plane:
+    build:
+      context: ../../apps/control-plane
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+      - "50051:50051"
+    environment:
+      - CONFIG_PATH=/app/config.yaml
+      - GIN_MODE=release
+    volumes:
+      - ./config/control-plane.yaml:/app/config.yaml:ro
+      - control-plane-data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://localhost:8080/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - uzek-network
+
+  # DERP Relay
+  derp:
+    build:
+      context: ../../apps/derp
+      dockerfile: Dockerfile
+    ports:
+      - "8081:8081"
+      - "3478:3478/udp"
+    environment:
+      - CONFIG_PATH=/app/config.yaml
+    volumes:
+      - ./config/derp.yaml:/app/config.yaml:ro
+      - derp-certs:/app/certs
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "--no-check-certificate", "https://localhost:8081/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - uzek-network
+
+  # Web Panel
+  panel:
+    build:
+      context: ../../apps/panel
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_CONTROL_PLANE_URL=http://control-plane:8080
+      - NEXT_PUBLIC_DERP_URL=http://derp:8081
+      - NEXT_PUBLIC_SOCKET_URL=http://control-plane:8080
+    restart: unless-stopped
+    depends_on:
+      control-plane:
+        condition: service_healthy
+      derp:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - uzek-network
+
+  # PostgreSQL (for production control plane)
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_DB=uzek
+      - POSTGRES_USER=uzek
+      - POSTGRES_PASSWORD=changeme
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uzek -d uzek"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - uzek-network
+
+  # Redis (for sessions, caching)
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - uzek-network
+
+  # Prometheus
+  prometheus:
+    image: prom/prometheus:v2.50.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--web.enable-lifecycle'
+    restart: unless-stopped
+    networks:
+      - uzek-network
+
+  # Grafana
+  grafana:
+    image: grafana/grafana:10.2.0
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./config/grafana:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    networks:
+      - uzek-network
+
+  # Loki (logs)
+  loki:
+    image: grafana/loki:2.9.0
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./config/loki.yml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+    restart: unless-stopped
+    networks:
+      - uzek-network
+
+  # Promtail (log collector)
+  promtail:
+    image: grafana/promtail:2.9.0
+    volumes:
+      - ./config/promtail.yml:/etc/promtail/config.yml:ro
+      - /var/log:/var/log:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    command: -config.file=/etc/promtail/config.yml
+    restart: unless-stopped
+    depends_on:
+      - loki
+    networks:
+      - uzek-network
+
+volumes:
+  control-plane-data:
+  derp-certs:
+  postgres-data:
+  redis-data:
+  prometheus-data:
+  grafana-data:
+  loki-data:
+
+networks:
+  uzek-network:
+    driver: bridge
