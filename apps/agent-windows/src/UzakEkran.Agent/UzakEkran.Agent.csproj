@@ -12,6 +12,7 @@
     <TreatSpecificWarningsAsErrors />
     <NoWarn>NU1603</NoWarn>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>

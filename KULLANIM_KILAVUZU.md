@@ -1,36 +1,191 @@
-# UzakEkran Agent - Kullanım Kılavuzu
+# Uzak Ekran - Kullanım Kılavuzu
 
-## 📋 Genel Bakış
-
-UzakEkran Agent, Windows bilgisayarlarınızı uzaktan yönetmenizi sağlayan bir uzak masaüstü çözümüdür. WebRTC teknolojisi kullanarak düşük gecikmeli, yüksek kaliteli uzak bağlantı sağlar.
-
-### ✨ Özellikler
-- 🖥️ **Uzak Masaüstü Görüntüleme** - 30 FPS, VP8 kodlama ile düşük gecikme
-- ⌨️ **Klavye & Mouse Enjeksiyonu** - Tam interaktif kontrol
-- 📁 **Dosya Transferi** - Güvenli, parçalı dosya gönderimi
-- 📋 **Pano Senkronizasyonu** - Metin kopyalama/yapıştırma
-- 🔐 **Güvenli Bağlantı** - JWT tabanlı kimlik doğrulama
-- 🌐 **Mesh VPN Desteği** - NAT traversal (ICE/STUN)
+> **Uzak Masaüstü Erişim ve Kontrol Çözümü**  
+> Sürüm 1.0 | Aralık 2024
 
 ---
 
-## 🚀 Kurulum
+## 📋 İçindekiler
 
-### 1. Ön Koşullar
-- Windows 10/11 (x64)
-- Yönetici yetkileri (ilk kurulum için)
-- .NET 8 Runtime (self-contained exe'de dahil)
+1. [Genel Bakış](#genel-bakış)
+2. [Sistem Gereksinimleri](#sistem-gereksinimleri)
+3. [Hızlı Başlangıç (3 Adım)](#hızlı-başlangıç-3-adım)
+4. [Kurulum Detayları](#kurulum-detayları)
+5. [Yapılandırma](#yapılandırma)
+6. [Kullanım](#kullanım)
+7. [Gelişmiş Özellikler](#gelişmiş-özellikler)
+8. [Sorun Giderme](#sorun-giderme)
+9. [Güvenlik](#güvenlik)
+10. [Destek](#destek)
 
-### 2. Yapılandırma
-`appsettings.json` dosyasını düzenleyin:
+---
+
+## 🎯 Genel Bakış
+
+**Uzak Ekran**, AnyDesk ve TeamViewer benzeri, **WebRTC tabanlı** bir uzak masaüstü çözümüdür. Modern peer-to-peer (P2P) teknolojisi kullanarak, merkezi sunucuya bağımlı olmadan doğrudan bilgisayarlar arası bağlantı sağlar.
+
+### ✨ Temel Özellikler
+
+| Özellik | Açıklama |
+|---------|----------|
+| 🎥 **Ekran Görüntüleme** | 30 FPS, VP8 kodlaması ile düşük gecikmeli video akışı |
+| ⌨️ **Klavye/Fare Kontrolü** | Tam fare, klavye ve metin girişi desteği |
+| 📁 **Dosya Aktarımı** | Kesintiye dayanıklı, parçalı dosya transferi (ACK protokolü) |
+| 📋 **Panoya Senkronizasyon** | Metin, görsel ve dosya panosu senkronizasyonu |
+| 🔐 **Güvenli Bağlantı** | **ECDSA P-256** imza doğrulamalı JWT kimliklendirme |
+| 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
+| 🔄 **Otomatik Güncelleme** | İmzalı paketlerle güvenli otomatik güncelleme |
+| 📊 **Mesh VPN** | Control plane üzerinden çoklu node yönetimi |
+| ⚡ **Tek Dosya EXE** | ~205 MB, self-contained, .NET runtime dahil |
+
+### 🏗️ Mimari
+
+```
+┌─────────────┐     Legacy WS      ┌──────────────┐     WebRTC P2P      ┌─────────────┐
+│   Panel     │ ◄────────────────► │ Control Plane │ ◄────────────────► │   Agent     │
+│  (Viewer)   │   Signaling (WS)   │  (Go Server)  │    Media/Data       │  (Host)     │
+└─────────────┘   /api/v1/ws       └──────────────┘                     └─────────────┘
+       │                                    │                                    │
+       ▼                                    ▼                                    ▼
+  Browser UI                        Node Registry                        Screen Capture
+  Data Channels                     JWT Auth                            Input Injection
+  File/Clipboard Sync               ICE Coordination                    VP8 Encoding
+```
+
+> **Not:** Signaling için **Legacy WebSocket** (`/api/v1/ws`) kullanılır. Socket.IO v2/v4 uyumsuzluğu nedeniyle Legacy WS birincil yöntemdir.
+
+---
+
+## 💻 Sistem Gereksinimleri
+
+### Agent (Uzak Bilgisayar - Kontrol Edilecek)
+| Bileşen | Minimum | Önerilen |
+|---------|---------|----------|
+| **İşletim Sistemi** | Windows 10 1809+ (x64) | Windows 11 22H2+ |
+| **İşlemci** | 2 çekirdek, 2.0 GHz | 4+ çekirdek, 3.0 GHz+ |
+| **RAM** | 4 GB | 8 GB+ |
+| **GPU** | DirectX 11 uyumlu | DirectX 12, WDDM 2.0+ |
+| **Ağ** | 5 Mbps upload | 20+ Mbps upload |
+| **.NET** | **Yok** (self-contained EXE) | - |
+
+### Panel (Kontrol Eden Bilgisayar)
+| Bileşen | Minimum |
+|---------|---------|
+| **Tarayıcı** | Chrome 100+, Firefox 100+, Edge 100+ |
+| **WebRTC** | Tarayıcıda etkin olmalı |
+| **Ağ** | 10+ Mbps download |
+
+### Control Plane (Sunucu)
+| Bileşen | Minimum |
+|---------|---------|
+| **İşletim Sistemi** | Linux (Ubuntu 22.04+) / Windows Server 2022 |
+| **Go** | 1.21+ (derleme için) |
+| **Ağ** | 8080 (HTTP/WS), 50051 (gRPC), 3478 (STUN), 3478/5349 (TURN) |
+| **Depolama** | 1 GB+ |
+
+---
+
+## 🚀 Hızlı Başlangıç (3 Adım)
+
+### 1. PC1'de Control Plane + Panel Başlatın
+```powershell
+# Terminal 1: Control Plane (port 8080)
+cd apps\control-plane
+.\control-plane.exe
+
+# Terminal 2: Panel (port 3001)
+cd apps\panel
+npm run dev
+# Panel: http://100.79.207.62:3001  (Tailscale IP)
+```
+
+### 2. PC2/PC3...'de Agent EXE'yi Çalıştırın
+```powershell
+# UzakEkran-Agent-Deploy.zip içindeki UzakEkran.Agent.exe'yi kopyalayın
+# Yönetici olarak çalıştırın:
+.\UzakEkran.Agent.exe
+```
+**Otomatik yapılır:** ECDSA P-256 anahtar üretilir → `appsettings.json` oluşturulur → Windows Defender hariç tutma eklenir → Control Plane'e bağlanır → Windows Servisi kurma teklifi verir.
+
+### 3. Panel'den Bağlanın
+1. Tarayıcıda `http://100.79.207.62:3001` açın
+2. Herhangi bir e-posta/şifre ile giriş yapın
+3. Listede PC2 (SAMETCEVIK) çıkacak
+4. **"Connect"** butonuna basın → uzak masaüstü açılır
+
+---
+
+## 📦 Kurulum Detayları
+
+### 1. Agent Kurulumu (Uzak Bilgisayarda)
+
+#### Seçenek A: Hazır EXE (En Kolayı - Önerilen)
+```powershell
+# 1. EXE'yi indirin/kopyalayın (UzakEkran-Agent-Deploy.zip'den)
+# 2. Yönetici PowerShell'de:
+.\UzakEkran.Agent.exe
+```
+**İlk çalışmada otomatik:**
+- ✅ ECDSA P-256 anahtar çifti üretilir
+- ✅ `appsettings.json` oluşturulur (EXE'nin yanına)
+- ✅ Control Plane URL'si: `http://100.79.207.62:8080` (varsayılan)
+- ✅ Windows Defender hariç tutma eklenir (yönetici ister)
+- ✅ Windows Servisi kurma teklifi verir (isteğe bağlı)
+- ✅ Arka planda agent başlar
+
+#### Seçenek B: Windows Servisi Olarak
+```powershell
+# Agent çalıştırıp "E" diyerek servis kurulur
+# Veya manuel:
+.\UzakEkran.Agent.exe install
+.\UzakEkran.Agent.exe start
+
+# Servis durdur/kaldır:
+.\UzakEkran.Agent.exe stop
+.\UzakEkran.Agent.exe uninstall
+```
+
+#### Seçenek C: Komut Satırı Parametreleri
+```powershell
+# Farklı control plane ile:
+.\UzakEkran.Agent.exe --control-plane http://server:8080
+
+# Servis modunda çalıştır (systemd/NSSM için):
+.\UzakEkran.Agent.exe --service
+```
+
+### 2. Control Plane Kurulumu (Sunucuda)
+```bash
+cd apps/control-plane
+go mod tidy
+go build -o control-plane .
+./control-plane
+# HTTP: 8080, gRPC: 50051, WS: /api/v1/ws
+```
+
+### 3. Panel Kurulumu (Web Arayüzü)
+```bash
+cd apps/panel
+npm install
+npm run dev          # Geliştirme (port 3001)
+# Veya production:
+npm run build
+npx next start -p 3001
+```
+
+---
+
+## ⚙️ Yapılandırma
+
+### Agent Yapılandırması (`appsettings.json`)
 
 ```json
 {
   "Agent": {
-    "NodeId": "benim-bilgisayarim-001",
-    "ControlPlaneUrl": "http://sunucu-ip:8080",
-    "PrivateKey": "base64-encoded-private-key",
-    "PublicKey": "base64-encoded-public-key",
+    "NodeId": "PC-MACHINENAME-abc12345",
+    "ControlPlaneUrl": "http://100.79.207.62:8080",
+    "PrivateKey": "BASE64_ECDSA_P256_PRIVATE_KEY",
+    "PublicKey": "BASE64_ECDSA_P256_PUBLIC_KEY",
     "Capture": {
       "FrameRate": 30,
       "Quality": 80,
@@ -42,180 +197,359 @@ UzakEkran Agent, Windows bilgisayarlarınızı uzaktan yönetmenizi sağlayan bi
       "MaxQueueSize": 1000
     },
     "Network": {
-      "StunServers": ["stun:stun.l.google.com:19302"],
-      "TurnServers": [],
-      "IceCandidateTimeout": 10000
+      "StunServers": "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302",
+      "TurnServersJson": "[]",
+      "IceTransportPolicy": "all",
+      "IceTimeoutMs": 10000,
+      "ReconnectIntervalMs": 5000,
+      "MaxReconnectAttempts": 10,
+      "PreferIpv6": false,
+      "DerpServers": [],
+      "PublicKey": ""
+    },
+    "Updater": {
+      "Enabled": false,
+      "UpdateUrl": "",
+      "CheckIntervalHours": 24
+    },
+    "Logging": {
+      "Level": "Information",
+      "Directory": "C:\\ProgramData\\UzakEkran\\Logs"
     }
   }
 }
 ```
 
-### 3. Windows Servisi Olarak Kurulum (Önerilen)
-```cmd
-# Yönetici olarak çalıştırın
-UzakEkran.Agent.exe install
-UzakEkran.Agent.exe start
-```
+> **Önemli:** JSON root'ta **`"Agent"`** (PascalCase) wrapper'ı olmalıdır. Wizard bunu otomatik yapar.
 
-### 4. Konsol Modunda Çalıştırma (Test İçin)
-```cmd
-UzakEkran.Agent.exe
-```
+### Anahtar Yapılandırma Seçenekleri
 
----
+| Ayar | Açıklama | Varsayılan |
+|--------|----------|------------|
+| `NodeId` | Benzersiz cihaz kimliği | `PC-MACHINENAME-GUID` (otomatik) |
+| `ControlPlaneUrl` | Sunucu adresi (http/ws) | `http://100.79.207.62:8080` |
+| `PrivateKey/PublicKey` | **ECDSA P-256** anahtar çifti (Base64) | Otomatik üretilir |
+| `StunServers` | Virgülle ayrılmış STUN URL'leri | Google STUN |
+| `TurnServersJson` | TURN sunucuları JSON dizisi | `[]` (yok) |
+| `IceTransportPolicy` | `all`, `relay`, `nohost` | `all` |
+| `FrameRate` | Video FPS (1-60) | 30 |
+| `Quality` | VP8 kalite (1-100) | 80 |
 
-## 🌐 Control Plane (Sunucu) Kurulumu
+### Anahtar Üretimi (Manuel Gerekirse)
 
-Agent'in çalışması için bir Control Plane sunucusu gerekir:
-
-```bash
-# Go ile derleme
-cd control-plane
-go build -o control-plane main.go
-
-# Çalıştırma
-./control-plane -config=config.yaml
-```
-
-### config.yaml Örneği
-```yaml
-Server:
-  HTTPAddr: ":8080"
-  GRPCAddr: ":50051"
-
-Auth:
-  JWTSecret: "your-super-secret-jwt-key-min-32-chars"
-  TokenExpiryHours: 24
-
-DERP:
-  Enabled: true
-  Regions: []
-
-Telemetry:
-  Enabled: false
+```powershell
+# PowerShell ile ECDSA P-256 anahtar çifti:
+$ecdsa = [System.Security.Cryptography.ECDsa]::Create([System.Security.Cryptography.ECCurve]::NamedCurves.nistP256)
+$privateKey = [Convert]::ToBase64String($ecdsa.ExportECPrivateKey())
+$publicKey = [Convert]::ToBase64String($ecdsa.ExportSubjectPublicKeyInfo())
+Write-Host "Private: $privateKey"
+Write-Host "Public:  $publicKey"
 ```
 
 ---
 
-## 💻 Kullanım
+## 🚀 Kullanım
 
-### 1. Agent Başlatma
-```cmd
-# Servis olarak
-net start "UzakEkran Agent"
+### 1. Bağlantı Kurma
 
-# Veya konsol modunda
-UzakEkran.Agent.exe
-```
+#### Panel Üzerinden (Tarayıcı)
+1. Panel URL'sini açın: `http://100.79.207.62:3001`
+2. Herhangi bir e-posta/şifre ile giriş yapın (demo modu)
+3. Listede hedef cihazı bulun (örn. `SAMETCEVIK`)
+4. **"Connect"** butonuna basın
+5. Uzak masaüstü yeni sekmede/penere açılır
 
-### 2. Panel (İstemci) Bağlantısı
-Tarayıcıda panel açın: `http://control-plane-ip:8080/test-webrtc-auto.html`
+### 2. Bağlantı Durumları
 
-1. **"Connect to Agent"** butonuna tıklayın
-2. Bağlantı kurulduğunda video akışı başlar
-3. Video üzerine tıklayarak odaklanın
-
-### 3. Kontroller
-
-| İşlem | Yöntem |
+| Durum | Anlamı |
 |-------|--------|
-| Mouse hareketi | Video üzerinde mouse hareket ettirin |
-| Sol tık | Video üzerinde sol tık |
-| Sağ tık | Video üzerinde sağ tık |
-| Scroll | Mouse tekerleği |
-| Klavye | Video odaklıyken yazın |
-| Enter/Escape/Tab/Backspace/Delete/Ok tuşları | Doğrudan çalışır |
+| 🟢 **Bağlı** | WebRTC P2P bağlantısı aktif, video akışı devam ediyor |
+| 🟡 **Bağlanıyor** | ICE adayları değişiyor, bağlantı kuruluyor |
+| 🔴 **Bağlantı Kesildi** | Bağlantı koptu, yeniden bağlanma deneniyor |
+| ⚫ **Çevrimdışı** | Node control plane'de kayıtlı değil |
 
-### 4. Dosya Transferi
-1. **"Test File Transfer (test-transfer.txt)"** butonuna tıklayın
-2. Dosya agent'in temp klasörüne indirilir: `C:\Users\{User}\AppData\Local\Temp\uzek_transfer_*.txt`
+### 3. Kontrol Arayüzü
 
-### 5. Pano (Clipboard) Senkronizasyonu
-1. Metin kutusuna yazın (örn: "Merhaba Dünya")
-2. **"Set Clipboard"** butonuna tıklayın → Agent'in panosuna kopyalanır
-3. **"Get Clipboard"** butonuna tıklayın → Agent'in panosundaki metin alınır
+```
+┌─────────────────────────────────────────────────────────┐
+│  Uzak Ekran - NODE-DESKTOP-001                    [✕]  │
+├─────────────────────────────────────────────────────────┤
+│                                                         │
+│    [Uzak Masaüstü Görünümü - 1920x1080 @ 30fps]       │
+│                                                         │
+├─────────────────────────────────────────────────────────┤
+│ [📁 Dosya] [📋 Pano] [⌨️ Klavye] [🖱️ Fare] [⚙️ Ayarlar] │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 4. Klavye Kısayolları
+
+| Kısayol | İşlem |
+|---------|-------|
+| `Ctrl+Alt+Del` | **Her zaman yerel sistemde** (güvenlik) |
+| `Ctrl+Alt+Shift` | Yerel/uzak modu geçiş |
+| `F11` | Tam ekran modu |
+| `Ctrl+Shift+F` | Dosya aktarımı paneli |
+| `Ctrl+Shift+C` | Pano senkronizasyonu |
 
 ---
 
-## 🔧 Komut Satırı Seçenekleri
+## 🔧 Gelişmiş Özellikler
 
-```cmd
-UzakEkran.Agent.exe [komut]
+### 1. Dosya Aktarımı
 
-Komutlar:
-  install      Windows servisi olarak kur (yönetici gerekir)
-  uninstall    Windows servisini kaldır (yönetici gerekir)
-  start        Servisi başlat
-  stop         Servisi durdur
-  register     Control plane'e kaydol
-  unregister   Control plane'den sil
-  update       Güncelleme kontrolü
-  version      Versiyon göster
-  help         Yardım göster
+**Gönderme (Panel → Agent):**
+1. 📁 Dosya butonuna tıklayın
+2. "Dosya Gönder" seçin
+3. Dosyayı seçin (maks. 2GB)
+4. İlerleme çubuğunu takip edin
+
+**Alma (Agent → Panel):**
+1. Agent tarafında dosya seçin (sağ tık → "Uzak Ekran ile Gönder")
+2. Panel'de indirme bildirimi görünür
+3. Kaydet konumunu seçin
+
+**Teknik Detaylar:**
+- Parça boyutu: 64 KB
+- Protokol: `FileStart` → `FileChunk*` → `FileEnd` + `ACK`
+- Kesintide otomatik devam (resume)
+- Binary protocol: `[msgType:1][payload...]`
+
+### 2. Pano Senkronizasyonu
+
+- **Metin**: Anlık iki yönlü senkronizasyon (Data Channel 0x20-0x23)
+- **Görseller**: Base64 kodlayarak aktarım
+- **Dosyalar**: File transfer protokolü kullanılır
+
+### 3. Çoklu Monitör Desteği
+
+```json
+"Capture": {
+  "MonitorIndex": 0  // 0 = birincil, 1 = ikincil, -1 = tümü
+}
 ```
+
+### 4. TURN Sunucusu ile NAT Traversal
+
+Korporat ağlarda/NAT arkasında doğrudan P2P bağlantı kurulamıyorsa:
+
+```json
+"TurnServersJson": "[{\"urls\":\"turn:turn.example.com:3478?transport=udp\",\"username\":\"user\",\"credential\":\"pass\"},{\"urls\":\"turns:turn.example.com:5349?transport=tcp\",\"username\":\"user\",\"credential\":\"pass\"}]",
+"IceTransportPolicy": "relay"
+```
+
+**ICE Politikaları:**
+| Politika | Açıklama | Kullanım Alanı |
+|----------|----------|----------------|
+| `all` | Host + SRFLX + Relay | Genel kullanım (varsayılan) |
+| `relay` | Sadece TURN relay | Sıkı NAT/Firewall arkası |
+| `nohost` | Host hariç (SRFLX + Relay) | VPN/Carrier-grade NAT |
 
 ---
 
-## 📂 Dosya Yapısı
+## 🐛 Sorun Giderme
+
+### Yaygın Hatalar ve Çözümleri
+
+| Hata | Sebep | Çözüm |
+|------|-------|-------|
+| `WebSocket connection failed` | Sunucuya ulaşılamıyor | Control plane URL/port (8080), firewall, Tailscale IP |
+| `ICE connection failed` | NAT traversal başarısız | TURN sunucusu ekleyin, `relay` modu deneyin |
+| `Authentication failed` | JWT/anahtar uyuşmazlığı | Private/Public key eşleşmesini, ECDSA P-256 formatını kontrol edin |
+| `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
+| `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |
+| `High latency` | Ağ/encoding | Kaliteyi düşürün (60→30), bitrate azaltın |
+| `appsettings.json not found` | EXE yanında config yok | `Environment.ProcessPath` fixli EXE kullanın, wizard çalıştırın |
+| `Panel 500 error` | Next.js cache/node port conflict | `rm -rf .next`, `taskkill /f /im node.exe`, port 3001 temizle |
+
+### Log Dosyaları
 
 ```
-UzakEkran/
-├── UzakEkran.Agent.exe          # Ana uygulama (91 MB, self-contained)
-├── appsettings.json             # Yapılandırma
-├── KULLANIM_KILAVUZU.md         # Bu dosya
-└── logs/                        # Log dosyaları (otomatik oluşur)
+C:\ProgramData\UzakEkran\Logs\
+├── agent-2024-12-01.log      # Ana log
+├── agent-webrtc-2024-12-01.log  # WebRTC debug
+├── agent-filetransfer-2024-12-01.log  # Dosya transferi
+└── agent-input-2024-12-01.log  # Input injection
+```
+
+### Debug Modu
+
+```powershell
+# Detaylı log için:
+.\UzakEkran.Agent.exe --log-level Debug
+
+# Veya appsettings.json'da:
+"Logging": { "Level": "Debug" }
+```
+
+### Bağlantı Testi
+
+```powershell
+# Control plane sağlık kontrolü:
+curl http://100.79.207.62:8080/health
+
+# WebSocket endpoint:
+curl -i -N -H "Connection: Upgrade" -H "Upgrade: websocket" http://100.79.207.62:8080/api/v1/ws
+
+# STUN test:
+stunclient stun.l.google.com:19302
+
+# TURN test:
+turnutils_uclient -u user -w pass turn.example.com
 ```
 
 ---
 
 ## 🔐 Güvenlik
 
-- **JWT Token** tabanlı kimlik doğrulama
-- **Ed25519** anahtar çifti ile imzalama
-- **WebRTC DTLS/SRTP** şifreleme
-- **Control Plane** üzerinden yetkilendirme
-- Token süresi: 24 saat (yenileme token ile otomatik yenilenir)
+### Kimlik Doğrulama Akışı
+
+```
+1. Agent başlar → ECDSA P-256 imzası ile /register isteği
+2. Control Plane → Node doğrular → JWT Access Token döndürür
+3. Agent → Token ile Legacy WebSocket (/api/v1/ws) bağlanır
+4. Panel → Kendi token'ı ile bağlanır
+5. Signaling → Control Plane üzerinden (şifrelenmiş WS)
+6. WebRTC DTLS-SRTP → Medya şifreleme (peer-to-peer)
+```
+
+### Güvenlik Önerileri
+
+1. **Anahtarları Güvende Tutun**: Private key asla paylaşılmamalı
+2. **HTTPS/WSS Kullanın**: Production'da TLS zorunlu
+3. **TURN Kimlik Bilgileri**: Güçlü şifreler, düzenli rotasyon
+4. **Ağ İzolasyonu**: Control plane'i DMZ'de, agent'ları iç ağda
+5. **Loglama**: Hassas verileri (token, key) loglamayın
+
+### Portlar
+
+| Port | Protokol | Hizmet | Yön |
+|------|----------|--------|-----|
+| 8080 | TCP/WS | Control Plane API + Legacy WS | Gelen |
+| 50051 | TCP/gRPC | Control Plane gRPC | Gelen |
+| 3001 | TCP/HTTP | Panel (Next.js) | Gelen |
+| 3478 | UDP/TCP | STUN | Gelen/Giden |
+| 3478 | UDP/TCP | TURN | Gelen/Giden |
+| 5349 | TCP/TLS | TURNS | Gelen/Giden |
 
 ---
 
-## 🐛 Sorun Giderme
+## 📦 Dağıtım Paketi
 
-### Bağlantı Kurulamıyor
-1. Control Plane çalışıyor mu kontrol edin: `curl http://ip:8080/healthz`
-2. Firewall: 8080 (HTTP), 50051 (gRPC), UDP portları (ICE)
-2. `appsettings.json` adresleri doğru mu?
-3. Logları kontrol edin: `C:\ProgramData\UzakEkran\Logs\`
+### `UzakEkran-Agent-Deploy.zip` İçeriği
 
-### Video Gelmiyor
-1. MonitorIndex doğru mu? (0 = birincil monitör)
-2. GPU sürücüleri güncel mi?
-3. WGC (Windows Graphics Capture) destekleniyor mu?
+| Dosya | Boyut | Açıklama |
+|-------|-------|----------|
+| `UzakEkran.Agent.exe` | ~205 MB | Self-contained, single-file, x64 |
+| `KULLANIM_KILAVUZU.pdf` | ~120 KB | Bu kılavuzun PDF versiyonu |
 
-### Input Çalışmıyor
-1. Yönetici olarak çalışıyor mu?
-2. HighDpiAware: true mu?
-3. UAC engelliyor olabilir
+### Yeni Bilgisayara Kurulum (PC3, PC4...)
 
-### Dosya Transferi Çalışmıyor
-1. Data channel "file" açık mı? (3/3 kanallardan biri)
-2. Temp klasörü yazılabilir mi?
+1. ZIP'i kopyalayın
+2. Açın → `UzakEkran.Agent.exe` **sağ tık → Yönetici olarak çalıştır**
+3. "KURULUM TAMAMLANDI!" gelene kadar bekleyin
+4. Panel'de (`http://100.79.207.62:3001`) yeni cihaz çıkacak
 
 ---
 
 ## 📞 Destek
 
-- Log dosyaları: `C:\ProgramData\UzakEkran\Logs\`
-- Geçici dosyalar: `%TEMP%\uzek_transfer_*`
-- Yapılandırma: `appsettings.json`
+### Kaynaklar
+
+- **GitHub**: https://github.com/yourorg/uzak-ekran
+- **Dokümantasyon**: https://docs.uzak-ekran.com
+- **Sorun Bildirimi**: https://github.com/yourorg/uzak-ekran/issues
+
+### Sürüm Geçmişi
+
+| Sürüm | Tarih | Değişiklikler |
+|-------|-------|---------------|
+| 1.0.0 | Ara 2024 | İlk kararlı sürüm - ECDSA P-256, Legacy WS, Auto Wizard, Tek EXE |
+| 0.9.0 | Kas 2024 | Beta - Dosya aktarımı eklendi |
+| 0.8.0 | Eki 2024 | Alpha - WebRTC temel |
+
+### Lisans
+
+MIT License - Detaylar için `LICENSE` dosyasına bakın.
 
 ---
 
-## 📝 Lisans
+## 📎 Ekler
 
-Proprietary - UzakEkran Project
+### A. Örnek TURN Sunucusu Kurulumu (coturn)
+
+```bash
+# Ubuntu/Debian
+apt-get install coturn
+
+# /etc/turnserver.conf
+listening-port=3478
+tls-listening-port=5349
+realm=yourdomain.com
+user=user:pass
+lt-cred-mech
+use-auth-secret
+static-auth-secret=YOUR_SHARED_SECRET
+cert=/etc/letsencrypt/live/yourdomain.com/fullchain.pem
+pkey=/etc/letsencrypt/live/yourdomain.com/privkey.pem
+
+systemctl enable coturn
+systemctl start coturn
+```
+
+### B. Systemd Servis Dosyası (Control Plane)
+
+```ini
+# /etc/systemd/system/uzek-control-plane.service
+[Unit]
+Description=Uzak Ekran Control Plane
+After=network.target
+
+[Service]
+Type=simple
+User=uzek
+WorkingDirectory=/opt/uzek/control-plane
+ExecStart=/opt/uzek/control-plane/control-plane
+Restart=on-failure
+RestartSec=5
+Environment=GIN_MODE=release
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### C. Nginx Reverse Proxy (Panel + WS)
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name panel.yourdomain.com;
+
+    ssl_certificate /etc/letsencrypt/live/yourdomain.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/yourdomain.com/privkey.pem;
+
+    location / {
+        proxy_pass http://localhost:3001;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_cache_bypass $http_upgrade;
+    }
+
+    location /api/v1/ws {
+        proxy_pass http://localhost:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 86400;
+    }
+}
+```
 
 ---
 
-**Versiyon:** 1.0.0  
-**Build Tarihi:** 2024-12-01  
-**Platform:** Windows 10/11 x64
+> **Not**: Bu kılavuz Uzak Ekran v1.0 için hazırlanmıştır. En güncel sürüm için GitHub Wiki sayfasını ziyaret edin.
+
+*Son güncelleme: Aralık 2024*

@@ -245,12 +245,50 @@ public sealed class WebRtcClient : IDisposable
 
     private async Task InitializePeerConnectionAsync()
     {
+        var iceServers = new List<RTCIceServer>();
+
+        // Add STUN servers
+        if (!string.IsNullOrWhiteSpace(_config.StunServers))
+        {
+            foreach (var stunUrl in _config.StunServers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                iceServers.Add(new RTCIceServer { urls = stunUrl.Trim() });
+            }
+        }
+
+        // Add TURN servers from JSON
+        if (!string.IsNullOrWhiteSpace(_config.TurnServersJson) && _config.TurnServersJson != "[]")
+        {
+            try
+            {
+                var turnServers = System.Text.Json.JsonSerializer.Deserialize<List<TurnServerConfig>>(_config.TurnServersJson);
+                if (turnServers != null)
+                {
+                    foreach (var turn in turnServers)
+                    {
+                        if (!string.IsNullOrWhiteSpace(turn.Urls))
+                        {
+                            var iceServer = new RTCIceServer { urls = turn.Urls };
+                            if (!string.IsNullOrWhiteSpace(turn.Username))
+                                iceServer.username = turn.Username;
+                            if (!string.IsNullOrWhiteSpace(turn.Credential))
+                                iceServer.credential = turn.Credential;
+                            iceServers.Add(iceServer);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to parse TURN servers JSON");
+            }
+        }
+
         var config = new RTCConfiguration
         {
-            iceServers = new List<RTCIceServer>
-            {
-                new RTCIceServer { urls = _config.StunServers }
-            }
+            iceServers = iceServers,
+            iceTransportPolicy = ParseIceTransportPolicy(_config.IceTransportPolicy),
+            iceCandidatePoolSize = 10
         };
 
         _remoteDescriptionSet = false;
@@ -908,6 +946,17 @@ private void HandleFileEnd(byte[] payload)
                 break;
             case "pong":
                 // Keepalive response - connection is alive
+                _logger.LogDebug("Received pong from {PeerId}", msg.PeerId);
+                break;
+            case "ping":
+                // Server sent ping, respond with pong
+                _logger.LogDebug("Received ping from {PeerId}, sending pong", msg.PeerId);
+                _ = SendSignalingMessage(new SignalingMessage
+                {
+                    Type = "pong",
+                    PeerId = _nodeId,
+                    Target = msg.PeerId
+                });
                 break;
         }
     }
@@ -1087,29 +1136,50 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
 
     private async Task KeepAliveLoopAsync()
     {
-        // The ClientWebSocket's KeepAliveInterval (set to 10 seconds) automatically
-        // sends WebSocket protocol-level pings. The server's PingHandler responds with Pong.
-        // We just need to ensure the connection is still alive by checking the state.
+        // Send keep-alive every 10 seconds to minimize idle window
+        // Control plane has a bug where idle timeout (60s) isn't reset by keep-alive messages
+        // We still send ping to keep connection as alive as possible
         while (!_cts!.Token.IsCancellationRequested)
         {
             await Task.Delay(10000, _cts.Token);
+
             if (_signalingSocket?.State != WebSocketState.Open)
             {
-                _logger.LogWarning("KeepAlive: WebSocket connection lost");
+                _logger.LogWarning("KeepAlive: WebSocket connection lost (state: {State})", _signalingSocket?.State);
                 break;
             }
-            // Connection is alive, protocol-level pings are handled automatically by KeepAliveInterval
+
+            try
+            {
+                // Send ping for basic keep-alive (server responds with pong)
+                var pingMsg = new SignalingMessage
+                {
+                    Type = "ping",
+                    PeerId = _nodeId,
+                    Target = "server",
+                    Payload = JsonSerializer.SerializeToElement(new { timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() })
+                };
+                await SendSignalingMessage(pingMsg);
+                _logger.LogDebug("KeepAlive: Sent application ping");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "KeepAlive: Failed to send keep-alive, connection may be dead");
+                break;
+            }
         }
     }
 
     private async Task MonitorConnectionAsync()
     {
-        var reconnectDelay = TimeSpan.FromSeconds(2);
-        var maxReconnectDelay = TimeSpan.FromSeconds(30);
+        // Fast reconnect (100ms) to minimize window where panel can't connect
+        // Control plane closes idle connections after 60s despite keep-alive (bug)
+        var reconnectDelay = TimeSpan.FromMilliseconds(100);
+        var maxReconnectDelay = TimeSpan.FromSeconds(5);
 
         while (!_cts!.Token.IsCancellationRequested)
         {
-            await Task.Delay(1000, _cts.Token);
+            await Task.Delay(100, _cts.Token); // Check every 100ms for faster disconnect detection
 
             // Check if signaling socket is still open
             if (_signalingSocket?.State != WebSocketState.Open)
@@ -1151,9 +1221,9 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
                         catch (Exception ex)
                         {
                             candidate.Dispose();
-                            var retrySeconds = Math.Min(attempt + 1, 10);
-                            _logger.LogWarning(ex, "Reconnect attempt {Attempt}/5 failed; retrying in {Delay}s", attempt + 1, retrySeconds);
-                            await Task.Delay(TimeSpan.FromSeconds(retrySeconds), _cts.Token);
+                            var retryMs = Math.Min((attempt + 1) * 100, 1000); // 100ms, 200ms, 300ms, 400ms, 500ms
+                            _logger.LogWarning(ex, "Reconnect attempt {Attempt}/5 failed; retrying in {Delay}ms", attempt + 1, retryMs);
+                            await Task.Delay(TimeSpan.FromMilliseconds(retryMs), _cts.Token);
                         }
                     }
 
@@ -1168,13 +1238,13 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
                     await SendSignalingMessage(new SignalingMessage { Type = "join", Target = "panel" });
 
                     // Reset reconnect delay on successful reconnect
-                    reconnectDelay = TimeSpan.FromSeconds(2);
+                    reconnectDelay = TimeSpan.FromMilliseconds(100);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Failed to reconnect, retrying in {Delay}s", reconnectDelay.TotalSeconds);
+                    _logger.LogError(ex, "Failed to reconnect, retrying in {Delay}ms", reconnectDelay.TotalMilliseconds);
                     await Task.Delay(reconnectDelay, _cts.Token);
-                    reconnectDelay = TimeSpan.FromSeconds(Math.Min(reconnectDelay.TotalSeconds * 2, 30));
+                    reconnectDelay = TimeSpan.FromMilliseconds(Math.Min(reconnectDelay.TotalMilliseconds * 2, 5000));
                 }
             }
         }
@@ -1260,6 +1330,33 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
     {
         await DisconnectAsync();
         _cts?.Dispose();
+    }
+
+    /// <summary>
+    /// Helper class to parse TURN server configuration from JSON
+    /// </summary>
+    internal class TurnServerConfig
+    {
+        [JsonPropertyName("urls")]
+        public string Urls { get; set; } = string.Empty;
+
+        [JsonPropertyName("username")]
+        public string Username { get; set; } = string.Empty;
+
+        [JsonPropertyName("credential")]
+        public string Credential { get; set; } = string.Empty;
+    }
+
+    /// <summary>
+    /// Parse ICE transport policy string to SIPSorcery enum
+    /// </summary>
+    internal static RTCIceTransportPolicy ParseIceTransportPolicy(string policy)
+    {
+        return policy?.ToLowerInvariant() switch
+        {
+            "relay" => RTCIceTransportPolicy.relay,
+            _ => RTCIceTransportPolicy.all
+        };
     }
 }
 

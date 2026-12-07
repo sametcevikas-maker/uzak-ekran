@@ -177,6 +177,17 @@ public class NetworkConfig
     /// Public key for authentication.
     /// </summary>
     public string PublicKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// TURN servers configuration as JSON array of objects with urls, username, credential.
+    /// Example: [{"urls": "turn:turn.example.com:3478", "username": "user", "credential": "pass"}]
+    /// </summary>
+    public string TurnServersJson { get; set; } = "[]";
+
+    /// <summary>
+    /// ICE transport policy: "all" (default), "relay", "nohost".
+    /// </summary>
+    public string IceTransportPolicy { get; set; } = "all";
 }
 
 /// <summary>

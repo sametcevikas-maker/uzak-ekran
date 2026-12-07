@@ -4,8 +4,12 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -49,12 +53,36 @@ internal sealed class Program
                 return await HandleCommandLineAsync(args);
             }
 
+            // Check for first-run setup
+            var loggerFactory = LoggerFactory.Create(builder =>
+            {
+                builder.AddConsole();
+                builder.SetMinimumLevel(LogLevel.Information);
+            });
+            var logger = loggerFactory.CreateLogger<Program>();
+
+            // Use EXE directory (not BaseDirectory which is temp folder for single-file apps)
+            var exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "UzakEkran.Agent.exe");
+            var appDirectory = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
+            var wizard = new FirstRunWizard(appDirectory, logger);
+
+            if (wizard.IsFirstRun())
+            {
+                Console.WriteLine("First run detected. Starting setup wizard...");
+                var success = await wizard.RunAsync();
+                if (!success)
+                {
+                    return 1;
+                }
+                // Reload configuration after wizard
+            }
+
             // Run as hosted service
             var builder = Host.CreateApplicationBuilder(args);
 
-            // Configuration
+            // Configuration - use EXE directory for config file
             builder.Configuration
-                .SetBasePath(AppContext.BaseDirectory)
+                .SetBasePath(appDirectory)
                 .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
                 .AddJsonFile($"appsettings.{Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")}.json", optional: true)
                 .AddEnvironmentVariables("UZEK_")

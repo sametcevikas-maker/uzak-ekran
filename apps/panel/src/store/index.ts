@@ -2,6 +2,14 @@ import { create } from 'zustand';
 import { persist, devtools } from 'zustand/middleware';
 import type { Computer, ConnectionState, FileTransfer, ClipboardItem, Screenshot, Notification, Settings, AuthState } from '@/types';
 
+// Polyfill for crypto.randomUUID (Node.js < 14.17 / older browsers)
+if (typeof globalThis.crypto === 'undefined') {
+  globalThis.crypto = {} as Crypto;
+}
+if (typeof globalThis.crypto.randomUUID !== 'function') {
+  globalThis.crypto.randomUUID = (() => `${Date.now()}-${Math.random().toString(36).slice(2,11)}-${Math.random().toString(36).slice(2,11)}`) as () => `${string}-${string}-${string}-${string}-${string}`;
+}
+
 interface AppState {
   // Auth
   auth: AuthState;
