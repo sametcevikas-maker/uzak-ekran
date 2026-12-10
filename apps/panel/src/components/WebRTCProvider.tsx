@@ -366,8 +366,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
             useAppStore.setState({
               synergyLayout: {
                 ...currentLayout,
+                // Not a layout edit: keep the version so the agent's next layout still applies.
                 currentScreenId: parsedPayload.toScreenId,
-                version: currentLayout.version + 1,
               },
             });
           }
@@ -375,8 +375,11 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         }
         case SynergyMessageType.LayoutSync: {
           // Update layout from peer
-          if (parsedPayload.layout) {
-            useAppStore.setState({ synergyLayout: parsedPayload.layout });
+          // The agent saves a layout with a higher version; an older one is stale.
+          const incoming = parsedPayload.layout as ScreenLayout | undefined;
+          const current = useAppStore.getState().synergyLayout;
+          if (incoming && (!current || incoming.version >= current.version)) {
+            useAppStore.setState({ synergyLayout: incoming });
           }
           break;
         }

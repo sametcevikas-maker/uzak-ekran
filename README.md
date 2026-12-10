@@ -168,6 +168,7 @@ docker-compose -f infra/docker/docker-compose.yml up -d
 - [x] Unified Clipboard: Text, RTF, HTML, Images (Files → Faz 4 dosya transferiyle)
 - [x] Clipboard Loop Prevention (origin + sıra numarası + yankı bastırma)
 - [x] Secret Detection (Windows'un "ExcludeClipboardContentFromMonitorProcessing" / "CanIncludeInClipboardHistory" işaretleri; varsayılan olarak gönderilmez)
+- [x] Panel: sürükle-bırak ekran düzeni editörü (komşuluk yerleşimden hesaplanır, bağlı ajanlara gönderilir; ajan düzeni kaydeder)
 
 ### 📁 Faz 4: Dosya Transferi (Hafta 14-16)
 - [ ] File Transfer Protocol over WebRTC DataChannel

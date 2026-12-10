@@ -427,8 +427,51 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
 
         // Assert
         _synergyManager.CurrentLayout.Should().NotBeNull();
-        _synergyManager.CurrentLayout!.Version.Should().Be(5);
+        // Saving bumps the version past the incoming one.
+        _synergyManager.CurrentLayout!.Version.Should().BeGreaterThan(5);
         _synergyManager.CurrentLayout.CurrentScreenId.Should().Be("screen-new");
+        System.IO.File.Exists(_layoutFile).Should().BeTrue("a layout from the panel must survive a restart");
+    }
+
+    [Fact]
+    public async Task HandleIncomingMessage_LayoutSync_KeepsLocalScreenAndLinks()
+    {
+        _synergyManager = _serviceProvider.GetRequiredService<SynergyManager>();
+        var protocol = _serviceProvider.GetRequiredService<SynergyProtocol>();
+
+        // The panel sends one layout to every agent; its currentScreenId is the panel's choice.
+        var fromPanel = CreateTestLayout();
+        fromPanel.Version = 7;
+        fromPanel.CurrentScreenId = "screen-remote";
+        fromPanel.Screens[0].Position = new ScreenPosition { Below = "screen-remote", XOffset = 0, YOffset = 0 };
+        fromPanel.Screens[1].Position = new ScreenPosition { Above = "screen-local", XOffset = 0, YOffset = 1080 };
+
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.LayoutSync, PayloadOf(protocol.CreateLayoutSync(fromPanel)), "msg-1");
+
+        var layout = _synergyManager.CurrentLayout!;
+        layout.CurrentScreenId.Should().Be("screen-local");
+        layout.Screens.Single(s => s.Id == "screen-local").Position.Below.Should().Be("screen-remote");
+        layout.Screens.Single(s => s.Id == "screen-remote").Position.YOffset.Should().Be(1080);
+    }
+
+    [Fact]
+    public async Task HandleIncomingMessage_LayoutSync_IgnoresOlderVersion()
+    {
+        _synergyManager = _serviceProvider.GetRequiredService<SynergyManager>();
+        var protocol = _serviceProvider.GetRequiredService<SynergyProtocol>();
+
+        var newer = CreateTestLayout();
+        newer.Version = 10;
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.LayoutSync, PayloadOf(protocol.CreateLayoutSync(newer)), "msg-1");
+        var saved = _synergyManager.CurrentLayout!.Version;
+
+        var stale = CreateTestLayout();
+        stale.Version = 3;
+        stale.Screens.RemoveAt(1);
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.LayoutSync, PayloadOf(protocol.CreateLayoutSync(stale)), "msg-2");
+
+        _synergyManager.CurrentLayout!.Version.Should().Be(saved);
+        _synergyManager.CurrentLayout.Screens.Should().HaveCount(2);
     }
 
     [Fact]

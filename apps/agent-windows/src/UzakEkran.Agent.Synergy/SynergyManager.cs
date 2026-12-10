@@ -359,12 +359,10 @@ public sealed class SynergyManager : IDisposable, IHostedService
 
         _router.On(SynergyMessageType.LayoutSync, async (payload, msgId) =>
         {
-            var json = System.Text.Encoding.UTF8.GetString(payload);
             var layoutMsg = SynergyProtocol.ParsePayload<LayoutSyncPayload>(payload);
             if (layoutMsg?.Layout != null)
             {
-                _currentLayout = layoutMsg.Layout;
-                _edgeDetector.UpdateLayout(_currentLayout, _currentScreenId);
+                ApplyRemoteLayout(layoutMsg.Layout);
             }
         });
 
@@ -623,6 +621,36 @@ public sealed class SynergyManager : IDisposable, IHostedService
                 _logger.LogError(ex, "Error in Synergy loop");
             }
         }
+    }
+
+    /// <summary>
+    /// Takes a layout sent by the panel or a peer: older versions are ignored,
+    /// newer ones are saved so they survive a restart. This machine keeps its own
+    /// current screen when the new layout still contains it.
+    /// </summary>
+    private void ApplyRemoteLayout(ScreenLayout layout)
+    {
+        if (_currentLayout != null && layout.Version < _currentLayout.Version)
+        {
+            _logger.LogDebug("Ignoring Synergy layout v{Incoming}; have v{Current}",
+                layout.Version, _currentLayout.Version);
+            return;
+        }
+
+        if (layout.Screens.Any(s => s.Id == _currentScreenId))
+        {
+            layout.CurrentScreenId = _currentScreenId;
+        }
+        else if (!string.IsNullOrEmpty(layout.CurrentScreenId))
+        {
+            _currentScreenId = layout.CurrentScreenId;
+        }
+
+        _layoutManager.SaveLayout(layout);
+        _currentLayout = _layoutManager.GetLayout();
+        _edgeDetector.UpdateLayout(_currentLayout, _currentScreenId);
+        _logger.LogInformation("Synergy layout received: v{Version}, {Count} screens",
+            _currentLayout.Version, _currentLayout.Screens.Count);
     }
 
     /// <summary>

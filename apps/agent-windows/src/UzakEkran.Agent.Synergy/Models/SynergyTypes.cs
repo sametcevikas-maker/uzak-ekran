@@ -59,12 +59,13 @@ public class ScreenPosition
     public string? Below { get; set; }
 
     /// <summary>
-    /// Horizontal offset as percentage (0-100)
+    /// Left edge of the screen on the panel's layout canvas, in pixels. Display
+    /// only: switching follows the LeftOf/RightOf/Above/Below links.
     /// </summary>
     public int? XOffset { get; set; }
 
     /// <summary>
-    /// Vertical offset as percentage (0-100)
+    /// Top edge of the screen on the panel's layout canvas, in pixels. Display only.
     /// </summary>
     public int? YOffset { get; set; }
 }
