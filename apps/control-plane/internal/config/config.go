@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"os"
 	"time"
 
@@ -37,6 +38,10 @@ type AuthConfig struct {
 	// EnrollmentKey, when set, must be sent by agents to /api/v1/register
 	// (X-Enrollment-Key header). Overridden by UZEK_ENROLLMENT_KEY.
 	EnrollmentKey string `yaml:"enrollment_key"`
+	// RequireNodeSignature refuses /api/v1/register requests that are not
+	// signed with the node's private key. Overridden by
+	// UZEK_REQUIRE_NODE_SIGNATURE=true|false.
+	RequireNodeSignature bool `yaml:"require_node_signature"`
 	// Users who can sign in to the panel. Generate a hash with
 	// `control-plane -hash-password`.
 	Users []UserConfig `yaml:"users"`
@@ -123,6 +128,9 @@ func (c *Config) applyEnv() {
 	}
 	if v := os.Getenv("UZEK_ENROLLMENT_KEY"); v != "" {
 		c.Auth.EnrollmentKey = v
+	}
+	if v := os.Getenv("UZEK_REQUIRE_NODE_SIGNATURE"); v != "" {
+		c.Auth.RequireNodeSignature = v == "1" || strings.EqualFold(v, "true")
 	}
 }
 

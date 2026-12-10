@@ -53,7 +53,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private volatile bool _isConnected = false;
     private string _nodeId = string.Empty;
     private string _peerId = string.Empty;
-    private string _accessToken = string.Empty;
+    private readonly ControlPlaneAuthClient? _auth;
     private string _controlPlaneUrl = string.Empty;
 
     // File transfer state
@@ -103,7 +103,8 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         HttpClient httpClient,
         EncodeIVideoEncoder? videoEncoder = null,
         BitrateController? bitrateController = null,
-        SynergyManager? synergyManager = null)
+        SynergyManager? synergyManager = null,
+        ControlPlaneAuthClient? authClient = null)
     {
         _logger = logger;
         _config = config.Value;
@@ -113,6 +114,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         _videoEncoder = videoEncoder;
         _bitrateController = bitrateController;
         _synergyManager = synergyManager;
+        _auth = authClient;
     }
 
     public async Task<bool> ConnectAsync(string nodeId, string controlPlaneUrl, CancellationToken cancellationToken = default)
@@ -126,37 +128,13 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             Console.WriteLine($"[WebRtcClient] === ConnectAsync called for NodeId={nodeId}, ControlPlaneUrl={controlPlaneUrl} ===");
             _logger.LogInformation("=== ConnectAsync called for NodeId={NodeId}, ControlPlaneUrl={ControlPlaneUrl} ===", nodeId, controlPlaneUrl);
 
-            // First, register with control plane to get a valid token
-            Console.WriteLine($"[WebRtcClient] Starting node registration for {nodeId} at {controlPlaneUrl}");
-            _logger.LogInformation("Starting node registration for {NodeId} at {Url}", nodeId, controlPlaneUrl);
-            var registered = await RegisterNodeAsync(nodeId, _cts.Token);
-            Console.WriteLine($"[WebRtcClient] First registration result: {registered}, AccessToken length: {_accessToken?.Length ?? 0}");
-            _logger.LogInformation("First registration result: {Registered}, AccessToken length: {Len}", registered, _accessToken?.Length ?? 0);
-
-            if (!registered)
+            // Get a node token (registers with the control plane on first use).
+            var accessToken = await GetAccessTokenAsync(_cts.Token);
+            if (accessToken == null)
             {
-                Console.WriteLine($"[WebRtcClient] Failed to register node with control plane (first attempt)");
-                _logger.LogError("Failed to register node with control plane (first attempt)");
+                _logger.LogError("Could not get a node token from the control plane: {Reason}", _auth?.LastResult?.Message ?? "no auth client");
                 return false;
             }
-
-            _logger.LogDebug("Received access token for node {NodeId}", nodeId);
-
-            // Force a new token by registering again
-            Console.WriteLine($"[WebRtcClient] Forcing fresh registration to get new token...");
-            _logger.LogInformation("Forcing fresh registration to get new token...");
-            var registered2 = await RegisterNodeAsync(nodeId, _cts.Token);
-            Console.WriteLine($"[WebRtcClient] Second registration result: {registered2}, AccessToken length: {_accessToken?.Length ?? 0}");
-            _logger.LogInformation("Second registration result: {Registered}, AccessToken length: {Len}", registered2, _accessToken?.Length ?? 0);
-
-            if (!registered2)
-            {
-                Console.WriteLine($"[WebRtcClient] Failed to register node with control plane (second attempt)");
-                _logger.LogError("Failed to register node with control plane (second attempt)");
-                return false;
-            }
-
-            _logger.LogDebug("Received refreshed access token for node {NodeId}", nodeId);
 
             // Connect to control plane WebSocket for signaling (legacy endpoint)
             Console.WriteLine($"[WebRtcClient] Connecting to WebSocket...");
@@ -172,7 +150,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             _signalingSocket.Options.SetRequestHeader("Upgrade", "websocket");
             _signalingSocket.Options.SetRequestHeader("Sec-WebSocket-Protocol", "json");
 
-            var wsUrl = controlPlaneUrl.Replace("http", "ws") + $"/api/v1/ws?token={Uri.EscapeDataString(_accessToken)}";
+            var wsUrl = controlPlaneUrl.Replace("http", "ws") + $"/api/v1/ws?token={Uri.EscapeDataString(accessToken)}";
             Console.WriteLine("[WebRtcClient] Connecting to control plane WebSocket...");
             _logger.LogInformation("Connecting to control plane WebSocket endpoint");
             await _signalingSocket.ConnectAsync(new Uri(wsUrl), _cts.Token);
@@ -210,81 +188,17 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         }
     }
 
-    private async Task<bool> RegisterNodeAsync(string nodeId, CancellationToken cancellationToken)
+    /// <summary>
+    /// Returns a valid node access token, refreshing or re-registering when needed.
+    /// </summary>
+    private async Task<string?> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
-        try
+        if (_auth == null)
         {
-            // Get public key from config
-            var publicKey = _config.PublicKey;
-            if (string.IsNullOrEmpty(publicKey))
-            {
-                // Generate a placeholder public key for testing
-                publicKey = "test-public-key-placeholder";
-            }
-
-            var registerRequest = new
-            {
-                node_id = nodeId,
-                public_key = publicKey,
-                hostname = Environment.MachineName
-            };
-
-            var json = JsonSerializer.Serialize(registerRequest);
-            var content = new StringContent(json, Encoding.UTF8, "application/json");
-
-            _logger.LogInformation("Registering node {NodeId} with control plane at {Url}", nodeId, $"{_controlPlaneUrl}/api/v1/register");
-            _logger.LogInformation("Registration request: {Request}", json);
-
-            var response = await _httpClient.PostAsync(
-                $"{_controlPlaneUrl}/api/v1/register",
-                content,
-                cancellationToken);
-
-            _logger.LogInformation("Registration response status: {StatusCode}", response.StatusCode);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var error = await response.Content.ReadAsStringAsync();
-                _logger.LogError("Node registration failed: {StatusCode} - {Error}", response.StatusCode, error);
-                return false;
-            }
-
-            var responseJson = await response.Content.ReadAsStringAsync();
-            _logger.LogInformation("Registration response: {Response}", responseJson);
-            var registerResponse = JsonSerializer.Deserialize<RegisterResponse>(responseJson);
-
-            if (registerResponse == null || string.IsNullOrEmpty(registerResponse.AccessToken))
-            {
-                _logger.LogError("Invalid registration response");
-                return false;
-            }
-
-            _accessToken = registerResponse.AccessToken;
-            _logger.LogInformation("Node registered successfully: {NodeId}", nodeId);
-            return true;
+            _logger.LogError("No ControlPlaneAuthClient configured; cannot authenticate to the control plane");
+            return null;
         }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to register node");
-            return false;
-        }
-    }
-
-    private async Task<string> GetAuthTokenAsync()
-    {
-        return _accessToken;
-    }
-
-    private class RegisterResponse
-    {
-        [JsonPropertyName("node_id")]
-        public string NodeId { get; set; } = string.Empty;
-
-        [JsonPropertyName("access_token")]
-        public string AccessToken { get; set; } = string.Empty;
-
-        [JsonPropertyName("refresh_token")]
-        public string RefreshToken { get; set; } = string.Empty;
+        return await _auth.GetAccessTokenAsync(cancellationToken);
     }
 
     private async Task InitializePeerConnectionAsync()
@@ -1340,7 +1254,11 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
 
                     // A ClientWebSocket that failed ConnectAsync cannot be reused. Create
                     // and dispose one socket per attempt, and only publish a connected socket.
-                    var wsUrl = _controlPlaneUrl.Replace("http", "ws") + $"/api/v1/ws?token={Uri.EscapeDataString(_accessToken)}";
+                    // The token may have expired while connected (15 min by default):
+                    // refresh it, or register again, before reconnecting.
+                    var token = await GetAccessTokenAsync(_cts.Token)
+                        ?? throw new InvalidOperationException("no node token: " + (_auth?.LastResult?.Message ?? "unknown"));
+                    var wsUrl = _controlPlaneUrl.Replace("http", "ws") + $"/api/v1/ws?token={Uri.EscapeDataString(token)}";
                     var reconnected = false;
                     for (int attempt = 0; attempt < 5; attempt++)
                     {
@@ -1390,6 +1308,9 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "Failed to reconnect, retrying in {Delay}ms", reconnectDelay.TotalMilliseconds);
+                    // A refused handshake may mean the server no longer accepts our token
+                    // (e.g. it restarted with a new JWT secret): renew it on the next try.
+                    _auth?.InvalidateAccessToken();
                     await Task.Delay(reconnectDelay, _cts.Token);
                     reconnectDelay = TimeSpan.FromMilliseconds(Math.Min(reconnectDelay.TotalMilliseconds * 2, 5000));
                 }

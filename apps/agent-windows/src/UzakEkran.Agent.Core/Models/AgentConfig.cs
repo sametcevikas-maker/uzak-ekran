@@ -26,6 +26,12 @@ public class AgentConfig
     public string ControlPlaneUrl { get; set; } = string.Empty;
 
     /// <summary>
+    /// Enrollment key the control plane expects in X-Enrollment-Key when it has
+    /// UZEK_ENROLLMENT_KEY / auth.enrollment_key set. Empty when the server has none.
+    /// </summary>
+    public string EnrollmentKey { get; set; } = string.Empty;
+
+    /// <summary>
     /// Control plane gRPC URL.
     /// </summary>
     public string ControlPlaneGrpcUrl { get; set; } = string.Empty;

@@ -162,6 +162,11 @@ internal sealed class Program
             // builder.Services.AddHostedService<MeshVpnManager>();
 
             builder.Services.AddHttpClient<WebRtcClient>();
+            builder.Services.AddHttpClient(nameof(ControlPlaneAuthClient), c => c.Timeout = TimeSpan.FromSeconds(15));
+            builder.Services.AddSingleton(sp => new ControlPlaneAuthClient(
+                sp.GetRequiredService<IOptions<AgentConfig>>().Value,
+                sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(ControlPlaneAuthClient)),
+                sp.GetRequiredService<ILogger<ControlPlaneAuthClient>>()));
             builder.Services.AddSingleton<ICapturer, WgcCapturer>();
             builder.Services.AddSingleton<IInputInjector, InputInjector>();
             builder.Services.AddSingleton<WebRtcClient>(sp => new WebRtcClient(
@@ -171,7 +176,8 @@ internal sealed class Program
                 sp.GetRequiredService<IInputInjector>(),
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(WebRtcClient)),
                 sp.GetRequiredService<IVideoEncoder>(),
-                sp.GetRequiredService<BitrateController>()));
+                sp.GetRequiredService<BitrateController>(),
+                authClient: sp.GetRequiredService<ControlPlaneAuthClient>()));
             // Register WebRtcClient as ISynergyTransport for SynergyManager
             builder.Services.AddSingleton<ISynergyTransport>(sp => sp.GetRequiredService<WebRtcClient>());
             builder.Services.AddSingleton<AutoUpdater>();
@@ -359,19 +365,66 @@ internal sealed class Program
         }
     }
 
+    /// <summary>
+    /// `register`: registers this node with the control plane using appsettings.json
+    /// (and UZEK_ environment variables) and reports the result. Useful to check the
+    /// enrollment key and connectivity before installing the service.
+    /// </summary>
     private static async Task<int> RegisterNodeAsync(string[] args)
     {
-        Console.WriteLine("Registering node with control plane...");
-        // TODO: Implement node registration
-        await Task.CompletedTask;
-        return 0;
+        var exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "UzakEkran.Agent.exe");
+        var appDirectory = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
+        var configuration = new ConfigurationBuilder()
+            .SetBasePath(appDirectory)
+            .AddJsonFile("appsettings.json", optional: true)
+            .AddEnvironmentVariables("UZEK_")
+            .AddCommandLine(args)
+            .Build();
+
+        var config = new AgentConfig();
+        configuration.GetSection("Agent").Bind(config);
+        // `register --enrollment-key KEY` or UZEK_ENROLLMENT_KEY override the file.
+        var keyFromArgs = configuration["enrollment-key"] ?? Environment.GetEnvironmentVariable("UZEK_ENROLLMENT_KEY");
+        if (!string.IsNullOrEmpty(keyFromArgs))
+        {
+            config.EnrollmentKey = keyFromArgs;
+        }
+
+        using var loggerFactory = LoggerFactory.Create(b => b.AddConsole().SetMinimumLevel(LogLevel.Warning));
+        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        using var client = new ControlPlaneAuthClient(config, http, loggerFactory.CreateLogger<ControlPlaneAuthClient>());
+
+        Console.WriteLine($"Control plane: {config.ControlPlaneUrl}");
+        Console.WriteLine($"Node ID:       {config.NodeId}");
+        var result = await client.RegisterAsync();
+        Console.WriteLine(DescribeRegistration(result));
+        return result.Status == RegistrationStatus.Success ? 0 : 2;
     }
 
-    private static async Task<int> UnregisterNodeAsync(string[] args)
+    /// <summary>Turkish, user-facing explanation of a registration result.</summary>
+    internal static string DescribeRegistration(RegistrationResult result) => result.Status switch
     {
-        Console.WriteLine("Unregistering node from control plane...");
-        await Task.CompletedTask;
-        return 0;
+        RegistrationStatus.Success => "✓ Kayıt başarılı. Cihaz panelde görünecek.",
+        RegistrationStatus.Unreachable => $"✗ Sunucuya ulaşılamadı ({result.Message}). Adresi ve ağı kontrol edin.",
+        RegistrationStatus.EnrollmentKeyRejected =>
+            "✗ Kayıt anahtarı reddedildi. Sunucudaki UZEK_ENROLLMENT_KEY değerini appsettings.json içinde " +
+            "Agent:EnrollmentKey olarak girin (veya `register --enrollment-key ANAHTAR`).",
+        RegistrationStatus.ClockSkew => "✗ Bilgisayar saati sunucudan 5 dakikadan fazla farklı. Saati eşitleyin.",
+        RegistrationStatus.SignatureRejected => $"✗ İmza reddedildi ({result.Message}).",
+        RegistrationStatus.Conflict =>
+            $"✗ Çakışma: {result.Message}. Bu Node ID başka bir anahtarla kayıtlı (ya da bu anahtar başka bir Node ID ile). " +
+            "Eski cihazı panelden silin veya appsettings.json'da farklı bir NodeId kullanın.",
+        RegistrationStatus.InvalidConfiguration => $"✗ Yapılandırma hatası: {result.Message}",
+        _ => $"✗ Kayıt reddedildi: {result.Message}",
+    };
+
+    private static Task<int> UnregisterNodeAsync(string[] args)
+    {
+        // Deleting a node is a panel (user) operation: DELETE /api/v1/nodes/{id}
+        // needs a signed-in user's token, which the agent does not have.
+        Console.WriteLine("Cihaz kaydını silmek için panelde Cihazlar sayfasından silin.");
+        Console.WriteLine("Silinen cihaz yeniden çalıştırılırsa kendini tekrar kaydeder; önce servisi durdurun (`uninstall`).");
+        return Task.FromResult(0);
     }
 
     private static async Task<int> RunUpdateAsync(string[] args)
@@ -401,8 +454,9 @@ Commands:
   uninstall    Uninstall Windows Service (requires admin)
   start        Start the Windows Service
   stop         Stop the Windows Service
-  register     Register this node with control plane
-  unregister   Unregister this node from control plane
+  register     Register this node with the control plane and report the result
+               (--enrollment-key KEY overrides Agent:EnrollmentKey)
+  unregister   Explains how to remove this node (done from the panel)
   update       Check for and apply updates
   version      Show version information
   help         Show this help message
@@ -453,14 +507,19 @@ internal sealed class AgentHostedService : IHostedService
     private readonly AutoUpdater _updater;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly AgentConfig _config;
+    private readonly ControlPlaneAuthClient _auth;
+    private CancellationTokenSource? _runCts;
+    private Task? _runTask;
 
     public AgentHostedService(
         ILogger<AgentHostedService> logger,
         WebRtcClient webRtcClient,
         AutoUpdater updater,
         IHostApplicationLifetime lifetime,
-        Microsoft.Extensions.Options.IOptions<AgentConfig> config)
+        Microsoft.Extensions.Options.IOptions<AgentConfig> config,
+        ControlPlaneAuthClient auth)
     {
+        _auth = auth;
         _logger = logger;
         _webRtcClient = webRtcClient;
         _updater = updater;
@@ -468,51 +527,81 @@ internal sealed class AgentHostedService : IHostedService
         _config = config.Value;
     }
 
-    public async Task StartAsync(CancellationToken cancellationToken)
+    public Task StartAsync(CancellationToken cancellationToken)
     {
         _logger.LogInformation("Starting UzakEkran Agent...");
 
-        // Validate configuration
         if (string.IsNullOrEmpty(_config.ControlPlaneUrl))
         {
             _logger.LogError("ControlPlaneUrl not configured. Set Agent:ControlPlaneUrl in appsettings.json");
             _lifetime.StopApplication();
-            return;
+            return Task.CompletedTask;
         }
 
-        if (string.IsNullOrEmpty(_config.PrivateKey))
+        // Register and connect in the background so a control plane that is down at
+        // boot does not stop the service: transient failures are retried with backoff.
+        _runCts = new CancellationTokenSource();
+        _runTask = Task.Run(() => RunAsync(_runCts.Token));
+        return Task.CompletedTask;
+    }
+
+    private async Task RunAsync(CancellationToken ct)
+    {
+        var delay = TimeSpan.FromSeconds(5);
+        var maxDelay = TimeSpan.FromMinutes(2);
+        try
         {
-            _logger.LogError("PrivateKey not configured. Generate a key pair and set Agent:PrivateKey in appsettings.json");
-            _lifetime.StopApplication();
-            return;
+            while (!ct.IsCancellationRequested)
+            {
+                var result = await _auth.RegisterAsync(ct);
+                if (result.Status == RegistrationStatus.Success)
+                {
+                    break;
+                }
+                _logger.LogError("Registration failed: {Description}", Program.DescribeRegistration(result));
+                if (!result.IsTransient)
+                {
+                    // Needs a config or server change; retrying would only spam the server.
+                    _lifetime.StopApplication();
+                    return;
+                }
+                _logger.LogInformation("Retrying registration in {Delay}s", (int)delay.TotalSeconds);
+                await Task.Delay(delay, ct);
+                delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, maxDelay.Ticks));
+            }
+
+            // Connect to control plane (uses the token obtained above)
+            var connected = await _webRtcClient.ConnectAsync(_config.NodeId, _config.ControlPlaneUrl, ct);
+            if (!connected)
+            {
+                _logger.LogError("Failed to connect to control plane");
+                _lifetime.StopApplication();
+                return;
+            }
+
+            _logger.LogInformation("Agent connected successfully");
+
+            // Start auto-updater
+            _updater.Start(_config.Updater);
+
+            // Subscribe to events
+            _webRtcClient.Connected += peerId => _logger.LogInformation("Peer connected: {PeerId}", peerId);
+            _webRtcClient.Disconnected += peerId => _logger.LogWarning("Peer disconnected: {PeerId}", peerId);
         }
-
-        // Connect to control plane
-        var connected = await _webRtcClient.ConnectAsync(
-            _config.NodeId,
-            _config.ControlPlaneUrl,
-            cancellationToken);
-
-        if (!connected)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            _logger.LogError("Failed to connect to control plane");
-            _lifetime.StopApplication();
-            return;
         }
-
-        _logger.LogInformation("Agent connected successfully");
-
-        // Start auto-updater
-        _updater.Start(_config.Updater);
-
-        // Subscribe to events
-        _webRtcClient.Connected += peerId => _logger.LogInformation("Peer connected: {PeerId}", peerId);
-        _webRtcClient.Disconnected += peerId => _logger.LogWarning("Peer disconnected: {PeerId}", peerId);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         _logger.LogInformation("Stopping UzakEkran Agent...");
+
+        _runCts?.Cancel();
+        if (_runTask != null)
+        {
+            try { await _runTask.WaitAsync(cancellationToken); } catch (OperationCanceledException) { }
+        }
 
         _updater.Stop();
         await _webRtcClient.DisconnectAsync();
