@@ -1,0 +1,55 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>UzakEkran.Agent.Network</name>
+    </assembly>
+    <members>
+        <member name="T:UzakEkran.Agent.Network.WebRtcClient">
+            <summary>
+            WebRTC client for peer-to-peer connections via control plane signaling.
+            Uses SIPSorcery for WebRTC implementation with SharpDX for media.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Network.WebRtcClient.SendInputEvent(System.String,UzakEkran.Agent.Network.DataChannelMessageType,System.Byte[])">
+            <summary>
+            Send input event to remote peer via data channel
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Network.WebRtcClient.SendFileData(System.String,UzakEkran.Agent.Network.DataChannelMessageType,System.Byte[])">
+            <summary>
+            Send file data to remote peer
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Network.WebRtcClient.SendClipboardData(System.String,UzakEkran.Agent.Network.DataChannelMessageType,System.Byte[])">
+            <summary>
+            Send clipboard data to remote peer
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Network.WebRtcClient.TurnServerConfig">
+            <summary>
+            Helper class to parse TURN server configuration from JSON
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Network.WebRtcClient.ParseIceTransportPolicy(System.String)">
+            <summary>
+            Parse ICE transport policy string to SIPSorcery enum
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Network.DataChannelMessageType">
+            <summary>
+            Message types for data channel communication
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Network.FileTransferState">
+            <summary>
+            File transfer state for tracking in-progress transfers
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Network.CapturerVideoSource">
+            <summary>
+            Video source that wraps the screen capturer and encodes frames using VP8/H264.
+            Uses SIPSorceryMedia.Encoders.VpxVideoEncoder for synchronous encoding.
+            </summary>
+        </member>
+    </members>
+</doc>

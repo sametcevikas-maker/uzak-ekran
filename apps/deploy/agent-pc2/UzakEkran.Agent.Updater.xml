@@ -1,0 +1,73 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>UzakEkran.Agent.Updater</name>
+    </assembly>
+    <members>
+        <member name="T:UzakEkran.Agent.Updater.AutoUpdater">
+            <summary>
+            Automatic update service for the agent.
+            Checks for updates, downloads, verifies signatures, and installs updates.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Updater.AutoUpdater.#ctor(Microsoft.Extensions.Logging.ILogger{UzakEkran.Agent.Updater.AutoUpdater},Microsoft.Extensions.Options.IOptions{UzakEkran.Agent.Core.Models.UpdaterConfig},System.Net.Http.HttpClient)">
+            <summary>
+            Initializes a new instance of the <see cref="T:UzakEkran.Agent.Updater.AutoUpdater"/> class.
+            </summary>
+            <param name="logger">The logger.</param>
+            <param name="config">The updater configuration.</param>
+            <param name="httpClient">The HTTP client.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Updater.AutoUpdater.Start(UzakEkran.Agent.Core.Models.UpdaterConfig)">
+            <summary>
+            Starts the auto-updater with the specified configuration.
+            </summary>
+            <param name="config">The updater configuration.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Updater.AutoUpdater.Stop">
+            <summary>
+            Stops the auto-updater.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Updater.AutoUpdater.Dispose">
+            <summary>
+            Disposes the auto-updater.
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Updater.UpdateInfo">
+            <summary>
+            Information about an available update.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Updater.UpdateInfo.Version">
+            <summary>
+            Version of the update.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Updater.UpdateInfo.DownloadUrl">
+            <summary>
+            Download URL for the update package.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Updater.UpdateInfo.Signature">
+            <summary>
+            Cryptographic signature of the update package.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Updater.UpdateInfo.ReleaseNotes">
+            <summary>
+            Release notes for the update.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Updater.UpdateInfo.HasUpdate">
+            <summary>
+            Whether an update is available.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Updater.UpdateInfo.ReleaseDate">
+            <summary>
+            Release date of the update.
+            </summary>
+        </member>
+    </members>
+</doc>

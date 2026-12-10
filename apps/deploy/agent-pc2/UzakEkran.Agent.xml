@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>UzakEkran.Agent</name>
+    </assembly>
+    <members>
+        <member name="T:UzakEkran.Agent.Program">
+            <summary>
+            UzakEkran Windows Agent - Main entry point
+            Runs as a Windows Service or console application
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.AgentHostedService">
+            <summary>
+            Hosted service that runs the agent
+            </summary>
+        </member>
+    </members>
+</doc>

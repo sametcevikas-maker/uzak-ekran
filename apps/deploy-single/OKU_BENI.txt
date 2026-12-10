@@ -1,0 +1,113 @@
+# Uzak Ekran Agent - 3. PC Kurulum Rehberi
+
+## 📦 Paket İçeriği
+- `UzakEkran.Agent.exe` - Tek dosya agent (300+ MB)
+- `appsettings.json` - Yapılandırma dosyası (DÜZENLEME GEREKLİ)
+
+---
+
+## ⚙️ 1. appsettings.json DÜZENLE (ZORUNLU)
+
+`appsettings.json` dosyasını Notepad++ ile açın ve şu alanları değiştirin:
+
+```json
+{
+  "Agent": {
+    "NodeId": "PC3-TARGET-001",           // ← Bu PC için benzersiz ID
+    "ControlPlaneUrl": "http://CONTROL_PLANE_IP:8080",  // ← Control Plane IP'si
+    "PrivateKey": "BASE64_PRIVATE_KEY",   // ← Kendi private key'iniz
+    "PublicKey": "BASE64_PUBLIC_KEY",     // ← Kendi public key'iniz
+```
+
+### Değiştirilmesi Gerekenler:
+
+| Alan | Ne Yazılacak |
+|------|--------------|
+| `NodeId` | Bu PC için benzersiz ID (örn: `PC3-OFFICE-001`) |
+| `ControlPlaneUrl` | Control Plane'in çalıştığı IP:port (örn: `http://192.168.1.50:8080`) |
+| `PrivateKey` | Base64 Ed25519 private key |
+| `PublicKey` | Base64 Ed25519 public key |
+
+---
+
+## 🔑 2. ANAHTAR ÜRET (PowerShell 7+ ile)
+
+```powershell
+# PowerShell 7 (pwsh) ile:
+pwsh -c "$key = [System.Security.Cryptography.Ed25519]::Create(); $pk = [Convert]::ToBase64String($key.ExportKeyMaterial($true)); $pbk = [Convert]::ToBase64String($key.ExportKeyMaterial($false)); Write-Host \"PrivateKey: $pk\"; Write-Host \"PublicKey: $pbk\""
+```
+
+**Çıktıyı kopyalayıp `appsettings.json`'a yapıştırın.**
+
+> ⚠️ **AYNI ANAHTARLAR** Control Plane ve Panel tarafında da olmalı!
+
+---
+
+## 🛡️ 3. GÜVENLİK AYARLARI (Yönetici PowerShell)
+
+```powershell
+# 1. Windows Defender Exclusion
+Add-MpPreference -ExclusionPath "C:\UzakEkranAgent\UzakEkran.Agent.exe"
+
+# 2. Dosya Unblock
+Unblock-File -Path "C:\UzakEkranAgent\UzakEkran.Agent.exe"
+```
+
+---
+
+## 🚀 4. KURULUM VE ÇALIŞTIRMA
+
+```powershell
+# 1. Klasör oluştur ve dosyaları kopyala:
+mkdir C:\UzakEkranAgent
+# UzakEkran.Agent.exe ve appsettings.json buraya kopyala
+
+# 2. Yönetici PowerShell'de çalıştır:
+cd C:\UzakEkranAgent
+.\UzakEkran.Agent.exe
+```
+
+---
+
+## ✅ BAŞARILI ÇIKTI ÖRNEĞİ:
+
+```
+info: UzakEkran.Agent.AgentHostedService[0]
+      Starting UzakEkran Agent...
+info: UzakEkran.Agent.Network.WebRtcClient[0]
+      === ConnectAsync called for NodeId=PC3-TARGET-001, ControlPlaneUrl=http://192.168.1.50:8080 ===
+info: UzakEkran.Agent.Network.WebRtcClient[0]
+      Node registered successfully: PC3-TARGET-001
+info: UzakEkran.Agent.Network.WebRtcClient[0]
+      Connected to control plane signaling
+info: UzakEkran.Agent.Capture.WgcCapturer[0]
+      Desktop Duplication initialized: 1920x1080
+info: UzakEkran.Agent.AgentHostedService[0]
+      Agent connected successfully
+info: UzakEkran.Agent.Network.WebRtcClient[0]
+      First encoded video frame sent to peer (... bytes)
+```
+
+---
+
+## 🌐 CONTROL PANEL / PANEL ERİŞİM:
+
+Panel: `http://CONTROL_PLANE_IP:3000`
+1. Giriş yap → "Yeni Bağlantı" → NodeId: `PC3-TARGET-001` → Bağlan
+
+---
+
+## ❗ SORUN GİDERME:
+
+| Sorun | Çözüm |
+|-------|-------|
+| "Internal Server Error" | Control Plane URL/IP yanlış |
+| Bağlanmıyor | Firewall 8080/3000/3478 portları |
+| Agent çıkmıyor | Yönetici olarak çalıştır, Defender exclusion |
+| Anahtar hatası | Private/Public key aynı mı kontrol et |
+
+---
+
+## 📞 DESTEK
+
+Loglar: `C:\ProgramData\UzakEkran\Logs\`

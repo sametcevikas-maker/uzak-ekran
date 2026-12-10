@@ -1,0 +1,347 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>UzakEkran.Agent.Core</name>
+    </assembly>
+    <members>
+        <member name="T:UzakEkran.Agent.Core.Models.AgentConfig">
+            <summary>
+            Agent configuration containing all settings for the remote desktop agent.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.NodeId">
+            <summary>
+            Unique identifier for this agent node.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.PrivateKey">
+            <summary>
+            Private key for authentication (Ed25519).
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.PublicKey">
+            <summary>
+            Public key for authentication (Ed25519).
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.ControlPlaneUrl">
+            <summary>
+            Control plane HTTP/REST API URL.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.ControlPlaneGrpcUrl">
+            <summary>
+            Control plane gRPC URL.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.NodeName">
+            <summary>
+            Human-readable name for this agent.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.Tags">
+            <summary>
+            Tags for ACL policy matching.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.Capture">
+            <summary>
+            Screen capture configuration.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.Input">
+            <summary>
+            Input injection configuration.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.Network">
+            <summary>
+            Network configuration (STUN, DERP, ICE).
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.Updater">
+            <summary>
+            Auto-updater configuration.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.AgentConfig.Logging">
+            <summary>
+            Logging configuration.
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Core.Models.CaptureConfig">
+            <summary>
+            Screen capture configuration settings.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CaptureConfig.TargetFps">
+            <summary>
+            Target frames per second for capture.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CaptureConfig.MaxBitrateKbps">
+            <summary>
+            Maximum bitrate in kbps.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CaptureConfig.MinBitrateKbps">
+            <summary>
+            Minimum bitrate in kbps.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CaptureConfig.PreferredCodec">
+            <summary>
+            Preferred video codec (h264, vp9, av1).
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CaptureConfig.HardwareEncoding">
+            <summary>
+            Use hardware encoding if available.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CaptureConfig.CursorCapture">
+            <summary>
+            Capture mouse cursor.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CaptureConfig.DirtyRegionTracking">
+            <summary>
+            Track dirty regions for delta encoding.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CaptureConfig.KeyframeInterval">
+            <summary>
+            Keyframe interval in frames.
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Core.Models.InputConfig">
+            <summary>
+            Input injection configuration settings.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.InputConfig.EnableInjection">
+            <summary>
+            Enable input injection.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.InputConfig.HighDpiAware">
+            <summary>
+            High DPI awareness.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.InputConfig.ImeSupport">
+            <summary>
+            IME (Input Method Editor) support.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.InputConfig.MaxQueueSize">
+            <summary>
+            Maximum input queue size.
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Core.Models.NetworkConfig">
+            <summary>
+            Network configuration settings.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.NetworkConfig.StunServers">
+            <summary>
+            STUN servers for NAT traversal.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.NetworkConfig.IceTimeoutMs">
+            <summary>
+            ICE timeout in milliseconds.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.NetworkConfig.ReconnectIntervalMs">
+            <summary>
+            Reconnection interval in milliseconds.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.NetworkConfig.MaxReconnectAttempts">
+            <summary>
+            Maximum reconnection attempts.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.NetworkConfig.PreferIpv6">
+            <summary>
+            Prefer IPv6 over IPv4.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.NetworkConfig.DerpServers">
+            <summary>
+            DERP relay servers.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.NetworkConfig.PublicKey">
+            <summary>
+            Public key for authentication.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.NetworkConfig.TurnServersJson">
+            <summary>
+            TURN servers configuration as JSON array of objects with urls, username, credential.
+            Example: [{"urls": "turn:turn.example.com:3478", "username": "user", "credential": "pass"}]
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.NetworkConfig.IceTransportPolicy">
+            <summary>
+            ICE transport policy: "all" (default), "relay", "nohost".
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Core.Models.UpdaterConfig">
+            <summary>
+            Auto-updater configuration settings.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.UpdaterConfig.UpdateUrl">
+            <summary>
+            Update server URL.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.UpdaterConfig.PublicKey">
+            <summary>
+            Public key for update signature verification.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.UpdaterConfig.CheckIntervalHours">
+            <summary>
+            Update check interval in hours.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.UpdaterConfig.AutoUpdate">
+            <summary>
+            Enable automatic updates.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.UpdaterConfig.Channel">
+            <summary>
+            Update channel (stable, beta, alpha, canary).
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Core.Models.LoggingConfig">
+            <summary>
+            Logging configuration settings.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.LoggingConfig.Level">
+            <summary>
+            Log level (Debug, Information, Warning, Error).
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.LoggingConfig.FilePath">
+            <summary>
+            Log file path.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.LoggingConfig.MaxFileSizeBytes">
+            <summary>
+            Maximum log file size in bytes.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.LoggingConfig.MaxRetainedFiles">
+            <summary>
+            Maximum number of retained log files.
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Core.Models.ICapturer">
+            <summary>
+            Interface for screen capturers.
+            </summary>
+        </member>
+        <member name="E:UzakEkran.Agent.Core.Models.ICapturer.FrameCaptured">
+            <summary>
+            Event raised when a new frame is captured.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.ICapturer.IsCapturing">
+            <summary>
+            Gets whether the capturer is currently capturing.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Core.Models.ICapturer.StartAsync(System.IntPtr,System.Threading.CancellationToken)">
+            <summary>
+            Starts screen capture.
+            </summary>
+            <param name="windowHandle">Window handle to capture.</param>
+            <param name="cancellationToken">Cancellation token.</param>
+            <returns>True if capture started successfully.</returns>
+        </member>
+        <member name="M:UzakEkran.Agent.Core.Models.ICapturer.StopAsync">
+            <summary>
+            Stops screen capture.
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Core.Models.CapturedFrame">
+            <summary>
+            Represents a captured frame.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CapturedFrame.Texture">
+            <summary>
+            Gets or sets the captured texture (platform-specific).
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CapturedFrame.Width">
+            <summary>
+            Gets or sets the frame width.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CapturedFrame.Height">
+            <summary>
+            Gets or sets the frame height.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CapturedFrame.Timestamp">
+            <summary>
+            Gets or sets the frame timestamp.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CapturedFrame.FrameNumber">
+            <summary>
+            Gets or sets the frame number.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CapturedFrame.PixelData">
+            <summary>
+            Gets or sets the pixel data in BGRA format.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.CapturedFrame.DirtyRegions">
+            <summary>
+            Gets or sets the dirty regions.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Core.Models.CapturedFrame.Dispose">
+            <summary>
+            Disposes the frame resources.
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Core.Models.DirtyRegion">
+            <summary>
+            Represents a dirty (changed) region in a frame.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.DirtyRegion.X">
+            <summary>
+            Gets or sets the X coordinate.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.DirtyRegion.Y">
+            <summary>
+            Gets or sets the Y coordinate.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.DirtyRegion.Width">
+            <summary>
+            Gets or sets the width.
+            </summary>
+        </member>
+        <member name="P:UzakEkran.Agent.Core.Models.DirtyRegion.Height">
+            <summary>
+            Gets or sets the height.
+            </summary>
+        </member>
+    </members>
+</doc>

@@ -1,0 +1,191 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>UzakEkran.Agent.Input</name>
+    </assembly>
+    <members>
+        <member name="T:UzakEkran.Agent.Input.InputInjector">
+            <summary>
+            Windows input injection using SendInput API.
+            Supports mouse, keyboard, and touch input with high DPI awareness.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.#ctor(Microsoft.Extensions.Logging.ILogger{UzakEkran.Agent.Input.InputInjector},Microsoft.Extensions.Options.IOptions{UzakEkran.Agent.Core.Models.InputConfig})">
+            <summary>
+            Initializes a new instance of the <see cref="T:UzakEkran.Agent.Input.InputInjector"/> class.
+            </summary>
+            <param name="logger">The logger.</param>
+            <param name="config">The input configuration.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.InjectMouseMove(System.Int32,System.Int32,System.Boolean)">
+            <summary>
+            Injects a mouse move event.
+            </summary>
+            <param name="x">X coordinate.</param>
+            <param name="y">Y coordinate.</param>
+            <param name="absolute">Whether coordinates are absolute.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.InjectMouseDown(UzakEkran.Agent.Input.MouseButton)">
+            <summary>
+            Injects a mouse button down event.
+            </summary>
+            <param name="button">The mouse button.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.InjectMouseUp(UzakEkran.Agent.Input.MouseButton)">
+            <summary>
+            Injects a mouse button up event.
+            </summary>
+            <param name="button">The mouse button.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.InjectMouseWheel(System.Int32)">
+            <summary>
+            Injects a mouse wheel event.
+            </summary>
+            <param name="delta">Wheel delta.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.InjectKeyDown(System.UInt16,System.UInt16,System.Boolean)">
+            <summary>
+            Injects a key down event.
+            </summary>
+            <param name="virtualKey">Virtual key code.</param>
+            <param name="scanCode">Scan code.</param>
+            <param name="extended">Whether the key is extended.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.InjectKeyUp(System.UInt16,System.UInt16,System.Boolean)">
+            <summary>
+            Injects a key up event.
+            </summary>
+            <param name="virtualKey">Virtual key code.</param>
+            <param name="scanCode">Scan code.</param>
+            <param name="extended">Whether the key is extended.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.InjectText(System.String)">
+            <summary>
+            Injects text using Unicode input.
+            </summary>
+            <param name="text">Text to inject.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.InjectKeyPress(System.UInt16,System.UInt16,System.Boolean,System.Int32)">
+            <summary>
+            Injects a key press (down and up).
+            </summary>
+            <param name="virtualKey">Virtual key code.</param>
+            <param name="scanCode">Scan code.</param>
+            <param name="extended">Whether the key is extended.</param>
+            <param name="delayMs">Delay between down and up in milliseconds.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.InjectHotkey(System.UInt16[],System.UInt16)">
+            <summary>
+            Injects a hotkey combination.
+            </summary>
+            <param name="modifiers">Modifier keys.</param>
+            <param name="key">Main key.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.SetClipboardText(System.String)">
+            <summary>
+            Sets the clipboard text on the remote machine.
+            </summary>
+            <param name="text">Text to set on clipboard.</param>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.GetClipboardText">
+            <summary>
+            Gets the clipboard text from the remote machine.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.InputInjector.Dispose">
+            <summary>
+            Disposes the input injector.
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Input.MouseButton">
+            <summary>
+            Mouse button enumeration.
+            </summary>
+        </member>
+        <member name="F:UzakEkran.Agent.Input.MouseButton.Left">
+            <summary>
+            Left mouse button.
+            </summary>
+        </member>
+        <member name="F:UzakEkran.Agent.Input.MouseButton.Right">
+            <summary>
+            Right mouse button.
+            </summary>
+        </member>
+        <member name="F:UzakEkran.Agent.Input.MouseButton.Middle">
+            <summary>
+            Middle mouse button (scroll wheel).
+            </summary>
+        </member>
+        <member name="F:UzakEkran.Agent.Input.MouseButton.XButton1">
+            <summary>
+            First X button (typically back button).
+            </summary>
+        </member>
+        <member name="F:UzakEkran.Agent.Input.MouseButton.XButton2">
+            <summary>
+            Second X button (typically forward button).
+            </summary>
+        </member>
+        <member name="T:UzakEkran.Agent.Input.IInputInjector">
+            <summary>
+            Interface for input injection.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.IInputInjector.InjectMouseMove(System.Int32,System.Int32,System.Boolean)">
+            <summary>
+            Injects a mouse move event.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.IInputInjector.InjectMouseDown(UzakEkran.Agent.Input.MouseButton)">
+            <summary>
+            Injects a mouse button down event.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.IInputInjector.InjectMouseUp(UzakEkran.Agent.Input.MouseButton)">
+            <summary>
+            Injects a mouse button up event.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.IInputInjector.InjectMouseWheel(System.Int32)">
+            <summary>
+            Injects a mouse wheel event.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.IInputInjector.InjectKeyDown(System.UInt16,System.UInt16,System.Boolean)">
+            <summary>
+            Injects a key down event.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.IInputInjector.InjectKeyUp(System.UInt16,System.UInt16,System.Boolean)">
+            <summary>
+            Injects a key up event.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.IInputInjector.InjectText(System.String)">
+            <summary>
+            Injects text using Unicode input.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.IInputInjector.InjectKeyPress(System.UInt16,System.UInt16,System.Boolean,System.Int32)">
+            <summary>
+            Injects a key press (down and up).
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.IInputInjector.InjectHotkey(System.UInt16[],System.UInt16)">
+            <summary>
+            Injects a hotkey combination.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.IInputInjector.SetClipboardText(System.String)">
+            <summary>
+            Sets the clipboard text on the remote machine.
+            </summary>
+        </member>
+        <member name="M:UzakEkran.Agent.Input.IInputInjector.GetClipboardText">
+            <summary>
+            Gets the clipboard text from the remote machine.
+            </summary>
+        </member>
+    </members>
+</doc>
