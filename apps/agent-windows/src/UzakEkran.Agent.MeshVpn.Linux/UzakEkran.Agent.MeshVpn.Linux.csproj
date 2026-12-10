@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>UzakEkran.Agent.MeshVpn.Linux</RootNamespace>
+    <AssemblyName>UzakEkran.Agent.MeshVpn.Linux</AssemblyName>
+    <!-- Linux-specific build properties -->
+    <RuntimeIdentifiers>linux-x64;linux-arm64;linux-musl-x64;linux-musl-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\UzakEkran.Agent.Core\UzakEkran.Agent.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+  <!-- wireguard-go binary will be bundled for each runtime identifier -->
+  <ItemGroup Condition="'$(TargetFramework)' != 'net8.0-windows10.0.26100'">
+    <None Update="wireguard-go">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>wireguard-go</Link>
+    </None>
+  </ItemGroup>
+
+</Project>

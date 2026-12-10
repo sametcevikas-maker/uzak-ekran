@@ -5,6 +5,8 @@ import io from 'socket.io-client';
 type Socket = ReturnType<typeof io>;
 import { useAppStore } from '@/store';
 import type { ConnectionState, FileTransfer, ClipboardItem } from '@/types';
+import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
+import { deserialize, SynergyMessageType } from '@/lib/synergy/protocol';
 
 interface WebRTCContextValue {
   peerConnections: Map<string, RTCPeerConnection>;
@@ -28,6 +30,10 @@ interface WebRTCContextValue {
   sendClipboardImage: (computerId: string, dataUrl: string) => void;
   sendClipboardFiles: (computerId: string, fileNames: string[]) => void;
   requestClipboard: (computerId: string) => void;
+  // Synergy methods
+  sendSynergy: (computerId: string, data: ArrayBuffer) => void;
+  sendSynergyLayout: (computerId: string, layout: ScreenLayout) => void;
+  sendSynergyConfig: (computerId: string, config: SynergyConfig) => void;
 }
 
 const WebRTCContext = createContext<WebRTCContextValue | null>(null);
@@ -148,6 +154,10 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
     const clipboardChannel = pc.createDataChannel('clipboard', { ordered: true });
     setupDataChannel(computerId, clipboardChannel);
+
+    // Create Synergy data channel
+    const synergyChannel = pc.createDataChannel('synergy', { ordered: true });
+    setupDataChannel(computerId, synergyChannel);
 
     // Connect to signaling server via Socket.IO
     const socketUrl = signalingUrl.replace(/\/$/, '');
@@ -297,6 +307,77 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       case 'clipboard':
         handleClipboardMessage(computerId, msgType, new Uint8Array(buffer, 1));
         break;
+      case 'synergy':
+        handleSynergyMessage(computerId, new Uint8Array(buffer));
+        break;
+    }
+  };
+
+  const handleSynergyMessage = (computerId: string, data: Uint8Array) => {
+    try {
+      const result = deserialize(data);
+      if (!result) return;
+
+      const { type, payload, messageId } = result;
+      const parsedPayload = JSON.parse(payload);
+
+      console.log(`Synergy message from ${computerId}:`, SynergyMessageType[type], parsedPayload);
+
+      // Update store based on message type
+      switch (type) {
+        case SynergyMessageType.CursorPosition: {
+          // Update peer cursor position
+          useAppStore.setState((state) => ({
+            synergyPeers: state.synergyPeers.map((p): SynergyPeerState =>
+              p.computerId === computerId
+                ? { ...p, cursorPosition: { x: parsedPayload.x, y: parsedPayload.y }, lastSeen: Date.now() }
+                : p
+            ),
+          }));
+          break;
+        }
+        case SynergyMessageType.ScreenSwitch: {
+          // Update layout with new current screen
+          const currentLayout = useAppStore.getState().synergyLayout;
+          if (currentLayout) {
+            useAppStore.setState({
+              synergyLayout: {
+                ...currentLayout,
+                currentScreenId: parsedPayload.toScreenId,
+                version: currentLayout.version + 1,
+              },
+            });
+          }
+          break;
+        }
+        case SynergyMessageType.LayoutSync: {
+          // Update layout from peer
+          if (parsedPayload.layout) {
+            useAppStore.setState({ synergyLayout: parsedPayload.layout });
+          }
+          break;
+        }
+        case SynergyMessageType.ConfigUpdate: {
+          // Update config from peer
+          if (parsedPayload.config) {
+            useAppStore.setState({ synergyConfig: parsedPayload.config });
+          }
+          break;
+        }
+        case SynergyMessageType.Heartbeat: {
+          // Update peer last seen
+          useAppStore.setState((state) => ({
+            synergyPeers: state.synergyPeers.map((p): SynergyPeerState =>
+              p.computerId === computerId
+                ? { ...p, lastSeen: parsedPayload.timestamp }
+                : p
+            ),
+          }));
+          break;
+        }
+      }
+    } catch (e) {
+      console.error('Failed to handle Synergy message:', e);
     }
   };
 
@@ -674,6 +755,26 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     sendClipboardImage,
     sendClipboardFiles,
     requestClipboard,
+    // Synergy
+    sendSynergy: (computerId: string, data: ArrayBuffer) => sendData(computerId, 'synergy', data),
+    sendSynergyLayout: (computerId: string, layout: ScreenLayout) => {
+      const encoder = new TextEncoder();
+      const layoutBytes = encoder.encode(JSON.stringify({ layout }));
+      const buffer = new ArrayBuffer(1 + layoutBytes.length);
+      const view = new DataView(buffer);
+      view.setUint8(0, SynergyMessageType.LayoutSync);
+      new Uint8Array(buffer, 1, layoutBytes.length).set(layoutBytes);
+      sendData(computerId, 'synergy', buffer);
+    },
+    sendSynergyConfig: (computerId: string, config: SynergyConfig) => {
+      const encoder = new TextEncoder();
+      const configBytes = encoder.encode(JSON.stringify({ config }));
+      const buffer = new ArrayBuffer(1 + configBytes.length);
+      const view = new DataView(buffer);
+      view.setUint8(0, SynergyMessageType.ConfigUpdate);
+      new Uint8Array(buffer, 1, configBytes.length).set(configBytes);
+      sendData(computerId, 'synergy', buffer);
+    },
   };
 
   return (

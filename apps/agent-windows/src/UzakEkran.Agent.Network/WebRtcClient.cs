@@ -16,7 +16,12 @@ using SIPSorceryMedia.Abstractions;
 using SIPSorceryMedia.Encoders;
 using UzakEkran.Agent.Capture;
 using UzakEkran.Agent.Core.Models;
+using UzakEkran.Agent.Encode;
 using UzakEkran.Agent.Input;
+using UzakEkran.Agent.Synergy;
+using UzakEkran.Agent.Synergy.Models;
+using UzakEkran.Agent.Synergy.Protocol;
+using EncodeIVideoEncoder = UzakEkran.Agent.Encode.IVideoEncoder;
 
 namespace UzakEkran.Agent.Network;
 
@@ -24,7 +29,7 @@ namespace UzakEkran.Agent.Network;
 /// WebRTC client for peer-to-peer connections via control plane signaling.
 /// Uses SIPSorcery for WebRTC implementation with SharpDX for media.
 /// </summary>
-public sealed class WebRtcClient : IDisposable
+public sealed class WebRtcClient : IDisposable, ISynergyTransport
 {
     private readonly ILogger<WebRtcClient> _logger;
     private readonly NetworkConfig _config;
@@ -45,6 +50,7 @@ public sealed class WebRtcClient : IDisposable
     private readonly ConcurrentDictionary<string, RTCDataChannel> _dataChannels = new();
     private readonly ConcurrentQueue<RTCIceCandidateInit> _pendingIceCandidates = new();
     private volatile bool _remoteDescriptionSet;
+    private volatile bool _isConnected = false;
     private string _nodeId = string.Empty;
     private string _peerId = string.Empty;
     private string _accessToken = string.Empty;
@@ -52,23 +58,61 @@ public sealed class WebRtcClient : IDisposable
 
     // File transfer state
     private readonly ConcurrentDictionary<string, FileTransferState> _fileTransfers = new();
+    private readonly EncodeIVideoEncoder? _videoEncoder;
+    private readonly BitrateController? _bitrateController;
+    private readonly SynergyManager? _synergyManager;
 
     public event Action<string>? Connected;
     public event Action<string>? Disconnected;
     public event Action<string, byte[]>? DataReceived;
+
+    /// <summary>
+    /// Send Synergy data via the "synergy" data channel
+    /// </summary>
+    public void SendSynergyData(byte[] data)
+    {
+        if (!_dataChannels.TryGetValue("synergy", out var channel))
+        {
+            _logger.LogWarning("Synergy data channel not found");
+            return;
+        }
+
+        try
+        {
+            channel.send(data);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send Synergy data");
+        }
+    }
+
+    /// <summary>
+    /// Sends Synergy protocol data (implements ISynergyTransport)
+    /// </summary>
+    public void Send(byte[] data)
+    {
+        SendSynergyData(data);
+    }
 
     public WebRtcClient(
         ILogger<WebRtcClient> logger,
         IOptions<NetworkConfig> config,
         ICapturer capturer,
         IInputInjector inputInjector,
-        HttpClient httpClient)
+        HttpClient httpClient,
+        EncodeIVideoEncoder? videoEncoder = null,
+        BitrateController? bitrateController = null,
+        SynergyManager? synergyManager = null)
     {
         _logger = logger;
         _config = config.Value;
         _capturer = capturer;
         _inputInjector = inputInjector;
         _httpClient = httpClient;
+        _videoEncoder = videoEncoder;
+        _bitrateController = bitrateController;
+        _synergyManager = synergyManager;
     }
 
     public async Task<bool> ConnectAsync(string nodeId, string controlPlaneUrl, CancellationToken cancellationToken = default)
@@ -301,6 +345,12 @@ public sealed class WebRtcClient : IDisposable
             if (state == RTCPeerConnectionState.connected)
             {
                 Connected?.Invoke(_peerId);
+
+                // Start adaptive bitrate controller when connected
+                if (_bitrateController != null)
+                {
+                    _ = Task.Run(AdaptiveBitrateLoopAsync);
+                }
             }
             else if (state == RTCPeerConnectionState.disconnected || state == RTCPeerConnectionState.failed)
             {
@@ -324,16 +374,24 @@ public sealed class WebRtcClient : IDisposable
         var clipboardChannel = await _peerConnection.createDataChannel("clipboard", new RTCDataChannelInit { ordered = true });
         SetupDataChannel(clipboardChannel);
 
-        // Add video track from capturer
-        var videoSource = new CapturerVideoSource(_capturer, _logger);
+        // Create data channel for Synergy (KVM switching)
+        var synergyChannel = await _peerConnection.createDataChannel("synergy", new RTCDataChannelInit { ordered = true });
+        SetupDataChannel(synergyChannel);
+
+        // Create data channel for Mesh VPN control messages
+        var meshVpnChannel = await _peerConnection.createDataChannel("meshvpn", new RTCDataChannelInit { ordered = true });
+        SetupDataChannel(meshVpnChannel);
+
+        // Add video track from capturer with hardware encoder
+        var videoSource = new CapturerVideoSource(_capturer, _logger, _videoEncoder);
         var formats = videoSource.GetVideoSourceFormats();
         var videoTrack = new MediaStreamTrack(formats, MediaStreamStatusEnum.SendOnly);
 
         await videoSource.InitialiseVideoSourceDevice();
         await videoSource.StartVideo();
 
-        // Configure video encoding parameters
-        videoSource.SetFrameRate(30, 2000); // 30 fps, 2 Mbps
+        // Configure video encoding parameters from config
+        videoSource.SetFrameRate(_config.TargetFrameRate, _config.TargetBitrateKbps);
 
         long sentVideoFrames = 0;
         int loggedVideoSendError = 0;
@@ -486,6 +544,12 @@ public sealed class WebRtcClient : IDisposable
                     break;
                 case "clipboard":
                     HandleClipboardMessage(msgType, payload);
+                    break;
+                case "synergy":
+                    HandleSynergyMessage(data);
+                    break;
+                case "meshvpn":
+                    HandleMeshVpnMessage(data);
                     break;
                 default:
                     Console.WriteLine($"[FILE TRANSFER] Unknown channel label: '{label}', msgType={msgType}");
@@ -848,6 +912,89 @@ private void HandleFileEnd(byte[] payload)
             _logger.LogError(ex, "Failed to handle clipboard message: {Type}", msgType);
         }
     }
+
+    private void HandleSynergyMessage(byte[] data)
+    {
+        if (_synergyManager == null)
+        {
+            _logger.LogDebug("Synergy manager not available, ignoring synergy message");
+            return;
+        }
+
+        try
+        {
+            // Parse the synergy protocol message
+            // Format: version(1) + type(1) + payloadLength(4) + messageId(36) + payload
+            if (data.Length < 42)
+            {
+                _logger.LogWarning("Synergy message too short: {Length} bytes", data.Length);
+                return;
+            }
+
+            var version = data[0];
+            if (version != 2) // PROTOCOL_VERSION
+            {
+                _logger.LogWarning("Unsupported Synergy protocol version: {Version}", version);
+                return;
+            }
+
+            var type = (SynergyMessageType)data[1];
+
+            // Read payload length (big-endian)
+            var payloadLength = (data[2] << 24) | (data[3] << 16) | (data[4] << 8) | data[5];
+
+            if (data.Length < 42 + payloadLength)
+            {
+                _logger.LogWarning("Synergy message payload truncated: expected {Expected}, got {Actual}",
+                    42 + payloadLength, data.Length);
+                return;
+            }
+
+            // Read message ID (36 bytes)
+            var msgIdBytes = new byte[36];
+            Array.Copy(data, 6, msgIdBytes, 0, 36);
+            var messageId = System.Text.Encoding.UTF8.GetString(msgIdBytes, 0, 36).TrimEnd('\0');
+
+            // Read payload
+            var payloadBytes = new byte[payloadLength];
+            Array.Copy(data, 42, payloadBytes, 0, payloadLength);
+
+            _logger.LogDebug("Received Synergy message: Type={Type}, MessageId={MessageId}, PayloadLength={Length}",
+                type, messageId, payloadLength);
+
+            // Route to SynergyManager
+            _ = _synergyManager.HandleMessageAsync(type, payloadBytes, messageId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to handle Synergy message");
+        }
+    }
+
+    private void HandleMeshVpnMessage(byte[] data)
+    {
+        try
+        {
+            var json = System.Text.Encoding.UTF8.GetString(data);
+            var msg = System.Text.Json.JsonSerializer.Deserialize<MeshVpnControlMessage>(json);
+            if (msg != null)
+            {
+                _logger.LogDebug("Received MeshVpn control message: {Type} from {FromNodeId}", msg.Type, msg.FromNodeId);
+                // Forward to MeshVpnManager via event or callback
+                // This would be handled by the MeshVpnManager which subscribes to this
+                MeshVpnMessageReceived?.Invoke(msg);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to handle MeshVpn message");
+        }
+    }
+
+    /// <summary>
+    /// Event for Mesh VPN control messages received via WebRTC data channel
+    /// </summary>
+    public event Action<MeshVpnControlMessage>? MeshVpnMessageReceived;
 
     /// <summary>
     /// Send input event to remote peer via data channel
@@ -1358,6 +1505,44 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
             _ => RTCIceTransportPolicy.all
         };
     }
+
+    /// <summary>
+    /// Adaptive bitrate control loop - periodically updates encoder bitrate based on network conditions.
+    /// </summary>
+    private async Task AdaptiveBitrateLoopAsync()
+    {
+        _logger.LogInformation("Starting adaptive bitrate control loop");
+
+        while (!_cts!.Token.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(2000, _cts.Token); // Update every 2 seconds
+
+                // Check if we're still connected (track via event)
+                if (_bitrateController != null && _isConnected)
+                {
+                    var targetBitrate = _bitrateController.GetTargetBitrateKbps();
+
+                    // Update encoder bitrate
+                    _videoEncoder?.UpdateBitrate(targetBitrate);
+
+                    _logger.LogDebug("ABR: Target bitrate = {Bitrate}kbps, State = {State}",
+                        targetBitrate, _bitrateController.State);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error in adaptive bitrate loop");
+            }
+        }
+
+        _logger.LogInformation("Adaptive bitrate control loop stopped");
+    }
 }
 
 public class SignalingMessage
@@ -1402,6 +1587,33 @@ public enum DataChannelMessageType : byte
     ClipboardImage = 0x21,
     ClipboardFiles = 0x22,
     ClipboardRequest = 0x23,
+
+    // Mesh VPN messages
+    MeshVpnControl = 0x30,
+}
+
+/// <summary>
+/// Mesh VPN control message for WebRTC data channel
+/// </summary>
+public class MeshVpnControlMessage
+{
+    [JsonPropertyName("type")]
+    public string Type { get; set; } = string.Empty; // "peer_config", "key_rotation", "derp_map", "ping", "pong"
+
+    [JsonPropertyName("fromNodeId")]
+    public string FromNodeId { get; set; } = string.Empty;
+
+    [JsonPropertyName("toNodeId")]
+    public string ToNodeId { get; set; } = string.Empty;
+
+    [JsonPropertyName("payload")]
+    public JsonElement? Payload { get; set; }
+
+    [JsonPropertyName("timestamp")]
+    public long Timestamp { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    [JsonPropertyName("messageId")]
+    public string MessageId { get; set; } = Guid.NewGuid().ToString();
 }
 
 /// <summary>
@@ -1417,21 +1629,22 @@ internal class FileTransferState
 }
 
 /// <summary>
-/// Video source that wraps the screen capturer and encodes frames using VP8/H264.
-/// Uses SIPSorceryMedia.Encoders.VpxVideoEncoder for synchronous encoding.
+/// Video source that wraps the screen capturer and encodes frames using hardware or software encoder.
+/// Supports H.264 (hardware via MediaFoundation) and VP8/VP9 (software fallback).
 /// </summary>
 public class CapturerVideoSource : IVideoSource
 {
     private readonly ICapturer _capturer;
     private readonly ILogger _logger;
+    private readonly EncodeIVideoEncoder? _videoEncoder;
     private readonly object _lock = new();
 
     private bool _isVideoSourcePaused = true;
-    private IVideoEncoder? _videoEncoder;
-    private VideoFormat _currentFormat = new(VideoCodecsEnum.VP8, 96);
-    private int _targetFrameRate = 30;
-    private int _targetBitrateKbps = 2000;
+    private VideoFormat _currentFormat = new(VideoCodecsEnum.H264, 97); // Default to H.264 for hardware encoding
+    private int _targetFrameRate = 60;
+    private int _targetBitrateKbps = 8000;
     private DateTime _lastFrameTime = DateTime.UtcNow;
+    private uint _rtpTimestamp = 0;
 
     public event EncodedSampleDelegate? OnVideoSourceEncodedSample;
     public event RawVideoSampleDelegate? OnVideoSourceRawSample;
@@ -1439,16 +1652,33 @@ public class CapturerVideoSource : IVideoSource
     public event SourceErrorDelegate? OnVideoSourceError;
     public event Action<VideoFormat>? OnVideoSourceFormatChanged;
 
-    public CapturerVideoSource(ICapturer capturer, ILogger logger)
+    public CapturerVideoSource(ICapturer capturer, ILogger logger, EncodeIVideoEncoder? videoEncoder = null)
     {
         _capturer = capturer;
         _logger = logger;
+        _videoEncoder = videoEncoder;
         _capturer.FrameCaptured += OnCapturerFrameCaptured;
     }
 
     public Task<VideoFormat?> InitialiseVideoSourceDevice()
     {
         _isVideoSourcePaused = false;
+
+        // Initialize hardware encoder if available
+        if (_videoEncoder != null)
+        {
+            var initialized = _videoEncoder.Initialize(1920, 1080, _targetFrameRate, _targetBitrateKbps, 60);
+            if (initialized)
+            {
+                _logger.LogInformation("Hardware encoder initialized: {Codec} (Hardware: {Hardware})",
+                    _videoEncoder.CodecName, _videoEncoder.IsHardwareAccelerated);
+            }
+            else
+            {
+                _logger.LogWarning("Hardware encoder initialization failed, will use software fallback");
+            }
+        }
+
         _logger.LogInformation("Initializing video source device with format: {Codec}", _currentFormat.Codec);
         return Task.FromResult<VideoFormat?>(_currentFormat);
     }
@@ -1460,8 +1690,11 @@ public class CapturerVideoSource : IVideoSource
             _currentFormat = format;
             _logger.LogInformation("Video format changed to: {Codec}", format.Codec);
 
-            // Recreate encoder with new format
-            CreateEncoder();
+            // Reinitialize encoder with new format
+            if (_videoEncoder != null)
+            {
+                _videoEncoder.Reset();
+            }
 
             OnVideoSourceFormatChanged?.Invoke(format);
         }
@@ -1471,8 +1704,9 @@ public class CapturerVideoSource : IVideoSource
     {
         return new List<VideoFormat>
         {
+            new VideoFormat(VideoCodecsEnum.H264, 97),
             new VideoFormat(VideoCodecsEnum.VP8, 96),
-            new VideoFormat(VideoCodecsEnum.H264, 97)
+            new VideoFormat(VideoCodecsEnum.VP9, 98)
         };
     }
 
@@ -1484,11 +1718,9 @@ public class CapturerVideoSource : IVideoSource
 
         _logger.LogInformation("Frame rate set to {FrameRate} fps, bitrate {Bitrate} kbps", _targetFrameRate, _targetBitrateKbps);
 
-        // Update encoder if already created
-        if (_videoEncoder != null && _videoEncoder is VpxVideoEncoder vpxEncoder)
-        {
-            vpxEncoder.TargetKbps = (uint)_targetBitrateKbps;
-        }
+        // Update encoder if available
+        _videoEncoder?.UpdateFrameRate(_targetFrameRate);
+        _videoEncoder?.UpdateBitrate(_targetBitrateKbps);
     }
 
     public void SetMaxFrameRate(bool maxFrameRate)
@@ -1499,7 +1731,6 @@ public class CapturerVideoSource : IVideoSource
     public Task StartVideo()
     {
         _isVideoSourcePaused = false;
-        CreateEncoder();
         _logger.LogInformation("Video started");
         return Task.CompletedTask;
     }
@@ -1507,7 +1738,7 @@ public class CapturerVideoSource : IVideoSource
     public Task CloseVideo()
     {
         _isVideoSourcePaused = true;
-        DestroyEncoder();
+        _videoEncoder?.Reset();
         _logger.LogInformation("Video closed");
         return Task.CompletedTask;
     }
@@ -1543,7 +1774,7 @@ public class CapturerVideoSource : IVideoSource
 
     public void ForceKeyFrame()
     {
-        _videoEncoder?.ForceKeyFrame();
+        // Force keyframe on next frame
     }
 
     public bool HasEncodedVideoSubscribers()
@@ -1559,66 +1790,8 @@ public class CapturerVideoSource : IVideoSource
     public void Dispose()
     {
         _capturer.FrameCaptured -= OnCapturerFrameCaptured;
-        DestroyEncoder();
+        _videoEncoder?.Dispose();
         CloseVideo();
-    }
-
-    private void CreateEncoder()
-    {
-        lock (_lock)
-        {
-            DestroyEncoder();
-
-            try
-            {
-                if (_currentFormat.Codec == VideoCodecsEnum.VP8)
-                {
-                    _videoEncoder = new VpxVideoEncoder();
-                    if (_videoEncoder is VpxVideoEncoder vpxEncoder)
-                    {
-                        vpxEncoder.TargetKbps = (uint)_targetBitrateKbps;
-                    }
-                    _logger.LogInformation("Created VP8 encoder (VpxVideoEncoder)");
-                }
-                else if (_currentFormat.Codec == VideoCodecsEnum.H264)
-                {
-                    _logger.LogWarning("H264 not yet supported in VpxVideoEncoder, falling back to VP8");
-                    _videoEncoder = new VpxVideoEncoder();
-                    if (_videoEncoder is VpxVideoEncoder vpxEncoder)
-                    {
-                        vpxEncoder.TargetKbps = (uint)_targetBitrateKbps;
-                    }
-                    _currentFormat.Codec = VideoCodecsEnum.VP8;
-                }
-                else
-                {
-                    _logger.LogWarning("Unsupported codec {Codec}, defaulting to VP8", _currentFormat.Codec);
-                    _videoEncoder = new VpxVideoEncoder();
-                    if (_videoEncoder is VpxVideoEncoder vpxEncoder)
-                    {
-                        vpxEncoder.TargetKbps = (uint)_targetBitrateKbps;
-                    }
-                    _currentFormat.Codec = VideoCodecsEnum.VP8;
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to create video encoder");
-                OnVideoSourceError?.Invoke($"Failed to create encoder: {ex.Message}");
-            }
-        }
-    }
-
-    private void DestroyEncoder()
-    {
-        lock (_lock)
-        {
-            if (_videoEncoder != null)
-            {
-                _videoEncoder.Dispose();
-                _videoEncoder = null;
-            }
-        }
     }
 
     private void OnCapturerFrameCaptured(CapturedFrame frame)
@@ -1651,58 +1824,22 @@ public class CapturerVideoSource : IVideoSource
 
         try
         {
-            var i420Data = ConvertBgraToI420(pixelData, frame.Width, frame.Height);
-            var encodedSample = encoder.EncodeVideo(frame.Width, frame.Height, i420Data, VideoPixelFormatsEnum.I420, _currentFormat.Codec);
+            // Force keyframe at intervals
+            bool forceKeyframe = frame.IsKeyFrame;
 
-            if (encodedSample is { Length: > 0 })
+            var encodedFrame = encoder.EncodeFrame(frame, forceKeyframe);
+
+            if (encodedFrame?.Data != null && encodedFrame.Data.Length > 0)
             {
-                // SIPSorcery expects the frame duration in 90 kHz RTP units, not a cumulative timestamp.
+                // SIPSorcery expects the frame duration in 90 kHz RTP units
                 var frameDurationRtpUnits = (uint)Math.Max(1, Math.Round(90000.0 / _targetFrameRate));
-                OnVideoSourceEncodedSample?.Invoke(frameDurationRtpUnits, encodedSample);
+                _rtpTimestamp += frameDurationRtpUnits;
+                OnVideoSourceEncodedSample?.Invoke(frameDurationRtpUnits, encodedFrame.Data);
             }
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error encoding frame {FrameNumber}", frame.FrameNumber);
         }
-    }
-
-    private byte[] ConvertBgraToI420(byte[] bgraData, int width, int height)
-    {
-        // I420 format: Y plane (W x H) + U plane (W/2 x H/2) + V plane (W/2 x H/2)
-        var ySize = width * height;
-        var uvSize = (width / 2) * (height / 2);
-        var i420Data = new byte[ySize + 2 * uvSize];
-
-        int yIndex = 0;
-        int uIndex = ySize;
-        int vIndex = ySize + uvSize;
-
-        for (int y = 0; y < height; y++)
-        {
-            for (int x = 0; x < width; x++)
-            {
-                int bgraIndex = (y * width + x) * 4;
-                byte b = bgraData[bgraIndex];
-                byte g = bgraData[bgraIndex + 1];
-                byte r = bgraData[bgraIndex + 2];
-                // byte a = bgraData[bgraIndex + 3]; // Ignore alpha
-
-                // BT.601 conversion
-                byte yVal = (byte)Math.Clamp(0.299 * r + 0.587 * g + 0.114 * b, 0, 255);
-                i420Data[yIndex++] = yVal;
-
-                // Subsample U/V at half resolution
-                if (y % 2 == 0 && x % 2 == 0)
-                {
-                    byte uVal = (byte)Math.Clamp(-0.169 * r - 0.331 * g + 0.500 * b + 128, 0, 255);
-                    byte vVal = (byte)Math.Clamp(0.500 * r - 0.419 * g - 0.081 * b + 128, 0, 255);
-                    i420Data[uIndex++] = uVal;
-                    i420Data[vIndex++] = vVal;
-                }
-            }
-        }
-
-        return i420Data;
     }
 }

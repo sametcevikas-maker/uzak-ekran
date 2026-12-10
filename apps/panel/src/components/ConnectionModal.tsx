@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useWebRTC } from './WebRTCProvider';
 import { useAppStore } from '@/store';
-import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw } from 'lucide-react';
+import { useWebRTCStats } from '@/hooks/useWebRTCStats';
+import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Gauge, Cpu } from 'lucide-react';
 
 interface ConnectionModalProps {
   // Controlled by store
@@ -21,6 +22,13 @@ export function ConnectionModal() {
   const computer = selectedComputerId ? getComputer(selectedComputerId) : null;
   const connection = selectedComputerId ? getConnection(selectedComputerId) : null;
   const pc = selectedComputerId ? peerConnections.get(selectedComputerId) : null;
+
+  // WebRTC stats monitoring
+  const { stats: webrtcStats, isCollecting } = useWebRTCStats({
+    peerConnection: pc ?? null,
+    enabled: !!pc,
+    interval: 1000
+  });
 
   // Attach video stream when track is available
   useEffect(() => {
@@ -357,13 +365,55 @@ export function ConnectionModal() {
           </div>
         ) : null}
 
-        {/* Stats Overlay (Dev) */}
-        {process.env.NODE_ENV === 'development' && connection && (
+        {/* Stats Overlay (Dev + Production) */}
+        {(process.env.NODE_ENV === 'development' || webrtcStats) && (connection?.status === 'connected' || webrtcStats) && (
           <div className="absolute bottom-4 left-4 bg-black/70 text-white text-xs p-2 rounded font-mono pointer-events-none">
-            <div>Latency: {connection.latency}ms</div>
-            <div>Bitrate: {((connection.bitrate || 0) / 1_000_000).toFixed(1)} Mbps</div>
-            <div>FPS: {connection.fps}</div>
-            <div>Quality: {connection.quality}</div>
+            {webrtcStats ? (
+              <React.Fragment>
+                <div className="flex items-center gap-1 mb-1">
+                  <Gauge className="w-3 h-3" />
+                  <span className="font-medium">WebRTC Stats</span>
+                  <span className={`px-1.5 py-0.5 rounded text-xs ${
+                    webrtcStats.quality === 'excellent' ? 'bg-green-500' :
+                    webrtcStats.quality === 'good' ? 'bg-blue-500' :
+                    webrtcStats.quality === 'fair' ? 'bg-yellow-500' : 'bg-red-500'
+                  }`}>
+                    {webrtcStats.quality}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div><span className="text-muted-foreground">Latency:</span> {webrtcStats.rtt}ms</div>
+                  <div><span className="text-muted-foreground">Jitter:</span> {webrtcStats.jitter}ms</div>
+                  <div><span className="text-muted-foreground">Packet Loss:</span> {(webrtcStats.packetLoss * 100).toFixed(2)}%</div>
+                  <div><span className="text-muted-foreground">FPS:</span> {webrtcStats.videoFps}</div>
+                  <div><span className="text-muted-foreground">Bitrate:</span> {webrtcStats.videoBitrate} kbps</div>
+                  <div><span className="text-muted-foreground">Resolution:</span> {webrtcStats.videoWidth}x{webrtcStats.videoHeight}</div>
+                  <div><span className="text-muted-foreground">Codec:</span> {webrtcStats.videoCodec.toUpperCase()}</div>
+                  <div><span className="text-muted-foreground">ICE:</span> {webrtcStats.iceState || 'N/A'}</div>
+                </div>
+                {webrtcStats.audioBitrate > 0 && (
+                  <div className="mt-1 border-t border-white/20 pt-1">
+                    <div className="flex items-center gap-1 text-xs">
+                      <span className="text-muted-foreground">Audio:</span>
+                      <span>{webrtcStats.audioBitrate} kbps ({webrtcStats.audioCodec.toUpperCase()})</span>
+                    </div>
+                  </div>
+                )}
+              </React.Fragment>
+            ) : (
+              <React.Fragment>
+                <div className="flex items-center gap-1 mb-1">
+                  <Gauge className="w-3 h-3" />
+                  <span className="font-medium">Legacy Stats</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div><span className="text-muted-foreground">Latency:</span> {connection?.latency ?? 0}ms</div>
+                  <div><span className="text-muted-foreground">Bitrate:</span> {(((connection?.bitrate ?? 0) / 1_000_000).toFixed(1))} Mbps</div>
+                  <div><span className="text-muted-foreground">FPS:</span> {connection?.fps ?? 0}</div>
+                  <div><span className="text-muted-foreground">Quality:</span> {connection?.quality ?? 'unknown'}</div>
+                </div>
+              </React.Fragment>
+            )}
           </div>
         )}
       </div>

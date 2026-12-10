@@ -18,8 +18,13 @@ using Microsoft.Extensions.Options;
 using Microsoft.Win32;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Capture;
+using UzakEkran.Agent.Encode;
 using UzakEkran.Agent.Input;
+// using UzakEkran.Agent.MeshVpn; // TODO: Re-enable when new MeshVpn implementation is ready
 using UzakEkran.Agent.Network;
+using UzakEkran.Agent.Synergy;
+using UzakEkran.Agent.Synergy.Models;
+using UzakEkran.Agent.Synergy.Protocol;
 using UzakEkran.Agent.Updater;
 
 namespace UzakEkran.Agent;
@@ -110,6 +115,51 @@ internal sealed class Program
             builder.Services.Configure<NetworkConfig>(builder.Configuration.GetSection("Agent:Network"));
             builder.Services.Configure<UpdaterConfig>(builder.Configuration.GetSection("Agent:Updater"));
             builder.Services.Configure<LoggingConfig>(builder.Configuration.GetSection("Agent:Logging"));
+            builder.Services.Configure<SynergyConfig>(builder.Configuration.GetSection("Agent:Synergy"));
+            builder.Services.Configure<MeshVpnConfig>(builder.Configuration.GetSection("Agent:MeshVpn"));
+
+            // Encoder services
+            builder.Services.AddSingleton<IVideoEncoder>(sp =>
+            {
+                var logger = sp.GetRequiredService<ILogger<MediaFoundationH264Encoder>>();
+                var netConfig = sp.GetRequiredService<IOptions<NetworkConfig>>().Value;
+                if (netConfig.EnableHardwareEncoding && netConfig.PreferredCodec.Equals("h264", StringComparison.OrdinalIgnoreCase))
+                {
+                    var encoder = new MediaFoundationH264Encoder(logger);
+                    // Initialize with default values, will be reconfigured on connect
+                    encoder.Initialize(1920, 1080, netConfig.TargetFrameRate, netConfig.TargetBitrateKbps, 60);
+                    return encoder;
+                }
+                return VideoEncoderFactory.CreateBestEncoder(netConfig.PreferredCodec, netConfig.EnableHardwareEncoding, logger);
+            });
+
+            builder.Services.AddSingleton<BitrateController>(sp =>
+            {
+                var logger = sp.GetRequiredService<ILogger<BitrateController>>();
+                var netConfig = sp.GetRequiredService<IOptions<NetworkConfig>>().Value;
+                return new BitrateController(logger, new BitrateControllerConfig
+                {
+                    StartBitrateKbps = netConfig.TargetBitrateKbps,
+                    MinBitrateKbps = 500,
+                    MaxBitrateKbps = 30000
+                });
+            });
+
+            // Synergy services
+            builder.Services.AddSingleton<ScreenLayoutManager>();
+            builder.Services.AddSingleton<EdgeDetector>();
+            builder.Services.AddSingleton<SynergyProtocol>();
+            builder.Services.AddSingleton<SynergyManager>();
+            builder.Services.AddHostedService<SynergyManager>();
+
+            // Mesh VPN services - TODO: Re-enable with new MeshVpn abstraction
+            // builder.Services.AddHttpClient<MeshTopology>();
+            // builder.Services.AddSingleton<NatTraversal>();
+            // builder.Services.AddSingleton<DerpClient>();
+            // builder.Services.AddSingleton<WireGuardManager>();
+            // builder.Services.AddSingleton<MeshTopology>();
+            // builder.Services.AddSingleton<MeshVpnManager>();
+            // builder.Services.AddHostedService<MeshVpnManager>();
 
             builder.Services.AddHttpClient<WebRtcClient>();
             builder.Services.AddSingleton<ICapturer, WgcCapturer>();
@@ -119,7 +169,11 @@ internal sealed class Program
                 sp.GetRequiredService<IOptions<NetworkConfig>>(),
                 sp.GetRequiredService<ICapturer>(),
                 sp.GetRequiredService<IInputInjector>(),
-                sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(WebRtcClient))));
+                sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(WebRtcClient)),
+                sp.GetRequiredService<IVideoEncoder>(),
+                sp.GetRequiredService<BitrateController>()));
+            // Register WebRtcClient as ISynergyTransport for SynergyManager
+            builder.Services.AddSingleton<ISynergyTransport>(sp => sp.GetRequiredService<WebRtcClient>());
             builder.Services.AddSingleton<AutoUpdater>();
             builder.Services.AddHostedService<AgentHostedService>();
 

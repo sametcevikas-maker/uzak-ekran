@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist, devtools } from 'zustand/middleware';
 import type { Computer, ConnectionState, FileTransfer, ClipboardItem, Screenshot, Notification, Settings, AuthState } from '@/types';
+import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
 
 // Polyfill for crypto.randomUUID (Node.js < 14.17 / older browsers)
 if (typeof globalThis.crypto === 'undefined') {
@@ -57,10 +58,21 @@ interface AppState {
   settings: Settings;
   updateSettings: (settings: Partial<Settings>) => void;
 
+  // Synergy
+  synergyConfig: SynergyConfig | null;
+  setSynergyConfig: (config: SynergyConfig) => void;
+  updateSynergyConfig: (config: Partial<SynergyConfig>) => void;
+  synergyLayout: ScreenLayout | null;
+  setSynergyLayout: (layout: ScreenLayout) => void;
+  synergyPeers: SynergyPeerState[];
+  setSynergyPeers: (peers: SynergyPeerState[]) => void;
+  synergyEnabled: boolean;
+  setSynergyEnabled: (enabled: boolean) => void;
+
   // UI State
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
-  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots';
+  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy';
   setActiveView: (view: AppState['activeView']) => void;
   selectedComputerId: string | null;
   setSelectedComputerId: (id: string | null) => void;
@@ -83,6 +95,23 @@ const defaultAuth: AuthState = {
   token: null,
   refreshToken: null,
   authenticated: false,
+};
+
+const defaultSynergyConfig: SynergyConfig = {
+  enabled: false,
+  layout: {
+    screens: [],
+    currentScreenId: '',
+    version: 1,
+  },
+  hotkey: {
+    modifiers: ['ctrl', 'alt', 'shift'],
+    key: 'M',
+  },
+  edgeThreshold: 5,
+  warpEnabled: true,
+  focusFollowsMouse: true,
+  debounceMs: 50,
 };
 
 export const useAppStore = create<AppState>()(
@@ -171,6 +200,18 @@ export const useAppStore = create<AppState>()(
         // Settings
         settings: defaultSettings,
         updateSettings: (settings) => set((state) => ({ settings: { ...state.settings, ...settings } })),
+
+        // Synergy
+        synergyConfig: defaultSynergyConfig,
+        setSynergyConfig: (config) => set({ synergyConfig: config }),
+        updateSynergyConfig: (config) => set((state) => ({ synergyConfig: state.synergyConfig ? { ...state.synergyConfig, ...config } : null })),
+        synergyLayout: null,
+        setSynergyLayout: (layout) => set({ synergyLayout: layout }),
+        synergyPeers: [],
+        setSynergyPeers: (peers: SynergyPeerState[] | ((prev: SynergyPeerState[]) => SynergyPeerState[])) =>
+          set((state) => ({ synergyPeers: typeof peers === 'function' ? peers(state.synergyPeers) : peers })),
+        synergyEnabled: false,
+        setSynergyEnabled: (enabled) => set({ synergyEnabled: enabled }),
 
         // UI State
         sidebarOpen: true,

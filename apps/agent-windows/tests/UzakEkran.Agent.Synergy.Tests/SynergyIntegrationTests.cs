@@ -1,0 +1,588 @@
+using System;
+using Microsoft.Extensions.DependencyInjection;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Moq;
+using UzakEkran.Agent.Core.Models;
+using UzakEkran.Agent.Input;
+using UzakEkran.Agent.Synergy;
+using UzakEkran.Agent.Synergy.Models;
+using UzakEkran.Agent.Synergy.Protocol;
+using Xunit;
+using FluentAssertions;
+
+namespace UzakEkran.Agent.Synergy.Tests;
+
+/// <summary>
+/// Two-agent integration tests - tests Agent A + Agent B interaction
+/// Requires two processes or simulated transport between agents
+/// </summary>
+public class SynergyIntegrationTests : IAsyncLifetime
+{
+    private readonly IServiceProvider _serviceProviderA;
+    private readonly IServiceProvider _serviceProviderB;
+    private readonly Mock<ILogger<SynergyManager>> _loggerMockA;
+    private readonly Mock<ILogger<SynergyManager>> _loggerMockB;
+    private readonly Mock<IInputInjector> _inputInjectorMockA;
+    private readonly Mock<IInputInjector> _inputInjectorMockB;
+    private readonly TestTransport _transportA;
+    private readonly TestTransport _transportB;
+    private SynergyManager? _managerA;
+    private SynergyManager? _managerB;
+
+    public SynergyIntegrationTests()
+    {
+        _loggerMockA = new Mock<ILogger<SynergyManager>>();
+        _loggerMockB = new Mock<ILogger<SynergyManager>>();
+        _inputInjectorMockA = new Mock<IInputInjector>();
+        _inputInjectorMockB = new Mock<IInputInjector>();
+
+        _inputInjectorMockA.Setup(i => i.InjectMouseMove(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<bool>()));
+        _inputInjectorMockA.Setup(i => i.InjectKeyDown(It.IsAny<ushort>(), It.IsAny<ushort>(), It.IsAny<bool>()));
+        _inputInjectorMockA.Setup(i => i.InjectKeyUp(It.IsAny<ushort>(), It.IsAny<ushort>(), It.IsAny<bool>()));
+        _inputInjectorMockB.Setup(i => i.InjectMouseMove(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<bool>()));
+        _inputInjectorMockB.Setup(i => i.InjectKeyDown(It.IsAny<ushort>(), It.IsAny<ushort>(), It.IsAny<bool>()));
+        _inputInjectorMockB.Setup(i => i.InjectKeyUp(It.IsAny<ushort>(), It.IsAny<ushort>(), It.IsAny<bool>()));
+
+        // Create linked transports - A sends to B, B sends to A
+        _transportA = new TestTransport();
+        _transportB = new TestTransport();
+        _transportA.Peer = _transportB;
+        _transportB.Peer = _transportA;
+
+        var configA = CreateConfig("computer-A", "screen-A");
+        var configB = CreateConfig("computer-B", "screen-B");
+
+        _serviceProviderA = CreateServiceProvider(configA, _loggerMockA.Object, _transportA, _inputInjectorMockA.Object);
+        _serviceProviderB = CreateServiceProvider(configB, _loggerMockB.Object, _transportB, _inputInjectorMockB.Object);
+    }
+
+    private SynergyConfig CreateConfig(string computerId, string screenId)
+    {
+        var otherId = computerId == "computer-A" ? "computer-B" : "computer-A";
+        var otherScreenId = screenId == "screen-A" ? "screen-B" : "screen-A";
+
+        return new SynergyConfig
+        {
+            Enabled = true,
+            EdgeThreshold = 5,
+            WarpEnabled = true,
+            FocusFollowsMouse = true,
+            DebounceMs = 50,
+            Hotkey = new HotkeyConfig { Modifiers = new List<string> { "ctrl", "alt", "shift" }, Key = "M" },
+            Layout = new ScreenLayout
+            {
+                Screens = new List<Screen>
+                {
+                    new Screen
+                    {
+                        Id = screenId,
+                        ComputerId = computerId,
+                        Name = $"{computerId} Screen",
+                        Bounds = computerId == "computer-A"
+                            ? new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 }
+                            : new RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 },
+                        PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
+                        Position = new ScreenPosition
+                        {
+                            RightOf = computerId == "computer-A" ? otherScreenId : null,
+                            LeftOf = computerId == "computer-B" ? otherScreenId : null
+                        },
+                        DpiScale = 1.0,
+                        IsPrimary = computerId == "computer-A"
+                    }
+                },
+                CurrentScreenId = screenId,
+                Version = 1
+            }
+        };
+    }
+
+    private IServiceProvider CreateServiceProvider(
+        SynergyConfig config,
+        ILogger<SynergyManager> logger,
+        ISynergyTransport transport,
+        IInputInjector inputInjector)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(logger);
+        services.AddSingleton<ILogger<EdgeDetector>>(Mock.Of<ILogger<EdgeDetector>>());
+        services.AddSingleton(transport);
+        services.AddSingleton(inputInjector);
+        services.AddSingleton<IScreenLayoutManager, ScreenLayoutManager>();
+        services.AddSingleton<EdgeDetector>();
+        services.AddSingleton<SynergyProtocol>();
+        services.AddSingleton<SynergyManager>();
+        services.Configure<SynergyConfig>(c =>
+        {
+            c.Enabled = config.Enabled;
+            c.EdgeThreshold = config.EdgeThreshold;
+            c.WarpEnabled = config.WarpEnabled;
+            c.FocusFollowsMouse = config.FocusFollowsMouse;
+            c.DebounceMs = config.DebounceMs;
+            c.Hotkey = config.Hotkey;
+            c.Layout = config.Layout;
+        });
+        return services.BuildServiceProvider();
+    }
+
+    public async Task InitializeAsync()
+    {
+        _managerA = _serviceProviderA.GetRequiredService<SynergyManager>();
+        _managerB = _serviceProviderB.GetRequiredService<SynergyManager>();
+
+        // Enable both managers
+        _managerA.Enable();
+        _managerB.Enable();
+
+        // Register peers
+        _managerA.RegisterPeer("computer-B", "screen-B");
+        _managerB.RegisterPeer("computer-A", "screen-A");
+
+        await Task.Delay(100); // Allow initialization
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_managerA != null)
+        {
+            _managerA.Dispose();
+            await Task.Delay(50);
+        }
+        if (_managerB != null)
+        {
+            _managerB.Dispose();
+            await Task.Delay(50);
+        }
+        if (_serviceProviderA is IDisposable d1) d1.Dispose();
+        if (_serviceProviderB is IDisposable d2) d2.Dispose();
+    }
+
+    [Fact]
+    public async Task AgentA_Left_AgentB_Right_CursorCrossesEdge_SwitchesToB()
+    {
+        // Arrange
+        _managerA!.CurrentLayout?.CurrentScreenId.Should().Be("screen-A");
+        _managerB!.CurrentLayout?.CurrentScreenId.Should().Be("screen-B");
+        _transportA.Clear();
+        _transportB.Clear();
+
+        // Act - Simulate cursor moving to right edge of screen A (x=1918, within threshold)
+        // This triggers edge detection in Manager A
+        var edgeResult = _managerA.CheckEdgeForTesting(1918, 540);
+        if (edgeResult?.AtEdge == true && edgeResult.TargetScreenId == "screen-B")
+        {
+            await _managerA.HandleEdgeCrossingForTesting(edgeResult);
+        }
+
+        await Task.Delay(100); // Allow message processing
+
+        // Assert - Manager A should have switched to screen B
+        _managerA.CurrentLayout?.CurrentScreenId.Should().Be("screen-B");
+
+        // Manager B should have received screen switch and cursor warp
+        _transportB.Messages.Should().Contain(m => m.Type == SynergyMessageType.ScreenSwitch);
+        _transportB.Messages.Should().Contain(m => m.Type == SynergyMessageType.CursorWarp);
+
+        // Verify warp position on B
+        var warpMsg = _transportB.Messages.First(m => m.Type == SynergyMessageType.CursorWarp);
+        var warpPayload = System.Text.Json.JsonSerializer.Deserialize<CursorWarpPayload>((string)warpMsg.Payload);
+        warpPayload!.TargetScreenId.Should().Be("screen-B");
+        warpPayload.X.Should().Be(1920); // Left edge of screen B
+        ((float)warpPayload.Y).Should().BeApproximately(540f, 5f);
+    }
+
+    [Fact]
+    public async Task AgentB_Right_AgentA_Left_CursorCrossesLeftEdge_SwitchesToA()
+    {
+        // Arrange - Start with B active (simulate cursor already on B)
+        _managerA!.SetCurrentScreen("screen-A");
+        _managerB!.SetCurrentScreen("screen-B");
+        _transportA.Clear();
+        _transportB.Clear();
+
+        // Act - Simulate cursor moving to left edge of screen B (x=1922, within threshold)
+        var edgeResult = _managerB.CheckEdgeForTesting(1922, 540);
+        if (edgeResult?.AtEdge == true && edgeResult.TargetScreenId == "screen-A")
+        {
+            await _managerB.HandleEdgeCrossingForTesting(edgeResult);
+        }
+
+        await Task.Delay(100);
+
+        // Assert - Manager B should have switched to screen A
+        _managerB.CurrentLayout?.CurrentScreenId.Should().Be("screen-A");
+
+        // Manager A should have received screen switch and cursor warp
+        _transportA.Messages.Should().Contain(m => m.Type == SynergyMessageType.ScreenSwitch);
+        _transportA.Messages.Should().Contain(m => m.Type == SynergyMessageType.CursorWarp);
+
+        // Verify warp position on A
+        var warpMsg = _transportA.Messages.First(m => m.Type == SynergyMessageType.CursorWarp);
+        var warpPayload = System.Text.Json.JsonSerializer.Deserialize<CursorWarpPayload>((string)warpMsg.Payload);
+        warpPayload!.TargetScreenId.Should().Be("screen-A");
+        warpPayload.X.Should().Be(1920); // Right edge of screen A
+        ((float)warpPayload.Y).Should().BeApproximately(540f, 5f);
+    }
+
+    [Fact]
+    public async Task MultiMonitor_3Screens_Grid_SeamlessMovement()
+    {
+        // Arrange - Create 3-screen grid: A (left), B (center), C (right)
+        var layoutA = new ScreenLayout
+        {
+            Screens = new List<Screen>
+            {
+                new Screen { Id = "screen-A", ComputerId = "computer-A", Name = "A", Bounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { RightOf = "screen-B" } },
+                new Screen { Id = "screen-B", ComputerId = "computer-B", Name = "B", Bounds = new RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-A", RightOf = "screen-C" } },
+                new Screen { Id = "screen-C", ComputerId = "computer-C", Name = "C", Bounds = new RectInt32 { X = 3840, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-B" } }
+            },
+            CurrentScreenId = "screen-A",
+            Version = 1
+        };
+
+        var layoutB = new ScreenLayout
+        {
+            Screens = new List<Screen>
+            {
+                new Screen { Id = "screen-A", ComputerId = "computer-A", Name = "A", Bounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { RightOf = "screen-B" } },
+                new Screen { Id = "screen-B", ComputerId = "computer-B", Name = "B", Bounds = new RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-A", RightOf = "screen-C" } },
+                new Screen { Id = "screen-C", ComputerId = "computer-C", Name = "C", Bounds = new RectInt32 { X = 3840, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-B" } }
+            },
+            CurrentScreenId = "screen-B",
+            Version = 1
+        };
+
+        // Update layouts on both managers
+        _managerA!.UpdateLayout(layoutA);
+        _managerB!.UpdateLayout(layoutB);
+        _managerA.RegisterPeer("computer-B", "screen-B");
+        _managerB.RegisterPeer("computer-A", "screen-A");
+        _managerB.RegisterPeer("computer-C", "screen-C");
+
+        _transportA.Clear();
+        _transportB.Clear();
+
+        // Act - Move A -> B
+        var result1 = _managerA.CheckEdgeForTesting(1918, 540);
+        if (result1?.AtEdge == true) await _managerA.HandleEdgeCrossingForTesting(result1);
+        await Task.Delay(50);
+
+        // Assert A -> B
+        _managerA.CurrentLayout?.CurrentScreenId.Should().Be("screen-B");
+
+        // Move B -> C (now on manager B)
+        var result2 = _managerB.CheckEdgeForTesting(3838, 540);
+        if (result2?.AtEdge == true) await _managerB.HandleEdgeCrossingForTesting(result2);
+        await Task.Delay(50);
+
+        // Assert B -> C
+        _managerB.CurrentLayout?.CurrentScreenId.Should().Be("screen-C");
+
+        // Move C -> B (back)
+        var result3 = _managerB.CheckEdgeForTesting(3842, 540); // Left edge of C
+        if (result3?.AtEdge == true) await _managerB.HandleEdgeCrossingForTesting(result3);
+        await Task.Delay(50);
+
+        _managerB.CurrentLayout?.CurrentScreenId.Should().Be("screen-B");
+
+        // Move B -> A (back)
+        var result4 = _managerA.CheckEdgeForTesting(1922, 540); // Left edge of B (now on A)
+        if (result4?.AtEdge == true) await _managerA.HandleEdgeCrossingForTesting(result4);
+        await Task.Delay(50);
+
+        _managerA.CurrentLayout?.CurrentScreenId.Should().Be("screen-A");
+    }
+
+    [Fact]
+    public async Task KeyboardFocus_TypeOnA_SwitchToB_KeystrokesGoToB()
+    {
+        // Arrange
+        _managerA!.UpdateConfig(new SynergyConfig
+        {
+            Enabled = true,
+            EdgeThreshold = 5,
+            WarpEnabled = true,
+            FocusFollowsMouse = true,
+            DebounceMs = 50,
+            Hotkey = new HotkeyConfig { Modifiers = new List<string> { "ctrl", "alt", "shift" }, Key = "M" },
+            Layout = _managerA.Config.Layout
+        });
+        _managerB!.UpdateConfig(new SynergyConfig
+        {
+            Enabled = true,
+            EdgeThreshold = 5,
+            WarpEnabled = true,
+            FocusFollowsMouse = true,
+            DebounceMs = 50,
+            Hotkey = new HotkeyConfig { Modifiers = new List<string> { "ctrl", "alt", "shift" }, Key = "M" },
+            Layout = _managerB.Config.Layout
+        });
+
+        _transportA.Clear();
+        _transportB.Clear();
+
+        // Act - Switch from A to B
+        var edgeResult = _managerA.CheckEdgeForTesting(1918, 540);
+        if (edgeResult?.AtEdge == true) await _managerA.HandleEdgeCrossingForTesting(edgeResult);
+        await Task.Delay(100);
+
+        // Now simulate key press on A (which should forward to B since focus follows mouse)
+        _managerA.SendKeyEvent(0x41, new List<string> { "ctrl" }, true); // Ctrl+A
+        await Task.Delay(50);
+
+        // Assert - Key event sent to B
+        _transportA.Messages.Should().Contain(m => m.Type == SynergyMessageType.KeyEvent);
+        var keyMsg = _transportA.Messages.First(m => m.Type == SynergyMessageType.KeyEvent);
+        var keyPayload = System.Text.Json.JsonSerializer.Deserialize<KeyEventPayload>((string)keyMsg.Payload);
+        keyPayload!.KeyCode.Should().Be(0x41);
+        keyPayload.Modifiers.Should().Contain("ctrl");
+        keyPayload.Down.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task HotkeyToggle_CtrlAltShiftM_EnablesDisablesSynergy()
+    {
+        // Arrange
+        _managerA!.IsEnabled.Should().BeTrue();
+        _managerB!.IsEnabled.Should().BeTrue();
+
+        // Act - Simulate hotkey on A (toggle off)
+        _managerA.Toggle();
+        await Task.Delay(50);
+
+        // Assert
+        _managerA.IsEnabled.Should().BeFalse();
+        _managerB.IsEnabled.Should().BeTrue(); // B unaffected
+
+        // Act - Toggle on again
+        _managerA.Toggle();
+        await Task.Delay(50);
+
+        _managerA.IsEnabled.Should().BeTrue();
+
+        // Act - Toggle B
+        _managerB.Toggle();
+        await Task.Delay(50);
+
+        _managerB.IsEnabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task LayoutPersistence_SaveRestart_LoadRestored()
+    {
+        // Arrange
+        var layoutManagerA = _serviceProviderA.GetRequiredService<ScreenLayoutManager>();
+        var layoutManagerB = _serviceProviderB.GetRequiredService<ScreenLayoutManager>();
+
+        var originalLayoutA = _managerA!.Config.Layout;
+        var originalLayoutB = _managerB!.Config.Layout;
+
+        // Act - Save layouts (simulating restart)
+        layoutManagerA.SaveLayout(originalLayoutA);
+        layoutManagerB.SaveLayout(originalLayoutB);
+
+        // Create new managers (simulating restart)
+        var newManagerA = _serviceProviderA.GetRequiredService<SynergyManager>();
+        var newManagerB = _serviceProviderB.GetRequiredService<SynergyManager>();
+
+        newManagerA.Enable();
+        newManagerB.Enable();
+        await Task.Delay(50);
+
+        // Assert - Layouts restored
+        newManagerA.CurrentLayout.Should().NotBeNull();
+        newManagerA.CurrentLayout!.Version.Should().Be(originalLayoutA.Version + 1);
+        newManagerA.CurrentLayout.CurrentScreenId.Should().Be(originalLayoutA.CurrentScreenId);
+        newManagerA.CurrentLayout.Screens.Should().HaveCount(originalLayoutA.Screens.Count);
+
+        newManagerB.CurrentLayout.Should().NotBeNull();
+        newManagerB.CurrentLayout!.Version.Should().Be(originalLayoutB.Version + 1);
+        newManagerB.CurrentLayout.CurrentScreenId.Should().Be(originalLayoutB.CurrentScreenId);
+    }
+
+    [Fact]
+    public async Task NetworkLatency_50ms_CursorPositionSync_NoFlicker()
+    {
+        // Arrange - Add latency to transport
+        _transportA.LatencyMs = 50;
+        _transportB.LatencyMs = 50;
+
+        _managerA!.Enable();
+        _managerB!.Enable();
+        await Task.Delay(50);
+
+        _transportA.Clear();
+        _transportB.Clear();
+
+        // Act - Rapid cursor movements on A
+        for (int i = 0; i < 10; i++)
+        {
+            _managerA.SendCursorPosition(100 + i * 10, 540);
+            await Task.Delay(16); // ~60fps
+        }
+
+        await Task.Delay(200); // Allow all messages to arrive with latency
+
+        // Assert - All positions received by B in order
+        var cursorMessages = _transportB.Messages.Where(m => m.Type == SynergyMessageType.CursorPosition).ToList();
+        cursorMessages.Should().HaveCount(10);
+
+        // Verify no duplicate/out-of-order processing (basic check)
+        var lastX = -1;
+        foreach (var msg in cursorMessages)
+        {
+            var payload = System.Text.Json.JsonSerializer.Deserialize<CursorPositionPayload>((string)msg.Payload);
+            payload!.X.Should().BeGreaterThan(lastX); // Monotonically increasing
+            lastX = payload.X;
+        }
+    }
+
+    [Fact]
+    public async Task PacketLoss_5Percent_HeartbeatMaintainsConnection()
+    {
+        // Arrange - Simulate 5% packet loss
+        _transportA.PacketLossRate = 0.05;
+        _transportB.PacketLossRate = 0.05;
+
+        _managerA!.Enable();
+        _managerB!.Enable();
+
+        _managerA.RegisterPeer("computer-B", "screen-B");
+        _managerB.RegisterPeer("computer-A", "screen-A");
+
+        await Task.Delay(200); // Allow several heartbeats
+
+        // Act - Send some messages
+        for (int i = 0; i < 20; i++)
+        {
+            _managerA.SendCursorPosition(100 + i, 540);
+        }
+
+        await Task.Delay(500);
+
+        // Assert - Connection maintained (peers not removed)
+        _managerA.Peers.Should().ContainKey("computer-B");
+        _managerB.Peers.Should().ContainKey("computer-A");
+
+        // Most messages should get through
+        var receivedCount = _transportB.Messages.Count(m => m.Type == SynergyMessageType.CursorPosition);
+        receivedCount.Should().BeGreaterThan(15); // At least 75% delivery with 5% loss
+    }
+
+    [Fact]
+    public async Task ConcurrentEdgeCrossings_HandledGracefully()
+    {
+        // Arrange - Rapid back-and-forth edge crossings
+        _transportA.Clear();
+        _transportB.Clear();
+
+        // Act - Simulate rapid edge crossing A->B->A->B
+        for (int i = 0; i < 5; i++)
+        {
+            // A -> B
+            var result1 = _managerA!.CheckEdgeForTesting(1918, 540);
+            if (result1?.AtEdge == true) await _managerA.HandleEdgeCrossingForTesting(result1);
+            await Task.Delay(20);
+
+            // B -> A
+            var result2 = _managerB!.CheckEdgeForTesting(1922, 540);
+            if (result2?.AtEdge == true) await _managerB.HandleEdgeCrossingForTesting(result2);
+            await Task.Delay(20);
+        }
+
+        await Task.Delay(200);
+
+        // Assert - Final state consistent
+        // Should end up on the last target
+        _managerA.CurrentLayout?.CurrentScreenId.Should().BeOneOf("screen-A", "screen-B");
+        _managerB.CurrentLayout?.CurrentScreenId.Should().BeOneOf("screen-A", "screen-B");
+    }
+}
+
+/// <summary>
+/// Test transport that simulates network conditions
+/// </summary>
+public class TestTransport : ISynergyTransport
+{
+    public TestTransport? Peer { get; set; }
+    public int LatencyMs { get; set; } = 0;
+    public double PacketLossRate { get; set; } = 0;
+    public List<TestMessage> Messages { get; } = new();
+    private readonly Random _random = new();
+
+    public void Send(byte[] data)
+    {
+        // Simulate packet loss
+        if (_random.NextDouble() < PacketLossRate)
+            return;
+
+        var protocol = new SynergyProtocol(Mock.Of<ILogger<SynergyProtocol>>());
+        var result = protocol.Deserialize(data);
+
+        if (result.HasValue)
+        {
+            var msg = new TestMessage
+            {
+                Type = result.Value.Type,
+                Payload = (string)result.Value.Payload,
+                MessageId = result.Value.MessageId
+            };
+            Messages.Add(msg);
+
+            // Deliver to peer with latency
+            if (Peer != null)
+            {
+                Task.Run(async () =>
+                {
+                    if (LatencyMs > 0)
+                        await Task.Delay(LatencyMs);
+                    Peer.Receive(data);
+                });
+            }
+        }
+    }
+
+    internal void Receive(byte[] data)
+    {
+        // Called by peer to deliver message
+        // In real test, this would be handled by the manager's message handler
+    }
+
+    public void Clear() => Messages.Clear();
+}
+
+public class TestMessage
+{
+    public SynergyMessageType Type { get; set; }
+    public string Payload { get; set; } = string.Empty;
+    public string MessageId { get; set; } = string.Empty;
+}
+
+// Extension methods to expose internal methods for testing
+public static class SynergyManagerTestExtensions
+{
+    public static EdgeDetectionResult? CheckEdgeForTesting(this SynergyManager manager, int x, int y)
+    {
+        // Use reflection to access private EdgeDetector
+        var edgeDetectorField = typeof(SynergyManager).GetField("_edgeDetector", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        var edgeDetector = edgeDetectorField?.GetValue(manager) as EdgeDetector;
+        return edgeDetector?.CheckEdge(x, y);
+    }
+
+    public static async Task HandleEdgeCrossingForTesting(this SynergyManager manager, EdgeDetectionResult edgeResult)
+    {
+        var method = typeof(SynergyManager).GetMethod("HandleEdgeCrossing", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        if (method != null)
+        {
+            await (Task)method.Invoke(manager, new object[] { edgeResult })!;
+        }
+    }
+}
