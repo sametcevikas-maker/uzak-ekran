@@ -23,6 +23,7 @@ using UzakEkran.Agent.Input;
 // using UzakEkran.Agent.MeshVpn; // TODO: Re-enable when new MeshVpn implementation is ready
 using UzakEkran.Agent.Network;
 using UzakEkran.Agent.Input.Clipboard;
+using UzakEkran.Agent.FileTransfer;
 using UzakEkran.Agent.Synergy;
 using UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
@@ -118,6 +119,7 @@ internal sealed class Program
             builder.Services.Configure<LoggingConfig>(builder.Configuration.GetSection("Agent:Logging"));
             builder.Services.Configure<SynergyConfig>(builder.Configuration.GetSection("Agent:Synergy"));
             builder.Services.Configure<ClipboardSyncConfig>(builder.Configuration.GetSection("Agent:Clipboard"));
+            builder.Services.Configure<FileTransferConfig>(builder.Configuration.GetSection("Agent:FileTransfer"));
             builder.Services.Configure<MeshVpnConfig>(builder.Configuration.GetSection("Agent:MeshVpn"));
 
             // Encoder services
@@ -169,6 +171,7 @@ internal sealed class Program
             builder.Services.AddSingleton<IInputInjector, InputInjector>();
             builder.Services.AddSingleton<IClipboardAccess, WindowsClipboard>();
             builder.Services.AddSingleton<ClipboardSyncService>();
+            builder.Services.AddSingleton<FileTransferService>();
             builder.Services.AddSingleton<WebRtcClient>(sp => new WebRtcClient(
                 sp.GetRequiredService<ILogger<WebRtcClient>>(),
                 sp.GetRequiredService<IOptions<NetworkConfig>>(),
@@ -178,7 +181,8 @@ internal sealed class Program
                 sp.GetRequiredService<IVideoEncoder>(),
                 sp.GetRequiredService<BitrateController>(),
                 authClient: sp.GetRequiredService<ControlPlaneAuthClient>(),
-                clipboardSync: sp.GetRequiredService<ClipboardSyncService>()));
+                clipboardSync: sp.GetRequiredService<ClipboardSyncService>(),
+                fileTransfer: sp.GetRequiredService<FileTransferService>()));
             // Register WebRtcClient as ISynergyTransport for SynergyManager
             builder.Services.AddSingleton<ISynergyTransport>(sp => sp.GetRequiredService<WebRtcClient>());
             builder.Services.AddSingleton<AutoUpdater>();

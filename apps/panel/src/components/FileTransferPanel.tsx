@@ -1,77 +1,118 @@
 'use client';
 
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { useAppStore } from '@/store';
-import { Upload, Download, X, Loader2, Trash2, Pause, Play, RotateCcw } from 'lucide-react';
+import type { FileTransfer } from '@/types';
+import type { DirectoryEntry, DirectoryListing } from '@/lib/filetransfer/protocol';
+import { useWebRTC } from './WebRTCProvider';
+import {
+  Upload,
+  Download,
+  X,
+  Trash2,
+  Pause,
+  Play,
+  RotateCcw,
+  Folder,
+  File as FileIcon,
+  HardDrive,
+  ArrowUp,
+  RefreshCw,
+  Loader2,
+} from 'lucide-react';
 import { formatBytes } from '@/lib/utils';
 
 export function FileTransferPanel() {
-  const { fileTransfers, removeFileTransfer, updateFileTransfer } = useAppStore();
+  const { fileTransfers, removeFileTransfer, computers } = useAppStore();
+  const { connections, uploadFiles, pauseTransfer, resumeTransfer, cancelTransfer } = useWebRTC();
 
-  const activeTransfers = fileTransfers.filter((t) => t.status === 'transferring');
-  const completedTransfers = fileTransfers.filter((t) => t.status === 'completed');
-  const failedTransfers = fileTransfers.filter((t) => t.status === 'failed');
+  const connected = Array.from(connections.values()).filter((c) => c.status === 'connected');
+  const [target, setTarget] = useState<string>('');
+  useEffect(() => {
+    if (!connected.some((c) => c.computerId === target)) setTarget(connected[0]?.computerId ?? '');
+  }, [connected, target]);
 
-  if (fileTransfers.length === 0) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <div className="text-center">
-          <Upload className="w-16 h-16 mx-auto text-muted-foreground/50 mb-4" />
-          <h3 className="text-lg font-medium mb-1">Henüz dosya transferi yok</h3>
-          <p className="text-muted-foreground">Bilgisayarınızın dosyalarını sürükleyip bırakarak transfer başlatın.</p>
-        </div>
-      </div>
-    );
-  }
+  const nameOf = (id: string) => {
+    const c = computers.find((x) => x.id === id);
+    return c ? c.name || c.hostname : id.slice(0, 8);
+  };
+
+  const active = fileTransfers.filter((t) => t.status === 'transferring' || t.status === 'pending' || t.status === 'paused');
+  const completed = fileTransfers.filter((t) => t.status === 'completed');
+  const failed = fileTransfers.filter((t) => t.status === 'failed' || t.status === 'cancelled');
 
   return (
     <div className="h-full overflow-auto space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-4 flex-wrap">
         <h2 className="text-2xl font-bold">Dosya Transferleri</h2>
         <div className="flex items-center gap-4 text-sm text-muted-foreground">
-          <span>{activeTransfers.length} aktif</span>
-          <span>{completedTransfers.length} tamamlandı</span>
-          <span>{failedTransfers.length} başarısız</span>
+          <span>{active.length} aktif</span>
+          <span>{completed.length} tamamlandı</span>
+          <span>{failed.length} başarısız</span>
         </div>
       </div>
 
-      {activeTransfers.length > 0 && (
+      {connected.length === 0 ? (
+        <div className="bg-card border border-dashed border-border rounded-lg p-6 text-center text-muted-foreground">
+          Dosya göndermek veya bilgisayarda gezinmek için önce bir bilgisayara bağlanın.
+        </div>
+      ) : (
+        <>
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-muted-foreground">Bilgisayar:</span>
+            <select
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              className="bg-card border border-border rounded-md px-2 py-1"
+            >
+              {connected.map((c) => (
+                <option key={c.computerId} value={c.computerId}>{nameOf(c.computerId)}</option>
+              ))}
+            </select>
+          </div>
+          {target && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <DropZone onFiles={(files) => uploadFiles(target, files)} targetName={nameOf(target)} />
+              <RemoteBrowser computerId={target} />
+            </div>
+          )}
+        </>
+      )}
+
+      {fileTransfers.length === 0 && (
+        <p className="text-center text-muted-foreground text-sm">Henüz dosya transferi yok.</p>
+      )}
+
+      {active.length > 0 && (
         <section className="space-y-3">
           <h3 className="font-medium text-lg">Aktif Transferler</h3>
-          {activeTransfers.map((transfer) => (
+          {active.map((t) => (
             <TransferItem
-              key={transfer.id}
-              transfer={transfer}
-              onCancel={() => updateFileTransfer(transfer.id, { status: 'cancelled' })}
-              onPause={() => updateFileTransfer(transfer.id, { status: 'pending' })}
-              onResume={() => updateFileTransfer(transfer.id, { status: 'transferring' })}
+              key={t.id}
+              transfer={t}
+              computerName={nameOf(t.computerId)}
+              onCancel={() => cancelTransfer(t.id)}
+              onPause={() => pauseTransfer(t.id)}
+              onResume={() => resumeTransfer(t.id)}
             />
           ))}
         </section>
       )}
 
-      {completedTransfers.length > 0 && (
+      {completed.length > 0 && (
         <section className="space-y-3">
           <h3 className="font-medium text-lg">Tamamlananlar</h3>
-          {completedTransfers.slice(0, 10).map((transfer) => (
-            <TransferItem
-              key={transfer.id}
-              transfer={transfer}
-              onRemove={() => removeFileTransfer(transfer.id)}
-            />
+          {completed.slice(0, 20).map((t) => (
+            <TransferItem key={t.id} transfer={t} computerName={nameOf(t.computerId)} onRemove={() => removeFileTransfer(t.id)} />
           ))}
         </section>
       )}
 
-      {failedTransfers.length > 0 && (
+      {failed.length > 0 && (
         <section className="space-y-3">
-          <h3 className="font-medium text-lg">Başarısız</h3>
-          {failedTransfers.map((transfer) => (
-            <TransferItem
-              key={transfer.id}
-              transfer={transfer}
-              onRemove={() => removeFileTransfer(transfer.id)}
-              onRetry={() => updateFileTransfer(transfer.id, { status: 'pending', error: undefined })}
-            />
+          <h3 className="font-medium text-lg">Başarısız / İptal</h3>
+          {failed.map((t) => (
+            <TransferItem key={t.id} transfer={t} computerName={nameOf(t.computerId)} onRemove={() => removeFileTransfer(t.id)} />
           ))}
         </section>
       )}
@@ -79,15 +120,182 @@ export function FileTransferPanel() {
   );
 }
 
+function DropZone({ onFiles, targetName }: { onFiles: (files: File[]) => void; targetName: string }) {
+  const [over, setOver] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setOver(false);
+    // Only plain files are sent; dropped folders are skipped.
+    const items = Array.from(e.dataTransfer.items ?? []);
+    const files = items.length
+      ? items
+          .filter((i) => i.kind === 'file' && !i.webkitGetAsEntry?.()?.isDirectory)
+          .map((i) => i.getAsFile())
+          .filter((f): f is File => f !== null)
+      : Array.from(e.dataTransfer.files);
+    if (files.length) onFiles(files);
+  };
+
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={onDrop}
+      className={`border-2 border-dashed rounded-lg p-6 flex flex-col items-center justify-center text-center gap-3 min-h-[16rem] transition-colors ${
+        over ? 'border-primary bg-primary/5' : 'border-border'
+      }`}
+    >
+      <Upload className="w-10 h-10 text-muted-foreground" />
+      <div>
+        <p className="font-medium">Dosyaları buraya bırakın</p>
+        <p className="text-sm text-muted-foreground">
+          {targetName} bilgisayarında İndirilenler\Uzak Ekran klasörüne kaydedilir. Bağlantı koparsa kaldığı yerden devam eder.
+        </p>
+      </div>
+      <button
+        onClick={() => input.current?.click()}
+        className="px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-sm hover:opacity-90"
+      >
+        Dosya seç
+      </button>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          if (files.length) onFiles(files);
+          e.target.value = '';
+        }}
+      />
+    </div>
+  );
+}
+
+function RemoteBrowser({ computerId }: { computerId: string }) {
+  const { listRemoteDirectory, downloadRemoteFile } = useWebRTC();
+  const [listing, setListing] = useState<DirectoryListing | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [path, setPath] = useState('');
+
+  const open = async (p: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const l = await listRemoteDirectory(computerId, p);
+      setListing(l);
+      setPath(l.path);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setListing(null);
+    setPath('');
+    void open('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [computerId]);
+
+  const onEntry = (e: DirectoryEntry) => (e.dir ? void open(e.path) : downloadRemoteFile(computerId, e.path, e.name));
+
+  return (
+    <div className="bg-card border border-border rounded-lg flex flex-col min-h-[16rem] max-h-[28rem]">
+      <div className="flex items-center gap-2 p-2 border-b border-border">
+        <button
+          onClick={() => listing?.parent != null && open(listing.parent)}
+          disabled={loading || listing?.parent == null}
+          className="p-1.5 rounded hover:bg-accent disabled:opacity-40"
+          title="Üst klasör"
+        >
+          <ArrowUp className="w-4 h-4" />
+        </button>
+        <form
+          className="flex-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void open(path);
+          }}
+        >
+          <input
+            value={path}
+            onChange={(e) => setPath(e.target.value)}
+            placeholder="Sürücüler"
+            className="w-full bg-transparent font-mono text-sm px-2 py-1 rounded border border-transparent focus:border-border outline-none"
+          />
+        </form>
+        <button onClick={() => open(listing?.path ?? '')} disabled={loading} className="p-1.5 rounded hover:bg-accent" title="Yenile">
+          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-auto text-sm">
+        {error && <p className="p-3 text-red-500">{error}</p>}
+        {!error && listing && listing.entries.length === 0 && (
+          <p className="p-3 text-muted-foreground">Bu klasör boş.</p>
+        )}
+        {!error &&
+          listing?.entries.map((e) => (
+            <button
+              key={e.path}
+              onDoubleClick={() => onEntry(e)}
+              onKeyDown={(k) => k.key === 'Enter' && onEntry(e)}
+              className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-accent text-left group"
+              title={e.dir ? 'Açmak için çift tıklayın' : 'İndirmek için çift tıklayın'}
+            >
+              {listing.path === '' ? (
+                <HardDrive className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+              ) : e.dir ? (
+                <Folder className="w-4 h-4 text-amber-500 flex-shrink-0" />
+              ) : (
+                <FileIcon className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+              )}
+              <span className="truncate flex-1">{e.name}</span>
+              {!e.dir && <span className="text-xs text-muted-foreground font-mono">{formatBytes(e.size)}</span>}
+              {!e.dir && (
+                <Download
+                  className="w-4 h-4 opacity-0 group-hover:opacity-100 text-primary flex-shrink-0"
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    downloadRemoteFile(computerId, e.path, e.name);
+                  }}
+                />
+              )}
+            </button>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+function formatEta(seconds: number | null | undefined) {
+  if (seconds == null || !isFinite(seconds)) return '';
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} sn kaldı`;
+  if (s < 3600) return `${Math.floor(s / 60)} dk ${s % 60} sn kaldı`;
+  return `${Math.floor(s / 3600)} sa ${Math.floor((s % 3600) / 60)} dk kaldı`;
+}
+
 function TransferItem({
   transfer,
+  computerName,
   onCancel,
   onPause,
   onResume,
   onRemove,
   onRetry,
 }: {
-  transfer: any;
+  transfer: FileTransfer;
+  computerName: string;
   onCancel?: () => void;
   onPause?: () => void;
   onResume?: () => void;
@@ -95,8 +303,17 @@ function TransferItem({
   onRetry?: () => void;
 }) {
   const isActive = transfer.status === 'transferring';
+  const isPaused = transfer.status === 'paused';
   const isPending = transfer.status === 'pending';
-  const isFailed = transfer.status === 'failed';
+  const isFailed = transfer.status === 'failed' || transfer.status === 'cancelled';
+  const done = transfer.transferred ?? (transfer.progress * transfer.fileSize) / 100;
+
+  let detail: string;
+  if (isPaused) detail = 'Duraklatıldı';
+  else if (isPending) detail = 'Karşı taraf bekleniyor...';
+  else if (isActive) detail = transfer.speed > 0 ? `${formatBytes(transfer.speed)}/s · ${formatEta(transfer.eta)}` : 'Başlıyor...';
+  else if (transfer.status === 'completed') detail = transfer.direction === 'upload' && transfer.remotePath ? transfer.remotePath : 'SHA-256 doğrulandı';
+  else detail = transfer.status === 'cancelled' ? 'İptal edildi' : 'Başarısız';
 
   return (
     <div className="bg-card border border-border rounded-lg p-4 animate-slide-in">
@@ -108,28 +325,33 @@ function TransferItem({
         </div>
 
         <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between">
-            <h4 className="font-medium truncate">{transfer.fileName}</h4>
-            <span className="text-sm font-mono text-foreground">{formatBytes(transfer.progress * transfer.fileSize / 100)} / {formatBytes(transfer.fileSize)}</span>
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="font-medium truncate" title={transfer.remotePath}>
+              {transfer.fileName}
+              <span className="ml-2 text-xs text-muted-foreground font-normal">
+                {transfer.direction === 'upload' ? '→' : '←'} {computerName}
+              </span>
+            </h4>
+            <span className="text-sm font-mono text-foreground whitespace-nowrap">
+              {formatBytes(done)} / {formatBytes(transfer.fileSize)}
+            </span>
           </div>
 
           <div className="mt-2 h-2 bg-muted rounded-full overflow-hidden">
             <div
               className={`h-full transition-all ${
-                isFailed ? 'bg-red-500' : transfer.direction === 'upload' ? 'bg-blue-500' : 'bg-green-500'
+                isFailed ? 'bg-red-500' : isPaused ? 'bg-amber-500' : transfer.direction === 'upload' ? 'bg-blue-500' : 'bg-green-500'
               }`}
               style={{ width: `${transfer.progress}%` }}
             />
           </div>
 
-          <div className="flex items-center justify-between mt-1 text-xs text-muted-foreground">
-            <span>{transfer.speed > 0 ? formatBytes(transfer.speed) + '/s' : 'Bekleniyor...'}</span>
+          <div className="flex items-center justify-between mt-1 text-xs text-muted-foreground gap-2">
+            <span className="truncate">{detail}</span>
             <span>{transfer.progress.toFixed(1)}%</span>
           </div>
 
-          {transfer.error && (
-            <p className="mt-1 text-xs text-red-500">{transfer.error}</p>
-          )}
+          {transfer.error && <p className="mt-1 text-xs text-red-500">{transfer.error}</p>}
         </div>
 
         <div className="flex items-center gap-2">
@@ -138,12 +360,12 @@ function TransferItem({
               <Pause className="w-4 h-4" />
             </button>
           )}
-          {isPending && onResume && (
+          {isPaused && onResume && (
             <button onClick={onResume} className="p-2 rounded-lg hover:bg-accent transition-colors" title="Devam et">
               <Play className="w-4 h-4" />
             </button>
           )}
-          {(isActive || isPending) && onCancel && (
+          {(isActive || isPending || isPaused) && onCancel && (
             <button onClick={onCancel} className="p-2 rounded-lg hover:bg-accent transition-colors text-destructive" title="İptal">
               <X className="w-4 h-4" />
             </button>
@@ -153,7 +375,7 @@ function TransferItem({
               <RotateCcw className="w-4 h-4" />
             </button>
           )}
-          {(!isActive && !isPending) && onRemove && (
+          {!isActive && !isPending && !isPaused && onRemove && (
             <button onClick={onRemove} className="p-2 rounded-lg hover:bg-accent transition-colors text-muted-foreground" title="Kaldır">
               <Trash2 className="w-4 h-4" />
             </button>
@@ -163,4 +385,3 @@ function TransferItem({
     </div>
   );
 }
-

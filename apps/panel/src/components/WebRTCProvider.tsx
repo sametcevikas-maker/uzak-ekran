@@ -21,6 +21,9 @@ import {
   getText,
   type ClipboardFormat,
 } from '@/lib/clipboard/protocol';
+import { FileTransferEngine, fileSource, type TransferInfo } from '@/lib/filetransfer/engine';
+import { isFileProtocolMessage, type DirectoryListing } from '@/lib/filetransfer/protocol';
+import { parseUriList } from '@/lib/filetransfer/uriList';
 
 /** Largest clipboard payload sent or accepted (matches the agent default). */
 const CLIPBOARD_MAX_BYTES = 16 * 1024 * 1024;
@@ -44,6 +47,15 @@ interface WebRTCContextValue {
   sendFileChunk: (computerId: string, offset: number, chunk: Uint8Array) => void;
   sendFileEnd: (computerId: string, checksum: string) => void;
   sendFileRequest: (computerId: string, remotePath: string) => void;
+  /** Sends files to the computer's incoming folder (resumable, SHA-256 verified). */
+  uploadFiles: (computerId: string, files: File[]) => void;
+  /** Downloads a file from the computer by its full path. */
+  downloadRemoteFile: (computerId: string, remotePath: string, name?: string) => void;
+  /** Lists a folder on the computer; "" lists its drives. */
+  listRemoteDirectory: (computerId: string, path: string) => Promise<DirectoryListing>;
+  pauseTransfer: (transferId: string) => void;
+  resumeTransfer: (transferId: string) => void;
+  cancelTransfer: (transferId: string) => void;
   // Clipboard methods
   sendClipboardText: (computerId: string, text: string) => void;
   sendClipboardImage: (computerId: string, dataUrl: string) => void;
@@ -83,6 +95,10 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
   // File transfer state
   const fileTransferStatesRef = useRef<Map<string, FileTransferState>>(new Map());
+  // Protocol v1 transfers: one engine per computer, kept across reconnects so
+  // unfinished transfers resume when the "file" channel opens again.
+  const fileEnginesRef = useRef<Map<string, FileTransferEngine>>(new Map());
+  const transferOwnerRef = useRef<Map<string, string>>(new Map());
   // Clipboard state: one origin id per tab, one chunk assembler per computer
   const clipboardGuardRef = useRef<ClipboardLoopGuard | null>(null);
   if (clipboardGuardRef.current === null) {
@@ -251,9 +267,81 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     });
   };
 
+  const toStoreTransfer = (computerId: string, info: TransferInfo): FileTransfer => ({
+    id: info.id,
+    computerId,
+    fileName: info.name,
+    fileSize: info.size,
+    transferred: info.transferred,
+    progress: info.size > 0 ? Math.min(100, (info.transferred / info.size) * 100) : info.status === 'completed' ? 100 : 0,
+    speed: info.speed,
+    eta: info.eta,
+    status: info.status,
+    direction: info.direction,
+    remotePath: info.remotePath ?? info.savedAs,
+    startedAt: new Date().toISOString(),
+    error: info.error,
+  });
+
+  const getFileEngine = (computerId: string) => {
+    let engine = fileEnginesRef.current.get(computerId);
+    if (engine) return engine;
+    const lastEmit = new Map<string, number>();
+    engine = new FileTransferEngine({
+      send: (bytes) => sendData(computerId, 'file', bytes),
+      onUpdate: (info) => {
+        const { fileTransfers } = useAppStore.getState();
+        const existing = fileTransfers.find((t) => t.id === info.id);
+        if (!existing) {
+          transferOwnerRef.current.set(info.id, computerId);
+          addFileTransfer(toStoreTransfer(computerId, info));
+          return;
+        }
+        // Progress arrives per 16 KiB chunk; redraw at most ~10 times a second.
+        const now = Date.now();
+        const final = info.status !== 'transferring';
+        if (!final && now - (lastEmit.get(info.id) ?? 0) < 100) return;
+        lastEmit.set(info.id, now);
+        const { startedAt, ...rest } = toStoreTransfer(computerId, info);
+        updateFileTransfer(info.id, {
+          ...rest,
+          completedAt: info.status === 'completed' ? new Date().toISOString() : undefined,
+        });
+        if (info.status === 'completed' && info.direction === 'upload') {
+          addNotification({
+            type: 'success',
+            title: 'Dosya gönderildi',
+            message: info.savedAs ? `${info.name} → ${info.savedAs}` : `${info.name} gönderildi.`,
+          });
+        } else if (info.status === 'failed') {
+          addNotification({ type: 'error', title: 'Dosya transferi başarısız', message: `${info.name}: ${info.error ?? ''}` });
+        }
+      },
+      onDownloaded: (info, blob) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = info.name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        addNotification({ type: 'success', title: 'Dosya İndirildi', message: `${info.name} SHA-256 doğrulandı.` });
+      },
+    });
+    fileEnginesRef.current.set(computerId, engine);
+    return engine;
+  };
+
+  const engineForTransfer = (transferId: string) => {
+    const computerId = transferOwnerRef.current.get(transferId);
+    return computerId ? fileEnginesRef.current.get(computerId) : undefined;
+  };
+
   const setupDataChannel = (computerId: string, channel: RTCDataChannel) => {
+    // Blobs would be converted asynchronously and could reorder file chunks.
+    channel.binaryType = 'arraybuffer';
     channel.onopen = () => {
       console.log(`Data channel opened: ${channel.label} for ${computerId}`);
+      if (channel.label === 'file') fileEnginesRef.current.get(computerId)?.resumeAfterReconnect();
     };
 
     channel.onmessage = (event) => {
@@ -325,7 +413,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         console.log(`Input response from ${computerId}:`, msgType);
         break;
       case 'file':
-        handleFileMessage(computerId, msgType, new Uint8Array(buffer, 1));
+        if (isFileProtocolMessage(msgType)) getFileEngine(computerId).handle(new Uint8Array(buffer));
+        else handleFileMessage(computerId, msgType, new Uint8Array(buffer, 1));
         break;
       case 'clipboard':
         handleClipboardMessage(computerId, msgType, new Uint8Array(buffer, 1));
@@ -526,6 +615,26 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (!clipboardGuardRef.current!.acceptRemote(envelope)) return;
+
+    const uriList = getText(envelope, MIME.fileList);
+    const files = uriList ? parseUriList(uriList) : [];
+    if (files.length > 0) {
+      addClipboardItem({
+        id: crypto.randomUUID(),
+        type: 'files',
+        content: files.map((f) => f.name).join('\n'),
+        files,
+        timestamp: new Date().toISOString(),
+        sourceComputerId: computerId,
+        synced: true,
+      });
+      addNotification({
+        type: 'info',
+        title: 'Dosyalar kopyalandı',
+        message: `${files.length} dosya bilgisayarda kopyalandı; Pano ekranından indirebilirsiniz.`,
+      });
+      return;
+    }
 
     const text = getText(envelope, MIME.text);
     const html = getText(envelope, MIME.html);
@@ -890,6 +999,17 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     sendFileChunk,
     sendFileEnd,
     sendFileRequest,
+    uploadFiles: (computerId: string, files: File[]) => {
+      const engine = getFileEngine(computerId);
+      for (const file of files) engine.upload(fileSource(file));
+    },
+    downloadRemoteFile: (computerId: string, remotePath: string, name?: string) => {
+      getFileEngine(computerId).download(remotePath, name);
+    },
+    listRemoteDirectory: (computerId: string, path: string) => getFileEngine(computerId).list(path),
+    pauseTransfer: (transferId: string) => engineForTransfer(transferId)?.pause(transferId),
+    resumeTransfer: (transferId: string) => engineForTransfer(transferId)?.resume(transferId),
+    cancelTransfer: (transferId: string) => engineForTransfer(transferId)?.cancel(transferId),
     // Clipboard
     sendClipboardText,
     sendClipboardImage,

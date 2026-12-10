@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useAppStore } from '@/store';
 import type { ClipboardItem as ClipboardEntry } from '@/types';
 import { useWebRTC } from './WebRTCProvider';
-import { Clipboard, Copy, Check, Image, FileText, Lock, Send } from 'lucide-react';
+import { Clipboard, Copy, Check, Image, FileText, Files, Lock, Send, Download } from 'lucide-react';
 
 export function ClipboardPanel() {
   const { clipboardHistory, settings, updateSettings, computers } = useAppStore();
@@ -171,7 +171,7 @@ function ClipboardRow({ item, onCopy }: { item: ClipboardEntry; onCopy: (item: C
           }`}>
             {item.type === 'text' && <FileText className="w-5 h-5" />}
             {item.type === 'image' && <Image className="w-5 h-5" />}
-            {item.type === 'files' && <FileText className="w-5 h-5" />}
+            {item.type === 'files' && <Files className="w-5 h-5" />}
           </div>
 
           <div className="min-w-0">
@@ -204,9 +204,13 @@ function ClipboardRow({ item, onCopy }: { item: ClipboardEntry; onCopy: (item: C
               <img src={item.content} alt="Pano görseli" className="mt-2 max-h-40 rounded border border-border" />
             ) : (
               <>
-                <div className="mt-1 font-mono text-sm truncate">
-                  {item.type === 'text' ? item.content.substring(0, 200) : '[Dosya listesi]'}
-                </div>
+                {item.type === 'files' && item.files ? (
+                  <RemoteFileList computerId={item.sourceComputerId} files={item.files} />
+                ) : (
+                  <div className="mt-1 font-mono text-sm truncate">
+                    {item.type === 'text' ? item.content.substring(0, 200) : '[Dosya listesi]'}
+                  </div>
+                )}
                 {item.imageUrl && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={item.imageUrl} alt="Pano görseli" className="mt-2 max-h-40 rounded border border-border" />
@@ -233,3 +237,40 @@ function ClipboardRow({ item, onCopy }: { item: ClipboardEntry; onCopy: (item: C
   );
 }
 
+
+/** Files copied on a computer: each downloads over the file channel (SHA-256 verified). */
+function RemoteFileList({ computerId, files }: { computerId: string; files: { name: string; path: string }[] }) {
+  const { connections, downloadRemoteFile } = useWebRTC();
+  const connected = connections.get(computerId)?.status === 'connected';
+  const shown = files.slice(0, 20);
+
+  return (
+    <div className="mt-1 space-y-1">
+      {shown.map((f) => (
+        <div key={f.path} className="flex items-center gap-2 text-sm">
+          <span className="font-mono truncate" title={f.path}>{f.name}</span>
+          <button
+            onClick={() => downloadRemoteFile(computerId, f.path, f.name)}
+            disabled={!connected}
+            className="p-1 rounded hover:bg-accent disabled:opacity-40 flex-shrink-0"
+            title={connected ? 'İndir' : 'Bilgisayar bağlı değil'}
+          >
+            <Download className="w-4 h-4" />
+          </button>
+        </div>
+      ))}
+      {files.length > shown.length && (
+        <div className="text-xs text-muted-foreground">ve {files.length - shown.length} dosya daha</div>
+      )}
+      {files.length > 1 && (
+        <button
+          onClick={() => files.forEach((f) => downloadRemoteFile(computerId, f.path, f.name))}
+          disabled={!connected}
+          className="text-xs text-primary hover:underline disabled:opacity-40"
+        >
+          Tümünü indir ({files.length})
+        </button>
+      )}
+    </div>
+  );
+}

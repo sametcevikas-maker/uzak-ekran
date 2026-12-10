@@ -123,6 +123,7 @@ public sealed class ClipboardSyncService : IDisposable
         try
         {
             var snapshot = _clipboard.Read(_config.IncludeImages, _config.IncludeRichText);
+            if (snapshot != null && !_config.IncludeFiles) snapshot.Formats.RemoveAll(f => f.Mime == ClipboardMime.FileList);
             if (snapshot == null || snapshot.IsEmpty) return;
 
             if (snapshot.IsSecret && !_config.SyncSecrets)

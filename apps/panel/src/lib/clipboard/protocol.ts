@@ -20,6 +20,8 @@ export const MIME = {
   html: 'text/html',
   rtf: 'text/rtf',
   png: 'image/png',
+  /** Files copied on the agent: file:/// URIs, one per line. Never sent by the panel. */
+  fileList: 'text/uri-list',
 } as const;
 
 export interface ClipboardFormat {

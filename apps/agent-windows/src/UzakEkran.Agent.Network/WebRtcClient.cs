@@ -19,6 +19,7 @@ using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Encode;
 using UzakEkran.Agent.Input;
 using UzakEkran.Agent.Input.Clipboard;
+using UzakEkran.Agent.FileTransfer;
 using UzakEkran.Agent.Synergy;
 using UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
@@ -56,6 +57,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private string _peerId = string.Empty;
     private readonly ControlPlaneAuthClient? _auth;
     private readonly ClipboardSyncService? _clipboardSync;
+    private readonly FileTransferService? _fileTransfer;
     private string _controlPlaneUrl = string.Empty;
 
     // File transfer state
@@ -112,7 +114,8 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         BitrateController? bitrateController = null,
         SynergyManager? synergyManager = null,
         ControlPlaneAuthClient? authClient = null,
-        ClipboardSyncService? clipboardSync = null)
+        ClipboardSyncService? clipboardSync = null,
+        FileTransferService? fileTransfer = null)
     {
         _logger = logger;
         _config = config.Value;
@@ -127,6 +130,31 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         if (_clipboardSync != null)
         {
             _clipboardSync.MessageReady += SendClipboardMessage;
+        }
+        _fileTransfer = fileTransfer;
+        if (_fileTransfer != null)
+        {
+            _fileTransfer.MessageReady += SendFileMessage;
+        }
+    }
+
+    /// <summary>
+    /// Sends a complete file-protocol message (type byte included) on the "file" channel.
+    /// Dropped when no peer is connected; the panel resumes the transfer after reconnecting.
+    /// </summary>
+    private void SendFileMessage(byte[] message)
+    {
+        if (!_dataChannels.TryGetValue("file", out var channel) || channel.readyState != RTCDataChannelState.open)
+        {
+            return;
+        }
+        try
+        {
+            channel.send(message);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send file message");
         }
     }
 
@@ -404,17 +432,6 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         {
             if (data == null || data.Length == 0) return;
 
-            Console.WriteLine($"[FILE TRANSFER] onmessage: label={channel.label}, protocol={protocol}, data.Length={data.Length}");
-            _logger.LogDebug("onmessage: label={Label}, protocol={Protocol}, data.Length={Length}", channel.label, protocol, data.Length);
-
-            // Also write to a test file to verify this is being called - use current directory
-            try
-            {
-                var logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test_onmessage.log");
-                File.AppendAllText(logPath, $"[{DateTime.Now}] onmessage: label={channel.label}, protocol={protocol}, data.Length={data.Length}\n");
-            }
-            catch { }
-
             // Check if it's text (string) or binary payload
             if (protocol == DataChannelPayloadProtocols.WebRTC_String || protocol == DataChannelPayloadProtocols.WebRTC_String_Partial)
             {
@@ -426,7 +443,6 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             }
             else if (protocol == DataChannelPayloadProtocols.WebRTC_Binary || protocol == DataChannelPayloadProtocols.WebRTC_Binary_Partial)
             {
-                Console.WriteLine($"[FILE TRANSFER] onmessage: label={channel.label}, protocol={protocol}, data.Length={data.Length}, firstByte={data[0]}");
                 HandleBinaryMessage(channel.label, data);
             }
         };
@@ -477,8 +493,9 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     HandleInputMessage(msgType, payload);
                     break;
                 case "file":
-                    Console.WriteLine($"[FILE TRANSFER] Routing to HandleFileMessage: msgType={msgType}, payload.Length={payload.Length}");
-                    _logger.LogInformation("Routing to HandleFileMessage: msgType={MsgType}, payload.Length={Length}", msgType, payload.Length);
+                    // Protocol v1 (0x40-0x4B) goes to FileTransferService; 0x10-0x14 is the
+                    // older single-file upload used by the test pages.
+                    if (_fileTransfer != null && _fileTransfer.HandleMessage(data)) break;
                     HandleFileMessage(msgType, payload);
                     break;
                 case "clipboard":
@@ -491,7 +508,6 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     HandleMeshVpnMessage(data);
                     break;
                 default:
-                    Console.WriteLine($"[FILE TRANSFER] Unknown channel label: '{label}', msgType={msgType}");
                     _logger.LogWarning("Unknown channel label: {Label}, msgType={MsgType}", label, msgType);
                     break;
             }
@@ -602,65 +618,47 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
 
     private void HandleFileStart(byte[] payload)
 {
-    var debugLogPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "filetransfer_debug.log");
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] >>> HandleFileStart ENTERED, payload.Length={payload.Length}\n"); } catch { }
 
-    Console.WriteLine($"[FILE TRANSFER] HandleFileStart called, payload length: {payload.Length}");
     _logger.LogInformation("HandleFileStart called, payload length: {Length}", payload.Length);
 
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] HandleFileStart called, payload length: {payload.Length}\n"); } catch { }
 
     _logger.LogInformation("HandleFileStart called, payload length: {Length}", payload.Length);
 
     if (payload.Length < 10)
     {
-        Console.WriteLine($"[FILE TRANSFER] HandleFileStart: payload too short ({payload.Length} bytes)");
         _logger.LogWarning("HandleFileStart: payload too short ({Length} bytes)", payload.Length);
-        try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] RETURN: payload too short\n"); } catch { }
         return; // min: nameLen(2) + name(1+) + size(8)
     }
 
     var nameLen = BitConverter.ToUInt16(payload, 0);
-    Console.WriteLine($"[FILE TRANSFER] HandleFileStart: nameLen={nameLen}, payload.Length={payload.Length}");
     _logger.LogInformation("HandleFileStart: nameLen={NameLen}, payload.Length={PayloadLen}", nameLen, payload.Length);
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] nameLen={nameLen}, payload.Length={payload.Length}\n"); } catch { }
 
     if (payload.Length < 2 + nameLen + 8)
     {
-        Console.WriteLine($"[FILE TRANSFER] HandleFileStart: payload too short for nameLen={nameLen}, payload.Length={payload.Length}");
         _logger.LogWarning("HandleFileStart: payload too short for nameLen={NameLen}, payload.Length={PayloadLen}", nameLen, payload.Length);
-        try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] RETURN: payload too short for nameLen={nameLen}\n"); } catch { }
         return;
     }
 
     var fileName = System.Text.Encoding.UTF8.GetString(payload, 2, nameLen);
     var fileSize = BitConverter.ToInt64(payload, 2 + nameLen);
 
-    Console.WriteLine($"[FILE TRANSFER] File transfer started: {fileName} ({fileSize} bytes)");
     _logger.LogInformation("File transfer started: {FileName} ({FileSize} bytes)", fileName, fileSize);
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] File transfer started: {fileName} ({fileSize} bytes)\n"); } catch { }
 
     // Create temp file path - sanitize filename
     var safeFileName = string.Join("_", fileName.Split(Path.GetInvalidFileNameChars()));
     var tempPath = Path.Combine(Path.GetTempPath(), "uzek_transfer_" + Guid.NewGuid().ToString("N") + "_" + safeFileName);
 
-    Console.WriteLine($"[FILE TRANSFER] Creating temp file at: {tempPath}");
     _logger.LogInformation("Creating temp file at: {TempPath}", tempPath);
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] Creating temp file at: {tempPath}\n"); } catch { }
 
     FileStream fileStream = null;
     try
     {
         fileStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write);
-        Console.WriteLine($"[FILE TRANSFER] FileStream created successfully at {tempPath}");
         _logger.LogInformation("FileStream created successfully");
-        try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] FileStream created successfully at {tempPath}\n"); } catch { }
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"[FILE TRANSFER] Failed to create FileStream at {tempPath}: {ex.Message}");
         _logger.LogError(ex, "Failed to create FileStream at {TempPath}", tempPath);
-        try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] Failed to create FileStream: {ex.Message}\n"); } catch { }
         return;
     }
 
@@ -675,24 +673,18 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
 
     _fileTransfers.TryAdd(state.TempPath, state);
 
-    Console.WriteLine($"[FILE TRANSFER] File transfer state created and stored, key={state.TempPath}");
     _logger.LogInformation("File transfer state created and stored, key={Key}", state.TempPath);
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] File transfer state created and stored, key={state.TempPath}\n"); } catch { }
 
     // Send ACK
     SendFileAck();
 
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] <<< HandleFileStart EXIT\n"); } catch { }
 }
 
     private void HandleFileChunk(byte[] payload)
 {
-    var debugLogPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "filetransfer_debug.log");
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] >>> HandleFileChunk ENTERED, payload.Length={payload.Length}\n"); } catch { }
 
     if (payload.Length < 8)
     {
-        try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] HandleFileChunk RETURN: payload too short\n"); } catch { }
         return; // offset(8)
     }
 
@@ -703,9 +695,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     var state = _fileTransfers.Values.FirstOrDefault(s => s.ReceivedBytes == offset && s.FileStream != null);
     if (state == null)
     {
-        Console.WriteLine($"[FILE TRANSFER] HandleFileChunk: No state found for offset {offset}");
         _logger.LogWarning("HandleFileChunk: No state found for offset {Offset}", offset);
-        try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] HandleFileChunk: No state found for offset {offset}\n"); } catch { }
         return;
     }
 
@@ -713,28 +703,21 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     state.FileStream.Flush(); // Ensure data is written to disk
     state.ReceivedBytes += data.Length;
 
-    Console.WriteLine($"[FILE TRANSFER] File chunk received: {state.ReceivedBytes}/{state.FileSize} bytes");
     _logger.LogDebug("File chunk received: {Received}/{Total} bytes", state.ReceivedBytes, state.FileSize);
 
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] File chunk received: {state.ReceivedBytes}/{state.FileSize} bytes\n"); } catch { }
 
     // Send ACK
     SendFileAck();
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] <<< HandleFileChunk EXIT\n"); } catch { }
 }
 
 private void HandleFileEnd(byte[] payload)
 {
-    var debugLogPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "filetransfer_debug.log");
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] >>> HandleFileEnd ENTERED\n"); } catch { }
 
     // Find the transfer that's complete (ReceivedBytes == FileSize)
     var state = _fileTransfers.Values.FirstOrDefault(s => s.ReceivedBytes == s.FileSize && s.FileStream != null);
     if (state == null)
     {
-        Console.WriteLine($"[FILE TRANSFER] HandleFileEnd: No completed transfer found");
         _logger.LogWarning("HandleFileEnd: No completed transfer found");
-        try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] HandleFileEnd: No completed transfer found\n"); } catch { }
         return;
     }
 
@@ -742,39 +725,31 @@ private void HandleFileEnd(byte[] payload)
     state.FileStream?.Dispose();
     state.FileStream = null;
 
-    Console.WriteLine($"[FILE TRANSFER] File transfer completed: {state.FileName} saved to {state.TempPath}");
     _logger.LogInformation("File transfer completed: {FileName} saved to {Path}", state.FileName, state.TempPath);
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] File transfer completed: {state.FileName} saved to {state.TempPath}\n"); } catch { }
 
-    // Verify file exists and has correct size
-    try
+    // Older single-file uploads carry no usable checksum; move them next to verified
+    // uploads so the user finds them in one place.
+    var finalPath = state.TempPath;
+    if (_fileTransfer != null)
     {
-        var fileInfo = new FileInfo(state.TempPath);
-        if (fileInfo.Exists)
+        try
         {
-            Console.WriteLine($"[FILE TRANSFER] Verified file exists: {fileInfo.Length} bytes");
-            try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] Verified file exists: {fileInfo.Length} bytes\n"); } catch { }
+            Directory.CreateDirectory(_fileTransfer.IncomingDirectory);
+            finalPath = PathPolicy.UniquePath(_fileTransfer.IncomingDirectory, PathPolicy.SafeFileName(state.FileName));
+            File.Move(state.TempPath, finalPath);
         }
-        else
+        catch (Exception ex)
         {
-            Console.WriteLine($"[FILE TRANSFER] ERROR: File not found at {state.TempPath}");
-            try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] ERROR: File not found at {state.TempPath}\n"); } catch { }
+            _logger.LogWarning(ex, "Could not move {TempPath} to the incoming folder", state.TempPath);
+            finalPath = state.TempPath;
         }
     }
-    catch (Exception ex)
-    {
-        Console.WriteLine($"[FILE TRANSFER] Error verifying file: {ex.Message}");
-        try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] Error verifying file: {ex.Message}\n"); } catch { }
-    }
-
-    // TODO: Move file to final destination if needed
-    // For now, file is in temp path
+    _logger.LogInformation("Legacy upload saved to {Path}", finalPath);
 
     _fileTransfers.TryRemove(state.TempPath, out _);
 
     // Send ACK
     SendFileAck();
-    try { File.AppendAllText(debugLogPath, $"[{DateTime.Now}] <<< HandleFileEnd EXIT\n"); } catch { }
 }
 
     private void HandleFileRequest(byte[] payload)

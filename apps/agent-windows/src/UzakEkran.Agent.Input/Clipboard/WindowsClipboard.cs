@@ -39,6 +39,7 @@ public sealed class WindowsClipboard : IClipboardAccess
 {
     private const uint CF_DIB = 8;
     private const uint CF_UNICODETEXT = 13;
+    private const uint CF_HDROP = 15;
     private const uint CF_DIBV5 = 17;
     private const uint WM_CLOSE = 0x0010;
     private const uint WM_DESTROY = 0x0002;
@@ -208,6 +209,14 @@ public sealed class WindowsClipboard : IClipboardAccess
                     var end = Array.IndexOf(rtf, (byte)0);
                     if (end != 0) snapshot.Formats.Add(new ClipboardFormatData(ClipboardMime.Rtf, end > 0 ? rtf[..end] : rtf));
                 }
+            }
+
+            var drop = ReadBytes(CF_HDROP);
+            if (drop != null)
+            {
+                var paths = DropFiles.Parse(drop);
+                if (paths.Count > 0)
+                    snapshot.Formats.Add(new ClipboardFormatData(ClipboardMime.FileList, Encoding.UTF8.GetBytes(DropFiles.ToUriList(paths))));
             }
 
             if (includeImages)
