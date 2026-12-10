@@ -64,6 +64,11 @@ public class AgentConfig
     /// Logging configuration.
     /// </summary>
     public LoggingConfig Logging { get; set; } = new();
+
+    /// <summary>
+    /// Mesh VPN configuration.
+    /// </summary>
+    public MeshVpnConfig MeshVpn { get; set; } = new();
 }
 
 /// <summary>
@@ -188,6 +193,26 @@ public class NetworkConfig
     /// ICE transport policy: "all" (default), "relay", "nohost".
     /// </summary>
     public string IceTransportPolicy { get; set; } = "all";
+
+    /// <summary>
+    /// Target frame rate for video encoding.
+    /// </summary>
+    public int TargetFrameRate { get; set; } = 60;
+
+    /// <summary>
+    /// Target bitrate in kbps for video encoding.
+    /// </summary>
+    public int TargetBitrateKbps { get; set; } = 8000;
+
+    /// <summary>
+    /// Enable hardware encoding (H.264 via MediaFoundation).
+    /// </summary>
+    public bool EnableHardwareEncoding { get; set; } = true;
+
+    /// <summary>
+    /// Preferred video codec (h264, vp8, vp9).
+    /// </summary>
+    public string PreferredCodec { get; set; } = "h264";
 }
 
 /// <summary>

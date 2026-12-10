@@ -72,6 +72,11 @@ public class CapturedFrame : IDisposable
     public List<DirtyRegion> DirtyRegions { get; set; } = new();
 
     /// <summary>
+    /// Gets or sets whether this frame is a keyframe (I-frame).
+    /// </summary>
+    public bool IsKeyFrame { get; set; }
+
+    /// <summary>
     /// Disposes the frame resources.
     /// </summary>
     public void Dispose()
