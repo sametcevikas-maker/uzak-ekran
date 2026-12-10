@@ -317,7 +317,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.CursorPosition, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var cursorPos = JsonSerializer.Deserialize<CursorPositionPayload>(payload);
+            var cursorPos = SynergyProtocol.ParsePayload<CursorPositionPayload>(payload);
             if (cursorPos != null)
             {
                 await HandleCursorPosition(cursorPos);
@@ -327,7 +327,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.CursorWarp, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var warp = JsonSerializer.Deserialize<CursorWarpPayload>(payload);
+            var warp = SynergyProtocol.ParsePayload<CursorWarpPayload>(payload);
             if (warp != null)
             {
                 await HandleCursorWarp(warp);
@@ -337,7 +337,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.ScreenSwitch, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var switchMsg = JsonSerializer.Deserialize<ScreenSwitchPayload>(payload);
+            var switchMsg = SynergyProtocol.ParsePayload<ScreenSwitchPayload>(payload);
             if (switchMsg != null)
             {
                 await HandleScreenSwitch(switchMsg);
@@ -347,7 +347,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.KeyEvent, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var keyEvent = JsonSerializer.Deserialize<KeyEventPayload>(payload);
+            var keyEvent = SynergyProtocol.ParsePayload<KeyEventPayload>(payload);
             if (keyEvent != null && _config.FocusFollowsMouse)
             {
                 await HandleKeyEvent(keyEvent);
@@ -357,7 +357,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.LayoutSync, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var layoutMsg = JsonSerializer.Deserialize<LayoutSyncPayload>(payload);
+            var layoutMsg = SynergyProtocol.ParsePayload<LayoutSyncPayload>(payload);
             if (layoutMsg?.Layout != null)
             {
                 _currentLayout = layoutMsg.Layout;
@@ -368,7 +368,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.ConfigUpdate, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var configMsg = JsonSerializer.Deserialize<ConfigUpdatePayload>(payload);
+            var configMsg = SynergyProtocol.ParsePayload<ConfigUpdatePayload>(payload);
             if (configMsg?.Config != null)
             {
                 UpdateConfig(configMsg.Config);
@@ -378,7 +378,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.Heartbeat, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var hb = JsonSerializer.Deserialize<HeartbeatPayload>(payload);
+            var hb = SynergyProtocol.ParsePayload<HeartbeatPayload>(payload);
             if (hb != null)
             {
                 HandleHeartbeat(hb);
@@ -391,7 +391,8 @@ public sealed class SynergyManager : IDisposable, IHostedService
     /// </summary>
     private Task HandleCursorPosition(CursorPositionPayload cursorPos)
     {
-        if (_peers.TryGetValue(cursorPos.ScreenId, out var peer))
+        // Peers are keyed by computer id; the message names the screen.
+        foreach (var peer in _peers.Values.Where(p => p.ScreenId == cursorPos.ScreenId))
         {
             peer.CursorPosition = new Point(cursorPos.X, cursorPos.Y);
             peer.LastSeen = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -423,6 +424,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         {
             // We're switching away from this screen
             _currentScreenId = switchMsg.ToScreenId;
+            if (_currentLayout != null) _currentLayout.CurrentScreenId = _currentScreenId;
             _edgeDetector.UpdateLayout(_currentLayout!, _currentScreenId);
 
             // Warp cursor to target position
@@ -441,11 +443,13 @@ public sealed class SynergyManager : IDisposable, IHostedService
     {
         if (keyEvent.Down)
         {
-            _inputInjector.InjectKeyDown((ushort)keyEvent.KeyCode, (ushort)keyEvent.Modifiers.Count, false);
+            // Scan code 0: the injector maps it from the virtual key. Modifier keys
+            // arrive as their own key events.
+            _inputInjector.InjectKeyDown((ushort)keyEvent.KeyCode, 0, false);
         }
         else
         {
-            _inputInjector.InjectKeyUp((ushort)keyEvent.KeyCode, (ushort)keyEvent.Modifiers.Count, false);
+            _inputInjector.InjectKeyUp((ushort)keyEvent.KeyCode, 0, false);
         }
         await Task.CompletedTask;
     }
@@ -454,7 +458,9 @@ public sealed class SynergyManager : IDisposable, IHostedService
     {
         if (_peers.TryGetValue(heartbeat.ClientId, out var peer))
         {
-            peer.LastSeen = heartbeat.Timestamp;
+            // Local clock: stale-peer cleanup compares against local time, and the
+            // sender's clock may be skewed.
+            peer.LastSeen = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         }
     }
 
@@ -524,6 +530,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
 
         // Notify local screen switch
         _currentScreenId = toScreenId;
+        if (_currentLayout != null) _currentLayout.CurrentScreenId = toScreenId;
         _edgeDetector.UpdateLayout(_currentLayout!, toScreenId);
 
         // Warp local cursor

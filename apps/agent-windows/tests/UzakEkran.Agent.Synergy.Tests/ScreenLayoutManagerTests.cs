@@ -49,7 +49,7 @@ public class ScreenLayoutManagerTests : IDisposable
         _layoutManagerMock = new Mock<IScreenLayoutManager>();
 
         // Need to create a real instance since we test file I/O
-        _layoutManager = new ScreenLayoutManager(_loggerMock.Object, _configMock.Object);
+        _layoutManager = new ScreenLayoutManager(_loggerMock.Object, _configMock.Object, _testLayoutFile);
     }
 
     public void Dispose()
@@ -509,7 +509,7 @@ public class ScreenLayoutManagerTests : IDisposable
 
         var logger = Mock.Of<ILogger<ScreenLayoutManager>>();
         var config = Mock.Of<IOptions<SynergyConfig>>(c => c.Value == _testConfig);
-        var layoutManager = new ScreenLayoutManager(logger, Mock.Of<IOptions<SynergyConfig>>(c => c.Value == _testConfig));
+        var layoutManager = new ScreenLayoutManager(logger, config, tempFile);
 
         // Act
         var layout = layoutManager.LoadLayout();
@@ -533,7 +533,7 @@ public class ScreenLayoutManagerTests : IDisposable
                     Name = "Screen A (Primary)",
                     Bounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
                     PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
-                    Position = new ScreenPosition { RightOf = "screen-B", Below = "screen-D" },
+                    Position = new ScreenPosition { LeftOf = "screen-B", RightOf = "screen-C", Above = "screen-D", Below = "screen-E" },
                     DpiScale = 1.0,
                     IsPrimary = true
                 },
@@ -544,7 +544,7 @@ public class ScreenLayoutManagerTests : IDisposable
                     Name = "Screen B (Left)",
                     Bounds = new RectInt32 { X = -1920, Y = 0, Width = 1920, Height = 1080 },
                     PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
-                    Position = new ScreenPosition { LeftOf = "screen-A", RightOf = "screen-C" },
+                    Position = new ScreenPosition { RightOf = "screen-A" },
                     DpiScale = 1.0,
                     IsPrimary = false
                 },
@@ -553,9 +553,9 @@ public class ScreenLayoutManagerTests : IDisposable
                     Id = "screen-C",
                     ComputerId = "computer-B",
                     Name = "Screen C (Far Left)",
-                    Bounds = new RectInt32 { X = -3840, Y = 0, Width = 1920, Height = 1080 },
+                    Bounds = new RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 },
                     PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
-                    Position = new ScreenPosition { RightOf = "screen-B" },
+                    Position = new ScreenPosition { LeftOf = "screen-A" },
                     DpiScale = 1.0,
                     IsPrimary = false
                 },

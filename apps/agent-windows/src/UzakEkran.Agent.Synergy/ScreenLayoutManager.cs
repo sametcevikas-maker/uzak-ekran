@@ -22,18 +22,25 @@ public sealed class ScreenLayoutManager : IScreenLayoutManager
 
     private ScreenLayout? _cachedLayout;
 
+    /// <summary>
+    /// Creates the manager. The layout is stored in
+    /// %ProgramData%\UzakEkran\Synergy\layout.json unless <paramref name="layoutFilePath"/> is given.
+    /// </summary>
     public ScreenLayoutManager(
         ILogger<ScreenLayoutManager> logger,
-        IOptions<SynergyConfig> config)
+        IOptions<SynergyConfig> config,
+        string? layoutFilePath = null)
     {
         _logger = logger;
         _config = config.Value;
 
-        // Store layout in ProgramData
-        var appDataPath = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        var layoutDir = Path.Combine(appDataPath, "UzakEkran", "Synergy");
-        Directory.CreateDirectory(layoutDir);
-        _layoutFilePath = Path.Combine(layoutDir, "layout.json");
+        if (string.IsNullOrEmpty(layoutFilePath))
+        {
+            var appDataPath = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            layoutFilePath = Path.Combine(appDataPath, "UzakEkran", "Synergy", "layout.json");
+        }
+        _layoutFilePath = layoutFilePath;
+        Directory.CreateDirectory(Path.GetDirectoryName(_layoutFilePath)!);
     }
 
     /// <summary>
@@ -78,15 +85,21 @@ public sealed class ScreenLayoutManager : IScreenLayoutManager
     /// <summary>
     /// Saves layout to disk
     /// </summary>
+    /// <remarks>
+    /// The stored copy gets a version one higher than both the given layout and
+    /// the last saved one; the caller's object is not modified.
+    /// </remarks>
     public void SaveLayout(ScreenLayout layout)
     {
         try
         {
-            layout.Version++;
             var json = JsonSerializer.Serialize(layout, UzakEkran.Agent.Core.JsonOptions.Default);
+            var stored = JsonSerializer.Deserialize<ScreenLayout>(json, UzakEkran.Agent.Core.JsonOptions.Default)!;
+            stored.Version = Math.Max(layout.Version, _cachedLayout?.Version ?? 0) + 1;
+            json = JsonSerializer.Serialize(stored, UzakEkran.Agent.Core.JsonOptions.Default);
             File.WriteAllText(_layoutFilePath, json);
-            _cachedLayout = layout;
-            _logger.LogInformation("Saved Synergy layout v{Version} with {Count} screens", layout.Version, layout.Screens.Count);
+            _cachedLayout = stored;
+            _logger.LogInformation("Saved Synergy layout v{Version} with {Count} screens", stored.Version, stored.Screens.Count);
         }
         catch (Exception ex)
         {
@@ -97,8 +110,17 @@ public sealed class ScreenLayoutManager : IScreenLayoutManager
     /// <summary>
     /// Creates a default layout for the current machine
     /// </summary>
+    /// <remarks>Uses the layout from configuration (Agent:Synergy:Layout) when it lists screens.</remarks>
     public ScreenLayout CreateDefaultLayout()
     {
+        if (_config.Layout?.Screens.Count > 0)
+        {
+            var json = JsonSerializer.Serialize(_config.Layout, UzakEkran.Agent.Core.JsonOptions.Default);
+            var configured = JsonSerializer.Deserialize<ScreenLayout>(json, UzakEkran.Agent.Core.JsonOptions.Default)!;
+            _cachedLayout = configured;
+            return configured;
+        }
+
         var computerId = Environment.MachineName;
         var layout = SynergyDefaults.CreateDefaultLayout(computerId);
         _cachedLayout = layout;
@@ -130,6 +152,17 @@ public sealed class ScreenLayoutManager : IScreenLayoutManager
     {
         var layout = GetLayout();
         layout.Screens.RemoveAll(s => s.Id == screenId);
+
+        // Drop links that pointed at the removed screen.
+        foreach (var screen in layout.Screens)
+        {
+            var pos = screen.Position;
+            if (pos.LeftOf == screenId) pos.LeftOf = null;
+            if (pos.RightOf == screenId) pos.RightOf = null;
+            if (pos.Above == screenId) pos.Above = null;
+            if (pos.Below == screenId) pos.Below = null;
+        }
+
         if (layout.CurrentScreenId == screenId)
         {
             layout.CurrentScreenId = layout.Screens.FirstOrDefault()?.Id ?? string.Empty;
@@ -225,10 +258,22 @@ public sealed class ScreenLayoutManager : IScreenLayoutManager
                 }
             }
 
-            // Check for circular references
-            if (HasCircularReference(screen, screenIds, new HashSet<string>()))
+        }
+
+        // Following one direction must never come back to where it started
+        // (A right-of B right-of C right-of A, or a screen linked to itself).
+        // A pair of opposite links (A.LeftOf = B, B.RightOf = A) is normal.
+        var byId = layout.Screens.GroupBy(s => s.Id).ToDictionary(g => g.Key, g => g.First());
+        var directions = new Func<ScreenPosition, string?>[] { p => p.LeftOf, p => p.RightOf, p => p.Above, p => p.Below };
+        var reported = new HashSet<string>();
+        foreach (var screen in layout.Screens)
+        {
+            foreach (var next in directions)
             {
-                errors.Add($"Circular reference detected involving screen '{screen.Id}'");
+                if (HasCycle(screen.Id, byId, next) && reported.Add(screen.Id))
+                {
+                    errors.Add($"Circular reference detected involving screen '{screen.Id}'");
+                }
             }
         }
 
@@ -259,31 +304,18 @@ public sealed class ScreenLayoutManager : IScreenLayoutManager
         };
     }
 
-    private bool HasCircularReference(Screen screen, HashSet<string> screenIds, HashSet<string> visited)
+    private static bool HasCycle(string startId, Dictionary<string, Screen> byId, Func<ScreenPosition, string?> next)
     {
-        if (visited.Contains(screen.Id))
-            return true;
-
-        visited.Add(screen.Id);
-
-        var references = new[]
+        var visited = new HashSet<string> { startId };
+        var current = startId;
+        while (byId.TryGetValue(current, out var screen))
         {
-            screen.Position.LeftOf,
-            screen.Position.RightOf,
-            screen.Position.Above,
-            screen.Position.Below
-        }.Where(r => !string.IsNullOrEmpty(r));
-
-        foreach (var refId in references)
-        {
-            var refScreen = screenIds.Contains(refId!) ?
-                // Find the screen by ID - would need a lookup
-                screenIds.FirstOrDefault(id => id == refId) :
-                null;
-
-            // This is a simplified check - in reality you'd need the full screen list
+            var target = next(screen.Position);
+            if (string.IsNullOrEmpty(target)) return false;
+            if (target == startId) return true;
+            if (!visited.Add(target)) return false; // a loop that does not include startId
+            current = target;
         }
-
         return false;
     }
 }
