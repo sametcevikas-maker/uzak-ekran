@@ -66,6 +66,8 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         services.AddSingleton<IScreenLayoutManager>(sp => sp.GetRequiredService<ScreenLayoutManager>());
         services.AddSingleton<EdgeDetector>();
         services.AddSingleton<SynergyProtocol>();
+        // Never read the real mouse: on Windows it would drive edge crossings mid-test.
+        services.AddSingleton<ICursorPositionProvider>(TestCursor.Instance);
         services.AddSingleton<SynergyManager>();
 
         services.Configure<SynergyConfig>(c =>

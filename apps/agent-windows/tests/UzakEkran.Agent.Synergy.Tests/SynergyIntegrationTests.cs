@@ -140,6 +140,8 @@ public class SynergyIntegrationTests : IAsyncLifetime
         services.AddSingleton<IScreenLayoutManager>(sp => sp.GetRequiredService<ScreenLayoutManager>());
         services.AddSingleton<EdgeDetector>();
         services.AddSingleton<SynergyProtocol>();
+        // Never read the real mouse: on Windows it would drive edge crossings mid-test.
+        services.AddSingleton<ICursorPositionProvider>(TestCursor.Instance);
         services.AddSingleton<SynergyManager>();
         services.Configure<SynergyConfig>(c =>
         {
@@ -605,6 +607,19 @@ public class TestTransport : ISynergyTransport
     public void Clear()
     {
         lock (Messages) Messages.Clear();
+    }
+}
+
+/// <summary>Cursor source for tests; the position is set explicitly or unavailable.</summary>
+public sealed class TestCursor : ICursorPositionProvider
+{
+    public static TestCursor Instance { get; } = new();
+    public System.Drawing.Point? Position { get; set; }
+
+    public bool TryGetPosition(out System.Drawing.Point position)
+    {
+        position = Position ?? default;
+        return Position.HasValue;
     }
 }
 

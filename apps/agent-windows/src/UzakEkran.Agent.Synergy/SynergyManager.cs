@@ -31,6 +31,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
     private readonly SynergyMessageRouter _router;
     private readonly IInputInjector _inputInjector;
     private readonly ISynergyTransport _transport;
+    private readonly ICursorPositionProvider _cursor;
 
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _cursorMonitorTask;
@@ -63,8 +64,10 @@ public sealed class SynergyManager : IDisposable, IHostedService
         EdgeDetector edgeDetector,
         SynergyProtocol protocol,
         IInputInjector inputInjector,
-        ISynergyTransport transport)
+        ISynergyTransport transport,
+        ICursorPositionProvider? cursor = null)
     {
+        _cursor = cursor ?? new Win32CursorPositionProvider();
         _logger = logger;
         _config = config.Value;
         _layoutManager = layoutManager;
@@ -476,7 +479,11 @@ public sealed class SynergyManager : IDisposable, IHostedService
                 if (_isEnabled && _config.WarpEnabled)
                 {
                     // Get current cursor position
-                    var cursorPos = GetCursorPosition();
+                    if (!_cursor.TryGetPosition(out var cursorPos))
+                    {
+                        await Task.Delay(100, _cts.Token);
+                        continue;
+                    }
 
                     // Check if cursor moved significantly
                     if (Math.Abs(cursorPos.X - _lastCursorPosition.X) > 1 ||
@@ -674,19 +681,6 @@ public sealed class SynergyManager : IDisposable, IHostedService
     {
         _hotkey?.Stop();
     }
-
-    /// <summary>
-    /// Gets current cursor position
-    /// </summary>
-    private Point GetCursorPosition()
-    {
-        // Use Windows API to get cursor position
-        GetCursorPos(out var point);
-        return new Point(point.X, point.Y);
-    }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool GetCursorPos(out Point lpPoint);
 
     private GlobalHotkey? _hotkey;
 

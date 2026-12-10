@@ -20,6 +20,7 @@ public static class SynergyServiceCollectionExtensions
         services.AddSingleton<IScreenLayoutManager>(sp => sp.GetRequiredService<ScreenLayoutManager>());
         services.AddSingleton<EdgeDetector>();
         services.AddSingleton<SynergyProtocol>();
+        services.AddSingleton<ICursorPositionProvider, Win32CursorPositionProvider>();
         services.AddSingleton<SynergyManager>();
         // Same instance as the singleton: AddHostedService<SynergyManager>() would build a second one.
         services.AddHostedService(sp => sp.GetRequiredService<SynergyManager>());
