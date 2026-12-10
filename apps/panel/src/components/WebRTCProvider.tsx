@@ -161,8 +161,9 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
     // Connect to signaling server via Socket.IO
     const socketUrl = signalingUrl.replace(/\/$/, '');
+    // socket.io-client v2 has no `auth` option, so the token goes in the query.
     const socket = io(socketUrl + '/signaling', {
-      auth: { token: authToken },
+      query: { token: authToken },
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: 10,

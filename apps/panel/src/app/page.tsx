@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { login, AuthError } from '@/lib/auth';
 import { useAppStore } from '@/store';
 import { useSocket } from '@/components/SocketProvider';
 import { Sidebar } from '@/components/Sidebar';
@@ -12,7 +13,7 @@ import { ClipboardPanel } from '@/components/ClipboardPanel';
 import { ScreenshotPanel } from '@/components/ScreenshotPanel';
 import { Toolbar } from '@/components/Toolbar';
 import { InviteModal } from '@/components/InviteModal';
-import { Loader2, X } from 'lucide-react';
+import { Loader2, LogOut } from 'lucide-react';
 
 export default function Dashboard() {
   const {
@@ -21,6 +22,7 @@ export default function Dashboard() {
     sidebarOpen,
     setSidebarOpen,
     auth,
+    logout,
     selectedComputerId,
     setSelectedComputerId,
   } = useAppStore();
@@ -76,6 +78,14 @@ export default function Dashboard() {
                 {auth.user?.name?.[0]?.toUpperCase() || 'U'}
               </div>
               <span className="text-sm hidden sm:block">{auth.user?.name}</span>
+              <button
+                onClick={logout}
+                className="p-2 rounded-lg hover:bg-accent transition-colors"
+                aria-label="Çıkış yap"
+                title="Çıkış yap"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </header>
@@ -101,11 +111,8 @@ export default function Dashboard() {
 }
 
 function AuthScreen() {
-  const { setAuth } = useAppStore();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [twoFactor, setTwoFactor] = useState('');
-  const [step, setStep] = useState<'email' | 'password' | '2fa'>('email');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -115,18 +122,10 @@ function AuthScreen() {
     setError('');
 
     try {
-      // TODO: Implement actual authentication
-      // For now, simulate successful login
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-
-      setAuth({
-        authenticated: true,
-        user: { id: '1', email, name: email.split('@')[0], twoFactorEnabled: false, createdAt: new Date().toISOString() },
-        token: 'demo-token',
-        refreshToken: 'demo-refresh',
-      });
+      await login(email, password);
     } catch (err) {
-      setError('Giriş başarısız. Lütfen tekrar deneyin.');
+      setError(err instanceof AuthError ? err.message : 'Giriş başarısız. Lütfen tekrar deneyin.');
+      setPassword('');
     } finally {
       setLoading(false);
     }
@@ -178,22 +177,6 @@ function AuthScreen() {
             />
           </div>
 
-          {step === '2fa' && (
-            <div>
-              <label className="block text-sm font-medium mb-1">2FA Kodu</label>
-              <input
-                type="text"
-                value={twoFactor}
-                onChange={(e) => setTwoFactor(e.target.value)}
-                className="w-full px-4 py-2 border border-input rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring text-center tracking-widest"
-                placeholder="• • • • • •"
-                maxLength={6}
-                required
-                autoComplete="one-time-code"
-              />
-            </div>
-          )}
-
           <button
             type="submit"
             disabled={loading}
@@ -209,14 +192,7 @@ function AuthScreen() {
             )}
           </button>
         </form>
-
-        <p className="mt-6 text-center text-sm text-muted-foreground">
-          Demo için herhangi bir e-posta ve şifre girin.
-        </p>
       </div>
     </div>
   );
 }
-
-// Need to import useState
-import { useState } from 'react';

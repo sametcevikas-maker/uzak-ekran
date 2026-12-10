@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 		"sync"
@@ -195,8 +196,12 @@ func (r *Registry) MarkOffline(nodeID string) {
 	}
 }
 
+// ErrNodeIDTaken is returned when a node ID is already registered with a
+// different public key; re-registering would let a caller take it over.
+var ErrNodeIDTaken = errors.New("node id already registered with a different public key")
+
 // RegisterSimple registers a node without proto request
-func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) *Node {
+func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) (*Node, error) {
 	node := &Node{
 		ID:            nodeID,
 		PublicKey:     publicKey,
@@ -218,6 +223,11 @@ func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) *Node {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if existing, ok := r.nodes[nodeID]; ok && existing.PublicKey != publicKey {
+		r.log.Warnw("Rejected registration: node id taken by another public key", "id", nodeID)
+		return nil, ErrNodeIDTaken
+	}
+
 	// Check for existing node with same public key
 	if existing, ok := r.byPubKey[node.PublicKey]; ok {
 		// Update existing node
@@ -235,14 +245,14 @@ func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) *Node {
 		existing.Online = true
 	pubkeyPreview := getPubKeyPreview(node.PublicKey)
 	r.log.Infow("Node re-registered", "id", existing.ID, "pubkey", pubkeyPreview+"...")
-	return existing
+	return existing, nil
 }
 
 	r.nodes[node.ID] = node
 	r.byPubKey[node.PublicKey] = node
 	pubkeyPreview := getPubKeyPreview(node.PublicKey)
 	r.log.Infow("Node registered", "id", node.ID, "name", node.Name, "pubkey", pubkeyPreview+"...")
-	return node
+	return node, nil
 }
 
 // Background cleanup of stale nodes

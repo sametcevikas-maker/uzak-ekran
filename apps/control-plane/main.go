@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/json"
 	"flag"
@@ -10,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -804,8 +807,26 @@ const testPageHTML = `<!DOCTYPE html>
 
 func main() {
 	var configPath string
+	var hashPassword bool
 	flag.StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
+	flag.BoolVar(&hashPassword, "hash-password", false, "Read a password from stdin, print its bcrypt hash for auth.users[].password_hash, and exit")
 	flag.Parse()
+
+	if hashPassword {
+		fmt.Fprint(os.Stderr, "Password: ")
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && line == "" {
+			fmt.Fprintln(os.Stderr, "no password read:", err)
+			os.Exit(1)
+		}
+		h, err := auth.HashPassword(strings.TrimRight(line, "\r\n"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(h)
+		return
+	}
 
 	logger, _ := zap.NewProduction()
 	defer logger.Sync()
@@ -842,6 +863,13 @@ func main() {
 
 	// Initialize auth manager
 	authMgr := auth.NewManager(cfg.Auth, log)
+	userStore, err := auth.NewUserStore(cfg.Auth.Users, os.Getenv("UZEK_ADMIN_EMAIL"), os.Getenv("UZEK_ADMIN_PASSWORD"), log)
+	if err != nil {
+		log.Fatalw("Failed to load panel users", "error", err)
+	}
+	if cfg.Auth.EnrollmentKey == "" {
+		log.Warnw("auth.enrollment_key is empty: anyone who can reach /api/v1/register can enroll a node")
+	}
 
 	// gRPC server
 	grpcServer := grpc.NewServer(
@@ -913,16 +941,14 @@ func main() {
 		// First arg is the socket
 		cli := args[0].(*socket.Socket)
 
-		// Extract token from query
-		handshake := cli.Handshake()
-		query := handshake.Query
-		tokenVals, ok := query["token"]
-		if !ok || len(tokenVals) == 0 {
+		// Token comes from the Socket.IO v3+ auth payload or, for older
+		// clients, the ?token= query parameter.
+		token := socketIOToken(cli.Handshake())
+		if token == "" {
 			log.Warnw("Socket.IO connection missing token")
 			cli.Disconnect(true)
 			return
 		}
-		token := tokenVals[0]
 
 		claims, err := authMgr.ValidateToken(token)
 		if err != nil {
@@ -931,19 +957,31 @@ func main() {
 			return
 		}
 
-		nodeID := claims.NodeID
-		node, ok := registry.Get(nodeID)
-		if !ok {
-			log.Warnw("Socket.IO node not found", "nodeID", nodeID)
+		// nodeID is this peer's signaling address. Agents use their node ID;
+		// panel users get a per-connection address so replies reach them.
+		var nodeID string
+		switch claims.Kind {
+		case auth.KindNode:
+			nodeID = claims.NodeID
+			node, ok := registry.Get(nodeID)
+			if !ok {
+				log.Warnw("Socket.IO node not found", "nodeID", nodeID)
+				cli.Disconnect(true)
+				return
+			}
+			cli.SetData(map[string]interface{}{"nodeID": nodeID, "node": node})
+		case auth.KindUser:
+			if _, ok := userStore.Get(claims.Subject); !ok {
+				log.Warnw("Socket.IO user no longer exists", "user", claims.Subject)
+				cli.Disconnect(true)
+				return
+			}
+			nodeID = "user:" + claims.Subject + ":" + string(cli.Id())
+			cli.SetData(map[string]interface{}{"nodeID": nodeID, "userID": claims.Subject})
+		default:
 			cli.Disconnect(true)
 			return
 		}
-
-		// Attach node info to socket data
-		cli.SetData(map[string]interface{}{
-			"nodeID": nodeID,
-			"node":   node,
-		})
 
 		log.Infof("Socket.IO signaling connected for node: %s", nodeID)
 
@@ -1072,6 +1110,10 @@ func main() {
 		claims, err := authMgr.ValidateToken(token)
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+			return
+		}
+		if claims.Kind != auth.KindNode {
+			c.JSON(http.StatusForbidden, gin.H{"error": "legacy WebSocket is for agents only"})
 			return
 		}
 
@@ -1236,20 +1278,38 @@ func main() {
 	}
 	})
 
-	// Node registration endpoint (no auth for initial registration)
+	// Node registration endpoint. Agents authenticate with the enrollment
+	// key when one is configured.
 	router.POST("/api/v1/register", func(c *gin.Context) {
 		var req struct {
-			NodeID  string `json:"node_id" binding:"required"`
-			PublicKey string `json:"public_key" binding:"required"`
-			Hostname string `json:"hostname"`
+			NodeID        string `json:"node_id" binding:"required"`
+			PublicKey     string `json:"public_key" binding:"required"`
+			Hostname      string `json:"hostname"`
+			EnrollmentKey string `json:"enrollment_key"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 
+		if want := cfg.Auth.EnrollmentKey; want != "" {
+			got := c.GetHeader("X-Enrollment-Key")
+			if got == "" {
+				got = req.EnrollmentKey
+			}
+			if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+				log.Warnw("Node registration rejected: bad enrollment key", "nodeID", req.NodeID, "ip", c.ClientIP())
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid enrollment key"})
+				return
+			}
+		}
+
 		// Register or update node
-		node := registry.RegisterSimple(req.NodeID, req.PublicKey, req.Hostname)
+		node, err := registry.RegisterSimple(req.NodeID, req.PublicKey, req.Hostname)
+		if err != nil {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 
 		// Generate token for the node
 		accessToken, refreshToken, err := authMgr.GenerateToken(node.ID)
@@ -1265,19 +1325,27 @@ func main() {
 		})
 	})
 
-	// REST API
+	// Panel login/refresh (public) and /auth/me
+	auth.RegisterUserRoutes(router.Group("/api/v1"), authMgr, userStore, log)
+
+	// REST API: any valid access token
 	api := router.Group("/api/v1")
 	api.Use(authMgr.GinMiddleware())
 	{
-		api.GET("/nodes", node.ListNodesHandler(registry))
-		api.POST("/nodes", node.RegisterNodeHandler(registry, authMgr))
-		api.GET("/nodes/:id", node.GetNodeHandler(registry))
-		api.DELETE("/nodes/:id", node.DeleteNodeHandler(registry, authMgr))
-
-		api.GET("/policy", policy.GetPolicyHandler(policyEngine))
-		api.POST("/policy", policy.UpdatePolicyHandler(policyEngine, authMgr))
-
 		api.GET("/derp/map", derp.GetMapHandler(derpMap))
+	}
+
+	// Management API: panel users only
+	admin := router.Group("/api/v1")
+	admin.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindUser))
+	{
+		admin.GET("/nodes", node.ListNodesHandler(registry))
+		admin.POST("/nodes", node.RegisterNodeHandler(registry, authMgr))
+		admin.GET("/nodes/:id", node.GetNodeHandler(registry))
+		admin.DELETE("/nodes/:id", node.DeleteNodeHandler(registry, authMgr))
+
+		admin.GET("/policy", policy.GetPolicyHandler(policyEngine))
+		admin.POST("/policy", policy.UpdatePolicyHandler(policyEngine, authMgr))
 	}
 
 	// Serve WebRTC test page at /test-webrtc-auto.html (same-origin, no CORS issues)
@@ -1348,4 +1416,21 @@ func main() {
 	}
 
 	log.Info("Control plane stopped gracefully")
+}
+
+// socketIOToken reads the access token from a Socket.IO handshake: the auth
+// payload ({token: "..."}) first, then the ?token= query parameter.
+func socketIOToken(h *socket.Handshake) string {
+	if h == nil {
+		return ""
+	}
+	if m, ok := h.Auth.(map[string]any); ok {
+		if t, ok := m["token"].(string); ok && t != "" {
+			return t
+		}
+	}
+	if vals := h.Query["token"]; len(vals) > 0 {
+		return vals[0]
+	}
+	return ""
 }
