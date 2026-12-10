@@ -6,7 +6,26 @@ type Socket = ReturnType<typeof io>;
 import { useAppStore } from '@/store';
 import type { ConnectionState, FileTransfer, ClipboardItem } from '@/types';
 import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
-import { deserialize, SynergyMessageType } from '@/lib/synergy/protocol';
+import { deserialize, serialize, SynergyMessageType } from '@/lib/synergy/protocol';
+import {
+  CLIPBOARD_CHUNK,
+  CLIPBOARD_SYNC,
+  ChunkAssembler,
+  ClipboardLoopGuard,
+  MIME,
+  bytesToDataUrl,
+  dataUrlToBytes,
+  decodeEnvelope,
+  encodeEnvelope,
+  frameEnvelope,
+  getText,
+  type ClipboardFormat,
+} from '@/lib/clipboard/protocol';
+
+/** Largest clipboard payload sent or accepted (matches the agent default). */
+const CLIPBOARD_MAX_BYTES = 16 * 1024 * 1024;
+/** Data-channel message size for clipboard chunks; 16 KiB works across browsers and SCTP stacks. */
+const CLIPBOARD_CHUNK_SIZE = 16 * 1024;
 
 interface WebRTCContextValue {
   peerConnections: Map<string, RTCPeerConnection>;
@@ -30,6 +49,8 @@ interface WebRTCContextValue {
   sendClipboardImage: (computerId: string, dataUrl: string) => void;
   sendClipboardFiles: (computerId: string, fileNames: string[]) => void;
   requestClipboard: (computerId: string) => void;
+  /** Reads this browser's clipboard (text, HTML, PNG) and sends it to the computer. */
+  sendLocalClipboard: (computerId: string) => Promise<boolean>;
   // Synergy methods
   sendSynergy: (computerId: string, data: ArrayBuffer) => void;
   sendSynergyLayout: (computerId: string, layout: ScreenLayout) => void;
@@ -54,12 +75,6 @@ interface FileTransferState {
   transferId: string;
 }
 
-interface ClipboardTransferState {
-  type: 'text' | 'image' | 'files';
-  data: string;
-  transferId: string;
-}
-
 export function WebRTCProvider({ children }: { children: ReactNode }) {
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const dataChannelsRef = useRef<Map<string, Map<string, RTCDataChannel>>>(new Map());
@@ -68,8 +83,13 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
   // File transfer state
   const fileTransferStatesRef = useRef<Map<string, FileTransferState>>(new Map());
-  // Clipboard state
-  const clipboardStatesRef = useRef<Map<string, ClipboardTransferState>>(new Map());
+  // Clipboard state: one origin id per tab, one chunk assembler per computer
+  const clipboardGuardRef = useRef<ClipboardLoopGuard | null>(null);
+  if (clipboardGuardRef.current === null) {
+    clipboardGuardRef.current = new ClipboardLoopGuard(crypto.randomUUID());
+  }
+  const clipboardAssemblersRef = useRef<Map<string, ChunkAssembler>>(new Map());
+  const clipboardTransferIdRef = useRef(Math.floor(Math.random() * 0xffffffff));
 
   // Store access
   const addFileTransfer = useAppStore((state) => state.addFileTransfer);
@@ -275,6 +295,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     ClipboardImage = 0x21,
     ClipboardFiles = 0x22,
     ClipboardRequest = 0x23,
+    ClipboardSync = 0x24,
+    ClipboardChunk = 0x25,
   }
 
   const handleDataChannelMessage = (computerId: string, label: string, data: any) => {
@@ -494,10 +516,133 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const applyClipboardPayload = (computerId: string, payload: Uint8Array) => {
+    const envelope = decodeEnvelope(payload, CLIPBOARD_MAX_BYTES);
+    if (!envelope) {
+      console.warn('Malformed clipboard message ignored');
+      return;
+    }
+    if (!clipboardGuardRef.current!.acceptRemote(envelope)) return;
+
+    const text = getText(envelope, MIME.text);
+    const html = getText(envelope, MIME.html);
+    const png = envelope.formats.find((f) => f.mime === MIME.png);
+    const imageUrl = png ? bytesToDataUrl(png.data, MIME.png) : null;
+    if (text === null && !imageUrl) return;
+
+    addClipboardItem({
+      id: crypto.randomUUID(),
+      type: imageUrl && !text ? 'image' : 'text',
+      content: text ?? imageUrl!,
+      html: html ?? undefined,
+      imageUrl: imageUrl && text ? imageUrl : undefined,
+      secret: envelope.secret || undefined,
+      timestamp: new Date().toISOString(),
+      sourceComputerId: computerId,
+      synced: true,
+    });
+
+    // Read settings at call time: this handler is captured by the data channel.
+    const { settings } = useAppStore.getState();
+    if (settings.clipboardSync && !envelope.secret) {
+      void writeBrowserClipboard(text, html, png?.data ?? null);
+    }
+
+    addNotification({
+      type: 'info',
+      title: 'Pano Senkronize Edildi',
+      message: envelope.secret
+        ? 'Gizli olarak işaretli içerik alındı (geçmişe kaydedilmez)'
+        : imageUrl && !text
+          ? 'Görsel panoya geldi'
+          : `Metin panoya geldi (${text?.length ?? 0} karakter)`,
+    });
+  };
+
+  /** Writes to this browser's clipboard. Fails silently when the tab has no focus. */
+  const writeBrowserClipboard = async (text: string | null, html: string | null, png: Uint8Array | null) => {
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        const parts: Record<string, Blob> = {};
+        if (text !== null) parts[MIME.text] = new Blob([text], { type: MIME.text });
+        if (html !== null) parts[MIME.html] = new Blob([html], { type: MIME.html });
+        if (png) parts[MIME.png] = new Blob([png as BlobPart], { type: MIME.png });
+        await navigator.clipboard.write([new ClipboardItem(parts)]);
+      } else if (text !== null) {
+        await navigator.clipboard.writeText(text);
+      }
+    } catch (error) {
+      // Browsers only allow clipboard writes while the page has focus.
+      console.debug('Browser clipboard not updated:', error);
+    }
+  };
+
+  const sendClipboardFormats = (computerId: string, formats: ClipboardFormat[]) => {
+    const total = formats.reduce((n, f) => n + f.data.byteLength, 0);
+    if (formats.length === 0) return false;
+    if (total > CLIPBOARD_MAX_BYTES) {
+      addNotification({ type: 'warning', title: 'Pano gönderilemedi', message: 'İçerik 16 MB sınırını aşıyor.' });
+      return false;
+    }
+    const guard = clipboardGuardRef.current!;
+    const payload = encodeEnvelope({ origin: guard.origin, seq: guard.nextSeq(), secret: false, formats });
+    clipboardTransferIdRef.current = (clipboardTransferIdRef.current + 1) >>> 0;
+    for (const message of frameEnvelope(payload, CLIPBOARD_CHUNK_SIZE, clipboardTransferIdRef.current)) {
+      sendData(computerId, 'clipboard', message);
+    }
+    return true;
+  };
+
+  const sendLocalClipboard = async (computerId: string): Promise<boolean> => {
+    const encoder = new TextEncoder();
+    const formats: ClipboardFormat[] = [];
+    try {
+      if (navigator.clipboard?.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          for (const mime of [MIME.text, MIME.html, MIME.png]) {
+            if (!item.types.includes(mime) || formats.some((f) => f.mime === mime)) continue;
+            const blob = await item.getType(mime);
+            const data = mime === MIME.png ? new Uint8Array(await blob.arrayBuffer()) : encoder.encode(await blob.text());
+            formats.push({ mime, data });
+          }
+        }
+      } else {
+        const text = await navigator.clipboard.readText();
+        if (text) formats.push({ mime: MIME.text, data: encoder.encode(text) });
+      }
+    } catch (error) {
+      console.warn('Clipboard read failed:', error);
+      addNotification({
+        type: 'error',
+        title: 'Pano okunamadı',
+        message: 'Tarayıcı panoya erişim izni vermedi.',
+      });
+      return false;
+    }
+    return sendClipboardFormats(computerId, formats);
+  };
+
   const handleClipboardMessage = (computerId: string, msgType: number, payload: Uint8Array) => {
     const decoder = new TextDecoder();
 
     switch (msgType) {
+      case DataChannelMessageType.ClipboardSync: {
+        applyClipboardPayload(computerId, payload);
+        break;
+      }
+
+      case DataChannelMessageType.ClipboardChunk: {
+        let assembler = clipboardAssemblersRef.current.get(computerId);
+        if (!assembler) {
+          assembler = new ChunkAssembler(CLIPBOARD_MAX_BYTES);
+          clipboardAssemblersRef.current.set(computerId, assembler);
+        }
+        const complete = assembler.add(payload);
+        if (complete) applyClipboardPayload(computerId, complete);
+        break;
+      }
+
       case DataChannelMessageType.ClipboardText: {
         const text = decoder.decode(payload);
         console.log('Clipboard text received:', text.substring(0, 100));
@@ -598,10 +743,12 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     const channels = dataChannelsRef.current.get(computerId);
     const channel = channels?.get(label);
     if (channel?.readyState === 'open') {
-      // RTCDataChannel.send() accepts ArrayBuffer or ArrayBufferView
-      const buffer = data instanceof Uint8Array ? data.buffer : data;
-      // Use send with ArrayBuffer directly
-      channel.send(buffer as ArrayBuffer);
+      // Send the view itself: a Uint8Array may cover only part of its buffer.
+      if (data instanceof Uint8Array) {
+        channel.send(data as Uint8Array<ArrayBuffer>);
+      } else {
+        channel.send(data);
+      }
     }
   };
 
@@ -653,23 +800,12 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
   // Clipboard methods
   const sendClipboardText = (computerId: string, text: string) => {
-    const encoder = new TextEncoder();
-    const textBytes = encoder.encode(text);
-    const buffer = new ArrayBuffer(1 + textBytes.length);
-    const view = new DataView(buffer);
-    view.setUint8(0, DataChannelMessageType.ClipboardText);
-    new Uint8Array(buffer, 1, textBytes.length).set(textBytes);
-    sendData(computerId, 'clipboard', buffer);
+    sendClipboardFormats(computerId, [{ mime: MIME.text, data: new TextEncoder().encode(text) }]);
   };
 
   const sendClipboardImage = (computerId: string, dataUrl: string) => {
-    const encoder = new TextEncoder();
-    const dataBytes = encoder.encode(dataUrl);
-    const buffer = new ArrayBuffer(1 + dataBytes.length);
-    const view = new DataView(buffer);
-    view.setUint8(0, DataChannelMessageType.ClipboardImage);
-    new Uint8Array(buffer, 1, dataBytes.length).set(dataBytes);
-    sendData(computerId, 'clipboard', buffer);
+    // The agent accepts PNG; browsers put images on the clipboard as PNG.
+    sendClipboardFormats(computerId, [{ mime: MIME.png, data: dataUrlToBytes(dataUrl) }]);
   };
 
   const sendClipboardFiles = (computerId: string, fileNames: string[]) => {
@@ -756,25 +892,15 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     sendClipboardImage,
     sendClipboardFiles,
     requestClipboard,
+    sendLocalClipboard,
     // Synergy
     sendSynergy: (computerId: string, data: ArrayBuffer) => sendData(computerId, 'synergy', data),
+    // The agent only accepts framed Synergy v2 messages (version, type, length, message id).
     sendSynergyLayout: (computerId: string, layout: ScreenLayout) => {
-      const encoder = new TextEncoder();
-      const layoutBytes = encoder.encode(JSON.stringify({ layout }));
-      const buffer = new ArrayBuffer(1 + layoutBytes.length);
-      const view = new DataView(buffer);
-      view.setUint8(0, SynergyMessageType.LayoutSync);
-      new Uint8Array(buffer, 1, layoutBytes.length).set(layoutBytes);
-      sendData(computerId, 'synergy', buffer);
+      sendData(computerId, 'synergy', serialize(SynergyMessageType.LayoutSync, { layout }));
     },
     sendSynergyConfig: (computerId: string, config: SynergyConfig) => {
-      const encoder = new TextEncoder();
-      const configBytes = encoder.encode(JSON.stringify({ config }));
-      const buffer = new ArrayBuffer(1 + configBytes.length);
-      const view = new DataView(buffer);
-      view.setUint8(0, SynergyMessageType.ConfigUpdate);
-      new Uint8Array(buffer, 1, configBytes.length).set(configBytes);
-      sendData(computerId, 'synergy', buffer);
+      sendData(computerId, 'synergy', serialize(SynergyMessageType.ConfigUpdate, { config }));
     },
   };
 

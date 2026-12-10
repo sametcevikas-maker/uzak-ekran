@@ -18,6 +18,7 @@ using UzakEkran.Agent.Capture;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Encode;
 using UzakEkran.Agent.Input;
+using UzakEkran.Agent.Input.Clipboard;
 using UzakEkran.Agent.Synergy;
 using UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
@@ -54,17 +55,23 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private string _nodeId = string.Empty;
     private string _peerId = string.Empty;
     private readonly ControlPlaneAuthClient? _auth;
+    private readonly ClipboardSyncService? _clipboardSync;
     private string _controlPlaneUrl = string.Empty;
 
     // File transfer state
     private readonly ConcurrentDictionary<string, FileTransferState> _fileTransfers = new();
     private readonly EncodeIVideoEncoder? _videoEncoder;
     private readonly BitrateController? _bitrateController;
-    private readonly SynergyManager? _synergyManager;
+    private SynergyManager? _synergyManager;
 
     public event Action<string>? Connected;
     public event Action<string>? Disconnected;
     public event Action<string, byte[]>? DataReceived;
+
+    /// <summary>
+    /// Connects incoming "synergy" data-channel messages to the KVM manager.
+    /// </summary>
+    public void AttachSynergyManager(SynergyManager manager) => _synergyManager = manager;
 
     /// <summary>
     /// Send Synergy data via the "synergy" data channel
@@ -104,7 +111,8 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         EncodeIVideoEncoder? videoEncoder = null,
         BitrateController? bitrateController = null,
         SynergyManager? synergyManager = null,
-        ControlPlaneAuthClient? authClient = null)
+        ControlPlaneAuthClient? authClient = null,
+        ClipboardSyncService? clipboardSync = null)
     {
         _logger = logger;
         _config = config.Value;
@@ -115,6 +123,31 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         _bitrateController = bitrateController;
         _synergyManager = synergyManager;
         _auth = authClient;
+        _clipboardSync = clipboardSync;
+        if (_clipboardSync != null)
+        {
+            _clipboardSync.MessageReady += SendClipboardMessage;
+        }
+    }
+
+    /// <summary>
+    /// Sends a complete clipboard data-channel message (type byte included).
+    /// Dropped when no peer is connected.
+    /// </summary>
+    private void SendClipboardMessage(byte[] message)
+    {
+        if (!_dataChannels.TryGetValue("clipboard", out var channel) || channel.readyState != RTCDataChannelState.open)
+        {
+            return;
+        }
+        try
+        {
+            channel.send(message);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send clipboard message");
+        }
     }
 
     public async Task<bool> ConnectAsync(string nodeId, string controlPlaneUrl, CancellationToken cancellationToken = default)
@@ -436,15 +469,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             var msgType = (DataChannelMessageType)data[0];
             var payload = data.Length > 1 ? data[1..] : Array.Empty<byte>();
 
-            Console.WriteLine($"[FILE TRANSFER] HandleBinaryMessage: label={label}, msgType={msgType}, payload.Length={payload.Length}");
             _logger.LogDebug("HandleBinaryMessage: label={Label}, msgType={MsgType}, payload.Length={Length}", label, msgType, payload.Length);
-
-            // Also write to a test file to verify this is being called
-            try
-            {
-                File.AppendAllText("C:\\test_binarymessage.log", $"[{DateTime.Now}] HandleBinaryMessage: label={label}, msgType={msgType}, payload.Length={payload.Length}\n");
-            }
-            catch { }
 
             switch (label)
             {
@@ -779,46 +804,24 @@ private void HandleFileEnd(byte[] payload)
 
     private void HandleClipboardMessage(DataChannelMessageType msgType, byte[] payload)
     {
-        // Clipboard sync protocol:
-        // Type 0: ClipboardText (UTF-8 text)
-        // Type 1: ClipboardImage (PNG data)
-        // Type 2: ClipboardFiles (file list)
-        // Type 3: ClipboardRequest (request clipboard)
+        // Clipboard sync (see ClipboardSyncProtocol):
+        //   0x24 ClipboardSync  - origin, sequence, secret flag, text/HTML/RTF/PNG
+        //   0x25 ClipboardChunk - slice of a large ClipboardSync payload
+        //   0x20 ClipboardText  - legacy plain text from older panels
+        //   0x23 ClipboardRequest - peer asks for the current clipboard
         _logger.LogDebug("Clipboard message received: {Type}, {Length} bytes", msgType, payload.Length);
+
+        if (_clipboardSync == null)
+        {
+            _logger.LogDebug("Clipboard sync not available, ignoring clipboard message");
+            return;
+        }
 
         try
         {
-            switch (msgType)
+            if (!_clipboardSync.HandleMessage((byte)msgType, payload))
             {
-                case DataChannelMessageType.ClipboardText:
-                    var text = System.Text.Encoding.UTF8.GetString(payload);
-                    _inputInjector.SetClipboardText(text);
-                    _logger.LogInformation("Clipboard text set: {Length} chars", text.Length);
-                    break;
-
-                case DataChannelMessageType.ClipboardRequest:
-                    var clipboardText = _inputInjector.GetClipboardText();
-                    if (!string.IsNullOrEmpty(clipboardText))
-                    {
-                        var response = System.Text.Encoding.UTF8.GetBytes(clipboardText);
-                        SendClipboardData("clipboard", DataChannelMessageType.ClipboardText, response);
-                        _logger.LogInformation("Clipboard text sent: {Length} chars", clipboardText.Length);
-                    }
-                    else
-                    {
-                        _logger.LogDebug("Clipboard is empty");
-                    }
-                    break;
-
-                case DataChannelMessageType.ClipboardImage:
-                    // TODO: Implement image clipboard
-                    _logger.LogWarning("ClipboardImage not yet implemented");
-                    break;
-
-                case DataChannelMessageType.ClipboardFiles:
-                    // TODO: Implement file list clipboard
-                    _logger.LogWarning("ClipboardFiles not yet implemented");
-                    break;
+                _logger.LogDebug("Unsupported clipboard message type {Type}", msgType);
             }
         }
         catch (Exception ex)
@@ -1508,6 +1511,8 @@ public enum DataChannelMessageType : byte
     ClipboardImage = 0x21,
     ClipboardFiles = 0x22,
     ClipboardRequest = 0x23,
+    ClipboardSync = 0x24,
+    ClipboardChunk = 0x25,
 
     // Mesh VPN messages
     MeshVpnControl = 0x30,
