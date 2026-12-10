@@ -41,3 +41,28 @@ tmp/
 .env
 .env.local
 *.local
+
+# Next.js / TypeScript build outputs
+.next/
+out/
+*.tsbuildinfo
+
+# Turbo / tool caches
+.turbo/
+.cache/
+coverage/
+
+# graphify analysis output
+graphify-out/
+
+# Local command output dumps
+detect_output.txt
+error.txt
+output.txt
+
+# Agent config written by FirstRunWizard (contains private key)
+/appsettings.json
+appsettings.*.local.json
+
+# Claude Code local settings
+.claude/settings.local.json
