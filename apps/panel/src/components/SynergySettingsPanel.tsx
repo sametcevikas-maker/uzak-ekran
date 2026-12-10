@@ -102,7 +102,7 @@ export function SynergySettingsPanel({
       <div className="p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
         <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Aç/kapat kısayolu</h3>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Press the key combination to set a new hotkey. Default: Ctrl+Alt+Shift+M
+          Yeni kısayol için tuş birleşimine basın. Varsayılan: Ctrl+Alt+Shift+M
         </p>
         <div className="flex items-center gap-4">
           <div
@@ -139,7 +139,7 @@ export function SynergySettingsPanel({
             }}
             className="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
           >
-            Reset to default
+            Varsayılana dön
           </button>
         </div>
       </div>
