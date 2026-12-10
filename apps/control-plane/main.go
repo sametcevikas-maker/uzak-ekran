@@ -1335,6 +1335,16 @@ func main() {
 		api.GET("/derp/map", derp.GetMapHandler(derpMap))
 	}
 
+	// Mesh VPN API: requires node token
+	node.RegisterMeshRoutes(api, &node.MeshHandlerConfig{
+		Registry:     registry,
+		DERPMap:      derpMap,
+		PolicyEngine: policyEngine,
+		AuthMgr:      authMgr,
+		Log:          log,
+		Config:       cfg,
+	})
+
 	// Management API: panel users only
 	admin := router.Group("/api/v1")
 	admin.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindUser))
