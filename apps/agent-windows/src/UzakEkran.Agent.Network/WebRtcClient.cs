@@ -95,6 +95,27 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         SendSynergyData(data);
     }
 
+    /// <summary>
+    /// Sends Mesh VPN control data via the "meshvpn" data channel
+    /// </summary>
+    public void SendMeshVpnData(byte[] data)
+    {
+        if (!_dataChannels.TryGetValue("meshvpn", out var channel))
+        {
+            _logger.LogWarning("Mesh VPN data channel not found");
+            return;
+        }
+
+        try
+        {
+            channel.send(data);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send Mesh VPN data");
+        }
+    }
+
     public WebRtcClient(
         ILogger<WebRtcClient> logger,
         IOptions<NetworkConfig> config,

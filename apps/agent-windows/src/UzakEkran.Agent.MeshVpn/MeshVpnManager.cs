@@ -7,6 +7,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
@@ -16,6 +17,7 @@ using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.MeshVpn.Crypto;
 using UzakEkran.Agent.MeshVpn.Models;
 using UzakEkran.Agent.MeshVpn.ControlPlane;
+using UzakEkran.Agent.Network;
 
 namespace UzakEkran.Agent.MeshVpn;
 
@@ -401,6 +403,97 @@ public sealed class MeshVpnManager : BackgroundService, IMeshVpnManager
 
         base.Dispose();
     }
+
+    /// <summary>
+    /// Handles incoming Mesh VPN control messages from WebRTC data channel.
+    /// </summary>
+    public void HandleMeshVpnMessage(MeshVpnControlMessage msg)
+    {
+        try
+        {
+            _logger.LogDebug("Handling Mesh VPN message: {Type} from {FromNodeId}", msg.Type, msg.FromNodeId);
+
+            switch (msg.Type)
+            {
+                case "peer_list":
+                    // Handle peer list update from peer
+                    HandlePeerList(msg);
+                    break;
+                case "derp_map":
+                    // Handle DERP map update
+                    HandleDerpMap(msg);
+                    break;
+                case "key_rotation":
+                    // Handle key rotation notification
+                    HandleKeyRotation(msg);
+                    break;
+                case "handshake":
+                    // Handle handshake message
+                    HandleHandshake(msg);
+                    break;
+                default:
+                    _logger.LogWarning("Unknown Mesh VPN message type: {Type}", msg.Type);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to handle Mesh VPN message");
+        }
+    }
+
+    private void HandlePeerList(MeshVpnControlMessage msg)
+    {
+        // TODO: Parse peer list payload and update topology
+        _logger.LogDebug("Peer list received from {FromNodeId}", msg.FromNodeId);
+    }
+
+    private void HandleDerpMap(MeshVpnControlMessage msg)
+    {
+        // TODO: Parse DERP map payload
+        _logger.LogDebug("DERP map received from {FromNodeId}", msg.FromNodeId);
+    }
+
+    private void HandleKeyRotation(MeshVpnControlMessage msg)
+    {
+        // TODO: Handle key rotation
+        _logger.LogDebug("Key rotation notification from {FromNodeId}", msg.FromNodeId);
+    }
+
+    private void HandleHandshake(MeshVpnControlMessage msg)
+    {
+        // TODO: Handle handshake
+        _logger.LogDebug("Handshake message from {FromNodeId}", msg.FromNodeId);
+    }
+
+    /// <summary>
+    /// Sends a Mesh VPN control message to a peer via WebRTC data channel.
+    /// </summary>
+    public void SendMeshVpnMessage(string toNodeId, string type, object payload, WebRtcClient webRtcClient)
+    {
+        try
+        {
+            var msg = new MeshVpnControlMessage
+            {
+                Type = type,
+                FromNodeId = _nodeId,
+                ToNodeId = toNodeId,
+                Payload = JsonSerializer.SerializeToElement(payload),
+                Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                MessageId = Guid.NewGuid().ToString("N")
+            };
+
+            var json = JsonSerializer.Serialize(msg);
+            var data = Encoding.UTF8.GetBytes(json);
+
+            webRtcClient.SendMeshVpnData(data);
+            _logger.LogDebug("Sent Mesh VPN message {Type} to {ToNodeId}", type, toNodeId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send Mesh VPN message to {ToNodeId}", toNodeId);
+        }
+    }
 }
 
 /// <summary>
@@ -414,6 +507,8 @@ public interface IMeshVpnManager
     string GetPublicKeyBase64();
     IReadOnlyList<PeerInfo> GetPeers();
     MeshVpnStats GetStats();
+    void HandleMeshVpnMessage(MeshVpnControlMessage msg);
+    void SendMeshVpnMessage(string toNodeId, string type, object payload, WebRtcClient webRtcClient);
 }
 
 /// <summary>

@@ -20,7 +20,10 @@ using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Capture;
 using UzakEkran.Agent.Encode;
 using UzakEkran.Agent.Input;
-// using UzakEkran.Agent.MeshVpn; // TODO: Re-enable when new MeshVpn implementation is ready
+using UzakEkran.Agent.MeshVpn;
+using MeshVpnModels = UzakEkran.Agent.MeshVpn.Models;
+using UzakEkran.Agent.MeshVpn.ControlPlane;
+using UzakEkran.Agent.MeshVpn.Crypto;
 using UzakEkran.Agent.Network;
 using UzakEkran.Agent.Synergy;
 using UzakEkran.Agent.Synergy.Models;
@@ -117,6 +120,9 @@ internal sealed class Program
             builder.Services.Configure<LoggingConfig>(builder.Configuration.GetSection("Agent:Logging"));
             builder.Services.Configure<SynergyConfig>(builder.Configuration.GetSection("Agent:Synergy"));
             builder.Services.Configure<MeshVpnConfig>(builder.Configuration.GetSection("Agent:MeshVpn"));
+            builder.Services.Configure<MeshVpnModels.MeshVpnSecurityConfig>(builder.Configuration.GetSection("Agent:MeshVpn:Security"));
+            builder.Services.Configure<MeshVpnModels.NatTraversalConfig>(builder.Configuration.GetSection("Agent:MeshVpn:NatTraversal"));
+            builder.Services.Configure<MeshVpnModels.DerpConfig>(builder.Configuration.GetSection("Agent:MeshVpn:Derp"));
 
             // Encoder services
             builder.Services.AddSingleton<IVideoEncoder>(sp =>
@@ -152,14 +158,18 @@ internal sealed class Program
             builder.Services.AddSingleton<SynergyManager>();
             builder.Services.AddHostedService<SynergyManager>();
 
-            // Mesh VPN services - TODO: Re-enable with new MeshVpn abstraction
-            // builder.Services.AddHttpClient<MeshTopology>();
-            // builder.Services.AddSingleton<NatTraversal>();
-            // builder.Services.AddSingleton<DerpClient>();
-            // builder.Services.AddSingleton<WireGuardManager>();
-            // builder.Services.AddSingleton<MeshTopology>();
-            // builder.Services.AddSingleton<MeshVpnManager>();
-            // builder.Services.AddHostedService<MeshVpnManager>();
+            // Mesh VPN services
+            builder.Services.AddHttpClient<MtlsClient>();
+            builder.Services.AddSingleton<KeyManager>();
+            builder.Services.AddSingleton<TransportEncryption>();
+            builder.Services.AddSingleton<KeyRotationService>();
+            builder.Services.AddSingleton<MtlsClient>();
+            builder.Services.AddSingleton<NatTraversal>();
+            builder.Services.AddSingleton<DerpClient>();
+            builder.Services.AddSingleton<WireGuardManager>();
+            builder.Services.AddSingleton<MeshTopology>();
+            builder.Services.AddSingleton<MeshVpnManager>();
+            builder.Services.AddHostedService<MeshVpnManager>();
 
             builder.Services.AddHttpClient<WebRtcClient>();
             builder.Services.AddSingleton<ICapturer, WgcCapturer>();
@@ -450,6 +460,7 @@ internal sealed class AgentHostedService : IHostedService
 {
     private readonly ILogger<AgentHostedService> _logger;
     private readonly WebRtcClient _webRtcClient;
+    private readonly MeshVpnManager _meshVpnManager;
     private readonly AutoUpdater _updater;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly AgentConfig _config;
@@ -457,12 +468,14 @@ internal sealed class AgentHostedService : IHostedService
     public AgentHostedService(
         ILogger<AgentHostedService> logger,
         WebRtcClient webRtcClient,
+        MeshVpnManager meshVpnManager,
         AutoUpdater updater,
         IHostApplicationLifetime lifetime,
         Microsoft.Extensions.Options.IOptions<AgentConfig> config)
     {
         _logger = logger;
         _webRtcClient = webRtcClient;
+        _meshVpnManager = meshVpnManager;
         _updater = updater;
         _lifetime = lifetime;
         _config = config.Value;
@@ -487,6 +500,9 @@ internal sealed class AgentHostedService : IHostedService
             return;
         }
 
+        // Connect Mesh VPN to WebRTC for signaling
+        _webRtcClient.MeshVpnMessageReceived += msg => _meshVpnManager.HandleMeshVpnMessage(msg);
+
         // Connect to control plane
         var connected = await _webRtcClient.ConnectAsync(
             _config.NodeId,
@@ -499,6 +515,9 @@ internal sealed class AgentHostedService : IHostedService
             _lifetime.StopApplication();
             return;
         }
+
+        // Start Mesh VPN
+        await _meshVpnManager.StartAsync(_config.NodeId, _config.ControlPlaneUrl, cancellationToken);
 
         _logger.LogInformation("Agent connected successfully");
 
@@ -516,6 +535,7 @@ internal sealed class AgentHostedService : IHostedService
 
         _updater.Stop();
         await _webRtcClient.DisconnectAsync();
+        await _meshVpnManager.StopAsync(cancellationToken);
 
         _logger.LogInformation("Agent stopped");
     }
