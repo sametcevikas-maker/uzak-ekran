@@ -28,10 +28,25 @@ type TLSConfig struct {
 }
 
 type AuthConfig struct {
+	// JWTSecret signs tokens. Overridden by UZEK_JWT_SECRET. Must be at least
+	// 32 bytes; otherwise a random per-process secret is used.
 	JWTSecret     string        `yaml:"jwt_secret"`
 	TokenExpiry   time.Duration `yaml:"token_expiry"`
 	RefreshExpiry time.Duration `yaml:"refresh_expiry"`
 	Issuer        string        `yaml:"issuer"`
+	// EnrollmentKey, when set, must be sent by agents to /api/v1/register
+	// (X-Enrollment-Key header). Overridden by UZEK_ENROLLMENT_KEY.
+	EnrollmentKey string `yaml:"enrollment_key"`
+	// Users who can sign in to the panel. Generate a hash with
+	// `control-plane -hash-password`.
+	Users []UserConfig `yaml:"users"`
+}
+
+type UserConfig struct {
+	Email        string `yaml:"email"`
+	Name         string `yaml:"name"`
+	Role         string `yaml:"role"`
+	PasswordHash string `yaml:"password_hash"`
 }
 
 type DERPConfig struct {
@@ -83,7 +98,9 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		// Return default config if file doesn't exist
 		if os.IsNotExist(err) {
-			return Default(), nil
+			cfg := Default()
+			cfg.applyEnv()
+			return cfg, nil
 		}
 		return nil, err
 	}
@@ -95,7 +112,18 @@ func Load(path string) (*Config, error) {
 
 	// Apply defaults for missing values
 	cfg.applyDefaults()
+	cfg.applyEnv()
 	return &cfg, nil
+}
+
+// applyEnv lets secrets come from the environment instead of the config file.
+func (c *Config) applyEnv() {
+	if v := os.Getenv("UZEK_JWT_SECRET"); v != "" {
+		c.Auth.JWTSecret = v
+	}
+	if v := os.Getenv("UZEK_ENROLLMENT_KEY"); v != "" {
+		c.Auth.EnrollmentKey = v
+	}
 }
 
 func Default() *Config {
@@ -108,7 +136,7 @@ func Default() *Config {
 			},
 		},
 		Auth: AuthConfig{
-			JWTSecret:     "change-me-in-production",
+			JWTSecret:     "",
 			TokenExpiry:   15 * time.Minute,
 			RefreshExpiry: 7 * 24 * time.Hour,
 			Issuer:        "uzak-ekran-control-plane",
@@ -158,11 +186,11 @@ func (c *Config) applyDefaults() {
 	if c.Server.HTTPAddr == "" {
 		c.Server.HTTPAddr = ":8080"
 	}
-	if c.Auth.JWTSecret == "" {
-		c.Auth.JWTSecret = "change-me-in-production"
-	}
 	if c.Auth.TokenExpiry == 0 {
 		c.Auth.TokenExpiry = 15 * time.Minute
+	}
+	if c.Auth.Issuer == "" {
+		c.Auth.Issuer = "uzak-ekran-control-plane"
 	}
 	if c.Auth.RefreshExpiry == 0 {
 		c.Auth.RefreshExpiry = 7 * 24 * time.Hour

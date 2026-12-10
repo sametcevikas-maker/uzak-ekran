@@ -5,6 +5,7 @@ import { useWebRTC } from './WebRTCProvider';
 import { ComputerCard } from './ComputerCard';
 import { Plus, Loader2, WifiOff, Search, Filter } from 'lucide-react';
 import { useState } from 'react';
+import { getValidAccessToken } from '@/lib/auth';
 
 export function ComputerGrid() {
   const { computers, selectedComputerId, setSelectedComputerId, addNotification } = useAppStore();
@@ -40,7 +41,15 @@ export function ComputerGrid() {
 
     try {
       const signalingUrl = process.env.NEXT_PUBLIC_SOCKET_URL?.replace('http', 'ws') || 'ws://localhost:8080';
-      const authToken = 'demo-token'; // TODO: Get from auth store
+      const authToken = await getValidAccessToken();
+      if (!authToken) {
+        addNotification({
+          type: 'warning',
+          title: 'Oturum Sona Erdi',
+          message: 'Lütfen tekrar giriş yapın.',
+        });
+        return;
+      }
       await connect(computer.id, signalingUrl, authToken);
     } catch (error) {
       addNotification({
