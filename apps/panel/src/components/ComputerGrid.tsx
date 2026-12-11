@@ -51,6 +51,8 @@ export function ComputerGrid() {
         return;
       }
       await connect(computer.id, signalingUrl, authToken);
+      // Open the remote screen view for this computer.
+      setSelectedComputerId(computer.id);
     } catch (error) {
       addNotification({
         type: 'error',

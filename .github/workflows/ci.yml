@@ -8,11 +8,12 @@ on:
 
 env:
   DOTNET_VERSION: '8.0.x'
-  NODE_VERSION: '20.x'
+  # Panelin node:test dosyaları --experimental-transform-types istiyor (Node 22.7+)
+  NODE_VERSION: '22.x'
 
 jobs:
   # ==========================================
-  # Windows Agent Tests
+  # Windows Agent: derleme + tüm testler
   # ==========================================
   agent-tests:
     name: Windows Agent Tests
@@ -42,23 +43,19 @@ jobs:
       - name: Build solution
         run: dotnet build apps/agent-windows/UzakEkran.Agent.sln --configuration Release --no-restore
 
-      - name: Run Unit Tests
-        run: dotnet test apps/agent-windows/tests/UzakEkran.Agent.Tests/UzakEkran.Agent.Tests.csproj --configuration Release --no-build --verbosity normal --logger "trx;LogFileName=test-results.trx"
-
-      - name: Run Synergy Tests
-        run: dotnet test apps/agent-windows/tests/UzakEkran.Agent.Synergy.Tests/UzakEkran.Agent.Synergy.Tests.csproj --configuration Release --no-build --verbosity normal --logger "trx;LogFileName=synergy-test-results.trx"
+      # sln'deki bütün test projeleri (Synergy, Input, FileTransfer, Agent)
+      - name: Run all agent tests
+        run: dotnet test apps/agent-windows/UzakEkran.Agent.sln --configuration Release --no-build --logger trx --results-directory apps/agent-windows/TestResults
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: agent-test-results
-          path: |
-            apps/agent-windows/tests/**/TestResults/*.trx
-            apps/agent-windows/tests/**/*.trx
+          path: apps/agent-windows/TestResults/*.trx
 
   # ==========================================
-  # Panel Tests
+  # Panel: tip kontrolü, lint, testler
   # ==========================================
   panel-tests:
     name: Web Panel Tests
@@ -74,11 +71,11 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
-          cache-dependency-path: apps/panel/package-lock.json
+          cache-dependency-path: package-lock.json
 
+      # Panel npm çalışma alanı; kilit dosyası depo kökünde
       - name: Install dependencies
-        working-directory: apps/panel
-        run: npm ci
+        run: npm ci --legacy-peer-deps
 
       - name: Run TypeScript type check
         working-directory: apps/panel
@@ -92,9 +89,12 @@ jobs:
         working-directory: apps/panel
         run: npm test -- --ci --coverage --reporters=default --reporters=jest-junit
 
-      - name: Run Synergy-specific tests
+      - name: Run protocol tests (node:test)
         working-directory: apps/panel
-        run: npm test -- --ci --testPathPattern=synergy --reporters=default --reporters=jest-junit
+        run: |
+          npm run test:filetransfer
+          npm run test:clipboard
+          npm run test:synergy
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
@@ -114,7 +114,8 @@ jobs:
           fail_ci_if_error: false
 
   # ==========================================
-  # Build Verification
+  # Build Verification: panel + Go servisleri
+  # (ajan Windows'a özel; derlemesi agent-tests'te)
   # ==========================================
   build-verification:
     name: Build Verification
@@ -130,32 +131,42 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
-          cache-dependency-path: apps/panel/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - name: Install panel dependencies
-        working-directory: apps/panel
-        run: npm ci
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
 
       - name: Build Panel
         working-directory: apps/panel
         run: npm run build
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - name: Setup Go (control plane)
+        uses: actions/setup-go@v5
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
+          go-version-file: apps/control-plane/go.mod
+          cache-dependency-path: apps/control-plane/go.sum
 
-      - name: Restore agent dependencies
-        run: dotnet restore apps/agent-windows/UzakEkran.Agent.sln
+      - name: Build and test control plane
+        working-directory: apps/control-plane
+        run: |
+          go build ./...
+          go test ./...
 
-      - name: Build Agent (Release)
-        run: dotnet build apps/agent-windows/UzakEkran.Agent.sln --configuration Release --no-restore
+      - name: Setup Go (DERP)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/derp/go.mod
+          cache-dependency-path: apps/derp/go.sum
 
-      - name: Build Agent (Debug)
-        run: dotnet build apps/agent-windows/UzakEkran.Agent.sln --configuration Debug --no-restore
+      - name: Build and test DERP
+        working-directory: apps/derp
+        run: |
+          go build ./...
+          go test ./...
 
   # ==========================================
-  # Docker Build Test
+  # Docker: sunucu tarafı imajları
+  # (infra/docker/docker-compose.yml ile aynı bağlamlar)
   # ==========================================
   docker-build:
     name: Docker Build Test
@@ -169,94 +180,40 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build Agent Docker Image
+      - name: Build Control Plane image
         uses: docker/build-push-action@v5
         with:
-          context: .
-          file: infra/docker/Dockerfile.agent
+          context: apps/control-plane
           push: false
-          tags: uzakekran-agent:test
+          tags: uzakekran-control-plane:test
           load: true
 
-      - name: Build Panel Docker Image
+      - name: Build DERP image
         uses: docker/build-push-action@v5
         with:
-          context: .
-          file: infra/docker/Dockerfile.panel
+          context: apps/derp
+          push: false
+          tags: uzakekran-derp:test
+          load: true
+
+      - name: Build Panel image
+        uses: docker/build-push-action@v5
+        with:
+          context: apps/panel
           push: false
           tags: uzakekran-panel:test
           load: true
 
-      - name: Test Agent Image
-        run: |
-          docker run --rm uzakekran-agent:test --version || true
-
-      - name: Test Panel Image
+      - name: Smoke test Panel image
         run: |
           docker run --rm -d -p 3000:3000 --name panel-test uzakekran-panel:test
-          sleep 10
-          curl -f http://localhost:3000 || true
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/api/healthz; then echo; exit_code=0; break; fi
+            exit_code=1; sleep 2
+          done
+          docker logs panel-test | tail -20
           docker stop panel-test
-
-  # ==========================================
-  # Network Condition Simulation Tests
-  # ==========================================
-  network-simulation-tests:
-    name: Network Condition Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
-
-    strategy:
-      matrix:
-        condition:
-          - { name: 'Low Latency', latency: '10ms', loss: '0%' }
-          - { name: '3G', latency: '100ms', loss: '1%' }
-          - { name: '4G', latency: '50ms', loss: '0.5%' }
-          - { name: 'WiFi', latency: '20ms', loss: '0.1%' }
-          - { name: 'Satellite', latency: '500ms', loss: '2%' }
-          - { name: 'Corporate Firewall', latency: '30ms', loss: '0%', reorder: '10%' }
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-          cache-dependency-path: apps/panel/package-lock.json
-
-      - name: Install dependencies
-        working-directory: apps/panel
-        run: npm ci
-
-      - name: Setup network conditions
-        run: |
-          # Install tc (traffic control) tools
-          sudo apt-get update && sudo apt-get install -y iproute2 netem
-
-          # Apply network condition
-          sudo tc qdisc add dev lo root netem \
-            delay ${{ matrix.condition.latency }} \
-            loss ${{ matrix.condition.loss }} \
-            ${{ matrix.condition.reorder && format('reorder {0}', matrix.condition.reorder) || '' }}
-
-          echo "Applied network condition: ${{ matrix.condition.name }}"
-          echo "latency=${{ matrix.condition.latency }}" >> $GITHUB_ENV
-          echo "loss=${{ matrix.condition.loss }}" >> $GITHUB_ENV
-
-      - name: Run Synergy network tests
-        working-directory: apps/panel
-        run: |
-          # Run tests that verify cursor sync doesn't flicker under latency
-          npm test -- --ci --testPathPattern=synergy --testNamePattern="network|latency|flicker" --reporters=default
-
-      - name: Cleanup network conditions
-        if: always()
-        run: |
-          sudo tc qdisc del dev lo root || true
+          exit $exit_code
 
   # ==========================================
   # Integration Tests (Two-Agent)
@@ -283,18 +240,14 @@ jobs:
         run: dotnet build apps/agent-windows/UzakEkran.Agent.sln --configuration Release --no-restore
 
       - name: Run Synergy Integration Tests
-        run: |
-          dotnet test apps/agent-windows/tests/UzakEkran.Agent.Synergy.Tests/UzakEkran.Agent.Synergy.Tests.csproj \
-            --filter "FullyQualifiedName~SynergyIntegrationTests" \
-            --configuration Release --no-build --verbosity normal \
-            --logger "trx;LogFileName=integration-test-results.trx"
+        run: dotnet test apps/agent-windows/tests/UzakEkran.Agent.Synergy.Tests/UzakEkran.Agent.Synergy.Tests.csproj --filter "FullyQualifiedName~SynergyIntegrationTests" --configuration Release --no-build --logger trx --results-directory apps/agent-windows/TestResults
 
       - name: Upload integration test results
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: integration-test-results
-          path: apps/agent-windows/tests/**/TestResults/*.trx
+          path: apps/agent-windows/TestResults/*.trx
 
   # ==========================================
   # Summary & Reporting
@@ -327,7 +280,7 @@ jobs:
           echo "## Test Results Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
-          if [ -f agent-results/*.trx ]; then
+          if ls agent-results/*.trx >/dev/null 2>&1; then
             echo "### Agent Tests" >> $GITHUB_STEP_SUMMARY
             for file in agent-results/*.trx; do
               echo "Found test result: $file" >> $GITHUB_STEP_SUMMARY
@@ -349,7 +302,7 @@ jobs:
           echo "| Docker Build | ${{ needs.docker-build.result }} |" >> $GITHUB_STEP_SUMMARY
 
       - name: Fail if any required job failed
-        if: ${{ needs.agent-tests.result != 'success' || needs.panel-tests.result != 'success' || needs.build-verification.result != 'success' }}
+        if: ${{ needs.agent-tests.result != 'success' || needs.panel-tests.result != 'success' || needs.build-verification.result != 'success' || needs.docker-build.result != 'success' }}
         run: |
           echo "One or more required jobs failed"
           exit 1

@@ -8,7 +8,7 @@ namespace UzakEkran.Agent.FileTransfer;
 /// <summary>
 /// The agent's side of the file protocol (roadmap 4.1, 4.2, 4.5): saves files the
 /// panel sends, serves files and folder listings the panel asks for, with resume,
-/// pause and SHA-256 verification.
+/// pause and BLAKE3 verification.
 /// </summary>
 /// <remarks>
 /// Transport-agnostic: the owner of the "file" data channel subscribes to
@@ -183,11 +183,11 @@ public sealed class FileTransferService : IDisposable
             st.Stream = null;
 
             byte[] actual;
-            using (var read = File.OpenRead(st.PartialPath)) actual = SHA256.HashData(read);
+            using (var read = File.OpenRead(st.PartialPath)) actual = Blake3.HashData(read);
             if (!CryptographicOperations.FixedTimeEquals(actual, m.Data))
             {
                 DropIncoming(st);
-                _logger.LogWarning("Upload {Name} failed SHA-256 verification; discarded", st.Name);
+                _logger.LogWarning("Upload {Name} failed BLAKE3 verification; discarded", st.Name);
                 Send(FileTransferProtocol.Result(m.Id, FileTransferStatus.ChecksumMismatch));
                 return;
             }
@@ -195,7 +195,7 @@ public sealed class FileTransferService : IDisposable
             var final = PathPolicy.UniquePath(IncomingDirectory, st.Name);
             File.Move(st.PartialPath, final);
             _incoming.TryRemove(m.Id, out _);
-            _logger.LogInformation("Received {Path} ({Size} bytes, SHA-256 verified)", final, st.Size);
+            _logger.LogInformation("Received {Path} ({Size} bytes, BLAKE3 verified)", final, st.Size);
             Send(FileTransferProtocol.Result(m.Id, FileTransferStatus.Ok, final));
             FileReceived?.Invoke(final);
         }
@@ -295,7 +295,7 @@ public sealed class FileTransferService : IDisposable
             await using var fs = new FileStream(st.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, useAsync: true);
             if (fs.Length != st.Size) throw new IOException("Dosya gönderilirken boyutu değişti");
 
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var hash = new Blake3();
             var buffer = new byte[Math.Max(_config.ChunkSize, 64 * 1024)];
 
             // The checksum covers the whole file, so hash what the panel already has.
@@ -303,7 +303,7 @@ public sealed class FileTransferService : IDisposable
             {
                 var n = await fs.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, offset - pos)), ct);
                 if (n == 0) throw new IOException("Dosya beklenenden kısa");
-                hash.AppendData(buffer, 0, n);
+                hash.Update(buffer.AsSpan(0, n));
                 pos += n;
             }
 
@@ -317,7 +317,7 @@ public sealed class FileTransferService : IDisposable
                 var want = (int)Math.Min(_config.ChunkSize, st.Size - sent);
                 var n = await fs.ReadAsync(buffer.AsMemory(0, want), ct);
                 if (n == 0) throw new IOException("Dosya beklenenden kısa");
-                hash.AppendData(buffer, 0, n);
+                hash.Update(buffer.AsSpan(0, n));
                 ct.ThrowIfCancellationRequested();
                 Send(FileTransferProtocol.Chunk(st.Id, sent, buffer.AsSpan(0, n)));
                 sent += n;

@@ -17,6 +17,8 @@ public class SynergyRegistrationTests
     private sealed class NullTransport : ISynergyTransport
     {
         public void Send(byte[] data) { }
+        public Task SendAsync(string peerId, byte[] data, CancellationToken ct = default) => Task.CompletedTask;
+        public event Action<string, byte[]>? DataReceived { add { } remove { } }
     }
 
     [Fact]
@@ -26,7 +28,7 @@ public class SynergyRegistrationTests
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
         services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
         services.Configure<SynergyConfig>(_ => { });
-        services.AddSingleton<IInputInjector>(_ => throw new InvalidOperationException("not constructed in this test"));
+        services.AddSingleton<UzakEkran.Agent.Core.Abstractions.IInputInjection>(_ => throw new InvalidOperationException("not constructed in this test"));
         services.AddSingleton<ISynergyTransport, NullTransport>();
         services.AddSynergy();
 

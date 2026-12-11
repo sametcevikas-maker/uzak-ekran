@@ -1,5 +1,5 @@
 /**
- * File transfer protocol, version 1 (roadmap 4.1). Mirrors the agent's
+ * File transfer protocol, version 2 (roadmap 4.1). Mirrors the agent's
  * UzakEkran.Agent.FileTransfer.FileTransferProtocol.
  *
  * Every "file" data-channel message is a one-byte type, a 16-byte transfer
@@ -9,7 +9,7 @@
  * - 0x41 Accept    u64 offset to start (resume) from        receiver → sender
  * - 0x42 Chunk     u64 offset, data                         sender → receiver
  * - 0x43 Ack       u64 bytes received so far                receiver → sender
- * - 0x44 Complete  32-byte SHA-256 of the whole file        sender → receiver
+ * - 0x44 Complete  32-byte BLAKE3 hash of the whole file    sender → receiver (version 1: SHA-256)
  * - 0x45 Result    u8 status, u16 message length, message   receiver → sender (or agent → panel on a failed request)
  * - 0x46 Cancel    (nothing)                                either side
  * - 0x47 Pause     (nothing)                                either side; the data sender stops
@@ -24,7 +24,7 @@
  * receiver accepts from the bytes it already has.
  */
 
-export const FILE_PROTOCOL_VERSION = 1;
+export const FILE_PROTOCOL_VERSION = 2;
 
 export const FileMsg = {
   Offer: 0x40,
@@ -62,7 +62,7 @@ export type FileMessage =
   | { type: typeof FileMsg.Accept; id: string; offset: number }
   | { type: typeof FileMsg.Chunk; id: string; offset: number; data: Uint8Array }
   | { type: typeof FileMsg.Ack; id: string; received: number }
-  | { type: typeof FileMsg.Complete; id: string; sha256: Uint8Array }
+  | { type: typeof FileMsg.Complete; id: string; hash: Uint8Array }
   | { type: typeof FileMsg.Result; id: string; status: FileStatusCode; message: string }
   | { type: typeof FileMsg.Cancel; id: string }
   | { type: typeof FileMsg.Pause; id: string }
@@ -162,9 +162,9 @@ export function encodeFileMessage(m: FileMessage): Uint8Array {
       return out;
     }
     case FileMsg.Complete: {
-      if (m.sha256.length !== HASH_BYTES) throw new Error('SHA-256 must be 32 bytes');
+      if (m.hash.length !== HASH_BYTES) throw new Error('BLAKE3 hash must be 32 bytes');
       const [out] = frame(m.type, m.id, HASH_BYTES);
-      out.set(m.sha256, HEADER);
+      out.set(m.hash, HEADER);
       return out;
     }
     case FileMsg.Result:
@@ -209,7 +209,7 @@ export function decodeFileMessage(bytes: Uint8Array): FileMessage | null {
         return { type, id, offset: getU64(v, 0), data: body.subarray(8) };
       case FileMsg.Complete:
         if (body.length !== HASH_BYTES) return null;
-        return { type, id, sha256: body.slice() };
+        return { type, id, hash: body.slice() };
       case FileMsg.Result: {
         const status = v.getUint8(0);
         if (status > FileStatus.AccessDenied) return null;
@@ -243,7 +243,7 @@ export function isFileProtocolMessage(typeByte: number): boolean {
 export function statusText(status: FileStatusCode, message: string): string {
   const base: Record<number, string> = {
     [FileStatus.Ok]: 'Tamamlandı',
-    [FileStatus.ChecksumMismatch]: 'Doğrulama başarısız (SHA-256 eşleşmedi)',
+    [FileStatus.ChecksumMismatch]: 'Doğrulama başarısız (BLAKE3 özeti eşleşmedi)',
     [FileStatus.IoError]: 'Dosya okunamadı veya yazılamadı',
     [FileStatus.Rejected]: 'Karşı taraf transferi reddetti',
     [FileStatus.Cancelled]: 'İptal edildi',

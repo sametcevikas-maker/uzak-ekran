@@ -187,6 +187,18 @@ func (r *Registry) Delete(nodeID string) error {
 	return nil
 }
 
+// Touch marks a node as online and seen now, keeping its endpoints. Agents
+// connected over the signaling WebSocket call it instead of Heartbeat.
+func (r *Registry) Touch(nodeID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if node, ok := r.nodes[nodeID]; ok {
+		node.LastSeen = time.Now()
+		node.Online = true
+	}
+}
+
 func (r *Registry) MarkOffline(nodeID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

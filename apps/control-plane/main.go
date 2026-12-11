@@ -1143,7 +1143,17 @@ func main() {
 		lastActivity = time.Now()
 		ws.SetReadDeadline(time.Now().Add(30 * time.Second))
 		activityMu.Unlock()
+		// Keep the node listed as online in the panel while it is connected.
+		registry.Touch(nodeID)
 	}
+	updateActivity()
+
+	// Pongs to our pings and any message from the agent count as activity;
+	// otherwise the 30s read deadline drops a healthy connection.
+	ws.SetPongHandler(func(string) error {
+		updateActivity()
+		return nil
+	})
 
 	// Enable keep-alive ping handler - respond to pings immediately
 	ws.SetPingHandler(func(appData string) error {
@@ -1189,12 +1199,19 @@ func main() {
 	bridge.wsNodeIDs[ws] = nodeID
 	bridge.mu.Unlock()
 
-	// Cleanup on disconnect
+	// Cleanup on disconnect. A reconnect may already have replaced this
+	// connection; only then leave the bridge entry and online state alone.
 	defer func() {
 		bridge.mu.Lock()
-		delete(bridge.legacyWSConns, nodeID)
+		current := bridge.legacyWSConns[nodeID] == ws
+		if current {
+			delete(bridge.legacyWSConns, nodeID)
+		}
 		delete(bridge.wsNodeIDs, ws)
 		bridge.mu.Unlock()
+		if current {
+			registry.MarkOffline(nodeID)
+		}
 	}()
 
 	// Handle WebSocket messages - bridge between legacy WS and Socket.IO
@@ -1204,6 +1221,7 @@ func main() {
 			log.Infow("Legacy WebSocket closed", "nodeID", nodeID, "error", err)
 			break
 		}
+		updateActivity()
 
 		// Parse and route signaling message
 		var signalMsg map[string]interface{}

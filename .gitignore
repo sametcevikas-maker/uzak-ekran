@@ -4,6 +4,9 @@ obj/
 publish/
 *.dll
 *.exe
+# Dağıtım paketleri (GitHub 100 MB üstünü reddeder)
+*-Deploy.zip
+UzakEkran-Agent*.zip
 *.pdb
 
 # IDE
@@ -74,3 +77,6 @@ appsettings.Local.json
 *.pem
 *.key
 *.pfx
+
+# Test raporları
+junit.xml

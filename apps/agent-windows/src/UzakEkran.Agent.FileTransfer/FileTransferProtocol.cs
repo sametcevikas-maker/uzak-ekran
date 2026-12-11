@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 namespace UzakEkran.Agent.FileTransfer;
 
 /// <summary>
-/// File transfer protocol, version 1 (roadmap 4.1), carried on the "file" data channel.
+/// File transfer protocol, version 2 (roadmap 4.1), carried on the "file" data channel.
 /// Mirrors the panel's src/lib/filetransfer/protocol.ts.
 /// </summary>
 /// <remarks>
@@ -17,7 +17,7 @@ namespace UzakEkran.Agent.FileTransfer;
 /// <item>0x41 Accept: u64 offset to start from (resume point). Receiver to sender.</item>
 /// <item>0x42 Chunk: u64 offset, data.</item>
 /// <item>0x43 Ack: u64 bytes received so far.</item>
-/// <item>0x44 Complete: 32-byte SHA-256 of the whole file.</item>
+/// <item>0x44 Complete: 32-byte BLAKE3 hash of the whole file (version 1 used SHA-256).</item>
 /// <item>0x45 Result: u8 status, message.</item>
 /// <item>0x46 Cancel, 0x47 Pause, 0x48 Resume: no fields; either side.</item>
 /// <item>0x49 Download: path. Panel asks for a file; the agent answers with an Offer.</item>
@@ -27,11 +27,11 @@ namespace UzakEkran.Agent.FileTransfer;
 public static class FileTransferProtocol
 {
     /// <summary>Protocol version.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
     /// <summary>Bytes in a transfer id.</summary>
     public const int IdBytes = 16;
-    /// <summary>Bytes in a SHA-256 digest.</summary>
-    public const int HashBytes = 32;
+    /// <summary>Bytes in the BLAKE3 hash carried by Complete.</summary>
+    public const int HashBytes = Blake3.HashBytes;
     private const int Header = 1 + IdBytes;
 
     /// <summary>True for type bytes of this protocol (the legacy 0x10-0x14 messages are not).</summary>
@@ -79,13 +79,13 @@ public static class FileTransferProtocol
         return msg;
     }
 
-    /// <summary>Complete: every byte was sent; carries the SHA-256 of the whole file.</summary>
-    public static byte[] Complete(string id, ReadOnlySpan<byte> sha256)
+    /// <summary>Complete: every byte was sent; carries the BLAKE3 hash of the whole file.</summary>
+    public static byte[] Complete(string id, ReadOnlySpan<byte> hash)
     {
-        if (sha256.Length != HashBytes) throw new ArgumentException("SHA-256 must be 32 bytes", nameof(sha256));
+        if (hash.Length != HashBytes) throw new ArgumentException("BLAKE3 hash must be 32 bytes", nameof(hash));
         var msg = Frame(FileMessageType.Complete, id, HashBytes);
         var body = msg.AsSpan(Header);
-        sha256.CopyTo(body);
+        hash.CopyTo(body);
         return msg;
     }
 
@@ -260,7 +260,7 @@ public enum FileTransferStatus : byte
 {
     /// <summary>Success.</summary>
     Ok = 0,
-    /// <summary>SHA-256 did not match.</summary>
+    /// <summary>The BLAKE3 hash did not match.</summary>
     ChecksumMismatch = 1,
     /// <summary>Read or write failed.</summary>
     IoError = 2,

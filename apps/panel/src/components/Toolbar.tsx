@@ -6,14 +6,15 @@ import { useWebRTC } from './WebRTCProvider';
 import { Monitor, Camera, Download, Clipboard, Maximize2, Minimize2, Volume2, VolumeX, Settings, X, MousePointer2, Keyboard, Wifi, WifiOff } from 'lucide-react';
 
 export function Toolbar() {
-  const { selectedComputerId, getConnection, setSelectedComputerId } = useAppStore();
-  const { dataChannels, disconnect, requestScreenshot, toggleFullscreen, setQuality } = useWebRTC();
+  const { selectedComputerId, setSelectedComputerId } = useAppStore();
+  const { dataChannels, connections, disconnect, requestScreenshot, toggleFullscreen, setQuality } = useWebRTC();
   const [visible, setVisible] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [quality, setQualityState] = useState<'low' | 'medium' | 'high'>('high');
 
-  const connection = selectedComputerId ? getConnection(selectedComputerId) : null;
+  // Live connection state lives in WebRTCProvider, not in the store.
+  const connection = selectedComputerId ? connections.get(selectedComputerId) : null;
 
   useEffect(() => {
     setVisible(!!selectedComputerId && connection?.status === 'connected');

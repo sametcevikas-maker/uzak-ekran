@@ -20,28 +20,23 @@ using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Capture;
 using UzakEkran.Agent.Encode;
-using UzakEkran.Agent.FileTransfer;
-using UzakEkran.Agent.FileTransfer.Abstractions;
-using UzakEkran.Agent.FileTransfer.Crypto;
-using UzakEkran.Agent.FileTransfer.Models;
-using UzakEkran.Agent.FileTransfer.Protocol;
-using UzakEkran.Agent.FileTransfer.Service;
 using UzakEkran.Agent.Input;
-using UzakEkran.Agent.Input.Clipboard;
 using UzakEkran.Agent.MeshVpn;
 using MeshVpnModels = UzakEkran.Agent.MeshVpn.Models;
 using UzakEkran.Agent.MeshVpn.ControlPlane;
 using UzakEkran.Agent.MeshVpn.Crypto;
 using UzakEkran.Agent.Network;
+using UzakEkran.Agent.Input.Clipboard;
+using UzakEkran.Agent.FileTransfer;
+using UzakEkran.Agent.Recording;
 using UzakEkran.Agent.Synergy;
-using UzakEkran.Agent.Synergy.Models;
-using UzakEkran.Agent.Synergy.Protocol;
-using UzakEkran.Agent.Updater;
 using UzakEkran.Agent.WakeOnLan;
 using UzakEkran.Agent.Print;
 using CoreIVideoEncoder = UzakEkran.Agent.Core.Abstractions.IVideoEncoder;
 using CoreIInputInjection = UzakEkran.Agent.Core.Abstractions.IInputInjection;
-using CoreIInputInjector = UzakEkran.Agent.Core.Abstractions.IInputInjection;
+using UzakEkran.Agent.Synergy.Models;
+using UzakEkran.Agent.Synergy.Protocol;
+using UzakEkran.Agent.Updater;
 
 namespace UzakEkran.Agent;
 
@@ -196,16 +191,17 @@ internal sealed class Program
                 });
             });
 
-            // Synergy services - use extension method from remote
+            // Synergy services
             builder.Services.AddSynergy();
 
             // Multi-Monitor services
-            builder.Services.AddSingleton<IMultiMonitorCapture, MultiMonitorCapturer>();
+            // Tek örnek: arayüz ve somut tür aynı nesneyi verir.
             builder.Services.AddSingleton<MultiMonitorCapturer>();
+            builder.Services.AddSingleton<IMultiMonitorCapture>(sp => sp.GetRequiredService<MultiMonitorCapturer>());
 
             // Audio services
-            builder.Services.AddSingleton<IAudioCapture, WasapiAudioCapturer>();
             builder.Services.AddSingleton<WasapiAudioCapturer>();
+            builder.Services.AddSingleton<IAudioCapture>(sp => sp.GetRequiredService<WasapiAudioCapturer>());
             builder.Services.AddSingleton<IAudioEncoder>(sp =>
             {
                 var logger = sp.GetRequiredService<ILogger<OpusAudioEncoder>>();
@@ -228,6 +224,7 @@ internal sealed class Program
 
             // Recording services
             builder.Services.AddSingleton<SessionRecorder>();
+            builder.Services.AddSingleton<ISessionRecorder>(sp => sp.GetRequiredService<SessionRecorder>());
             builder.Services.AddHostedService<RecordingHostedService>();
 
             // Wake-on-LAN services
@@ -236,19 +233,8 @@ internal sealed class Program
 
             // Print services
             builder.Services.Configure<RemotePrintConfig>(builder.Configuration.GetSection("Agent:RemotePrint"));
-            builder.Services.AddSingleton<IPrintService, WindowsPrintService>();
             builder.Services.AddSingleton<WindowsPrintService>();
-
-            // Clipboard services
-            builder.Services.AddSingleton<IInputInjector, InputInjector>();
-            builder.Services.AddSingleton<IClipboardAccess, WindowsClipboard>();
-            builder.Services.AddSingleton<ClipboardSyncService>();
-
-            // File Transfer services
-            builder.Services.Configure<FileTransferConfig>(builder.Configuration.GetSection("Agent:FileTransfer"));
-            builder.Services.AddSingleton<IChecksumCalculator, Blake3Checksum>();
-            builder.Services.AddSingleton<IFileTransferProtocol, FileTransferProtocol>();
-            builder.Services.AddSingleton<IFileTransferService, FileTransferService>();
+            builder.Services.AddSingleton<IPrintService>(sp => sp.GetRequiredService<WindowsPrintService>());
 
             builder.Services.AddHttpClient<WebRtcClient>();
             builder.Services.AddHttpClient(nameof(ControlPlaneAuthClient), c => c.Timeout = TimeSpan.FromSeconds(15));
@@ -258,7 +244,10 @@ internal sealed class Program
                 sp.GetRequiredService<ILogger<ControlPlaneAuthClient>>()));
             builder.Services.AddSingleton<ICapturer, WgcCapturer>();
             builder.Services.AddSingleton<CoreIInputInjection, InputInjector>();
-
+            builder.Services.AddSingleton<IClipboardAccess, WindowsClipboard>();
+            builder.Services.AddSingleton<ClipboardSyncService>();
+            builder.Services.AddSingleton<FileTransferService>();
+            builder.Services.AddHostedService<SendToPipeServer>();
             builder.Services.AddSingleton<WebRtcClient>(sp => new WebRtcClient(
                 sp.GetRequiredService<ILogger<WebRtcClient>>(),
                 sp.GetRequiredService<IOptions<NetworkConfig>>(),
@@ -269,7 +258,8 @@ internal sealed class Program
                 sp.GetRequiredService<BitrateController>(),
                 authClient: sp.GetRequiredService<ControlPlaneAuthClient>(),
                 clipboardSync: sp.GetRequiredService<ClipboardSyncService>(),
-                fileTransfer: sp.GetRequiredService<FileTransferService>()));
+                fileTransfer: sp.GetRequiredService<FileTransferService>(),
+                sessionRecorder: sp.GetRequiredService<SessionRecorder>()));
             // Register WebRtcClient as ISynergyTransport for SynergyManager
             builder.Services.AddSingleton<ISynergyTransport>(sp => sp.GetRequiredService<WebRtcClient>());
             builder.Services.AddSingleton<AutoUpdater>();
@@ -625,10 +615,10 @@ internal sealed class AgentHostedService : IHostedService
     private readonly IHostApplicationLifetime _lifetime;
     private readonly AgentConfig _config;
     private readonly ControlPlaneAuthClient _auth;
-    private readonly MultiMonitorCapturer? _multiMonitorCapturer;
-    private readonly MultiMonitorConfig? _multiMonitorConfig;
     private CancellationTokenSource? _runCts;
     private Task? _runTask;
+    private readonly MultiMonitorCapturer? _multiMonitorCapturer;
+    private readonly MultiMonitorConfig? _multiMonitorConfig;
 
     public AgentHostedService(
         ILogger<AgentHostedService> logger,
@@ -642,14 +632,14 @@ internal sealed class AgentHostedService : IHostedService
         Microsoft.Extensions.Options.IOptions<MultiMonitorConfig>? multiMonitorConfig = null)
     {
         _auth = auth;
+        _multiMonitorCapturer = multiMonitorCapturer;
+        _multiMonitorConfig = multiMonitorConfig?.Value;
         _logger = logger;
         _webRtcClient = webRtcClient;
         _meshVpnManager = meshVpnManager;
         _updater = updater;
         _lifetime = lifetime;
         _config = config.Value;
-        _multiMonitorCapturer = multiMonitorCapturer;
-        _multiMonitorConfig = multiMonitorConfig?.Value;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -719,12 +709,8 @@ internal sealed class AgentHostedService : IHostedService
             // Connect Mesh VPN to WebRTC for signaling
             _webRtcClient.MeshVpnMessageReceived += msg => _meshVpnManager.HandleMeshVpnMessage(msg);
 
-            // Connect to control plane
-            var connected = await _webRtcClient.ConnectAsync(
-                _config.NodeId,
-                _config.ControlPlaneUrl,
-                ct);
-
+            // Connect to control plane (uses the token obtained above)
+            var connected = await _webRtcClient.ConnectAsync(_config.NodeId, _config.ControlPlaneUrl, ct);
             if (!connected)
             {
                 _logger.LogError("Failed to connect to control plane");

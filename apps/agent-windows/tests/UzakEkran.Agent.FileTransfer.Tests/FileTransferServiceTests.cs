@@ -72,7 +72,7 @@ public sealed class FileTransferServiceTests : IDisposable
         s.HandleMessage(FileTransferProtocol.Offer(id, data.Length, "rapor.pdf"));
         Assert.Equal(0, Next(FileMessageType.Accept).Offset);
         Upload(s, id, data);
-        s.HandleMessage(FileTransferProtocol.Complete(id, SHA256.HashData(data)));
+        s.HandleMessage(FileTransferProtocol.Complete(id, Blake3.HashData(data)));
 
         var result = Next(FileMessageType.Result);
         Assert.Equal(FileTransferStatus.Ok, result.Status);
@@ -89,7 +89,7 @@ public sealed class FileTransferServiceTests : IDisposable
         var id = Id();
         s.HandleMessage(FileTransferProtocol.Offer(id, data.Length, "a.bin"));
         Upload(s, id, data);
-        var wrong = SHA256.HashData(data);
+        var wrong = Blake3.HashData(data);
         wrong[0] ^= 1;
         s.HandleMessage(FileTransferProtocol.Complete(id, wrong));
 
@@ -113,7 +113,7 @@ public sealed class FileTransferServiceTests : IDisposable
         Assert.Equal(2500, accept.Offset);
 
         Upload(s, id, data, from: 2500);
-        s.HandleMessage(FileTransferProtocol.Complete(id, SHA256.HashData(data)));
+        s.HandleMessage(FileTransferProtocol.Complete(id, Blake3.HashData(data)));
         var result = Next(FileMessageType.Result);
         Assert.Equal(FileTransferStatus.Ok, result.Status);
         Assert.Equal(data, File.ReadAllBytes(result.Text));
@@ -150,7 +150,7 @@ public sealed class FileTransferServiceTests : IDisposable
         var id = Id();
         s.HandleMessage(FileTransferProtocol.Offer(id, 3, "x.txt"));
         Upload(s, id, data);
-        s.HandleMessage(FileTransferProtocol.Complete(id, SHA256.HashData(data)));
+        s.HandleMessage(FileTransferProtocol.Complete(id, Blake3.HashData(data)));
         Assert.Equal(Path.Combine(_incoming, "x (1).txt"), Next(FileMessageType.Result).Text);
         Assert.Equal("eski", File.ReadAllText(Path.Combine(_incoming, "x.txt")));
     }
@@ -196,7 +196,7 @@ public sealed class FileTransferServiceTests : IDisposable
             }
             else if (m.Type == FileMessageType.Complete)
             {
-                Assert.Equal(SHA256.HashData(data), m.Data);
+                Assert.Equal(Blake3.HashData(data), m.Data);
                 break;
             }
         }
@@ -219,7 +219,7 @@ public sealed class FileTransferServiceTests : IDisposable
         var first = Next(FileMessageType.Chunk);
         Assert.Equal(3000, first.Offset);
         var complete = Next(FileMessageType.Complete);
-        Assert.Equal(SHA256.HashData(data), complete.Data);
+        Assert.Equal(Blake3.HashData(data), complete.Data);
     }
 
     [Fact]
@@ -236,7 +236,7 @@ public sealed class FileTransferServiceTests : IDisposable
         s.HandleMessage(FileTransferProtocol.Accept(id, 0));
         Assert.False(_sent.TryTake(out _, TimeSpan.FromMilliseconds(300)));
         s.HandleMessage(FileTransferProtocol.Control(FileMessageType.Resume, id));
-        Assert.Equal(SHA256.HashData(data), Next(FileMessageType.Complete).Data);
+        Assert.Equal(Blake3.HashData(data), Next(FileMessageType.Complete).Data);
     }
 
     [Fact]
@@ -343,7 +343,7 @@ public sealed class FileTransferServiceTests : IDisposable
         Assert.Equal(1, s.PendingPushCount);
 
         s.HandleMessage(FileTransferProtocol.Accept(id, 0));
-        Assert.Equal(SHA256.HashData(data), Next(FileMessageType.Complete).Data);
+        Assert.Equal(Blake3.HashData(data), Next(FileMessageType.Complete).Data);
         s.HandleMessage(FileTransferProtocol.Result(id, FileTransferStatus.Ok));
         Assert.Equal(0, s.PendingPushCount);
     }
