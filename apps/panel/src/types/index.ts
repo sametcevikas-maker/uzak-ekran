@@ -63,8 +63,14 @@ export interface FileTransfer {
   fileName: string;
   fileSize: number;
   progress: number;
+  /** Bytes moved so far (protocol v1 transfers). */
+  transferred?: number;
+  /** Bytes per second. */
   speed: number;
-  status: 'pending' | 'transferring' | 'completed' | 'failed' | 'cancelled';
+  /** Seconds left at the current speed; null or missing while unknown. */
+  eta?: number | null;
+  /** 'offered': a computer pushed it (Explorer "Send to") and it waits for the user. */
+  status: 'offered' | 'pending' | 'transferring' | 'paused' | 'completed' | 'failed' | 'cancelled';
   direction: 'upload' | 'download';
   localPath?: string;
   remotePath?: string;
@@ -76,7 +82,16 @@ export interface FileTransfer {
 export interface ClipboardItem {
   id: string;
   type: 'text' | 'image' | 'files';
+  /** Plain text, or a PNG data URL for image items. */
   content: string;
+  /** HTML version of a text item, when the source provided one. */
+  html?: string;
+  /** PNG data URL of an image that came with text. */
+  imageUrl?: string;
+  /** The source application (e.g. a password manager) marked it as sensitive. */
+  secret?: boolean;
+  /** Files copied on the computer (type 'files'); each can be downloaded by its path. */
+  files?: { name: string; path: string }[];
   timestamp: string;
   sourceComputerId: string;
   synced: boolean;

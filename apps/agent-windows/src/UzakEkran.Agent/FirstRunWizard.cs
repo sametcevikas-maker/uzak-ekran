@@ -117,11 +117,23 @@ internal sealed class FirstRunWizard
 
         // Node ID - auto-generate
         string nodeId = $"PC{Environment.MachineName}-{Guid.NewGuid().ToString()[..8]}";
-        Console.WriteLine($"📋 Node ID (otomatik): {Environment.MachineName}-{Guid.NewGuid().ToString()[..8]}");
+        Console.WriteLine($"📋 Node ID (otomatik): {nodeId}");
 
-        // Control Plane URL - use default Tailscale IP for PC1
-        string controlPlaneUrl = "http://100.79.207.62:8080";
-        Console.WriteLine($"🌐 Control Plane URL: {controlPlaneUrl} (varsayılan)");
+        // Control Plane URL - UZEK_CONTROL_PLANE_URL, else the default Tailscale IP for PC1
+        string controlPlaneUrl = Environment.GetEnvironmentVariable("UZEK_CONTROL_PLANE_URL") is { Length: > 0 } envUrl
+            ? envUrl.TrimEnd('/')
+            : "http://100.79.207.62:8080";
+        Console.WriteLine($"🌐 Control Plane URL: {controlPlaneUrl}");
+
+        // Enrollment key - needed when the server sets UZEK_ENROLLMENT_KEY.
+        // Taken from the environment, else asked once when a console is attached.
+        string enrollmentKey = Environment.GetEnvironmentVariable("UZEK_ENROLLMENT_KEY") ?? string.Empty;
+        if (string.IsNullOrEmpty(enrollmentKey) && Environment.UserInteractive && !Console.IsInputRedirected)
+        {
+            Console.Write("🔑 Kayıt anahtarı (sunucuda UZEK_ENROLLMENT_KEY ayarlıysa girin, yoksa Enter): ");
+            enrollmentKey = (Console.ReadLine() ?? string.Empty).Trim();
+        }
+        Console.WriteLine(string.IsNullOrEmpty(enrollmentKey) ? "🔑 Kayıt anahtarı: yok" : "🔑 Kayıt anahtarı: ayarlandı");
 
         // Keys - auto-generate ECDSA P-256
         Console.WriteLine();
@@ -132,7 +144,7 @@ internal sealed class FirstRunWizard
         string publicKey = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo());
 
         Console.WriteLine("Anahtar çifti oluşturuldu (ECDSA P-256):");
-        Console.WriteLine($"  Private Key: {privateKey[..20]}...");
+        Console.WriteLine("  Private Key: (appsettings.json içinde saklanır, paylaşmayın)");
         Console.WriteLine($"  Public Key:  {publicKey[..20]}...");
         Console.WriteLine();
 
@@ -140,10 +152,11 @@ internal sealed class FirstRunWizard
 
         return new AgentConfig
         {
-            NodeId = $"PC{Environment.MachineName}-{Guid.NewGuid().ToString()[..8]}",
-            ControlPlaneUrl = "http://100.79.207.62:8080", // Default Tailscale IP for PC1
-            PrivateKey = null!, // Will be set in SaveConfigAsync
-            PublicKey = null!,  // Will be set in SaveConfigAsync
+            NodeId = nodeId,
+            ControlPlaneUrl = controlPlaneUrl,
+            EnrollmentKey = enrollmentKey,
+            PrivateKey = privateKey,
+            PublicKey = publicKey,
             Capture = new CaptureConfig(),
             Input = new InputConfig(),
             Network = new NetworkConfig(),
@@ -162,7 +175,7 @@ internal sealed class FirstRunWizard
             config.PublicKey = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo());
 
             Console.WriteLine("🔐 Anahtar çifti oluşturuldu (ECDSA P-256):");
-            Console.WriteLine($"  Private Key: {config.PrivateKey[..20]}...");
+            Console.WriteLine("  Private Key: (appsettings.json içinde saklanır, paylaşmayın)");
             Console.WriteLine($"  Public Key:  {config.PublicKey[..20]}...");
             Console.WriteLine();
         }

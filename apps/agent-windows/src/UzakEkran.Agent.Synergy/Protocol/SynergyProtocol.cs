@@ -16,6 +16,49 @@ public sealed class SynergyProtocol
 {
     private readonly ILogger<SynergyProtocol> _logger;
     private const int PROTOCOL_VERSION = 2;
+    private const int MESSAGE_ID_LENGTH = 36;
+
+    /// <summary>
+    /// JSON settings of the wire format: camelCase property names (what the panel
+    /// sends), read case-insensitively, compact.
+    /// </summary>
+    public static readonly JsonSerializerOptions WireOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+    };
+
+    /// <summary>
+    /// Parses a message payload with <see cref="WireOptions"/>. Returns null when
+    /// the JSON is invalid. Use this instead of JsonSerializer's defaults, which
+    /// are case-sensitive and would leave every camelCase field empty.
+    /// </summary>
+    public static T? ParsePayload<T>(string json) where T : class
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(json, WireOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <inheritdoc cref="ParsePayload{T}(string)"/>
+    public static T? ParsePayload<T>(ReadOnlySpan<byte> utf8Json) where T : class
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(utf8Json, WireOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     public SynergyProtocol(ILogger<SynergyProtocol> logger)
     {
@@ -29,11 +72,14 @@ public sealed class SynergyProtocol
     {
         try
         {
-            var json = JsonSerializer.Serialize(payload, UzakEkran.Agent.Core.JsonOptions.Default);
+            var json = JsonSerializer.Serialize(payload, WireOptions);
             var payloadBytes = Encoding.UTF8.GetBytes(json);
 
             var msgId = messageId ?? Guid.NewGuid().ToString();
-            var msgIdBytes = Encoding.UTF8.GetBytes(msgId.PadRight(36).Substring(0, 36));
+            // NUL padding, like the panel; ids longer than 36 bytes are cut.
+            var msgIdBytes = new byte[MESSAGE_ID_LENGTH];
+            var idBytes = Encoding.UTF8.GetBytes(msgId);
+            Array.Copy(idBytes, msgIdBytes, Math.Min(idBytes.Length, MESSAGE_ID_LENGTH));
 
             // Format: version(1) + type(1) + payloadLength(4) + messageId(36) + payload
             var buffer = new byte[1 + 1 + 4 + 36 + payloadBytes.Length];
@@ -89,7 +135,7 @@ public sealed class SynergyProtocol
             // Read payload length (big-endian)
             var payloadLength = (data[2] << 24) | (data[3] << 16) | (data[4] << 8) | data[5];
 
-            if (data.Length < 42 + payloadLength)
+            if (payloadLength < 0 || data.Length < 42 + payloadLength)
             {
                 _logger.LogWarning("Message payload truncated: expected {Expected}, got {Actual}",
                     42 + payloadLength, data.Length);
@@ -99,12 +145,23 @@ public sealed class SynergyProtocol
             // Read message ID (36 bytes)
             var msgIdBytes = new byte[36];
             Array.Copy(data, 6, msgIdBytes, 0, 36);
-            var messageId = Encoding.UTF8.GetString(msgIdBytes, 0, 36).TrimEnd('\0');
+            var messageId = Encoding.UTF8.GetString(msgIdBytes, 0, 36).TrimEnd('\0', ' ');
 
             // Read payload
             var payloadBytes = new byte[payloadLength];
             Array.Copy(data, 42, payloadBytes, 0, payloadLength);
             var payloadJson = Encoding.UTF8.GetString(payloadBytes);
+
+            // Reject payloads that are not JSON at all.
+            try
+            {
+                using var _ = JsonDocument.Parse(payloadBytes);
+            }
+            catch (JsonException)
+            {
+                _logger.LogWarning("Synergy message {Type} has an invalid JSON payload", type);
+                return null;
+            }
 
             return (type, payloadJson, messageId);
         }

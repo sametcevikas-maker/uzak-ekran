@@ -1,405 +1,326 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { jest } from '@jest/globals';
-import { DndContext } from '@dnd-kit/core';
 import { SynergyLayoutEditor } from '@/components/SynergyLayoutEditor';
 import type { ScreenLayout, Screen } from '@/lib/synergy/types';
+import { rect } from '@/lib/synergy/arrange';
 
-// Test utilities
-const createMockLayout = (screens: Screen[] = [], currentScreenId = 'screen-1'): ScreenLayout => ({
-  screens,
-  currentScreenId,
-  version: 1,
+// The editor is a drag-and-drop canvas (Faz 3.7): screens are placed on a virtual
+// desk (position.xOffset / yOffset) and the leftOf/rightOf/above/below links the
+// agents use are recomputed from touching edges after every change.
+
+// jsdom has no pointer capture; the editor calls it on pointer down.
+beforeAll(() => {
+  if (!HTMLElement.prototype.setPointerCapture) {
+    HTMLElement.prototype.setPointerCapture = () => {};
+  }
+  if (typeof window.PointerEvent === 'undefined') {
+    class PointerEventPolyfill extends MouseEvent {
+      pointerId: number;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 0;
+      }
+    }
+    (window as unknown as { PointerEvent: unknown }).PointerEvent = PointerEventPolyfill;
+  }
 });
 
-const createScreen = (overrides: Partial<Screen> = {}): Screen => ({
-  id: `screen-${Date.now()}-${Math.random()}`,
-  computerId: 'local',
-  name: 'Test Screen',
-  bounds: { x: 0, y: 0, width: 1920, height: 1080, left: 0, top: 0, right: 1920, bottom: 1080 },
-  physicalBounds: { x: 0, y: 0, width: 1920, height: 1080, left: 0, top: 0, right: 1920, bottom: 1080 },
+const createScreen = (id: string, overrides: Partial<Screen> = {}): Screen => ({
+  id,
+  computerId: id.replace(/^screen-/, ''),
+  name: id,
+  bounds: rect(0, 0, 1920, 1080),
+  physicalBounds: rect(0, 0, 1920, 1080),
   position: {},
-  dpiScale: 1.0,
+  dpiScale: 1,
   isPrimary: true,
   ...overrides,
 });
 
-const defaultProps = {
-  layout: createMockLayout(),
-  currentScreenId: 'screen-1',
-  onLayoutChange: jest.fn(),
-  onScreenSelect: jest.fn(),
-  onAddScreen: jest.fn(),
-  onRemoveScreen: jest.fn(),
-  isEditing: true,
+const placed = (id: string, x: number, y: number, overrides: Partial<Screen> = {}): Screen =>
+  createScreen(id, { ...overrides, position: { xOffset: x, yOffset: y, ...(overrides.position ?? {}) } });
+
+const createLayout = (screens: Screen[], version = 1): ScreenLayout => ({
+  screens,
+  currentScreenId: screens[0]?.id ?? '',
+  version,
+});
+
+/** Two 1920×1080 screens side by side: a | b. */
+const sideBySide = () =>
+  createLayout([
+    placed('screen-a', 0, 0, { name: 'Masaüstü', position: { rightOf: 'screen-b' } }),
+    placed('screen-b', 1920, 0, { name: 'Dizüstü', position: { leftOf: 'screen-a' } }),
+  ]);
+
+const setup = (layout: ScreenLayout, extra: Partial<React.ComponentProps<typeof SynergyLayoutEditor>> = {}) => {
+  const onLayoutChange = jest.fn<(layout: ScreenLayout) => void>();
+  const onRemoveScreen = jest.fn<(screenId: string) => void>();
+  const utils = render(
+    <SynergyLayoutEditor layout={layout} onLayoutChange={onLayoutChange} onRemoveScreen={onRemoveScreen} {...extra} />
+  );
+  return { ...utils, onLayoutChange, onRemoveScreen };
 };
 
+const screenButton = (name: RegExp) => screen.getByRole('button', { name });
+const lastLayout = (fn: { mock: { calls: [ScreenLayout][] } }) => fn.mock.calls[fn.mock.calls.length - 1][0];
+const byId = (layout: ScreenLayout, id: string) => layout.screens.find((s) => s.id === id)!;
+
+/**
+ * Scale the canvas uses for the side-by-side layout. jsdom has no layout, so the
+ * canvas keeps its default 800×320 size: the height limits the scale to
+ * (320 - 2·24) / (2 · 1080).
+ */
+const SIDE_BY_SIDE_SCALE = (320 - 48) / 2160;
+
 describe('SynergyLayoutEditor', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
   describe('Rendering', () => {
-    it('renders edit mode UI when isEditing is true', () => {
-      const layout = createMockLayout([createScreen({ id: 'screen-1', name: 'Screen 1' })], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      expect(screen.getByText('Screen Layout')).toBeInTheDocument();
-      expect(screen.getByText('1 screen')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Add Screen/i })).toBeInTheDocument();
+    it('renders the arrangement canvas with its accessible description', () => {
+      setup(sideBySide());
+      expect(screen.getByRole('application', { name: /Ekran yerleşimi/ })).toBeInTheDocument();
     });
 
-    it('renders read-only view when isEditing is false', () => {
-      const layout = createMockLayout([createScreen({ id: 'screen-1' })], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" isEditing={false} />);
-
-      expect(screen.getByText(/Enable edit mode to arrange screens/i)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Add Screen/i })).not.toBeInTheDocument();
+    it('shows a hint when the layout has no screens', () => {
+      setup(createLayout([]));
+      expect(screen.getByText('Aşağıdan bir bilgisayar ekleyin.')).toBeInTheDocument();
+      expect(screen.queryAllByRole('button')).toHaveLength(0);
     });
 
-    it('displays screen cards with correct info', () => {
-      const screen1 = createScreen({ id: 'screen-1', name: 'Primary Screen', isPrimary: true });
-      const screen2 = createScreen({ id: 'screen-2', name: 'Secondary Screen', isPrimary: false });
-      const layout = createMockLayout([screen1, screen2], 'screen-1');
-
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      // Use getAllByText since there are multiple occurrences (card + matrix)
-      const primaryTexts = screen.getAllByText('Primary Screen');
-      expect(primaryTexts.length).toBeGreaterThanOrEqual(1);
-      const secondaryTexts = screen.getAllByText('Secondary Screen');
-      expect(secondaryTexts.length).toBeGreaterThanOrEqual(1);
-
-      // Check for Primary badge
-      expect(screen.getByText('Primary')).toBeInTheDocument();
-      // Check for resolution (use getAllByText since it appears twice)
-      const resolutions = screen.getAllByText('1920×1080');
-      expect(resolutions.length).toBeGreaterThanOrEqual(1);
+    it('renders one card per screen with its name and resolution', () => {
+      setup(sideBySide());
+      const a = screenButton(/^Masaüstü, 1920×1080$/);
+      const b = screenButton(/^Dizüstü, 1920×1080$/);
+      expect(within(a).getByText('Masaüstü')).toBeInTheDocument();
+      expect(within(a).getByText('1920×1080')).toBeInTheDocument();
+      expect(within(b).getByText('Dizüstü')).toBeInTheDocument();
     });
 
-    it('shows connection matrix when multiple screens exist', () => {
-      const screen1 = createScreen({ id: 'screen-1', name: 'Screen A' });
-      const screen2 = createScreen({ id: 'screen-2', name: 'Screen B' });
-      const layout = createMockLayout([screen1, screen2], 'screen-1');
-
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      expect(screen.getByText('Screen Connections')).toBeInTheDocument();
-      // Use getAllByText since screen names appear in cards and matrix
-      const screenATexts = screen.getAllByText('Screen A');
-      expect(screenATexts.length).toBeGreaterThanOrEqual(1);
-      const screenBTexts = screen.getAllByText('Screen B');
-      expect(screenBTexts.length).toBeGreaterThanOrEqual(1);
+    it('shows the link arrows stored on each screen', () => {
+      setup(sideBySide());
+      expect(within(screenButton(/^Masaüstü/)).getByText('→')).toBeInTheDocument();
+      expect(within(screenButton(/^Dizüstü/)).getByText('←')).toBeInTheDocument();
     });
 
-    it('displays layout JSON in details element', () => {
-      const layout = createMockLayout([createScreen({ id: 'screen-1' })], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
+    it('places screens side by side on the canvas', () => {
+      setup(sideBySide());
+      const a = screenButton(/^Masaüstü/);
+      const b = screenButton(/^Dizüstü/);
+      const left = (el: HTMLElement) => parseFloat(el.style.left);
+      expect(left(b) - left(a)).toBeCloseTo(1920 * SIDE_BY_SIDE_SCALE, 3);
+      expect(parseFloat(b.style.top)).toBeCloseTo(parseFloat(a.style.top), 3);
+    });
 
-      const details = screen.getByText('Layout JSON').closest('details');
-      expect(details).toBeInTheDocument();
-      fireEvent.click(screen.getByText('Layout JSON'));
-      expect(screen.getByText(/screen-1/)).toBeInTheDocument();
+    it('marks online and offline screens when connection state is given', () => {
+      setup(sideBySide(), { onlineScreenIds: new Set(['screen-a']) });
+      expect(within(screenButton(/^Masaüstü/)).getByTitle('Bağlı')).toBeInTheDocument();
+      expect(within(screenButton(/^Dizüstü/)).getByTitle('Bağlı değil')).toBeInTheDocument();
+    });
+
+    it('omits the connection dot when connection state is unknown', () => {
+      setup(sideBySide());
+      expect(screen.queryByTitle('Bağlı')).not.toBeInTheDocument();
+      expect(screen.queryByTitle('Bağlı değil')).not.toBeInTheDocument();
+    });
+
+    it('lays out screens without a stored placement in a row', () => {
+      setup(createLayout([createScreen('screen-a'), createScreen('screen-b')]));
+      const [a, b] = screen.getAllByRole('button');
+      expect(parseFloat(b.style.left)).toBeGreaterThan(parseFloat(a.style.left));
+      expect(parseFloat(b.style.top)).toBeCloseTo(parseFloat(a.style.top), 3);
     });
   });
 
-  describe('Adding Screens', () => {
-    it('calls onAddScreen and onLayoutChange when adding a screen', () => {
-      const layout = createMockLayout([createScreen({ id: 'screen-1' })], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      fireEvent.click(screen.getByRole('button', { name: /Add Screen/i }));
-
-      expect(defaultProps.onAddScreen).toHaveBeenCalledTimes(1);
-      expect(defaultProps.onLayoutChange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          screens: expect.arrayContaining([
-            expect.objectContaining({ id: 'screen-1' }),
-            expect.objectContaining({ name: 'Screen 2' }),
-          ]),
-          version: 2,
-        })
-      );
+  describe('Selection and details', () => {
+    it('shows no details until a screen is selected', () => {
+      setup(sideBySide());
+      expect(screen.queryByText('Genişlik')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Çıkar' })).not.toBeInTheDocument();
     });
 
-    it('positions new screen to the right of existing screens', () => {
-      const screen1 = createScreen({ id: 'screen-1', bounds: { x: 0, y: 0, width: 1920, height: 1080, left: 0, top: 0, right: 1920, bottom: 1080 } });
-      const layout = createMockLayout([screen1], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      fireEvent.click(screen.getByRole('button', { name: /Add Screen/i }));
-
-      expect(defaultProps.onLayoutChange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          screens: expect.arrayContaining([
-            expect.objectContaining({ bounds: expect.objectContaining({ x: 1920 }) }),
-          ]),
-        })
-      );
-    });
-  });
-
-  describe('Removing Screens', () => {
-    it('does not allow removing the last screen', () => {
-      const layout = createMockLayout([createScreen({ id: 'screen-1' })], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      // Should not have remove button for single screen or should not call onRemoveScreen
-      const removeButtons = screen.getAllByRole('button', { name: /Remove screen/i });
-      if (removeButtons.length > 0) {
-        fireEvent.click(removeButtons[0]);
-        expect(defaultProps.onRemoveScreen).not.toHaveBeenCalled();
-      }
+    it('selects a screen on focus and shows its details', () => {
+      setup(sideBySide());
+      const b = screenButton(/^Dizüstü/);
+      fireEvent.focus(b);
+      expect(b).toHaveAttribute('aria-pressed', 'true');
+      expect(screenButton(/^Masaüstü/)).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByDisplayValue('Dizüstü')).toBeInTheDocument();
+      expect(screen.getAllByDisplayValue('1920')).toHaveLength(1);
+      expect(screen.getByDisplayValue('1080')).toBeInTheDocument();
     });
 
-    it('calls onRemoveScreen and onLayoutChange when removing a screen', () => {
-      const screen1 = createScreen({ id: 'screen-1' });
-      const screen2 = createScreen({ id: 'screen-2' });
-      const layout = createMockLayout([screen1, screen2], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      const removeButtons = screen.getAllByRole('button', { name: /Remove screen/i });
-      expect(removeButtons).toHaveLength(2);
-      fireEvent.click(removeButtons[1]); // Remove second screen
-
-      expect(defaultProps.onRemoveScreen).toHaveBeenCalledWith('screen-2');
-      expect(defaultProps.onLayoutChange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          screens: expect.arrayContaining([
-            expect.objectContaining({ id: 'screen-1' }),
-          ]),
-          version: 2,
-        })
-      );
+    it('clears the selection when the empty canvas is clicked', () => {
+      setup(sideBySide());
+      fireEvent.focus(screenButton(/^Dizüstü/));
+      fireEvent.click(screen.getByRole('application'));
+      expect(screen.queryByRole('button', { name: 'Çıkar' })).not.toBeInTheDocument();
     });
 
-    it('cleans up references to removed screen in position objects', () => {
-      const screen1 = createScreen({ id: 'screen-1', position: { rightOf: 'screen-2' } });
-      const screen2 = createScreen({ id: 'screen-2', position: { leftOf: 'screen-1' } });
-      const layout = createMockLayout([screen1, screen2], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      const removeButtons = screen.getAllByRole('button', { name: /Remove screen/i });
-      fireEvent.click(removeButtons[1]); // Remove screen-2
-
-      expect(defaultProps.onLayoutChange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          screens: expect.arrayContaining([
-            expect.objectContaining({
-              position: expect.objectContaining({ rightOf: undefined }),
-            }),
-          ]),
-        })
-      );
+    it('renames the selected screen', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      fireEvent.focus(screenButton(/^Dizüstü/));
+      fireEvent.change(screen.getByDisplayValue('Dizüstü'), { target: { value: 'Ofis' } });
+      const next = lastLayout(onLayoutChange);
+      expect(byId(next, 'screen-b').name).toBe('Ofis');
+      expect(next.version).toBe(2);
     });
 
-    it('updates currentScreenId if removed screen was active', () => {
-      const screen1 = createScreen({ id: 'screen-1' });
-      const screen2 = createScreen({ id: 'screen-2' });
-      const layout = createMockLayout([screen1, screen2], 'screen-2'); // screen-2 is active
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-2" />);
+    it('applies a new width on blur and recomputes links', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      fireEvent.focus(screenButton(/^Masaüstü/));
+      const width = screen.getByDisplayValue('1920');
+      fireEvent.change(width, { target: { value: '1280' } });
+      expect(onLayoutChange).not.toHaveBeenCalled();
+      fireEvent.blur(width);
+      const next = lastLayout(onLayoutChange);
+      expect(byId(next, 'screen-a').bounds.width).toBe(1280);
+      expect(byId(next, 'screen-a').bounds.right).toBe(1280);
+      // a now ends at x=1280 while b starts at 1920: the gap breaks the link.
+      expect(byId(next, 'screen-a').position.rightOf).toBeUndefined();
+      expect(byId(next, 'screen-b').position.leftOf).toBeUndefined();
+    });
 
-      const removeButtons = screen.getAllByRole('button', { name: /Remove screen/i });
-      fireEvent.click(removeButtons[1]); // Remove active screen-2
+    it('applies a new height on Enter', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      fireEvent.focus(screenButton(/^Dizüstü/));
+      const height = screen.getByDisplayValue('1080');
+      fireEvent.change(height, { target: { value: '1200' } });
+      fireEvent.keyDown(height, { key: 'Enter' });
+      expect(byId(lastLayout(onLayoutChange), 'screen-b').bounds.height).toBe(1200);
+    });
 
-      expect(defaultProps.onLayoutChange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          currentScreenId: 'screen-1',
-        })
-      );
+    it('rejects a size outside the allowed range', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      fireEvent.focus(screenButton(/^Dizüstü/));
+      const width = screen.getByDisplayValue('1920');
+      fireEvent.change(width, { target: { value: '10' } });
+      fireEvent.blur(width);
+      expect(onLayoutChange).not.toHaveBeenCalled();
+      expect(width).toHaveValue(1920);
     });
   });
 
-  describe('Screen Selection', () => {
-    it('calls onScreenSelect and onLayoutChange when selecting a screen', () => {
-      const screen1 = createScreen({ id: 'screen-1', name: 'Screen 1' });
-      const screen2 = createScreen({ id: 'screen-2', name: 'Screen 2' });
-      const layout = createMockLayout([screen1, screen2], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      // Click on the second screen card (the card container, not drag handle or remove button)
-      // The card is the div with border classes that contains the screen name
-      const screen2Cards = screen.getAllByText('Screen 2');
-      const screen2Card = screen2Cards[0].closest('div[class*="border"]');
-      fireEvent.click(screen2Card!);
-
-      expect(defaultProps.onScreenSelect).toHaveBeenCalledWith('screen-2');
-      expect(defaultProps.onLayoutChange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          currentScreenId: 'screen-2',
-          version: 2,
-        })
-      );
+  describe('Removing screens', () => {
+    it('removes the selected screen with the Çıkar button', () => {
+      const { onRemoveScreen } = setup(sideBySide());
+      fireEvent.focus(screenButton(/^Dizüstü/));
+      fireEvent.click(screen.getByRole('button', { name: 'Çıkar' }));
+      expect(onRemoveScreen).toHaveBeenCalledWith('screen-b');
+      expect(screen.queryByRole('button', { name: 'Çıkar' })).not.toBeInTheDocument();
     });
 
-    it('highlights currently selected screen', () => {
-      const screen1 = createScreen({ id: 'screen-1', name: 'Screen 1' });
-      const screen2 = createScreen({ id: 'screen-2', name: 'Screen 2' });
-      const layout = createMockLayout([screen1, screen2], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      const screen1Cards = screen.getAllByText('Screen 1');
-      const screen2Cards = screen.getAllByText('Screen 2');
-
-      // First occurrence is the card, second is in matrix
-      const screen1Card = screen1Cards[0].closest('div[class*="border"]');
-      const screen2Card = screen2Cards[0].closest('div[class*="border"]');
-
-      expect(screen1Card).toHaveClass('border-blue-500');
-      expect(screen2Card).not.toHaveClass('border-blue-500');
+    it('removes a screen with the Delete key', () => {
+      const { onRemoveScreen } = setup(sideBySide());
+      fireEvent.keyDown(screenButton(/^Masaüstü/), { key: 'Delete' });
+      expect(onRemoveScreen).toHaveBeenCalledWith('screen-a');
     });
   });
 
-  describe('Connection Matrix', () => {
-    it('renders dropdowns for each screen pair', () => {
-      const screen1 = createScreen({ id: 'screen-1', name: 'Screen A' });
-      const screen2 = createScreen({ id: 'screen-2', name: 'Screen B' });
-      const layout = createMockLayout([screen1, screen2], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      const selects = screen.getAllByRole('combobox');
-      expect(selects).toHaveLength(2); // Two cells (A->B and B->A)
+  describe('Keyboard arrangement', () => {
+    it('moves a screen 100px with an arrow key', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      fireEvent.keyDown(screenButton(/^Dizüstü/), { key: 'ArrowDown' });
+      const b = byId(lastLayout(onLayoutChange), 'screen-b');
+      expect(b.position.xOffset).toBe(1920);
+      expect(b.position.yOffset).toBe(100);
+      // Still sharing 980px of edge with a, so the link stays.
+      expect(b.position.leftOf).toBe('screen-a');
     });
 
-    it('updates position when connection direction changes', () => {
-      const screen1 = createScreen({ id: 'screen-1', name: 'Screen A' });
-      const screen2 = createScreen({ id: 'screen-2', name: 'Screen B' });
-      const layout = createMockLayout([screen1, screen2], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      const selects = screen.getAllByRole('combobox');
-      const selectAtoB = selects[0]; // Screen A -> Screen B
-
-      fireEvent.change(selectAtoB, { target: { value: 'rightOf' } });
-
-      expect(defaultProps.onLayoutChange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          screens: expect.arrayContaining([
-            expect.objectContaining({
-              id: 'screen-1',
-              position: expect.objectContaining({ rightOf: 'screen-2' }),
-            }),
-          ]),
-        })
-      );
+    it('moves a screen 10px with Shift + arrow', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      fireEvent.keyDown(screenButton(/^Dizüstü/), { key: 'ArrowRight', shiftKey: true });
+      const next = lastLayout(onLayoutChange);
+      expect(byId(next, 'screen-b').position.xOffset).toBe(1930);
+      expect(byId(next, 'screen-a').position.rightOf).toBeUndefined();
     });
 
-    it('sets reverse direction on target screen (matches component behavior)', () => {
-      const screen1 = createScreen({ id: 'screen-1', name: 'Screen A' });
-      const screen2 = createScreen({ id: 'screen-2', name: 'Screen B' });
-      const layout = createMockLayout([screen1, screen2], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
-
-      const selects = screen.getAllByRole('combobox');
-      // Component's getReverseDirection('rightOf') returns 'leftOf'
-      fireEvent.change(selects[0], { target: { value: 'rightOf' } }); // A right of B
-
-      // The component sets reverse direction - check both screens updated
-      expect(defaultProps.onLayoutChange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          screens: expect.arrayContaining([
-            expect.objectContaining({
-              id: 'screen-1',
-              position: expect.objectContaining({ rightOf: 'screen-2' }),
-            }),
-            expect.objectContaining({
-              id: 'screen-2',
-              position: expect.objectContaining({ leftOf: 'screen-1' }),
-            }),
-          ]),
-        })
-      );
+    it('does not move a screen onto another one', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      fireEvent.keyDown(screenButton(/^Dizüstü/), { key: 'ArrowLeft' });
+      expect(onLayoutChange).not.toHaveBeenCalled();
     });
 
-    it('clears connection when selecting empty option', () => {
-      const screen1 = createScreen({ id: 'screen-1', name: 'Screen A', position: { rightOf: 'screen-2' } });
-      const screen2 = createScreen({ id: 'screen-2', name: 'Screen B', position: { leftOf: 'screen-1' } });
-      const layout = createMockLayout([screen1, screen2], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
+    it('keeps the arrangement at the origin after moving the top-left screen', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      fireEvent.keyDown(screenButton(/^Masaüstü/), { key: 'ArrowUp' });
+      const next = lastLayout(onLayoutChange);
+      expect(byId(next, 'screen-a').position).toMatchObject({ xOffset: 0, yOffset: 0 });
+      expect(byId(next, 'screen-b').position).toMatchObject({ xOffset: 1920, yOffset: 100 });
+    });
 
-      const selects = screen.getAllByRole('combobox');
-      fireEvent.change(selects[0], { target: { value: '' } });
-
-      const layoutChangeCall = defaultProps.onLayoutChange.mock.calls[0][0];
-      expect(layoutChangeCall.screens).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ id: 'screen-1', position: expect.not.objectContaining({ rightOf: expect.anything() }) }),
-          expect.objectContaining({ id: 'screen-2', position: expect.not.objectContaining({ leftOf: expect.anything() }) }),
-        ])
-      );
+    it('ignores other keys', () => {
+      const { onLayoutChange, onRemoveScreen } = setup(sideBySide());
+      fireEvent.keyDown(screenButton(/^Dizüstü/), { key: 'a' });
+      expect(onLayoutChange).not.toHaveBeenCalled();
+      expect(onRemoveScreen).not.toHaveBeenCalled();
     });
   });
 
-  describe('Drag and Drop Reordering', () => {
-    it('renders multiple screens without error', () => {
-      // Note: Full dnd-kit testing requires more setup
-      // This tests that the component renders without error
-      const screen1 = createScreen({ id: 'screen-1', name: 'Screen 1' });
-      const screen2 = createScreen({ id: 'screen-2', name: 'Screen 2' });
-      const screen3 = createScreen({ id: 'screen-3', name: 'Screen 3' });
-      const layout = createMockLayout([screen1, screen2, screen3], 'screen-1');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-1" />);
+  describe('Drag and drop', () => {
+    const drag = (el: HTMLElement, dxDesk: number, dyDesk: number) => {
+      const canvas = screen.getByRole('application');
+      const dx = dxDesk * SIDE_BY_SIDE_SCALE;
+      const dy = dyDesk * SIDE_BY_SIDE_SCALE;
+      fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: 400, clientY: 160 });
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 400 + dx, clientY: 160 + dy });
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 400 + dx, clientY: 160 + dy });
+    };
 
-      // The drag and drop is handled by dnd-kit internally
-      // We test that the component renders without error
-      const screen1Texts = screen.getAllByText('Screen 1');
-      const screen2Texts = screen.getAllByText('Screen 2');
-      const screen3Texts = screen.getAllByText('Screen 3');
-      expect(screen1Texts.length).toBeGreaterThanOrEqual(1);
-      expect(screen2Texts.length).toBeGreaterThanOrEqual(1);
-      expect(screen3Texts.length).toBeGreaterThanOrEqual(1);
+    it('drops a screen below another and links them vertically', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      drag(screenButton(/^Dizüstü/), -1920, 1080);
+      const next = lastLayout(onLayoutChange);
+      expect(byId(next, 'screen-b').position).toMatchObject({ xOffset: 0, yOffset: 1080, above: 'screen-a' });
+      expect(byId(next, 'screen-a').position).toMatchObject({ xOffset: 0, yOffset: 0, below: 'screen-b' });
+      expect(byId(next, 'screen-a').position.rightOf).toBeUndefined();
+    });
+
+    it('snaps a nearby edge onto the neighbour', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      // Drop below a but 40px right and 30px low: within the 12 canvas-pixel snap distance.
+      drag(screenButton(/^Dizüstü/), -1920 + 40, 1080 + 30);
+      const b = byId(lastLayout(onLayoutChange), 'screen-b');
+      expect(b.position).toMatchObject({ xOffset: 0, yOffset: 1080, above: 'screen-a' });
+    });
+
+    it('drops a screen back when it would cover another', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      drag(screenButton(/^Dizüstü/), -1500, 0);
+      expect(onLayoutChange).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when the screen is released where it started', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      drag(screenButton(/^Dizüstü/), 0, 0);
+      expect(onLayoutChange).not.toHaveBeenCalled();
+    });
+
+    it('ignores a right-button press', () => {
+      const { onLayoutChange } = setup(sideBySide());
+      const b = screenButton(/^Dizüstü/);
+      fireEvent.pointerDown(b, { button: 2, pointerId: 1, clientX: 400, clientY: 160 });
+      fireEvent.pointerMove(screen.getByRole('application'), { pointerId: 1, clientX: 400, clientY: 400 });
+      fireEvent.pointerUp(screen.getByRole('application'), { pointerId: 1, clientX: 400, clientY: 400 });
+      expect(onLayoutChange).not.toHaveBeenCalled();
+    });
+
+    it('selects the screen being dragged', () => {
+      setup(sideBySide());
+      const b = screenButton(/^Dizüstü/);
+      fireEvent.pointerDown(b, { button: 0, pointerId: 1, clientX: 400, clientY: 160 });
+      expect(b).toHaveAttribute('aria-pressed', 'true');
     });
   });
 
-  describe('Props Synchronization', () => {
-    it('syncs with layout prop changes', () => {
-      const screen1 = createScreen({ id: 'screen-1', name: 'Screen 1' });
-      const initialLayout = createMockLayout([screen1], 'screen-1');
-      const { rerender } = render(<SynergyLayoutEditor {...defaultProps} layout={initialLayout} currentScreenId="screen-1" />);
-
-      const screen1Texts = screen.getAllByText('Screen 1');
-      expect(screen1Texts.length).toBeGreaterThanOrEqual(1);
-
-      // Update layout with new screen
-      const screen2 = createScreen({ id: 'screen-2', name: 'Screen 2' });
-      const updatedLayout = createMockLayout([screen1, screen2], 'screen-2');
-      rerender(<SynergyLayoutEditor {...defaultProps} layout={updatedLayout} currentScreenId="screen-2" />);
-
-      const screen2Texts = screen.getAllByText('Screen 2');
-      expect(screen2Texts.length).toBeGreaterThanOrEqual(1);
-      expect(screen.getByText('2 screens')).toBeInTheDocument();
-    });
-  });
-
-  describe('Edge Cases', () => {
-    it('handles empty layout gracefully', () => {
-      const layout = createMockLayout([], '');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="" />);
-
-      expect(screen.getByText('0 screens')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Add Screen/i })).toBeInTheDocument();
-    });
-
-    it('handles layout with screens but no currentScreenId', () => {
-      const screen1 = createScreen({ id: 'screen-1', name: 'Test Screen' });
-      const layout = createMockLayout([screen1], '');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="" />);
-
-      const screenTexts = screen.getAllByText('Test Screen');
-      expect(screenTexts.length).toBeGreaterThanOrEqual(1);
-    });
-
-    it('shows Active badge for current screen', () => {
-      const screen1 = createScreen({ id: 'screen-1', name: 'Screen 1' });
-      const screen2 = createScreen({ id: 'screen-2', name: 'Screen 2' });
-      const layout = createMockLayout([screen1, screen2], 'screen-2');
-      render(<SynergyLayoutEditor {...defaultProps} layout={layout} currentScreenId="screen-2" />);
-
-      expect(screen.getByText('Active')).toBeInTheDocument();
-      // Active badge should be on screen-2
-      const activeBadge = screen.getByText('Active');
-      expect(activeBadge.closest('div')?.textContent).toContain('Screen 2');
+  describe('Props synchronization', () => {
+    it('follows a new layout from props', () => {
+      const { rerender } = setup(sideBySide());
+      const layout = createLayout([placed('screen-c', 0, 0, { name: 'Sunucu' })], 5);
+      rerender(<SynergyLayoutEditor layout={layout} onLayoutChange={() => {}} onRemoveScreen={() => {}} />);
+      expect(screenButton(/^Sunucu, 1920×1080$/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Masaüstü/ })).not.toBeInTheDocument();
     });
   });
 });

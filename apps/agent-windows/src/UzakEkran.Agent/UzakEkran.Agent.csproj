@@ -24,6 +24,9 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="8.0.1" />
     <ProjectReference Include="..\UzakEkran.Agent.Core\UzakEkran.Agent.Core.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.Capture\UzakEkran.Agent.Capture.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.Input\UzakEkran.Agent.Input.csproj" />
@@ -35,9 +38,6 @@
     <ProjectReference Include="..\UzakEkran.Agent.WakeOnLan\UzakEkran.Agent.WakeOnLan.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.Print\UzakEkran.Agent.Print.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.FileTransfer\UzakEkran.Agent.FileTransfer.csproj" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
-    <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.1" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="8.0.1" />
   </ItemGroup>
 
   <ItemGroup>

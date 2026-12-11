@@ -17,6 +17,10 @@ auth:
   # When set (or UZEK_ENROLLMENT_KEY), agents must send it as the
   # X-Enrollment-Key header to /api/v1/register. Empty = open registration.
   enrollment_key: ""
+  # When true (or UZEK_REQUIRE_NODE_SIGNATURE=true), every registration must
+  # be signed with the node's private key. The Windows agent always signs;
+  # false still lets unsigned legacy clients register a NEW node ID.
+  require_node_signature: false
   # Panel users. Create a hash with: go run . -hash-password
   # For a quick start you can instead set UZEK_ADMIN_EMAIL and
   # UZEK_ADMIN_PASSWORD in the environment.

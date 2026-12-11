@@ -1,12 +1,13 @@
 'use client';
 
 import { useAppStore } from '@/store';
-import { LayoutDashboard, Settings, Download, Clipboard, Camera, ChevronLeft, ChevronRight } from 'lucide-react';
+import { LayoutDashboard, Settings, Download, Clipboard, Camera, Monitor, ChevronLeft, ChevronRight } from 'lucide-react';
 
 const NAV_ITEMS = [
   { id: 'computers', label: 'Bilgisayarlar', icon: LayoutDashboard },
   { id: 'transfers', label: 'Dosya Transferleri', icon: Download },
   { id: 'clipboard', label: 'Ortak Pano', icon: Clipboard },
+  { id: 'synergy', label: 'Çoklu Ekran', icon: Monitor },
   { id: 'screenshots', label: 'Ekran Görüntüleri', icon: Camera },
   { id: 'settings', label: 'Ayarlar', icon: Settings },
 ] as const;
