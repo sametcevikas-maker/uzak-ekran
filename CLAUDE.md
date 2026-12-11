@@ -1,32 +1,45 @@
 # UzakEkran — Claude Code Proje Rehberi
 
 ## Proje Özeti
-Uzun soluklu uzak masaüstü / ekran paylaşımı projesi. Windows Agent (C#/.NET 8) + Web Panel (Next.js/TypeScript) + Infra (Docker/K8s/Terraform).
+Uzun soluklu uzak masaüstü / ekran paylaşımı projesi. Windows Agent (C#/.NET 8) + Control Plane (Go) + Web Panel (Next.js/TypeScript) + Infra (Docker).
+
+Güncel faz durumu, bilinen sorunlar ve kalan süre tahminleri: `PROJE_YOL_HARITASI.md` ("Güncel Durum" bölümü). Bir faz görevi bittiğinde o tabloyu ve README'deki "Geliştirme Aşamaları" listesini güncelle.
 
 ### Mimari Bileşenler
 ```
 apps/
-├── agent-windows/          # Windows Agent (C#)
+├── agent-windows/          # Windows Agent (C#, .NET 8)
 │   ├── src/
-│   │   ├── UzakEkran.Agent/           # Ana entry point, FirstRunWizard
-│   │   ├── UzakEkran.Agent.Capture/   # WGC (Windows Graphics Capture)
-│   │   ├── UzakEkran.Agent.Encode/    # MediaFoundation H.264 + VP8 software
-│   │   ├── UzakEkran.Agent.Input/     # Input injection (SendInput/Interception)
-│   │   ├── UzakEkran.Agent.Network/   # WebRTC via SIPSorcery
-│   │   ├── UzakEkran.Agent.Core/      # Shared models, config
+│   │   ├── UzakEkran.Agent/           # Ana entry point, FirstRunWizard, SendTo (Explorer "Gönder")
+│   │   ├── UzakEkran.Agent.Capture/   # WGC (Windows Graphics Capture), çoklu monitör, WASAPI ses
+│   │   ├── UzakEkran.Agent.Encode/    # H.264 (MediaFoundation) + VP8 — ŞU AN TASLAK, Opus ses, ABR
+│   │   ├── UzakEkran.Agent.Input/     # SendInput + Clipboard/ (pano senkronu)
+│   │   ├── UzakEkran.Agent.Network/   # WebRTC (SIPSorcery), ControlPlaneAuthClient
+│   │   ├── UzakEkran.Agent.Synergy/   # KVM: kenar geçişi, imleç aktarımı, düzen, kısayol
+│   │   ├── UzakEkran.Agent.FileTransfer/ # Dosya transferi protokol v2, BLAKE3
+│   │   ├── UzakEkran.Agent.MeshVpn*/  # WireGuard/DERP/NAT (iskelet; platform katmanları taslak)
+│   │   ├── UzakEkran.Agent.Recording/ # Oturum kaydı (ffmpeg)
+│   │   ├── UzakEkran.Agent.WakeOnLan/ # Magic packet
+│   │   ├── UzakEkran.Agent.Print/     # Uzak yazıcı (iskelet)
+│   │   ├── UzakEkran.Agent.Core/      # Shared models, config, abstractions
 │   │   └── UzakEkran.Agent.Updater/   # Auto-updater
-│   └── tests/
-├── panel/                  # Web Dashboard (Next.js 15, React 19)
-│   ├── src/app/            # App Router pages
-│   ├── src/components/     # WebRTC, Connection, FileTransfer, Clipboard
-│   └── src/store/          # Zustand state management
-└── packages/               # Shared libraries (capture, encode, crypto, webrtc, etc.)
+│   ├── tests/              # FileTransfer, Input, Synergy (xUnit)
+│   └── taslak/             # Kenara alınmış taslak kod (derlenmez)
+├── agent-macos/            # Swift iskeleti
+├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT
+├── derp/                   # Go relay + STUN
+└── panel/                  # Web Dashboard (Next.js 14, React 18)
+    ├── src/app/            # App Router pages
+    ├── src/components/     # WebRTCProvider, ConnectionModal, FileTransferPanel, ClipboardPanel, Synergy*
+    ├── src/lib/            # clipboard/, filetransfer/ (BLAKE3), synergy/ protokolleri
+    └── src/store/          # Zustand state management
+
+packages/
+└── synergy/                # Synergy protokolü (TypeScript)
 
 infra/
-├── docker/                 # Dockerfile, docker-compose
-├── k8s/                    # Kubernetes manifests
-├── terraform/              # IaC for cloud deployment
-└── scripts/                # Deploy/bootstrap scripts
+└── docker/                 # docker-compose + Prometheus/Grafana/Loki ayarları
+                            # (k8s/ ve terraform/ planlandı, henüz yok)
 ```
 
 ## 🤖 Mevcut Ajanlar (`.claude/agents/`)
@@ -59,14 +72,14 @@ infra/
 
 ### Windows Agent
 - **Capture**: Windows.Graphics.Capture (WGC) + SharpDX/Direct3D11
-- **Encode**: MediaFoundation H.264 (HW) + libvpx VP8 (SW fallback)
+- **Encode**: MediaFoundation H.264 (HW) + VP8 (SW fallback) — ikisi de şu an taslak (sahte veri üretiyor); 7 Aralık sürümünde SIPSorceryMedia.Encoders `VpxVideoEncoder` kullanılıyordu
 - **Network**: SIPSorcery (WebRTC: ICE/DTLS/SRTP/SCTP)
 - **Input**: SendInput / Interception driver
 - **Config**: JSON (appsettings.json) + Command line args
 - **Update**: Custom auto-updater (GitHub Releases / S3)
 
 ### Web Panel
-- **Framework**: Next.js 15 (App Router) + React 19 + TypeScript
+- **Framework**: Next.js 14 (App Router) + React 18 + TypeScript
 - **State**: Zustand
 - **Real-time**: Socket.IO + WebRTC (browser native)
 - **UI**: Tailwind CSS + Radix UI primitives
@@ -74,9 +87,10 @@ infra/
 
 ### Infrastructure
 - **Container**: Docker multi-stage (build + runtime)
-- **Orchestration**: Kubernetes (Deployments, Services, Ingress, HPA)
-- **IaC**: Terraform (AWS/Azure/GCP)
-- **Signal Server**: WebSocket (Socket.IO) + STUN/TURN (coturn)
+- **Orchestration**: Kubernetes (planlandı, henüz yok)
+- **IaC**: Terraform (planlandı, henüz yok)
+- **Signal Server**: Control plane içinde Socket.IO (panel) + WebSocket `/api/v1/ws` (ajan); STUN/TURN harici (coturn)
+- **CI**: GitHub Actions; master korumalı, PR + 4 zorunlu kontrol (Windows Agent Tests, Web Panel Tests, Build Verification, Docker Build Test)
 
 ## 🔧 Geliştirme Komutları
 
@@ -89,23 +103,25 @@ dotnet build -c Release
 cd apps/panel
 npm run dev
 
-# Docker build
-docker build -t uzakekran-agent -f infra/docker/Dockerfile.agent .
-docker build -t uzakekran-panel -f infra/docker/Dockerfile.panel .
+# Docker build (sunucu tarafı imajları)
+docker build -t uzakekran-control-plane apps/control-plane
+docker build -t uzakekran-derp apps/derp
+docker build -t uzakekran-panel apps/panel
 
 # Tests
-dotnet test apps/agent-windows/tests/
-cd apps/panel && npm test
+dotnet test apps/agent-windows/UzakEkran.Agent.sln
+npm ci --legacy-peer-deps            # depo kökünde
+cd apps/panel && npm test && npm run test:filetransfer && npm run test:clipboard && npm run test:synergy
+cd apps/control-plane && go test ./...
 ```
 
 ## 📝 Mevcut Dosyalar (Referans)
 
-- `PROJE_YOL_HARITASI.md` — Proje yol haritası ve milestonelar
-- `KULLANIM_KILAVUZU.md` / `.pdf` — Kullanım kılavuzu
-- `appsettings.json` — Agent konfigürasyonu
-- `infra/docker/` — Dockerfile'lar
-- `infra/k8s/` — K8s manifestoları
-- `infra/terraform/` — Terraform modülleri
+- `PROJE_YOL_HARITASI.md` — Proje yol haritası, faz durumları, bilinen sorunlar
+- `KULLANIM_KILAVUZU.md` — Kullanım kılavuzu
+- `appsettings.example.json` — Agent konfigürasyon örneği (asıl dosya: `apps/agent-windows/src/UzakEkran.Agent/appsettings.json`)
+- `infra/docker/docker-compose.yml` — Servisler; Dockerfile'lar `apps/*/Dockerfile`
+- `docs/` — Mesh VPN güvenlik/platform notları, ADR'ler
 
 ## 🚀 Tipik İş Akışları
 
@@ -145,4 +161,4 @@ cd apps/panel && npm test
 - WebRTC stack: **SIPSorcery** (C# implementation)
 - Cross-platform genişletme planında: macOS (ScreenCaptureKit), Linux (PipeWire/DRM), Web (WebRTC)
 - Panel'de **WebRTCProvider** browser-native WebRTC kullanıyor
-- Signal server ayrı deploy ediliyor (Socket.IO + coturn)
+- Sinyal sunucusu control plane içinde (panel Socket.IO, ajan `/api/v1/ws`); TURN için coturn ayrı kurulur

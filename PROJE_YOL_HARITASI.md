@@ -1,6 +1,111 @@
 # Mesh Remote Desktop - Proje Yol Haritası
 ## AnyDesk + Tailscale + Synergy Hibriti
 
+> **Son güncelleme:** 11 Aralık 2026 · master `64a51c5` (PR #9) · CI yeşil
+>
+> Bu belge kodun gerçek durumuna göre güncellendi. Her fazda ilk plandaki süre,
+> gerçekleşen tarih ve kalan iş için tahmin yan yana verilir.
+
+---
+
+## 📍 Güncel Durum (11 Aralık 2026)
+
+### Özet
+
+- Proje **1 Aralık 2026**'da başladı (ilk commit `8bca480`). 11 günde 8 PR birleşti,
+  master'da 32 commit var.
+- **Windows'ta uçtan uca çalışan akışlar:** panel girişi → bilgisayar listesi → WebRTC
+  bağlantısı, klavye/fare, ortak pano (metin, HTML, RTF, görsel), dosya transferi
+  (devam ettirilebilir, BLAKE3 doğrulamalı), Explorer "Gönder" menüsü, KVM (kenardan
+  geçiş, imleç aktarımı, çoklu ekran düzeni).
+- **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:** ses (WASAPI + Opus),
+  çoklu monitör yakalama, oturum kaydı, Wake-on-LAN, uzak yazıcı, Mesh VPN.
+- ⚠️ **Kritik:** master'daki video kodlayıcılar taslak (stub) halinde; ayrıntı için
+  [Bilinen sorunlar](#bilinen-sorunlar) bölümüne bakın.
+
+### Durum işaretleri
+
+| İşaret | Anlamı |
+|--------|--------|
+| ✅ | Tamam: kod master'da, testli ve uçtan uca bağlı |
+| 🟡 | Kısmi: çalışan kod var ama eksik parça var, yalnızca Windows ya da uçtan uca bağlı değil |
+| 🧱 | İskelet: yalnızca arayüz/model ya da sahte (stub) uygulama |
+| ⬜ | Başlanmadı |
+
+### Fazlar ve geliştirme süreleri
+
+| Faz | İlk plan | Gerçekleşen | Durum | Kalan iş (tahmin) |
+|-----|----------|-------------|-------|-------------------|
+| **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
+| **1** Core Mesh VPN | Hafta 3-5 | 10-11 Ara 2026 (iskelet) | 🧱 İskelet | 3-5 hafta |
+| **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+10 Ara kodlayıcı değişikliği) | 🟡 Windows, kodlayıcı taslak | 1-2 hafta (Windows) |
+| **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
+| **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
+| **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod) | 🟡 Kısmi | 4-6 hafta |
+| **6** Otomatik Güncelleme | Hafta 23-25 | — | 🧱 İskelet | 2-3 hafta |
+| **7** Mobil & Web | Hafta 26-30 | — | ⬜ Başlanmadı | 6+ hafta |
+
+**Toplam:** İlk plan 30 haftaydı. Windows için v1.0'a (Faz 0-5, Linux/macOS ajanları
+hariç) kalan iş **yaklaşık 10-14 hafta** (2,5-3,5 ay) olarak tahmin ediliyor. Linux ve
+macOS ajanları ayrıca 4-6 hafta sürer.
+
+> **Tahminler nasıl verildi:** Tek geliştirici + Claude Code ile Aralık'ta görülen hıza
+> göre (Faz 3 ve Faz 4'ün çekirdeği birer-iki günde yazıldı). Kod yazımı hızlı ilerliyor;
+> süreyi asıl belirleyen, gerçek donanımda (GPU kodlayıcı, iki PC, NAT arkası ağ) test ve
+> entegrasyon. Tahminler kesin değildir; her faz bitişinde güncellenmelidir.
+
+### Test durumu (CI, master `64a51c5`)
+
+| Bileşen | Test | Sonuç |
+|---------|------|-------|
+| Windows ajanı: dosya transferi | 76 | ✅ |
+| Windows ajanı: girdi ve pano | 53 | ✅ |
+| Windows ajanı: Synergy / KVM | 119 | ✅ |
+| Panel: Jest (Synergy bileşenleri) | 89 | ✅ |
+| Panel: Node testleri (dosya 17, pano 7, düzen 12) | 36 | ✅ |
+| Control plane (Go): `auth`, `node` paketleri | `go test ./...` | ✅ |
+| DERP (Go) | Test yok | — |
+| Docker imajları (control-plane, derp, panel) + panel duman testi | Build | ✅ |
+| İki ajanlı entegrasyon (Synergy, süreç içi) | PR'larda çalışıyor | ✅ (master push'unda atlanıyor) |
+
+Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**,
+**Build Verification**, **Docker Build Test**. master'a yalnızca PR ile girilir.
+
+### Bilinen sorunlar
+
+1. **Video kodlayıcılar taslak.** 10 Aralık'taki `a0a31f6` commit'iyle `WebRtcClient`,
+   7 Aralık sürümündeki gerçek VP8 kodlayıcı (SIPSorceryMedia.Encoders `VpxVideoEncoder`,
+   libvpx) yerine `MediaFoundationH264Encoder` ve `SoftwareVp8Encoder` sınıflarını
+   kullanmaya başladı. Bu iki sınıf gerçek kodlama yapmıyor, örüntüyle doldurulmuş sahte
+   bayt üretiyor. Bu yüzden master'daki ajanın gönderdiği görüntü tarayıcıda
+   çözülemez; oturum kaydı da aynı kareleri kullandığı için etkilenir. Gerçek donanımda
+   doğrulanmalı. Çözüm: önce VP8 (libvpx) yolunu geri bağlamak, sonra MediaFoundation
+   H.264 donanım kodlayıcısını gerçekten yazmak.
+2. **Mesh VPN el sıkışması simüle ediliyor.** `MeshVpnManager` WireGuard el sıkışmasını
+   ağa göndermeden "başarılı" sayıyor; Windows/Linux/macOS WireGuard katmanları taslak.
+3. **Bağlanmamış Faz 5 parçaları.** Ses yakalama ve Opus kodlayıcı WebRTC'ye ses izi
+   olarak eklenmiyor; çoklu monitör yakalayıcının kareleri akışa gitmiyor; Wake-on-LAN
+   ve yazıcı servisini panelden ya da control plane'den tetikleyen bir yol yok.
+4. **Control plane durumu bellekte.** Node kaydı ve kullanıcılar bellekte tutuluyor;
+   docker-compose'daki PostgreSQL ve Redis henüz kullanılmıyor.
+5. **Depoda özel anahtar.** `apps/deploy-single/appsettings.json` içinde gerçek bir ajan
+   özel anahtarı duruyor. Anahtar yenilenmeli ve dosya depodan çıkarılmalı
+   ([GUVENLIK_ANAHTAR_YENILEME.md](GUVENLIK_ANAHTAR_YENILEME.md)).
+6. **CI koşulu.** İki ajanlı entegrasyon işi `refs/heads/main` koşuluna bağlı; dal adı
+   `master` olduğu için master push'larında atlanıyor (PR'larda çalışıyor).
+
+### 🎯 Sıradaki adımlar (öncelik sırasıyla)
+
+1. **Video kodlayıcıyı düzelt** (Faz 2.5): VP8/libvpx yolunu geri bağla, ardından
+   MediaFoundation H.264 (NVENC/QSV/AMF). Tahmin: 1 gün + 3-5 gün.
+2. **İki gerçek Windows PC ile saha testi:** video, girdi, pano, dosya transferi, KVM,
+   "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi).
+3. **Faz 5 parçalarını bağla:** ses izi (2-3 gün), çoklu monitör akışı ve panelde monitör
+   seçimi (3-5 gün), Wake-on-LAN'ı panelden tetikleme (1-2 gün).
+4. **Güvenlik temizliği:** depodaki özel anahtarı yenile ve kaldır.
+5. **Mesh VPN gerçek tünel** (Faz 1): Windows'ta WireGuardNT ya da wireguard-go ile.
+6. **Kalıcı depolama:** control plane node kaydını PostgreSQL'e taşı.
+
 ---
 
 ## 🎯 Vizyon Özeti
@@ -54,7 +159,20 @@
 | **File Transfer** | WebRTC DataChannel (reliable, ordered) + QUIC fallback | Resume destekli, büyük dosyalar için |
 | **Control API** | gRPC (HTTP/2) + REST (panel) | Panel-sunucu, agent-sunucu iletişimi |
 
-### 3. Platform Bazlı Yakalama Stratejisi
+### 3. Plan ile gerçekleşen arasındaki farklar
+
+| Konu | İlk plan | Gerçekleşen (Aralık 2026) |
+|------|----------|---------------------------|
+| Ajan dili | Rust (tek kod tabanı) | **C# / .NET 8** Windows ajanı; macOS için Swift iskeleti |
+| WebRTC | `webrtc-rs` / `gstreamer-webrtc` | Ajanda **SIPSorcery**, panelde tarayıcının kendi WebRTC'si |
+| Sinyal | WebSocket + Noise | Panel **Socket.IO v4**, ajan `/api/v1/ws` (WebSocket) |
+| Kimlik doğrulama | Ed25519 + Noise_IK | Kullanıcı girişi (bcrypt) + **JWT**; ajan kaydı **ECDSA P-256** imzalı |
+| Video | VP9/AV1 donanım | Hedef H.264 (MediaFoundation) + VP8 yedek; şu an taslak (bkz. Bilinen sorunlar) |
+| Dosya bütünlüğü | BLAKE3 | **BLAKE3** (protokol v2, ajan ve panelde yönetilen kod) |
+| Synergy | Rust `synergy-proto` crate | C# `UzakEkran.Agent.Synergy` + TS `packages/synergy` |
+| Paketleme | `.msi`, `.deb`, `.rpm`, `.pkg` | Windows için tek dosya, self-contained EXE |
+
+### 4. Platform Bazlı Yakalama Stratejisi
 
 | Platform | Ekran Yakalama | Input Enjeksiyonu | GPU Encode |
 |----------|----------------|-------------------|------------|
@@ -69,59 +187,65 @@
 
 ## 🗓️ Aşamalı Yol Haritası
 
-### FAZ 0: Temel Altyapı (Hafta 1-2) ✅ **BAŞLANGIÇ NOKTASI**
+### FAZ 0: Temel Altyapı — 🟡 Büyük ölçüde tamam
 
-| Görev | Açıklama | Teslimat |
-|-------|----------|----------|
-| **0.1** | Monorepo kurulumu (Turborepo/Nx) | `apps/agent`, `apps/control-plane`, `apps/panel`, `packages/*` |
-| **0.2** | WireGuard userspace entegrasyonu (`wireguard-go` / `boringtun`) | `packages/wireguard/` - cross-platform wrapper |
-| **0.3** | DERP relay sunucusu (Go) | `apps/derp/` - Tailscale DERP kompatible |
-| **0.4** | Control plane API (gRPC + REST) | Node registry, auth, ACL, key distribution |
-| **0.5** | CLI araçları: `meshctl` (node yönetimi, debug) | Kurulum, login, status, diag komutları |
-| **0.6** | Temel güvenlik: Ed25519 node keys, Noise_IK handshake | Mutual auth, forward secrecy |
+**İlk plan:** Hafta 1-2 · **Gerçekleşen:** 1-7 Aralık 2026 (`8bca480`, `0adefd8`), kimlik doğrulama ve ajan kaydı 10 Aralık · **Kalan:** ~1 hafta
 
-**Bağımlılıklar:** Go 1.23+, Rust (agent core), TypeScript (panel), C#/Swift (platform agents)
+| Görev | Açıklama | Teslimat | Durum |
+|-------|----------|----------|-------|
+| **0.1** | Monorepo kurulumu (Turborepo/Nx) | `apps/agent`, `apps/control-plane`, `apps/panel`, `packages/*` | ✅ npm workspaces + Turborepo |
+| **0.2** | WireGuard userspace entegrasyonu (`wireguard-go` / `boringtun`) | `packages/wireguard/` - cross-platform wrapper | 🧱 Ajan içinde C# kripto + Wintun P/Invoke; platform katmanları taslak |
+| **0.3** | DERP relay sunucusu (Go) | `apps/derp/` - Tailscale DERP kompatible | 🟡 WebSocket relay + STUN var; Tailscale uyumu ve testleri yok |
+| **0.4** | Control plane API (gRPC + REST) | Node registry, auth, ACL, key distribution | ✅ REST + gRPC, JWT, kullanıcı girişi, imzalı ajan kaydı (kayıtlar bellekte) |
+| **0.5** | CLI araçları: `meshctl` (node yönetimi, debug) | Kurulum, login, status, diag komutları | ⬜ Yalnızca modeller (`MeshCtlModels.cs`) |
+| **0.6** | Temel güvenlik: Ed25519 node keys, Noise_IK handshake | Mutual auth, forward secrecy | 🟡 ECDSA P-256 node anahtarı + imzalı kayıt + JWT; Noise_IK kodu ağda kullanılmıyor |
 
----
-
-### FAZ 1: Core Mesh VPN (Hafta 3-5) 🔗 **MESH BACKBONE**
-
-| Görev | Açıklama | Teslimat |
-|-------|----------|----------|
-| **1.1** | **Agent daemon** (Rust) - system service / launchd / Windows service | Background süreç, auto-start, log rotation |
-| **1.2** | **Network stack**: Virtual TUN adapter (Windows: Wintun, Linux: `tun`, macOS: `NetworkExtension`) | `mesh0` interface, IPv6 ULA (fd7a:...), route management |
-| **1.3** | **P2P bağlantı yöneticisi**: ICE/STUN, NAT traversal, DERP fallback | Direct → Relay → Failed state machine |
-| **1.4** | **Key rotation & session management** | Periodic rekey, seamless handover |
-| **1.5** | **ACL/Tailnet policy engine** | Tag-based ACL, subnet routers, exit nodes |
-| **1.6** | **Health metrics & telemetry** (OpenTelemetry) | Latency, bandwidth, packet loss, connection type |
-| **1.7** | **Multi-platform build & packaging** | `.msi`, `.deb`, `.rpm`, `.pkg`, `.tar.gz` |
-
-**Kritik Başarı Kriterleri:**
-- ✅ 3 platformda (Win/Linux/macOS) agent çalışıyor
-- ✅ P2P bağlantı %95+ başarılı (local LAN, same NAT, different NAT)
-- ✅ DERP fallback < 2s切换
-- ✅ Reconnection < 500ms after network change
+**Kalan:** `meshctl` CLI (2-3 gün), node kaydını PostgreSQL'e taşıma (2-3 gün), DERP testleri (1-2 gün).
 
 ---
 
-### FAZ 2: Remote Desktop Core (Hafta 6-10) 🖥️ **EKRAN PAYLAŞIMI**
+### FAZ 1: Core Mesh VPN — 🧱 İskelet
 
-| Görev | Açıklama | Platform | Teslimat |
-|-------|----------|----------|----------|
-| **2.1** | **Capture Pipeline Abstraction** (Rust trait) | All | `ScreenCapture` trait + platform impl |
-| **2.2** | Windows: **WGC Capture** + Dirty region tracking | Windows | `capture-wgc` crate, cursor capture |
-| **2.3** | Linux: **PipeWire ScreenCast** + DMA-BUF zero-copy | Linux | `capture-pipewire` crate, portal permission flow |
-| **2.4** | macOS: **ScreenCaptureKit** + IOSurface zero-copy | macOS | `capture-sck` crate, permission helper app |
-| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) |
-| **2.6** | **WebRTC Integration**: `webrtc-rs` / `gstreamer-webrtc` | All | DataChannel (input, file, clipboard), MediaStream (video) |
-| **2.7** | **Input Injection Abstraction** | All | `InputInject` trait + platform impl |
-| **2.8** | Windows: `SendInput` + Virtual Keyboard (Türkçe char support) | Windows | High-DPI aware, IME composition |
-| **2.9** | Linux: `uinput` + `libei` (Wayland) | Linux | Relative/absolute motion, scroll, touch |
-| **2.10** | macOS: `CGEventPost` + VirtualHID (karabiner-element style) | macOS | Secure input, permission persistence |
-| **2.11** | **Web Client Panel** (React + TypeScript) | Web | WebRTC viewer, toolbar, connection management |
-| **2.12** | **Latency Optimization**: NACK/PLI, FEC, jitter buffer, congrats control | All | Sub-50ms LAN, <150ms WAN target |
+**İlk plan:** Hafta 3-5 · **Gerçekleşen:** 10-11 Aralık 2026, kod iskeleti (`a0a31f6`, `cc8414b`, `037a9aa`) · **Kalan:** 3-5 hafta
 
-**Performans Hedefleri:**
+| Görev | Açıklama | Teslimat | Durum |
+|-------|----------|----------|-------|
+| **1.1** | **Agent daemon** (Rust) - system service / launchd / Windows service | Background süreç, auto-start, log rotation | ✅ Windows servisi + ilk çalıştırma sihirbazı (C#); Linux/macOS yok |
+| **1.2** | **Network stack**: Virtual TUN adapter (Windows: Wintun, Linux: `tun`, macOS: `NetworkExtension`) | `mesh0` interface, IPv6 ULA (fd7a:...), route management | 🧱 Wintun P/Invoke; rota yönetimi ve Linux/macOS taslak |
+| **1.3** | **P2P bağlantı yöneticisi**: ICE/STUN, NAT traversal, DERP fallback | Direct → Relay → Failed state machine | 🟡 Ekran paylaşımı için WebRTC ICE/STUN/TURN çalışıyor; mesh el sıkışması simüle |
+| **1.4** | **Key rotation & session management** | Periodic rekey, seamless handover | 🧱 `KeyRotation.cs` ve control plane ucu var; uçtan uca değil |
+| **1.5** | **ACL/Tailnet policy engine** | Tag-based ACL, subnet routers, exit nodes | 🟡 Control plane politika motoru + `/policy` uçları; ajan uygulamıyor |
+| **1.6** | **Health metrics & telemetry** (OpenTelemetry) | Latency, bandwidth, packet loss, connection type | 🟡 Control plane OpenTelemetry + Prometheus `/metrics`; ajan metrikleri yok |
+| **1.7** | **Multi-platform build & packaging** | `.msi`, `.deb`, `.rpm`, `.pkg`, `.tar.gz` | 🟡 Yalnızca Windows tek dosya EXE |
+
+**Kritik Başarı Kriterleri:** (henüz ölçülmedi)
+- ⬜ 3 platformda (Win/Linux/macOS) agent çalışıyor
+- ⬜ P2P bağlantı %95+ başarılı (local LAN, same NAT, different NAT)
+- ⬜ DERP fallback < 2 sn geçiş
+- ⬜ Reconnection < 500ms after network change
+
+---
+
+### FAZ 2: Remote Desktop Core — 🟡 Windows'ta var, video kodlayıcı taslak
+
+**İlk plan:** Hafta 6-10 · **Gerçekleşen:** 1-7 Aralık 2026 (yakalama, WebRTC, girdi, panel); 10 Aralık'ta kodlayıcı taslak sınıflarla değiştirildi · **Kalan:** 1-2 hafta (Windows), Linux/macOS ajanları ayrıca 4-6 hafta
+
+| Görev | Açıklama | Platform | Teslimat | Durum |
+|-------|----------|----------|----------|-------|
+| **2.1** | **Capture Pipeline Abstraction** (Rust trait) | All | `ScreenCapture` trait + platform impl | ✅ `IScreenCapture` / `ICapturer` (C#) |
+| **2.2** | Windows: **WGC Capture** + Dirty region tracking | Windows | `capture-wgc` crate, cursor capture | ✅ `WgcCapturer` (SharpDX/D3D11) |
+| **2.3** | Linux: **PipeWire ScreenCast** + DMA-BUF zero-copy | Linux | `capture-pipewire` crate, portal permission flow | ⬜ |
+| **2.4** | macOS: **ScreenCaptureKit** + IOSurface zero-copy | macOS | `capture-sck` crate, permission helper app | 🧱 `apps/agent-macos` Swift iskeleti |
+| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🧱 H.264 ve VP8 sınıfları sahte veri üretiyor; ABR (`BitrateController`) var |
+| **2.6** | **WebRTC Integration**: `webrtc-rs` / `gstreamer-webrtc` | All | DataChannel (input, file, clipboard), MediaStream (video) | ✅ SIPSorcery + tarayıcı WebRTC; girdi, dosya, pano, KVM kanalları |
+| **2.7** | **Input Injection Abstraction** | All | `InputInject` trait + platform impl | ✅ `IInputInjection` |
+| **2.8** | Windows: `SendInput` + Virtual Keyboard (Türkçe char support) | Windows | High-DPI aware, IME composition | ✅ `SendInput` + Unicode karakter girişi |
+| **2.9** | Linux: `uinput` + `libei` (Wayland) | Linux | Relative/absolute motion, scroll, touch | ⬜ |
+| **2.10** | macOS: `CGEventPost` + VirtualHID (karabiner-element style) | macOS | Secure input, permission persistence | 🧱 Swift iskeleti |
+| **2.11** | **Web Client Panel** (React + TypeScript) | Web | WebRTC viewer, toolbar, connection management | ✅ Next.js panel: giriş, bilgisayar listesi, bağlantı penceresi, araç çubuğu |
+| **2.12** | **Latency Optimization**: NACK/PLI, FEC, jitter buffer, congestion control | All | Sub-50ms LAN, <150ms WAN target | 🟡 ABR var; gecikme ölçümü ve FEC yok |
+
+**Performans Hedefleri:** (henüz ölçülmedi; kodlayıcı düzeltildikten sonra ölçülecek)
 | Metrik | LAN | WAN (Same Region) | WAN (Cross-Region) |
 |--------|-----|-------------------|---------------------|
 | **End-to-end latency** | < 30ms | < 80ms | < 180ms |
@@ -130,68 +254,86 @@
 | **CPU usage (host)** | < 5% | < 10% | < 15% |
 | **GPU encode latency** | < 5ms | < 8ms | < 12ms |
 
----
-
-### FAZ 3: KVM & Clipboard Sync (Hafta 11-13) ⌨️ **TEK KLAVYE/FARE**
-
-| Görev | Açıklama | Teslimat |
-|-------|----------|----------|
-| **3.1** | **Synergy Protocol v2** implementation (Rust) | `synergy-proto` crate |
-| **3.2** | **Edge-based switching**: Ekran kenarına gelince geçiş | Configurable edges, corners, modifiers |
-| **3.3** | **Relative mouse warp** (Seamless transition) | Smooth cursor handoff between screens |
-| **3.4** | **Unified Clipboard**: Text, RTF, HTML, Images, Files | Cross-platform format negotiation |
-| **3.5** | **Clipboard Loop Prevention**: Sequence numbers, origin tracking | No infinite copy-paste loops |
-| **3.6** | **Secret Detection**: Password manager "concealed" formats | 1Password, Bitwarden, KeePass integration |
-| **3.7** | **Panel KVM Dashboard**: Visual layout editor, grid setup | Drag-drop monitor arrangement |
-| **3.8** | **Hotkey Global Toggle**: Enable/disable KVM mode | `Ctrl+Alt+Shift+M` default |
+**Kalan (Windows):** VP8 (libvpx) yolunu geri bağlama (~1 gün), MediaFoundation H.264 donanım kodlayıcı (3-5 gün), uçtan uca gecikme ölçümü ve ayar (2-3 gün).
 
 ---
 
-### FAZ 4: Dosya Transferi (Hafta 14-16) 📁 **SÜRÜKLE-BIRAK**
+### FAZ 3: KVM & Clipboard Sync — ✅ Windows'ta tamam
 
-| Görev | Açıklama | Teslimat |
-|-------|----------|----------|
-| **4.1** | **File Transfer Protocol** over WebRTC DataChannel (reliable) | Chunked, resumable, checksummed |
-| **4.2** | **Panel UI**: File browser (remote), drag-drop zone | Virtual list, thumbnail preview |
-| **4.3** | **Windows Shell Extension**: "Send to [Computer]" context menu | `IContextMenu` COM, elevated copy |
-| **4.4** | **Linux/macOS**: Finder/Nautilus integration (DBus/Extension) | Right-click "Send via Mesh" |
-| **4.5** | **Progress & Speed**: Real-time throughput, ETA, pause/resume | Server-mediated for NAT traversal |
-| **4.6** | **Large File Support**: >4GB, sparse files, symlinks | Chunked streaming, range requests |
-| **4.7** | **Security**: Encrypted at rest (age/rage), integrity (BLAKE3) | E2E encrypted, server cannot read |
+**İlk plan:** Hafta 11-13 · **Gerçekleşen:** 10 Aralık 2026 (`a0a31f6`, `7324355`, `f806eb5`, `54f8dbc`), master'a 11 Aralık · **Kalan:** ~1 hafta
 
----
+| Görev | Açıklama | Teslimat | Durum |
+|-------|----------|----------|-------|
+| **3.1** | **Synergy Protocol v2** implementation (Rust) | `synergy-proto` crate | ✅ C# `UzakEkran.Agent.Synergy` + TS `packages/synergy` |
+| **3.2** | **Edge-based switching**: Ekran kenarına gelince geçiş | Configurable edges, corners, modifiers | ✅ `EdgeDetector` (kenar, köşe, eşik) |
+| **3.3** | **Relative mouse warp** (Seamless transition) | Smooth cursor handoff between screens | ✅ İmleç aktarımı |
+| **3.4** | **Unified Clipboard**: Text, RTF, HTML, Images, Files | Cross-platform format negotiation | ✅ Metin, HTML, RTF, PNG; ajandan kopyalanan dosyalar panelde liste olarak (Faz 4) |
+| **3.5** | **Clipboard Loop Prevention**: Sequence numbers, origin tracking | No infinite copy-paste loops | ✅ Kaynak + sıra numarası + yankı bastırma |
+| **3.6** | **Secret Detection**: Password manager "concealed" formats | 1Password, Bitwarden, KeePass integration | ✅ Windows "gizli içerik" işaretleri; varsayılan olarak gönderilmez |
+| **3.7** | **Panel KVM Dashboard**: Visual layout editor, grid setup | Drag-drop monitor arrangement | ✅ "Çoklu Ekran" görünümü + sürükle-bırak düzen editörü |
+| **3.8** | **Hotkey Global Toggle**: Enable/disable KVM mode | `Ctrl+Alt+Shift+M` default | ✅ `GlobalHotkey`, varsayılan `Ctrl+Alt+Shift+M` |
 
-### FAZ 5: Gelişmiş Özellikler (Hafta 17-22) ⚡ **PROFESSIONAL GRADE**
-
-| Özellik | Açıklama | Öncelik |
-|---------|----------|---------|
-| **5.1 Session Recording** | MP4/WebM kayıt, timestamped events, replay | Yüksek |
-| **5.2 Wake-on-LAN** | Magic packet via local peers, subnet router | Yüksek |
-| **5.3 Multi-Monitor** | Per-monitor stream, unified layout, per-monitor quality | Yüksek |
-| **5.4 Audio Forwarding** | Opus low-latency, virtual audio device (VB-Cable/PipeWire) | Orta |
-| **5.5 Remote Print** | Virtual printer → local PDF/print | Orta |
-| **5.6 VPN Subnet Router** | LAN access via any node (Tailscale subnet router) | Yüksek |
-| **5.7 Exit Node** | Route all traffic via selected node | Orta |
-| **5.8 SSH/K8s Integration** | `meshctl ssh`, `meshctl kubectl` via tailnet | Orta |
-| **5.9 Device Posture** | OS version, disk encryption, firewall status | Düşük |
-| **5.10 Audit Log** | Tamper-proof (sigstore), SIEM export | Düşük |
+**Kalan:** iki gerçek PC ile saha testi, ajan servis (session 0) olarak çalışırken pano erişimi için kullanıcı oturumu yardımcısı, panelden ajana dosya panosu. macOS/Linux, o platformların ajanlarına bağlı.
 
 ---
 
-### FAZ 6: Otomatik Güncelleme & Dağıtım (Hafta 23-25) 🔄 **SELF-UPDATING**
+### FAZ 4: Dosya Transferi — ✅ Çekirdek tamam
 
-| Görev | Açıklama | Teslimat |
-|-------|----------|----------|
-| **6.1** | **Code Signing Infrastructure**: cosign/sigstore, hardware token (YubiKey) | Root CA, intermediate, timestamping |
-| **6.2** | **Delta Updates**: `bsdiff` / `zstd` differential packages | 90%+ size reduction |
-| **6.3** | **Update Channel**: Stable / Beta / Alpha / Canary | Gradual rollout %5 → %25 → %100 |
-| **6.4** | **Rollback Engine**: Automatic on crash/health check failure | < 30s rollback |
-| **6.5** | **Staged Rollout**: Per-tag, per-OS, per-region | Policy-driven |
-| **6.6** | **Agent Self-Update**: Background download, verify, apply, restart | Zero-downtime for idle sessions |
+**İlk plan:** Hafta 14-16 · **Gerçekleşen:** 10-11 Aralık 2026 (`30c28da`, `b63019d`, BLAKE3 `bd99f58`) · **Kalan:** ~1 hafta
+
+| Görev | Açıklama | Teslimat | Durum |
+|-------|----------|----------|-------|
+| **4.1** | **File Transfer Protocol** over WebRTC DataChannel (reliable) | Chunked, resumable, checksummed | ✅ Protokol v2 ("file" kanalı, 0x40-0x4B), kaldığı yerden devam, 1 MB pencere |
+| **4.2** | **Panel UI**: File browser (remote), drag-drop zone | Virtual list, thumbnail preview | ✅ Uzak dosya gezgini + sürükle-bırak (küçük resim önizleme yok) |
+| **4.3** | **Windows Shell Extension**: "Send to [Computer]" context menu | `IContextMenu` COM, elevated copy | ✅ Explorer "Gönder" menüsü + sağ tık (`send-to`, `shell-install`); gerçek makinede denenmedi |
+| **4.4** | **Linux/macOS**: Finder/Nautilus integration (DBus/Extension) | Right-click "Send via Mesh" | ⬜ Linux/macOS ajanlarına bağlı |
+| **4.5** | **Progress & Speed**: Real-time throughput, ETA, pause/resume | Server-mediated for NAT traversal | ✅ İlerleme, hız, kalan süre, duraklat/devam et, iptal; gelen dosyada Kabul/Reddet |
+| **4.6** | **Large File Support**: >4GB, sparse files, symlinks | Chunked streaming, range requests | 🟡 64 bit boyut ve konum (>4 GB) var; sparse dosya ve symlink yok |
+| **4.7** | **Security**: Encrypted at rest (age/rage), integrity (BLAKE3) | E2E encrypted, server cannot read | 🟡 BLAKE3 bütünlük doğrulaması var; aktarım WebRTC DTLS ile şifreli, dinlenme halinde şifreleme yok |
+
+**Kalan:** sparse/symlink (1-2 gün), age ile dinlenme halinde şifreleme (2-3 gün).
 
 ---
 
-### FAZ 7: Mobil & Web (Hafta 26-30) 📱 **MOBILE FIRST**
+### FAZ 5: Gelişmiş Özellikler — 🟡 Kısmi
+
+**İlk plan:** Hafta 17-22 · **Gerçekleşen:** 11 Aralık 2026, ajan tarafında kod (`e71ebee`) · **Kalan:** 4-6 hafta
+
+| Özellik | Açıklama | Öncelik | Durum |
+|---------|----------|---------|-------|
+| **5.1 Session Recording** | MP4/WebM kayıt, timestamped events, replay | Yüksek | 🟡 Ajanda ffmpeg ile kayıt + oynatıcı; kodlayıcı taslak olduğu için kayıt anlamsız, panelden kontrol yok |
+| **5.2 Wake-on-LAN** | Magic packet via local peers, subnet router | Yüksek | 🟡 Ajanda magic packet servisi; panelden/control plane'den tetikleme yok |
+| **5.3 Multi-Monitor** | Per-monitor stream, unified layout, per-monitor quality | Yüksek | 🟡 Çoklu monitör yakalayıcı var; kareler akışa bağlı değil, panelde monitör seçimi yok |
+| **5.4 Audio Forwarding** | Opus low-latency, virtual audio device (VB-Cable/PipeWire) | Orta | 🟡 WASAPI yakalama + Opus (Concentus) kodlayıcı; WebRTC'ye ses izi eklenmiyor |
+| **5.5 Remote Print** | Virtual printer → local PDF/print | Orta | 🧱 Yazıcı servisi var, hiçbir yerden çağrılmıyor; XPS → PDF dönüşümü yok |
+| **5.6 VPN Subnet Router** | LAN access via any node (Tailscale subnet router) | Yüksek | ⬜ Faz 1'e bağlı |
+| **5.7 Exit Node** | Route all traffic via selected node | Orta | ⬜ Faz 1'e bağlı |
+| **5.8 SSH/K8s Integration** | `meshctl ssh`, `meshctl kubectl` via tailnet | Orta | ⬜ |
+| **5.9 Device Posture** | OS version, disk encryption, firewall status | Düşük | 🧱 Yalnızca modeller |
+| **5.10 Audit Log** | Tamper-proof (sigstore), SIEM export | Düşük | 🧱 Yalnızca modeller |
+
+**Kalan:** ses izi (2-3 gün), çoklu monitör akışı + panel seçimi (3-5 gün), Wake-on-LAN ve kayıt için panel kontrolleri (2-4 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
+
+---
+
+### FAZ 6: Otomatik Güncelleme & Dağıtım — 🧱 İskelet
+
+**İlk plan:** Hafta 23-25 · **Gerçekleşen:** — · **Kalan:** 2-3 hafta
+
+| Görev | Açıklama | Teslimat | Durum |
+|-------|----------|----------|-------|
+| **6.1** | **Code Signing Infrastructure**: cosign/sigstore, hardware token (YubiKey) | Root CA, intermediate, timestamping | ⬜ |
+| **6.2** | **Delta Updates**: `bsdiff` / `zstd` differential packages | 90%+ size reduction | ⬜ |
+| **6.3** | **Update Channel**: Stable / Beta / Alpha / Canary | Gradual rollout %5 → %25 → %100 | 🧱 Ajan kanal parametresini gönderiyor; sunucu tarafı yok |
+| **6.4** | **Rollback Engine**: Automatic on crash/health check failure | < 30s rollback | ⬜ |
+| **6.5** | **Staged Rollout**: Per-tag, per-OS, per-region | Policy-driven | ⬜ |
+| **6.6** | **Agent Self-Update**: Background download, verify, apply, restart | Zero-downtime for idle sessions | 🟡 `AutoUpdater` indirme + imza doğrulaması; kurulum adımı ve güncelleme sunucusu (`/api/v1/updates/check`) yok |
+
+---
+
+### FAZ 7: Mobil & Web — ⬜ Başlanmadı
+
+**İlk plan:** Hafta 26-30 · **Gerçekleşen:** — · **Kalan:** 6+ hafta (platform başına)
 
 | Platform | Yaklaşım | Notlar |
 |----------|----------|--------|
@@ -214,104 +356,58 @@
 | **Code Signing Certificate Cost** | Orta | Düşük | $99/yıl Apple, $200-400/yıl EV (Windows), sigstore free |
 | **NAT Traversal Edge Cases** | Yüksek | Orta | Extensive test matrix, Tailscale DERP compat |
 | **Mobile Background Limits** | Yüksek | Yüksek | Push notifications, VoIP push, background modes |
+| **Taslak kodun "bitmiş" sanılması** | Yüksek | Yüksek | Bu belgedeki durum sütunu; taslak sınıflar log'da "stub" yazıyor, testler gerçek davranışı doğrulamalı |
 
 ---
 
-## 📦 Monorepo Yapısı (Önerilen)
+## 📦 Monorepo Yapısı
+
+Şu an depoda olanlar ✅, planlanıp henüz olmayanlar ⬜ ile işaretli:
 
 ```
-mesh-remote-desktop/
+uzak-ekran/
 ├── apps/
-│   ├── agent/                 # Rust daemon (Windows/Linux/macOS)
-│   ├── control-plane/         # Go gRPC/REST server
-│   ├── derp/                  # Go DERP relay server
-│   ├── panel/                 # React + TypeScript (Next.js/Remix)
-│   ├── cli/                   # Go/Rust CLI (meshctl)
-│   ├── mobile-ios/            # Swift iOS app
-│   ├── mobile-android/        # Kotlin Android app
-│   └── web-client/            # PWA (shared with panel)
+│   ├── agent-windows/         ✅ C# .NET 8 Windows ajanı (asıl ajan)
+│   │   ├── src/               Capture, Encode, Input, Network, Synergy, FileTransfer,
+│   │   │                      MeshVpn(.Windows/.Linux/.MacOS/.Derp), Recording,
+│   │   │                      WakeOnLan, Print, Updater, Core, Agent (exe)
+│   │   ├── tests/             FileTransfer, Input, Synergy testleri
+│   │   └── taslak/            Kenara alınmış taslak kod (derlenmez)
+│   ├── agent-macos/           🧱 Swift iskeleti
+│   ├── control-plane/         ✅ Go REST + gRPC + Socket.IO sinyal sunucusu
+│   ├── derp/                  🟡 Go relay + STUN
+│   ├── panel/                 ✅ Next.js 14 + React 18 + Zustand + Tailwind
+│   ├── deploy/, deploy-single/  Dağıtım örnek ayarları
+│   ├── cli/                   ⬜ meshctl
+│   ├── mobile-ios/            ⬜
+│   └── mobile-android/        ⬜
 ├── packages/
-│   ├── wireguard/             # Cross-platform WireGuard wrapper
-│   ├── capture/               # Screen capture abstractions + impls
-│   ├── encode/                # Video encode (hw/sw) abstractions
-│   ├── input/                 # Input injection abstractions
-│   ├── webrtc/                # WebRTC signaling + data channels
-│   ├── synergy/               # Synergy protocol v2
-│   ├── file-transfer/         # File transfer protocol
-│   ├── clipboard/             # Clipboard sync engine
-│   ├── crypto/                # Ed25519, Noise, age, BLAKE3
-│   ├── updater/               # Delta update, rollback, signing
-│   ├── virtual-display/       # Headless virtual display drivers
-│   └── telemetry/             # OpenTelemetry, metrics
+│   ├── synergy/               ✅ Synergy protokolü (TypeScript)
+│   └── (wireguard, capture, encode, crypto, ...)  ⬜ planlanan paylaşımlı paketler
 ├── infra/
-│   ├── docker/                # Dockerfiles, compose
-│   ├── k8s/                   # Helm charts, operators
-│   ├── terraform/             # Cloud infra (DERP, control plane)
-│   └── scripts/               # Build, release, test automation
-├── docs/
-│   ├── architecture/          # ADR records
-│   ├── api/                   # OpenAPI/gRPC specs
-│   └── guides/                # User/admin guides
-└── .github/
-    ├── workflows/             # CI/CD (build, test, sign, release)
-    └── actions/               # Reusable actions
+│   ├── docker/                ✅ docker-compose + Prometheus/Grafana/Loki ayarları
+│   ├── k8s/                   ⬜
+│   └── terraform/             ⬜
+├── docs/                      ✅ Mesh VPN güvenlik/platform notları, ADR 003
+└── .github/workflows/         ✅ CI (ajan, panel, Go, Docker) + ağ simülasyonu
 ```
 
 ---
 
 ## 🛠️ Teknoloji Stack Özeti
 
-| Katman | Seçim | Gerekçe |
-|--------|-------|---------|
-| **Agent Core** | **Rust** | Memory safety, zero-cost abstractions, cross-platform, WASM potential |
-| **Control Plane** | **Go** | gRPC first-class, concurrency, Tailscale ekosistemi uyumu |
-| **DERP Relay** | **Go** | Tailscale DERP kod tabanı uyumlu |
-| **Panel/Web** | **TypeScript + React + Next.js** | Type safety, SSR, PWA, WebRTC API erişimi |
-| **CLI** | **Go** | Control plane ile paylaşılan proto, single binary |
-| **Mobile** | **Swift / Kotlin** | Native platform APIs (NetworkExtension, MediaProjection) |
-| **Build** | **Turborepo + Nix** | Hermetic builds, remote caching, cross-compilation |
-| **CI/CD** | **GitHub Actions + cosign/sigstore** | Keyless signing, SLSA provenance |
-| **Observability** | **OpenTelemetry + Prometheus + Grafana** | Vendor-neutral, rich ecosystem |
-| **Testing** | **cargo nextest / go test / playwright / detox** | Fast, parallel, flaky detection |
-
----
-
-## 🚀 Hemen Başlanacak İlk 3 Adım (Bu Hafta)
-
-### Adım 1: Monorepo & Agent Skeleton (2 gün)
-```bash
-# 1. Turborepo init
-npx create-turbo@latest mesh-remote-desktop
-
-# 2. Rust workspace for agent
-cargo new --workspace apps/agent
-# Cargo.toml workspace members: agent-core, capture-win, capture-linux, capture-mac, encode, input, webrtc, updater
-
-# 3. Go module for control-plane
-go mod init github.com/yourorg/mesh-remote-desktop/control-plane
-
-# 4. Shared proto definitions (buf.build)
-buf build --proto-path=proto
-```
-
-### Adım 2: WireGuard Userspace Integration (3 gün)
-```rust
-// packages/wireguard/src/lib.rs
-// - boringtun (Rust) veya wireguard-go (Go) bindings
-// - TUN device abstraction: Wintun (Win), tun (Linux), NetworkExtension (macOS)
-// - Key generation, handshake, transport
-// - Integration test: ping over mesh0 between 2 VMs
-```
-
-### Adım 3: Control Plane MVP (3 gün)
-```go
-// apps/control-plane/main.go
-// - Node registry (SQLite → PostgreSQL)
-// - gRPC: RegisterNode, Heartbeat, GetPeers, UpdatePolicy
-// - REST: /api/nodes, /api/policy, /api/health
-// - Noise_IK handshake for agent auth
-// - DERP map distribution
-```
+| Katman | Plan | Gerçekleşen | Gerekçe |
+|--------|------|-------------|---------|
+| **Agent Core** | Rust | **C# / .NET 8** (Windows), Swift iskeleti (macOS) | Windows API'lerine (WGC, MediaFoundation, SendInput) doğrudan erişim |
+| **Control Plane** | Go | **Go** (Gin, gRPC, Socket.IO) | gRPC first-class, concurrency, Tailscale ekosistemi uyumu |
+| **DERP Relay** | Go | **Go** | Tailscale DERP kod tabanı uyumlu |
+| **Panel/Web** | TypeScript + React + Next.js | **Next.js 14 + React 18 + Zustand + Tailwind** | Type safety, SSR, PWA, WebRTC API erişimi |
+| **CLI** | Go | ⬜ Yok | Control plane ile paylaşılan proto, single binary |
+| **Mobile** | Swift / Kotlin | ⬜ Yok | Native platform APIs (NetworkExtension, MediaProjection) |
+| **Build** | Turborepo + Nix | **npm workspaces + Turborepo**, `dotnet`, `go` | Hermetic builds, remote caching, cross-compilation |
+| **CI/CD** | GitHub Actions + cosign/sigstore | **GitHub Actions** (imzalama yok) | Keyless signing, SLSA provenance |
+| **Observability** | OpenTelemetry + Prometheus + Grafana | Control plane'de **OpenTelemetry + Prometheus**; compose'da Grafana/Loki | Vendor-neutral, rich ecosystem |
+| **Testing** | cargo nextest / go test / playwright / detox | **xUnit**, **Jest**, `node --test`, `go test` | Fast, parallel, flaky detection |
 
 ---
 
@@ -328,6 +424,9 @@ buf build --proto-path=proto
 | **Crash-free Sessions** | > 99% | > 99.9% | > 99.99% |
 | **Binary Size (agent)** | < 50 MB | < 30 MB | < 20 MB |
 | **RAM Usage (idle)** | < 100 MB | < 50 MB | < 30 MB |
+
+> Bu metrikler henüz ölçülmüyor. Not: Windows ajanı şu an self-contained tek dosya EXE
+> olarak dağıtılıyor ve MVP'deki 50 MB hedefinin üstünde.
 
 ---
 
@@ -352,7 +451,7 @@ buf build --proto-path=proto
 | **TUN Drivers** | `wintun` (Windows), `tun` (Linux), `NetworkExtension` (macOS) | GPL/MIT/Apache | Agent ile bundle |
 | **Screen Capture** | `windows-graphics-capture` (Rust), `pipewire` (Rust), `ScreenCaptureKit` (Swift) | MIT/Apache | Platform native |
 | **Video Encode** | `ffmpeg-next` / `rav1e` / `vpx` (Rust), `VideoToolbox` / `MediaFoundation` / `VA-API` | LGPL/MIT | HW encode critical |
-| **WebRTC** | `webrtc-rs` (Rust), `gstreamer-webrtc` (Rust), `pion` (Go) | MIT/BSD | DataChannel + MediaStream |
+| **WebRTC** | `webrtc-rs` (Rust), `gstreamer-webrtc` (Rust), `pion` (Go), **SIPSorcery** (C#, kullanılıyor) | MIT/BSD | DataChannel + MediaStream |
 | **Input Injection** | `enigo` (Rust), `uinput` (Linux), `CGEvent` (macOS) | MIT/Apache | Cross-platform abstraction |
 | **Synergy Protocol** | `synergy-core` (reference), `barrier` (fork) | GPLv2 | Clean-room impl needed |
 | **Delta Updates** | `bsdiff` / `zstd` / `courgette` | BSD/Apache | Binary diffing |
@@ -360,15 +459,14 @@ buf build --proto-path=proto
 
 ---
 
-## 📝 Sonraki Adımlar (Sizin İçin)
+## 📝 Bu belge nasıl güncel tutulur
 
-1. **Bu belgeyi inceleyin** - Tercihlerinizle uyuşuyor mu?
-2. **Öncelik sıralaması yapın** - Hangi özellikler "mutlaka v1'de" vs "sonra"?
-3. **Takım/bütçe belirleyin** - Solo mı, takım mı? Cloud maliyeti kim karşılıyor?
-4. **Monorepo'yu başlatın** - İlk commit atalım
-5. **Haftalık checkpoint** - Her Pazar ilerleme review
+1. Bir faz görevi master'a girince ilgili satırın **Durum** sütununu güncelleyin.
+2. Faz bittiğinde başlıktaki durum işaretini ve **Gerçekleşen** tarihini yazın.
+3. Kalan süre tahminlerini her faz bitişinde gözden geçirin.
+4. README'deki "Geliştirme Aşamaları" listesini bu belgeyle aynı tutun.
 
 ---
 
-*Hazırlayan: Claude (Anthropic) — Tarih: 2025-11-25*  
-*Bu belge canlıdır; her aşamada güncellenecektir.*
+*İlk taslak: Claude (Anthropic) — 2025-11-25*
+*Son güncelleme: 11 Aralık 2026 (master `64a51c5`). Bu belge canlıdır; her aşamada güncellenecektir.*

@@ -1,7 +1,12 @@
 # Uzak Ekran - Kullanım Kılavuzu
 
 > **Uzak Masaüstü Erişim ve Kontrol Çözümü**  
-> Sürüm 1.0 | Aralık 2024
+> Geliştirme sürümü | Son güncelleme: 11 Aralık 2026
+
+> ⚠️ **Bilinen sorun (11 Aralık 2026):** master'daki video kodlayıcılar şu an taslak ve
+> gerçek görüntü üretmiyor; uzak ekran görüntüsü bu düzeltilene kadar çalışmaz. Girdi,
+> pano, dosya transferi ve KVM bundan etkilenmez. Ayrıntı ve diğer açık işler:
+> [Proje Yol Haritası](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
 
 ---
 
@@ -28,14 +33,15 @@
 
 | Özellik | Açıklama |
 |---------|----------|
-| 🎥 **Ekran Görüntüleme** | 30 FPS, VP8 kodlaması ile düşük gecikmeli video akışı |
+| 🎥 **Ekran Görüntüleme** | WebRTC video akışı (hedef H.264 donanım + VP8 yedek; kodlayıcı şu an taslak) |
 | ⌨️ **Klavye/Fare Kontrolü** | Tam fare, klavye ve metin girişi desteği |
-| 📁 **Dosya Aktarımı** | Kesintiye dayanıklı, parçalı dosya transferi (ACK protokolü) |
-| 📋 **Panoya Senkronizasyon** | Metin, görsel ve dosya panosu senkronizasyonu |
-| 🔐 **Güvenli Bağlantı** | **ECDSA P-256** imza doğrulamalı JWT kimliklendirme |
+| 📁 **Dosya Aktarımı** | Kaldığı yerden devam eden, BLAKE3 doğrulamalı transfer; uzak dosya gezgini, Explorer "Gönder" menüsü |
+| 📋 **Ortak Pano** | Metin, HTML, RTF ve görsel; ajandan kopyalanan dosyalar panelde liste olarak |
+| 🖱️ **Çoklu Ekran (KVM)** | Tek klavye/fare ile ekran kenarından diğer bilgisayara geçiş, sürükle-bırak düzen |
+| 🔐 **Güvenli Bağlantı** | Panelde kullanıcı girişi; ajan kaydı **ECDSA P-256** imzalı; JWT erişim/yenileme token'ları |
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
-| 🔄 **Otomatik Güncelleme** | İmzalı paketlerle güvenli otomatik güncelleme |
-| 📊 **Mesh VPN** | Control plane üzerinden çoklu node yönetimi |
+| 🔄 **Otomatik Güncelleme** | Ajanda imzalı paket indirme (güncelleme sunucusu henüz yok) |
+| 📊 **Mesh VPN** | Control plane üzerinden çoklu node yönetimi (WireGuard tüneli henüz taslak) |
 | ⚡ **Tek Dosya EXE** | ~205 MB, self-contained, .NET runtime dahil |
 
 ### 🏗️ Mimari
@@ -52,7 +58,7 @@
   File/Clipboard Sync               ICE Coordination                    VP8 Encoding
 ```
 
-> **Not:** Signaling için **Legacy WebSocket** (`/api/v1/ws`) kullanılır. Socket.IO v2/v4 uyumsuzluğu nedeniyle Legacy WS birincil yöntemdir.
+> **Not:** Ajan sinyal için **WebSocket** (`/api/v1/ws`), panel **Socket.IO v4** (`/socket.io`) kullanır; ikisi de control plane'den aldıkları JWT ile bağlanır.
 
 ---
 
@@ -91,6 +97,9 @@
 ```powershell
 # Terminal 1: Control Plane (port 8080)
 cd apps\control-plane
+$env:UZEK_ADMIN_EMAIL = "admin@example.com"      # panel giriş hesabı
+$env:UZEK_ADMIN_PASSWORD = "güçlü-bir-parola"
+$env:UZEK_JWT_SECRET = "<en az 32 karakterlik rastgele dize>"
 .\control-plane.exe
 
 # Terminal 2: Panel (port 3001)
@@ -109,7 +118,7 @@ npm run dev
 
 ### 3. Panel'den Bağlanın
 1. Tarayıcıda `http://100.79.207.62:3001` açın
-2. Herhangi bir e-posta/şifre ile giriş yapın
+2. Control plane'de tanımlı hesapla giriş yapın (`UZEK_ADMIN_EMAIL` / `UZEK_ADMIN_PASSWORD` ya da `config.yaml` içindeki `auth.users`)
 3. Listede PC2 (SAMETCEVIK) çıkacak
 4. **"Connect"** butonuna basın → uzak masaüstü açılır
 
@@ -126,6 +135,7 @@ npm run dev
 .\UzakEkran.Agent.exe
 ```
 **İlk çalışmada otomatik:**
+- ✅ Kayıt anahtarı sorulur (sunucuda `UZEK_ENROLLMENT_KEY` ayarlıysa; yoksa Enter)
 - ✅ ECDSA P-256 anahtar çifti üretilir
 - ✅ `appsettings.json` oluşturulur (EXE'nin yanına)
 - ✅ Control Plane URL'si: `http://100.79.207.62:8080` (varsayılan)
@@ -152,6 +162,11 @@ npm run dev
 
 # Servis modunda çalıştır (systemd/NSSM için):
 .\UzakEkran.Agent.exe --service
+
+# Explorer "Gönder" menüsünü bu kullanıcı için kur / kaldır
+# (etkileşimli başlangıçta kendiliğinden kurulur; servis kullanıyorsanız elle çalıştırın):
+.\UzakEkran.Agent.exe shell-install
+.\UzakEkran.Agent.exe shell-uninstall
 ```
 
 ### 2. Control Plane Kurulumu (Sunucuda)
@@ -159,8 +174,11 @@ npm run dev
 cd apps/control-plane
 go mod tidy
 go build -o control-plane .
+export UZEK_ADMIN_EMAIL=admin@example.com UZEK_ADMIN_PASSWORD='güçlü-bir-parola'
+export UZEK_JWT_SECRET="$(openssl rand -base64 48)"
 ./control-plane
-# HTTP: 8080, gRPC: 50051, WS: /api/v1/ws
+# HTTP: 8080, gRPC: 50051, WS: /api/v1/ws, Socket.IO: /socket.io
+# Parola özeti üretmek için (config.yaml auth.users): ./control-plane -hash-password
 ```
 
 ### 3. Panel Kurulumu (Web Arayüzü)
@@ -254,7 +272,7 @@ Write-Host "Public:  $publicKey"
 
 #### Panel Üzerinden (Tarayıcı)
 1. Panel URL'sini açın: `http://100.79.207.62:3001`
-2. Herhangi bir e-posta/şifre ile giriş yapın (demo modu)
+2. Control plane'de tanımlı e-posta/parola ile giriş yapın
 3. Listede hedef cihazı bulun (örn. `SAMETCEVIK`)
 4. **"Connect"** butonuna basın
 5. Uzak masaüstü yeni sekmede/penere açılır
@@ -298,36 +316,48 @@ Write-Host "Public:  $publicKey"
 
 ### 1. Dosya Aktarımı
 
-**Gönderme (Panel → Agent):**
-1. 📁 Dosya butonuna tıklayın
-2. "Dosya Gönder" seçin
-3. Dosyayı seçin (maks. 2GB)
-4. İlerleme çubuğunu takip edin
+**Panelden gönderme (Panel → Ajan):**
+1. Kenar çubuğunda **Dosya Transferleri**'ni açın ve hedef bilgisayarı seçin
+2. Dosyaları sürükleyip bırakın ya da seçin
+3. İlerleme, hız ve kalan süreyi izleyin; transferi duraklatıp devam ettirebilirsiniz
+4. Ajan dosyaları varsayılan olarak `İndirilenler\Uzak Ekran` klasörüne yazar (`Agent:FileTransfer:IncomingDirectory`)
 
-**Alma (Agent → Panel):**
-1. Agent tarafında dosya seçin (sağ tık → "Uzak Ekran ile Gönder")
-2. Panel'de indirme bildirimi görünür
-3. Kaydet konumunu seçin
+**Uzak bilgisayardan alma:**
+- Panelde uzak dosya gezginiyle klasörlerde gezinip dosya indirebilirsiniz.
+- Ajan tarafında Explorer'da dosyaya sağ tıklayıp **Gönder → Uzak Ekran paneline gönder** deyin;
+  panelde "Gelen Dosyalar" altında **Kabul / Reddet** çıkar. Klasörler dosya listesine açılır.
 
 **Teknik Detaylar:**
-- Parça boyutu: 64 KB
-- Protokol: `FileStart` → `FileChunk*` → `FileEnd` + `ACK`
-- Kesintide otomatik devam (resume)
-- Binary protocol: `[msgType:1][payload...]`
+- Protokol sürüm 2, WebRTC `file` veri kanalı, mesaj türleri `0x40-0x4B`
+- Kesintide kaldığı yerden devam (`Accept(offset)`), 1 MB gönderim penceresi
+- Bütünlük: **BLAKE3** özeti (ajan ve panel aynı test vektörleriyle doğrulanır)
+- 64 bit boyut ve konum: 4 GB üstü dosyalar desteklenir
+- Güvenlik: göreli yollar ve UNC yolları reddedilir; `AllowedRoots` ile izin verilen klasörler sınırlandırılabilir
 
-### 2. Pano Senkronizasyonu
+### 2. Ortak Pano
 
-- **Metin**: Anlık iki yönlü senkronizasyon (Data Channel 0x20-0x23)
-- **Görseller**: Base64 kodlayarak aktarım
-- **Dosyalar**: File transfer protokolü kullanılır
+- **Biçimler**: metin, HTML, RTF ve görsel (PNG), iki yönlü (veri kanalı mesajı `0x24`, büyük içerik `0x25` parçaları)
+- **Döngü önleme**: kaynak kimliği + sıra numarası ile aynı içerik geri yansımaz
+- **Gizli içerik**: parola yöneticilerinin "gizli" işaretlediği kopyalar varsayılan olarak gönderilmez (`Agent:Clipboard:SyncSecrets`)
+- **Dosyalar**: ajanda kopyalanan dosyalar panelde liste olarak görünür ve dosya transferiyle indirilir
+- Ajan Windows servisi (session 0) olarak çalışırken kullanıcı panosuna erişemez; pano için ajanı kullanıcı oturumunda çalıştırın
+
+### 2a. Çoklu Ekran (KVM)
+
+- Panelde **Çoklu Ekran** görünümünde bilgisayarların ekranlarını sürükleyerek yan yana dizin; komşuluk dokunan kenarlardan hesaplanır ve bağlı ajanlara gönderilir
+- Fare ekran kenarına gelince kontrol komşu bilgisayara geçer; klavye de onu izler
+- Aç/kapat kısayolu: `Ctrl+Alt+Shift+M` (`Agent:Synergy:Hotkey`)
 
 ### 3. Çoklu Monitör Desteği
 
 ```json
 "Capture": {
-  "MonitorIndex": 0  // 0 = birincil, 1 = ikincil, -1 = tümü
+  "MonitorIndex": 0  // yakalanacak monitör: 0 = birincil, 1 = ikincil
 }
 ```
+
+> `Agent:MultiMonitor:Enabled` ile tüm monitörleri yakalayan yeni yakalayıcı açılabilir, ancak
+> kareleri henüz video akışına bağlı değil (Faz 5.3).
 
 ### 4. TURN Sunucusu ile NAT Traversal
 
@@ -427,7 +457,7 @@ turnutils_uclient -u user -w pass turn.example.com
 |------|----------|--------|-----|
 | 8080 | TCP/WS | Control Plane API + Legacy WS | Gelen |
 | 50051 | TCP/gRPC | Control Plane gRPC | Gelen |
-| 3001 | TCP/HTTP | Panel (Next.js) | Gelen |
+| 3001 | TCP/HTTP | Panel (Next.js; `npm run dev` varsayılanı 3000) | Gelen |
 | 3478 | UDP/TCP | STUN | Gelen/Giden |
 | 3478 | UDP/TCP | TURN | Gelen/Giden |
 | 5349 | TCP/TLS | TURNS | Gelen/Giden |
@@ -456,21 +486,26 @@ turnutils_uclient -u user -w pass turn.example.com
 
 ### Kaynaklar
 
-- **GitHub**: https://github.com/yourorg/uzak-ekran
-- **Dokümantasyon**: https://docs.uzak-ekran.com
-- **Sorun Bildirimi**: https://github.com/yourorg/uzak-ekran/issues
+- **GitHub**: https://github.com/sametcevikas-maker/uzak-ekran
+- **Yol haritası ve durum**: [PROJE_YOL_HARITASI.md](PROJE_YOL_HARITASI.md)
+- **Sorun Bildirimi**: https://github.com/sametcevikas-maker/uzak-ekran/issues
 
 ### Sürüm Geçmişi
 
 | Sürüm | Tarih | Değişiklikler |
 |-------|-------|---------------|
-| 1.0.0 | Ara 2024 | İlk kararlı sürüm - ECDSA P-256, Legacy WS, Auto Wizard, Tek EXE |
-| 0.9.0 | Kas 2024 | Beta - Dosya aktarımı eklendi |
-| 0.8.0 | Eki 2024 | Alpha - WebRTC temel |
+Henüz sürüm etiketi yok; geliştirme master dalında sürüyor.
+
+| Tarih | Değişiklikler |
+|-------|---------------|
+| 11 Ara 2026 | Faz 3 ve 4 master'a girdi; dosya transferi BLAKE3'e geçti; ses, çoklu monitör, kayıt, WOL, yazıcı için ajan kodu; CI ve dal koruması |
+| 10 Ara 2026 | Gerçek kimlik doğrulama, imzalı ajan kaydı, pano senkronu, KVM düzen editörü, dosya transferi, Mesh VPN iskeleti |
+| 7 Ara 2026 | Otomatik kurulum sihirbazı ve tek dosya EXE |
+| 1 Ara 2026 | İlk sürüm: WebRTC ekran paylaşımı, girdi, control plane, panel |
 
 ### Lisans
 
-MIT License - Detaylar için `LICENSE` dosyasına bakın.
+MIT lisansı planlanıyor; `LICENSE` dosyası henüz depoya eklenmedi.
 
 ---
 
