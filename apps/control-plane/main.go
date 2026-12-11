@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"crypto/subtle"
 	"crypto/tls"
 	"encoding/json"
 	"flag"
@@ -219,7 +218,7 @@ const testPageHTML = `<!DOCTYPE html>
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         node_id: 'panel-test-' + Date.now(),
-                        public_key: 'test-public-key-panel',
+                        public_key: 'test-public-key-panel-' + Date.now(),
                         hostname: 'panel-browser'
                     })
                 });
@@ -1278,51 +1277,17 @@ func main() {
 	}
 	})
 
-	// Node registration endpoint. Agents authenticate with the enrollment
-	// key when one is configured.
-	router.POST("/api/v1/register", func(c *gin.Context) {
-		var req struct {
-			NodeID        string `json:"node_id" binding:"required"`
-			PublicKey     string `json:"public_key" binding:"required"`
-			Hostname      string `json:"hostname"`
-			EnrollmentKey string `json:"enrollment_key"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
+	// Node registration endpoint (see internal/node/enroll.go).
+	router.POST("/api/v1/register", node.EnrollHandler(registry, authMgr, node.EnrollOptions{
+		EnrollmentKey:    cfg.Auth.EnrollmentKey,
+		RequireSignature: cfg.Auth.RequireNodeSignature,
+		TokenTTL:         cfg.Auth.TokenExpiry,
+	}, log))
 
-		if want := cfg.Auth.EnrollmentKey; want != "" {
-			got := c.GetHeader("X-Enrollment-Key")
-			if got == "" {
-				got = req.EnrollmentKey
-			}
-			if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-				log.Warnw("Node registration rejected: bad enrollment key", "nodeID", req.NodeID, "ip", c.ClientIP())
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid enrollment key"})
-				return
-			}
-		}
-
-		// Register or update node
-		node, err := registry.RegisterSimple(req.NodeID, req.PublicKey, req.Hostname)
-		if err != nil {
-			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-			return
-		}
-
-		// Generate token for the node
-		accessToken, refreshToken, err := authMgr.GenerateToken(node.ID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
-			return
-		}
-
-		c.JSON(http.StatusOK, gin.H{
-			"node_id":      node.ID,
-			"access_token": accessToken,
-			"refresh_token": refreshToken,
-		})
+	// A deleted node must not keep minting tokens with its refresh token.
+	authMgr.SetNodeExists(func(id string) bool {
+		_, ok := registry.Get(id)
+		return ok
 	})
 
 	// Panel login/refresh (public) and /auth/me

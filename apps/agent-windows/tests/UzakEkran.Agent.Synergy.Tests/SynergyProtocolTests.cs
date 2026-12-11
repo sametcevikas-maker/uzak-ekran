@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Moq;
-using UzakEkran.Agent.Core;
 using UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
 using Xunit;
@@ -47,7 +46,7 @@ public class SynergyProtocolTests
         result!.Value.Type.Should().Be(SynergyMessageType.CursorPosition);
         result.Value.MessageId.Should().NotBeNullOrEmpty();
 
-        var deserializedPayload = JsonSerializer.Deserialize<CursorPositionPayload>((string)result.Value.Payload, UzakEkran.Agent.Core.JsonOptions.Default);
+        var deserializedPayload = SynergyProtocol.ParsePayload<CursorPositionPayload>((string)result.Value.Payload);
         deserializedPayload.Should().NotBeNull();
         deserializedPayload!.ScreenId.Should().Be(payload.ScreenId);
         deserializedPayload.X.Should().Be(payload.X);
@@ -76,7 +75,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.CursorWarp);
 
-        var deserializedPayload = JsonSerializer.Deserialize<CursorWarpPayload>((string)result.Value.Payload);
+        var deserializedPayload = SynergyProtocol.ParsePayload<CursorWarpPayload>((string)result.Value.Payload);
         deserializedPayload.Should().NotBeNull();
         deserializedPayload!.TargetScreenId.Should().Be(payload.TargetScreenId);
         deserializedPayload.X.Should().Be(payload.X);
@@ -105,7 +104,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.ScreenSwitch);
 
-        var deserializedPayload = JsonSerializer.Deserialize<ScreenSwitchPayload>((string)result.Value.Payload);
+        var deserializedPayload = SynergyProtocol.ParsePayload<ScreenSwitchPayload>((string)result.Value.Payload);
         deserializedPayload.Should().NotBeNull();
         deserializedPayload!.FromScreenId.Should().Be(payload.FromScreenId);
         deserializedPayload.ToScreenId.Should().Be(payload.ToScreenId);
@@ -135,7 +134,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.KeyEvent);
 
-        var deserializedPayload = JsonSerializer.Deserialize<KeyEventPayload>((string)result.Value.Payload);
+        var deserializedPayload = SynergyProtocol.ParsePayload<KeyEventPayload>((string)result.Value.Payload);
         deserializedPayload.Should().NotBeNull();
         deserializedPayload!.KeyCode.Should().Be(payload.KeyCode);
         deserializedPayload.Modifiers.Should().BeEquivalentTo(payload.Modifiers);
@@ -188,7 +187,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.LayoutSync);
 
-        var deserializedPayload = JsonSerializer.Deserialize<LayoutSyncPayload>((string)result.Value.Payload);
+        var deserializedPayload = SynergyProtocol.ParsePayload<LayoutSyncPayload>((string)result.Value.Payload);
         deserializedPayload.Should().NotBeNull();
         deserializedPayload!.Layout.Should().NotBeNull();
         deserializedPayload.Layout.Screens.Should().HaveCount(2);
@@ -235,7 +234,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.ConfigUpdate);
 
-        var deserializedPayload = JsonSerializer.Deserialize<ConfigUpdatePayload>((string)result.Value.Payload);
+        var deserializedPayload = SynergyProtocol.ParsePayload<ConfigUpdatePayload>((string)result.Value.Payload);
         deserializedPayload.Should().NotBeNull();
         deserializedPayload!.Config.Should().NotBeNull();
         deserializedPayload.Config.Enabled.Should().BeTrue();
@@ -265,7 +264,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.Heartbeat);
 
-        var deserializedPayload = JsonSerializer.Deserialize<HeartbeatPayload>((string)result.Value.Payload);
+        var deserializedPayload = SynergyProtocol.ParsePayload<HeartbeatPayload>((string)result.Value.Payload);
         deserializedPayload.Should().NotBeNull();
         deserializedPayload!.ClientId.Should().Be(payload.ClientId);
         deserializedPayload.Timestamp.Should().Be(payload.Timestamp);
@@ -290,7 +289,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.Ack);
 
-        var deserializedPayload = JsonSerializer.Deserialize<AckPayload>((string)result.Value.Payload);
+        var deserializedPayload = SynergyProtocol.ParsePayload<AckPayload>((string)result.Value.Payload);
         deserializedPayload.Should().NotBeNull();
         deserializedPayload!.OriginalMessageId.Should().Be(payload.OriginalMessageId);
         deserializedPayload.Success.Should().BeTrue();
@@ -316,7 +315,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.Error);
 
-        var deserializedPayload = JsonSerializer.Deserialize<ErrorPayload>((string)result.Value.Payload);
+        var deserializedPayload = SynergyProtocol.ParsePayload<ErrorPayload>((string)result.Value.Payload);
         deserializedPayload.Should().NotBeNull();
         deserializedPayload!.Code.Should().Be(payload.Code);
         deserializedPayload.Message.Should().Be(payload.Message);
@@ -417,12 +416,13 @@ public class SynergyProtocolTests
     public void Deserialize_InvalidJsonPayload_ReturnsNull()
     {
         // Arrange - manually construct invalid payload
-        var bytes = new byte[42 + 10];
+        var json = Encoding.UTF8.GetBytes("{ invalid }");
+        var bytes = new byte[42 + json.Length];
         bytes[0] = 2; // Version
         bytes[1] = (byte)SynergyMessageType.CursorPosition;
-        bytes[2] = 0; bytes[3] = 0; bytes[4] = 0; bytes[5] = 10; // Length = 10
+        bytes[2] = 0; bytes[3] = 0; bytes[4] = 0; bytes[5] = (byte)json.Length;
         Array.Fill<byte>(bytes, 0, 6, 36); // Message ID
-        Encoding.UTF8.GetBytes("{ invalid }").CopyTo(bytes, 42); // Invalid JSON
+        json.CopyTo(bytes, 42); // Invalid JSON
 
         // Act
         var result = _protocol.Deserialize(bytes);
@@ -447,7 +447,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.CursorPosition);
 
-        var payload = JsonSerializer.Deserialize<CursorPositionPayload>((string)result.Value.Payload);
+        var payload = SynergyProtocol.ParsePayload<CursorPositionPayload>((string)result.Value.Payload);
         payload!.ScreenId.Should().Be("screen-A");
         payload.X.Should().Be(100);
         payload.Y.Should().Be(200);
@@ -464,7 +464,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.CursorWarp);
 
-        var payload = JsonSerializer.Deserialize<CursorWarpPayload>((string)result.Value.Payload);
+        var payload = SynergyProtocol.ParsePayload<CursorWarpPayload>((string)result.Value.Payload);
         payload!.TargetScreenId.Should().Be("screen-B");
         payload.X.Should().Be(1920);
         payload.Y.Should().Be(540);
@@ -483,7 +483,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.ScreenSwitch);
 
-        var payload = JsonSerializer.Deserialize<ScreenSwitchPayload>((string)result.Value.Payload);
+        var payload = SynergyProtocol.ParsePayload<ScreenSwitchPayload>((string)result.Value.Payload);
         payload!.FromScreenId.Should().Be("screen-A");
         payload.ToScreenId.Should().Be("screen-B");
         payload.Edge.Should().Be("right");
@@ -502,7 +502,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.KeyEvent);
 
-        var payload = JsonSerializer.Deserialize<KeyEventPayload>((string)result.Value.Payload);
+        var payload = SynergyProtocol.ParsePayload<KeyEventPayload>((string)result.Value.Payload);
         payload!.KeyCode.Should().Be(0x41);
         payload.Modifiers.Should().BeEquivalentTo(new[] { "ctrl" });
         payload.Down.Should().BeTrue();
@@ -527,7 +527,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.LayoutSync);
 
-        var payload = JsonSerializer.Deserialize<LayoutSyncPayload>((string)result.Value.Payload);
+        var payload = SynergyProtocol.ParsePayload<LayoutSyncPayload>((string)result.Value.Payload);
         payload!.Layout.Should().NotBeNull();
         payload.Layout.Screens.Should().HaveCount(1);
     }
@@ -551,7 +551,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.ConfigUpdate);
 
-        var payload = JsonSerializer.Deserialize<ConfigUpdatePayload>((string)result.Value.Payload);
+        var payload = SynergyProtocol.ParsePayload<ConfigUpdatePayload>((string)result.Value.Payload);
         payload!.Config.Should().NotBeNull();
         payload.Config.Enabled.Should().BeTrue();
         payload.Config.EdgeThreshold.Should().Be(5);
@@ -568,7 +568,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.Heartbeat);
 
-        var payload = JsonSerializer.Deserialize<HeartbeatPayload>((string)result.Value.Payload);
+        var payload = SynergyProtocol.ParsePayload<HeartbeatPayload>((string)result.Value.Payload);
         payload!.ClientId.Should().Be("test-client");
         payload.Timestamp.Should().BeGreaterThan(0);
     }
@@ -584,7 +584,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.Ack);
 
-        var payload = JsonSerializer.Deserialize<AckPayload>((string)result.Value.Payload);
+        var payload = SynergyProtocol.ParsePayload<AckPayload>((string)result.Value.Payload);
         payload!.OriginalMessageId.Should().Be("original-id");
         payload.Success.Should().BeTrue();
         payload.Error.Should().BeNull();
@@ -601,7 +601,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.Ack);
 
-        var payload = JsonSerializer.Deserialize<AckPayload>((string)result.Value.Payload);
+        var payload = SynergyProtocol.ParsePayload<AckPayload>((string)result.Value.Payload);
         payload!.OriginalMessageId.Should().Be("original-id");
         payload.Success.Should().BeFalse();
         payload.Error.Should().Be("Something went wrong");
@@ -618,7 +618,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.Error);
 
-        var payload = JsonSerializer.Deserialize<ErrorPayload>((string)result.Value.Payload);
+        var payload = SynergyProtocol.ParsePayload<ErrorPayload>((string)result.Value.Payload);
         payload!.Code.Should().Be("INVALID_CONFIG");
         payload.Message.Should().Be("Configuration invalid");
         payload.Details.Should().NotBeNull();
@@ -661,7 +661,7 @@ public class SynergyProtocolTests
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.LayoutSync);
 
-        var deserializedPayload = JsonSerializer.Deserialize<LayoutSyncPayload>((string)result.Value.Payload);
+        var deserializedPayload = SynergyProtocol.ParsePayload<LayoutSyncPayload>((string)result.Value.Payload);
         deserializedPayload!.Layout.Screens.Should().HaveCount(50);
     }
 }

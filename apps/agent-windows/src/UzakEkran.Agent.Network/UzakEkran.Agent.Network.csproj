@@ -25,6 +25,7 @@
   <ItemGroup>
     <ProjectReference Include="..\UzakEkran.Agent.Encode\UzakEkran.Agent.Encode.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.Synergy\UzakEkran.Agent.Synergy.csproj" />
+    <ProjectReference Include="..\UzakEkran.Agent.FileTransfer\UzakEkran.Agent.FileTransfer.csproj" />
   </ItemGroup>
 
 </Project>

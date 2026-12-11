@@ -66,3 +66,11 @@ appsettings.*.local.json
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Gizli yapılandırma (kökteki agent ayarları anahtar içerir)
+# Şablon: appsettings.example.json
+appsettings.Local.json
+*.secrets.json
+*.pem
+*.key
+*.pfx

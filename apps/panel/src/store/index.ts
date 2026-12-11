@@ -226,8 +226,11 @@ export const useAppStore = create<AppState>()(
         partialize: (state) => ({
           settings: state.settings,
           auth: state.auth,
-          clipboardHistory: state.clipboardHistory.slice(0, 20),
+          // Sensitive items stay in memory only.
+          clipboardHistory: state.clipboardHistory.filter((i) => !i.secret).slice(0, 20),
           screenshots: state.screenshots.slice(0, 10),
+          synergyLayout: state.synergyLayout,
+          synergyConfig: state.synergyConfig,
         }),
       }
     ),

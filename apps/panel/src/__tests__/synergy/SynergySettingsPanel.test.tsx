@@ -41,37 +41,37 @@ describe('SynergySettingsPanel', () => {
   describe('Rendering', () => {
     it('renders loading state when config is null', () => {
       render(<SynergySettingsPanel {...defaultProps} config={null} />);
-      expect(screen.getByText('Loading...')).toBeInTheDocument();
+      expect(screen.getByText('Yükleniyor...')).toBeInTheDocument();
     });
 
     it('renders Synergy mode toggle section', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      expect(screen.getByText('Synergy Mode')).toBeInTheDocument();
-      expect(screen.getByText(/Control multiple computers with one keyboard and mouse/i)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Disabled/i })).toBeInTheDocument();
+      expect(screen.getByText('Çoklu ekran (KVM)')).toBeInTheDocument();
+      expect(screen.getByText(/Tek klavye ve fareyle birden çok bilgisayarı yönetin/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Kapalı' })).toBeInTheDocument();
     });
 
     it('renders hotkey configuration section', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      expect(screen.getByText('Toggle Hotkey')).toBeInTheDocument();
-      expect(screen.getByText(/Press the key combination to set a new hotkey/i)).toBeInTheDocument();
+      expect(screen.getByText('Aç/kapat kısayolu')).toBeInTheDocument();
+      expect(screen.getByText(/Yeni kısayol için tuş birleşimine basın/i)).toBeInTheDocument();
       expect(screen.getByText('Ctrl')).toBeInTheDocument();
       expect(screen.getByText('Alt')).toBeInTheDocument();
       expect(screen.getByText('Shift')).toBeInTheDocument();
       expect(screen.getByText('M')).toBeInTheDocument();
-      expect(screen.getByText('Reset to default')).toBeInTheDocument();
+      expect(screen.getByText('Varsayılana dön')).toBeInTheDocument();
     });
 
     it('renders edge threshold slider', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      expect(screen.getByText('Edge Threshold')).toBeInTheDocument();
+      expect(screen.getByText('Kenar eşiği')).toBeInTheDocument();
       expect(screen.getByText('5px')).toBeInTheDocument();
-      expect(screen.getByText('1px (sensitive)')).toBeInTheDocument();
-      expect(screen.getByText('50px (requires deliberate movement)')).toBeInTheDocument();
-      const slider = screen.getByRole('slider', { name: /Edge Threshold/i });
+      expect(screen.getByText('1px (hassas)')).toBeInTheDocument();
+      expect(screen.getByText('50px (bilinçli hareket gerekir)')).toBeInTheDocument();
+      const slider = screen.getByRole('slider', { name: /Kenar eşiği/i });
       expect(slider).toHaveAttribute('min', '1');
       expect(slider).toHaveAttribute('max', '50');
       expect(slider).toHaveValue('5');
@@ -80,14 +80,14 @@ describe('SynergySettingsPanel', () => {
     it('renders feature toggles', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      expect(screen.getByText('Features')).toBeInTheDocument();
-      expect(screen.getByText('Cursor Warping')).toBeInTheDocument();
-      expect(screen.getByText(/Automatically move cursor to adjacent screen when hitting edge/i)).toBeInTheDocument();
-      expect(screen.getByText('Focus Follows Mouse')).toBeInTheDocument();
-      expect(screen.getByText(/Keyboard input follows cursor to the active screen/i)).toBeInTheDocument();
+      expect(screen.getByText('Özellikler')).toBeInTheDocument();
+      expect(screen.getByText('İmleci taşı')).toBeInTheDocument();
+      expect(screen.getByText(/Kenara gelince imleç komşu ekrana geçer/i)).toBeInTheDocument();
+      expect(screen.getByText('Klavye fareyi izler')).toBeInTheDocument();
+      expect(screen.getByText(/Klavye girdisi imlecin bulunduğu ekrana gider/i)).toBeInTheDocument();
 
-      const warpCheckbox = screen.getByRole('checkbox', { name: /Cursor Warping/i });
-      const focusCheckbox = screen.getByRole('checkbox', { name: /Focus Follows Mouse/i });
+      const warpCheckbox = screen.getByRole('checkbox', { name: /İmleci taşı/i });
+      const focusCheckbox = screen.getByRole('checkbox', { name: /Klavye fareyi izler/i });
       expect(warpCheckbox).toBeChecked();
       expect(focusCheckbox).toBeChecked();
     });
@@ -95,11 +95,11 @@ describe('SynergySettingsPanel', () => {
     it('renders edge debounce slider', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      expect(screen.getByText('Edge Debounce')).toBeInTheDocument();
+      expect(screen.getByText('Kenar bekleme süresi')).toBeInTheDocument();
       expect(screen.getByText('50ms')).toBeInTheDocument();
-      expect(screen.getByText('0ms (instant)')).toBeInTheDocument();
-      expect(screen.getByText('200ms (very stable)')).toBeInTheDocument();
-      const slider = screen.getByRole('slider', { name: /Edge Debounce/i });
+      expect(screen.getByText('0ms (anında)')).toBeInTheDocument();
+      expect(screen.getByText('200ms (çok kararlı)')).toBeInTheDocument();
+      const slider = screen.getByRole('slider', { name: /Kenar bekleme süresi/i });
       expect(slider).toHaveAttribute('min', '0');
       expect(slider).toHaveAttribute('max', '200');
       expect(slider).toHaveAttribute('step', '10');
@@ -119,55 +119,55 @@ describe('SynergySettingsPanel', () => {
       });
       render(<SynergySettingsPanel {...defaultProps} config={config} />);
 
-      expect(screen.getByText('Current Layout')).toBeInTheDocument();
-      expect(screen.getByText('Screens:')).toBeInTheDocument();
+      expect(screen.getByText('Geçerli düzen')).toBeInTheDocument();
+      expect(screen.getByText('Ekranlar:')).toBeInTheDocument();
       expect(screen.getByText('2')).toBeInTheDocument();
-      expect(screen.getByText('Active Screen:')).toBeInTheDocument();
+      expect(screen.getByText('Etkin ekran:')).toBeInTheDocument();
       expect(screen.getByText('screen-1')).toBeInTheDocument();
-      expect(screen.getByText('Version:')).toBeInTheDocument();
+      expect(screen.getByText('Sürüm:')).toBeInTheDocument();
       expect(screen.getByText('3')).toBeInTheDocument();
-      expect(screen.getByText('DPI Scales:')).toBeInTheDocument();
+      expect(screen.getByText('DPI ölçekleri:')).toBeInTheDocument();
       expect(screen.getByText('Screen 1: 1x, Screen 2: 1.5x')).toBeInTheDocument();
     });
 
     it('renders global hotkey hint', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      expect(screen.getByText(/Global Hotkey:/i)).toBeInTheDocument();
+      expect(screen.getByText(/Genel kısayol:/i)).toBeInTheDocument();
       expect(screen.getByText('Ctrl + Alt + Shift + M')).toBeInTheDocument();
-      expect(screen.getByText(/Works system-wide when Synergy is enabled/i)).toBeInTheDocument();
+      expect(screen.getByText(/Çoklu ekran açıkken ajanın çalıştığı bilgisayarda her yerde çalışır/i)).toBeInTheDocument();
     });
   });
 
   describe('Enable/Disable Toggle', () => {
     it('shows Enabled button when disabled', () => {
       render(<SynergySettingsPanel {...defaultProps} isEnabled={false} />);
-      expect(screen.getByRole('button', { name: /Disabled/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Kapalı' })).toBeInTheDocument();
     });
 
     it('shows Disabled button when enabled', () => {
       render(<SynergySettingsPanel {...defaultProps} isEnabled={true} />);
-      expect(screen.getByRole('button', { name: /Enabled/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Açık' })).toBeInTheDocument();
     });
 
     it('calls onEnable when clicking Disabled button', () => {
       render(<SynergySettingsPanel {...defaultProps} isEnabled={false} />);
-      fireEvent.click(screen.getByRole('button', { name: /Disabled/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Kapalı' }));
       expect(defaultProps.onEnable).toHaveBeenCalledTimes(1);
     });
 
     it('calls onDisable when clicking Enabled button', () => {
       render(<SynergySettingsPanel {...defaultProps} isEnabled={true} />);
-      fireEvent.click(screen.getByRole('button', { name: /Enabled/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Açık' }));
       expect(defaultProps.onDisable).toHaveBeenCalledTimes(1);
     });
 
     it('updates button text when isEnabled prop changes', () => {
       const { rerender } = render(<SynergySettingsPanel {...defaultProps} isEnabled={false} />);
-      expect(screen.getByRole('button', { name: /Disabled/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Kapalı' })).toBeInTheDocument();
 
       rerender(<SynergySettingsPanel {...defaultProps} isEnabled={true} />);
-      expect(screen.getByRole('button', { name: /Enabled/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Açık' })).toBeInTheDocument();
     });
   });
 
@@ -175,17 +175,17 @@ describe('SynergySettingsPanel', () => {
     it('enters capture mode when clicking hotkey display', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const hotkeyDisplay = screen.getByRole('button', { name: /Click to set hotkey/i });
+      const hotkeyDisplay = screen.getByRole('button', { name: /Kısayolu ayarlamak için tıklayın/i });
       fireEvent.click(hotkeyDisplay!);
 
-      expect(screen.getByText('Press keys...')).toBeInTheDocument();
-      expect(hotkeyDisplay).toHaveAttribute('aria-label', 'Press key combination...');
+      expect(screen.getByText('Tuşlara basın...')).toBeInTheDocument();
+      expect(hotkeyDisplay).toHaveAttribute('aria-label', 'Tuş birleşimine basın...');
     });
 
     it('captures new hotkey on key press', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const hotkeyDisplay = screen.getByRole('button', { name: /Click to set hotkey/i });
+      const hotkeyDisplay = screen.getByRole('button', { name: /Kısayolu ayarlamak için tıklayın/i });
       fireEvent.click(hotkeyDisplay!);
 
       // Simulate pressing Ctrl+Alt+K
@@ -203,13 +203,13 @@ describe('SynergySettingsPanel', () => {
           key: 'K',
         },
       });
-      expect(screen.queryByText('Press keys...')).not.toBeInTheDocument();
+      expect(screen.queryByText('Tuşlara basın...')).not.toBeInTheDocument();
     });
 
     it('ignores modifier-only key presses', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const hotkeyDisplay = screen.getByRole('button', { name: /Click to set hotkey/i });
+      const hotkeyDisplay = screen.getByRole('button', { name: /Kısayolu ayarlamak için tıklayın/i });
       fireEvent.click(hotkeyDisplay!);
 
       // Press only Ctrl
@@ -223,18 +223,18 @@ describe('SynergySettingsPanel', () => {
 
       // Should not update config
       expect(defaultProps.onConfigChange).not.toHaveBeenCalled();
-      expect(screen.getByText('Press keys...')).toBeInTheDocument();
+      expect(screen.getByText('Tuşlara basın...')).toBeInTheDocument();
     });
 
     it('exits capture mode on blur', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const hotkeyDisplay = screen.getByRole('button', { name: /Click to set hotkey/i });
+      const hotkeyDisplay = screen.getByRole('button', { name: /Kısayolu ayarlamak için tıklayın/i });
       fireEvent.click(hotkeyDisplay!);
-      expect(screen.getByText('Press keys...')).toBeInTheDocument();
+      expect(screen.getByText('Tuşlara basın...')).toBeInTheDocument();
 
       fireEvent.blur(hotkeyDisplay!);
-      expect(screen.queryByText('Press keys...')).not.toBeInTheDocument();
+      expect(screen.queryByText('Tuşlara basın...')).not.toBeInTheDocument();
     });
 
     it('resets to default hotkey when clicking reset button', () => {
@@ -243,7 +243,7 @@ describe('SynergySettingsPanel', () => {
       });
       render(<SynergySettingsPanel {...defaultProps} config={config} />);
 
-      fireEvent.click(screen.getByText('Reset to default'));
+      fireEvent.click(screen.getByText('Varsayılana dön'));
 
       expect(defaultProps.onConfigChange).toHaveBeenCalledWith({
         hotkey: {
@@ -269,7 +269,7 @@ describe('SynergySettingsPanel', () => {
     it('calls onConfigChange when slider value changes', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const slider = screen.getByLabelText(/Edge Threshold/i);
+      const slider = screen.getByLabelText(/Kenar eşiği/i);
       fireEvent.change(slider, { target: { value: '15' } });
 
       expect(defaultProps.onConfigChange).toHaveBeenCalledWith({ edgeThreshold: 15 });
@@ -278,7 +278,7 @@ describe('SynergySettingsPanel', () => {
     it('respects min/max bounds', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const slider = screen.getByLabelText(/Edge Threshold/i);
+      const slider = screen.getByLabelText(/Kenar eşiği/i);
       expect(slider).toHaveAttribute('min', '1');
       expect(slider).toHaveAttribute('max', '50');
     });
@@ -295,7 +295,7 @@ describe('SynergySettingsPanel', () => {
     it('toggles cursor warping', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const checkbox = screen.getByRole('checkbox', { name: /Cursor Warping/i });
+      const checkbox = screen.getByRole('checkbox', { name: /İmleci taşı/i });
       expect(checkbox).toBeChecked();
 
       fireEvent.click(checkbox);
@@ -305,7 +305,7 @@ describe('SynergySettingsPanel', () => {
     it('toggles focus follows mouse', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const checkbox = screen.getByRole('checkbox', { name: /Focus Follows Mouse/i });
+      const checkbox = screen.getByRole('checkbox', { name: /Klavye fareyi izler/i });
       expect(checkbox).toBeChecked();
 
       fireEvent.click(checkbox);
@@ -319,8 +319,8 @@ describe('SynergySettingsPanel', () => {
       });
       render(<SynergySettingsPanel {...defaultProps} config={config} />);
 
-      expect(screen.getByRole('checkbox', { name: /Cursor Warping/i })).not.toBeChecked();
-      expect(screen.getByRole('checkbox', { name: /Focus Follows Mouse/i })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: /İmleci taşı/i })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: /Klavye fareyi izler/i })).not.toBeChecked();
     });
   });
 
@@ -328,7 +328,7 @@ describe('SynergySettingsPanel', () => {
     it('calls onConfigChange when slider value changes', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const slider = screen.getByLabelText(/Edge Debounce/i);
+      const slider = screen.getByLabelText(/Kenar bekleme süresi/i);
       fireEvent.change(slider, { target: { value: '100' } });
 
       expect(defaultProps.onConfigChange).toHaveBeenCalledWith({ debounceMs: 100 });
@@ -337,7 +337,7 @@ describe('SynergySettingsPanel', () => {
     it('respects min/max/step bounds', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const slider = screen.getByLabelText(/Edge Debounce/i);
+      const slider = screen.getByLabelText(/Kenar bekleme süresi/i);
       expect(slider).toHaveAttribute('min', '0');
       expect(slider).toHaveAttribute('max', '200');
       expect(slider).toHaveAttribute('step', '10');
@@ -367,7 +367,7 @@ describe('SynergySettingsPanel', () => {
 
       expect(screen.getByText('20px')).toBeInTheDocument();
       expect(screen.getByText('100ms')).toBeInTheDocument();
-      expect(screen.getByRole('checkbox', { name: /Cursor Warping/i })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: /İmleci taşı/i })).not.toBeChecked();
     });
 
     it('updates hotkey display when config changes', () => {
@@ -388,30 +388,30 @@ describe('SynergySettingsPanel', () => {
     it('has proper ARIA labels on hotkey capture button', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const hotkeyDisplay = screen.getByRole('button', { name: /Click to set hotkey/i });
-      expect(hotkeyDisplay).toHaveAttribute('aria-label', 'Click to set hotkey');
+      const hotkeyDisplay = screen.getByRole('button', { name: /Kısayolu ayarlamak için tıklayın/i });
+      expect(hotkeyDisplay).toHaveAttribute('aria-label', 'Kısayolu ayarlamak için tıklayın');
     });
 
     it('updates ARIA label when in capture mode', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      const hotkeyDisplay = screen.getByRole('button', { name: /Click to set hotkey/i });
+      const hotkeyDisplay = screen.getByRole('button', { name: /Kısayolu ayarlamak için tıklayın/i });
       fireEvent.click(hotkeyDisplay!);
-      expect(hotkeyDisplay).toHaveAttribute('aria-label', 'Press key combination...');
+      expect(hotkeyDisplay).toHaveAttribute('aria-label', 'Tuş birleşimine basın...');
     });
 
     it('has proper labels on sliders', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      expect(screen.getByRole('slider', { name: /Edge Threshold/i })).toBeInTheDocument();
-      expect(screen.getByRole('slider', { name: /Edge Debounce/i })).toBeInTheDocument();
+      expect(screen.getByRole('slider', { name: /Kenar eşiği/i })).toBeInTheDocument();
+      expect(screen.getByRole('slider', { name: /Kenar bekleme süresi/i })).toBeInTheDocument();
     });
 
     it('has proper labels on checkboxes', () => {
       render(<SynergySettingsPanel {...defaultProps} />);
 
-      expect(screen.getByRole('checkbox', { name: /Cursor Warping/i })).toBeInTheDocument();
-      expect(screen.getByRole('checkbox', { name: /Focus Follows Mouse/i })).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: /İmleci taşı/i })).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: /Klavye fareyi izler/i })).toBeInTheDocument();
     });
   });
 });

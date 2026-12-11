@@ -79,7 +79,13 @@ type Manager struct {
 	tokenTTL   time.Duration
 	refreshTTL time.Duration
 	log        *zap.SugaredLogger
+	// nodeExists, when set, is checked before a node refresh token is
+	// exchanged, so a node deleted from the registry cannot renew its tokens.
+	nodeExists func(nodeID string) bool
 }
+
+// SetNodeExists installs the check used when refreshing node tokens.
+func (m *Manager) SetNodeExists(fn func(nodeID string) bool) { m.nodeExists = fn }
 
 // NewManager builds the token manager. If the configured secret is a known
 // placeholder or too short, a random secret is generated for this process so
@@ -223,6 +229,9 @@ func (m *Manager) RefreshToken(refreshTokenString string) (string, string, error
 	}
 	if claims.Kind != KindNode {
 		return "", "", ErrWrongKind
+	}
+	if m.nodeExists != nil && !m.nodeExists(claims.NodeID) {
+		return "", "", ErrInvalidToken
 	}
 	return m.GenerateToken(claims.NodeID)
 }
