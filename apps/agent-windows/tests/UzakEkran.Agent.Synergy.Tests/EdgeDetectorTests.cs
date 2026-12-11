@@ -288,22 +288,23 @@ public class EdgeDetectorTests
         _layoutManagerMock.Setup(lm => lm.GetAdjacentScreen("screen-center", "bottom")).Returns(layout.Screens.First(s => s.Id == "screen-bottom"));
 
         // Act & Assert - Left
-        var leftResult = _edgeDetector.CheckEdge(3, 540);
+        // The center screen spans x 1920..3840, y 0..1080 in virtual coordinates.
+        var leftResult = _edgeDetector.CheckEdge(1923, 540);
         leftResult.Should().NotBeNull();
         leftResult!.TargetScreenId.Should().Be("screen-left");
 
         // Act & Assert - Right
-        var rightResult = _edgeDetector.CheckEdge(1917, 540);
+        var rightResult = _edgeDetector.CheckEdge(3837, 540);
         rightResult.Should().NotBeNull();
         rightResult!.TargetScreenId.Should().Be("screen-right");
 
         // Act & Assert - Top
-        var topResult = _edgeDetector.CheckEdge(960, 3);
+        var topResult = _edgeDetector.CheckEdge(2880, 3);
         topResult.Should().NotBeNull();
         topResult!.TargetScreenId.Should().Be("screen-top");
 
         // Act & Assert - Bottom
-        var bottomResult = _edgeDetector.CheckEdge(960, 1077);
+        var bottomResult = _edgeDetector.CheckEdge(2880, 1077);
         bottomResult.Should().NotBeNull();
         bottomResult!.TargetScreenId.Should().Be("screen-bottom");
     }
@@ -384,8 +385,8 @@ public class EdgeDetectorTests
         // Assert - Should be null due to debounce
         result2.Should().BeNull();
 
-        // Act - Move significantly (beyond 2px threshold)
-        var result3 = _edgeDetector.CheckEdge(10, 540);
+        // Act - Move significantly (beyond 2px) while staying within the 5px edge zone
+        var result3 = _edgeDetector.CheckEdge(0, 540);
 
         // Assert - Should detect again after significant movement
         result3.Should().NotBeNull();

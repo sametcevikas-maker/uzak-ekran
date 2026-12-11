@@ -1,26 +1,52 @@
 'use client';
 
+import { useState } from 'react';
 import { useAppStore } from '@/store';
-import { Clipboard, Copy, Check, Image, FileText, Trash2, ToggleLeft, ToggleRight } from 'lucide-react';
+import type { ClipboardItem as ClipboardEntry } from '@/types';
+import { useWebRTC } from './WebRTCProvider';
+import { Clipboard, Copy, Check, Image, FileText, Lock, Send } from 'lucide-react';
 
 export function ClipboardPanel() {
-  const { clipboardHistory, addClipboardItem, setClipboardSynced, settings, updateSettings } = useAppStore();
+  const { clipboardHistory, settings, updateSettings, computers } = useAppStore();
+  const { connections, sendLocalClipboard } = useWebRTC();
   const [filter, setFilter] = useState<'all' | 'text' | 'image'>('all');
+  const [sending, setSending] = useState(false);
+
+  const connectedIds = Array.from(connections.values())
+    .filter((c) => c.status === 'connected')
+    .map((c) => c.computerId);
+
+  const handleSendLocal = async () => {
+    setSending(true);
+    try {
+      for (const id of connectedIds) {
+        await sendLocalClipboard(id);
+      }
+    } finally {
+      setSending(false);
+    }
+  };
 
   const filteredItems = clipboardHistory.filter((item) => {
     if (filter === 'all') return true;
     return item.type === filter;
   });
 
-  const handleCopy = async (item: any) => {
+  const handleCopy = async (item: ClipboardEntry) => {
     try {
+      const parts: Record<string, Blob> = {};
       if (item.type === 'text') {
+        parts['text/plain'] = new Blob([item.content], { type: 'text/plain' });
+        if (item.html) parts['text/html'] = new Blob([item.html], { type: 'text/html' });
+      }
+      const imageUrl = item.type === 'image' ? item.content : item.imageUrl;
+      if (imageUrl) {
+        parts['image/png'] = await (await fetch(imageUrl)).blob();
+      }
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
+        await navigator.clipboard.write([new ClipboardItem(parts)]);
+      } else if (item.type === 'text') {
         await navigator.clipboard.writeText(item.content);
-      } else if (item.type === 'image') {
-        // For images, we'd need to convert data URL to blob
-        const response = await fetch(item.content);
-        const blob = await response.blob();
-        await navigator.clipboard.write([new (window as any).ClipboardItem({ [blob.type]: blob })]);
       }
     } catch (error) {
       console.error('Failed to copy to clipboard:', error);
@@ -61,6 +87,24 @@ export function ClipboardPanel() {
         </label>
       </div>
 
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        <button
+          onClick={handleSendLocal}
+          disabled={connectedIds.length === 0 || sending}
+          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium disabled:opacity-50"
+        >
+          <Send className="w-4 h-4" />
+          {sending ? 'Gönderiliyor...' : 'Bu cihazın panosunu gönder'}
+        </button>
+        <span className="text-xs text-muted-foreground">
+          {connectedIds.length === 0
+            ? 'Bağlı bilgisayar yok.'
+            : `${connectedIds
+                .map((id) => computers.find((c) => c.id === id)?.name ?? id.substring(0, 8))
+                .join(', ')} bilgisayarına gönderilir. Metin, biçimli metin ve görsel desteklenir.`}
+        </span>
+      </div>
+
       {/* Filter Tabs */}
       <div className="flex gap-2 mb-4 border-b border-border">
         {(['all', 'text', 'image'] as const).map((f) => (
@@ -97,7 +141,7 @@ export function ClipboardPanel() {
         ) : (
           <div className="space-y-2">
             {filteredItems.map((item) => (
-              <ClipboardItem key={item.id} item={item} onCopy={handleCopy} />
+              <ClipboardRow key={item.id} item={item} onCopy={handleCopy} />
             ))}
           </div>
         )}
@@ -106,7 +150,8 @@ export function ClipboardPanel() {
   );
 }
 
-function ClipboardItem({ item, onCopy }: { item: any; onCopy: (item: any) => void }) {
+function ClipboardRow({ item, onCopy }: { item: ClipboardEntry; onCopy: (item: ClipboardEntry) => void }) {
+  const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -134,6 +179,12 @@ function ClipboardItem({ item, onCopy }: { item: any; onCopy: (item: any) => voi
               <span className="text-xs text-muted-foreground uppercase">
                 {item.type === 'text' ? 'Metin' : item.type === 'image' ? 'Görsel' : 'Dosya'}
               </span>
+              {item.secret && (
+                <span className="text-xs text-amber-600 flex items-center gap-1" title="Kaynak uygulama (ör. parola yöneticisi) gizli olarak işaretledi; geçmişe kaydedilmez">
+                  <Lock className="w-3 h-3" /> Gizli
+                </span>
+              )}
+              {item.html && <span className="text-xs text-muted-foreground">Biçimli</span>}
               {item.synced && (
                 <span className="text-xs text-green-600 flex items-center gap-1">
                   <Check className="w-3 h-3" /> Senkronize
@@ -144,9 +195,24 @@ function ClipboardItem({ item, onCopy }: { item: any; onCopy: (item: any) => voi
               )}
             </div>
 
-            <div className="mt-1 font-mono text-sm truncate">
-              {item.type === 'text' ? item.content.substring(0, 200) : item.type === 'image' ? '[Görsel verisi]' : '[Dosya listesi]'}
-            </div>
+            {item.secret && !revealed ? (
+              <button className="mt-1 font-mono text-sm text-muted-foreground" onClick={() => setRevealed(true)}>
+                •••••••• (göstermek için tıklayın)
+              </button>
+            ) : item.type === 'image' ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={item.content} alt="Pano görseli" className="mt-2 max-h-40 rounded border border-border" />
+            ) : (
+              <>
+                <div className="mt-1 font-mono text-sm truncate">
+                  {item.type === 'text' ? item.content.substring(0, 200) : '[Dosya listesi]'}
+                </div>
+                {item.imageUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={item.imageUrl} alt="Pano görseli" className="mt-2 max-h-40 rounded border border-border" />
+                )}
+              </>
+            )}
 
             <div className="mt-2 flex items-center gap-4 text-xs text-muted-foreground">
               <span>{new Date(item.timestamp).toLocaleString()}</span>
@@ -167,4 +233,3 @@ function ClipboardItem({ item, onCopy }: { item: any; onCopy: (item: any) => voi
   );
 }
 
-import { useState } from 'react';

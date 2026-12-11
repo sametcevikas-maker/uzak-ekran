@@ -31,6 +31,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
     private readonly SynergyMessageRouter _router;
     private readonly IInputInjector _inputInjector;
     private readonly ISynergyTransport _transport;
+    private readonly ICursorPositionProvider _cursor;
 
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _cursorMonitorTask;
@@ -63,8 +64,10 @@ public sealed class SynergyManager : IDisposable, IHostedService
         EdgeDetector edgeDetector,
         SynergyProtocol protocol,
         IInputInjector inputInjector,
-        ISynergyTransport transport)
+        ISynergyTransport transport,
+        ICursorPositionProvider? cursor = null)
     {
+        _cursor = cursor ?? new Win32CursorPositionProvider();
         _logger = logger;
         _config = config.Value;
         _layoutManager = layoutManager;
@@ -74,7 +77,8 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _inputInjector = inputInjector;
         _transport = transport;
 
-        _isEnabled = _config.Enabled;
+        // Enable() installs the mouse hook, so start disabled and let StartAsync enable it.
+        _isEnabled = false;
         _currentLayout = _layoutManager.GetLayout();
         _currentScreenId = _currentLayout.CurrentScreenId;
 
@@ -95,9 +99,12 @@ public sealed class SynergyManager : IDisposable, IHostedService
     /// </summary>
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        _logger.LogInformation("Starting Synergy Manager (Enabled: {Enabled})", _isEnabled);
+        _logger.LogInformation("Starting Synergy Manager (Enabled: {Enabled})", _config.Enabled);
 
-        if (_isEnabled)
+        // The hotkey toggles KVM mode, so it must be live while KVM mode is off too.
+        RegisterGlobalHotkey();
+
+        if (_config.Enabled)
         {
             Enable();
         }
@@ -112,6 +119,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
     {
         _logger.LogInformation("Stopping Synergy Manager");
         Disable();
+        UnregisterGlobalHotkey();
         return Task.CompletedTask;
     }
 
@@ -127,9 +135,6 @@ public sealed class SynergyManager : IDisposable, IHostedService
 
         // Install global mouse hook for cursor tracking
         InstallMouseHook();
-
-        // Register global hotkey
-        RegisterGlobalHotkey();
 
         _edgeDetector.UpdateLayout(_currentLayout!, _currentScreenId!);
 
@@ -149,9 +154,6 @@ public sealed class SynergyManager : IDisposable, IHostedService
 
         // Remove mouse hook
         UninstallMouseHook();
-
-        // Unregister global hotkey
-        UnregisterGlobalHotkey();
 
         EnabledChanged?.Invoke(false);
         _logger.LogInformation("Synergy mode disabled");
@@ -173,20 +175,32 @@ public sealed class SynergyManager : IDisposable, IHostedService
     /// </summary>
     public void UpdateConfig(SynergyConfig config)
     {
-        _config.Enabled = config.Enabled;
         _config.EdgeThreshold = config.EdgeThreshold;
         _config.WarpEnabled = config.WarpEnabled;
         _config.FocusFollowsMouse = config.FocusFollowsMouse;
         _config.DebounceMs = config.DebounceMs;
 
-        if (config.Hotkey != null)
+        if (config.Hotkey != null && !HotkeyEquals(config.Hotkey, _config.Hotkey))
         {
             _config.Hotkey = config.Hotkey;
+            if (_hotkey?.IsRegistered == true)
+            {
+                _hotkey.Stop();
+                _hotkey.Start(_config.Hotkey);
+            }
         }
+
+        // Apply the on/off switch instead of only storing it.
+        if (config.Enabled) Enable(); else Disable();
 
         _logger.LogInformation("Synergy config updated: Enabled={Enabled}, Threshold={Threshold}",
             config.Enabled, config.EdgeThreshold);
     }
+
+    private static bool HotkeyEquals(HotkeyConfig a, HotkeyConfig b) =>
+        string.Equals(a.Key, b.Key, StringComparison.OrdinalIgnoreCase) &&
+        a.Modifiers.Select(m => m.ToLowerInvariant()).OrderBy(m => m)
+            .SequenceEqual(b.Modifiers.Select(m => m.ToLowerInvariant()).OrderBy(m => m));
 
     /// <summary>
     /// Updates screen layout
@@ -306,7 +320,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.CursorPosition, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var cursorPos = JsonSerializer.Deserialize<CursorPositionPayload>(payload);
+            var cursorPos = SynergyProtocol.ParsePayload<CursorPositionPayload>(payload);
             if (cursorPos != null)
             {
                 await HandleCursorPosition(cursorPos);
@@ -316,7 +330,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.CursorWarp, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var warp = JsonSerializer.Deserialize<CursorWarpPayload>(payload);
+            var warp = SynergyProtocol.ParsePayload<CursorWarpPayload>(payload);
             if (warp != null)
             {
                 await HandleCursorWarp(warp);
@@ -326,7 +340,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.ScreenSwitch, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var switchMsg = JsonSerializer.Deserialize<ScreenSwitchPayload>(payload);
+            var switchMsg = SynergyProtocol.ParsePayload<ScreenSwitchPayload>(payload);
             if (switchMsg != null)
             {
                 await HandleScreenSwitch(switchMsg);
@@ -336,7 +350,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.KeyEvent, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var keyEvent = JsonSerializer.Deserialize<KeyEventPayload>(payload);
+            var keyEvent = SynergyProtocol.ParsePayload<KeyEventPayload>(payload);
             if (keyEvent != null && _config.FocusFollowsMouse)
             {
                 await HandleKeyEvent(keyEvent);
@@ -345,19 +359,17 @@ public sealed class SynergyManager : IDisposable, IHostedService
 
         _router.On(SynergyMessageType.LayoutSync, async (payload, msgId) =>
         {
-            var json = System.Text.Encoding.UTF8.GetString(payload);
-            var layoutMsg = JsonSerializer.Deserialize<LayoutSyncPayload>(payload);
+            var layoutMsg = SynergyProtocol.ParsePayload<LayoutSyncPayload>(payload);
             if (layoutMsg?.Layout != null)
             {
-                _currentLayout = layoutMsg.Layout;
-                _edgeDetector.UpdateLayout(_currentLayout, _currentScreenId);
+                ApplyRemoteLayout(layoutMsg.Layout);
             }
         });
 
         _router.On(SynergyMessageType.ConfigUpdate, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var configMsg = JsonSerializer.Deserialize<ConfigUpdatePayload>(payload);
+            var configMsg = SynergyProtocol.ParsePayload<ConfigUpdatePayload>(payload);
             if (configMsg?.Config != null)
             {
                 UpdateConfig(configMsg.Config);
@@ -367,7 +379,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         _router.On(SynergyMessageType.Heartbeat, async (payload, msgId) =>
         {
             var json = System.Text.Encoding.UTF8.GetString(payload);
-            var hb = JsonSerializer.Deserialize<HeartbeatPayload>(payload);
+            var hb = SynergyProtocol.ParsePayload<HeartbeatPayload>(payload);
             if (hb != null)
             {
                 HandleHeartbeat(hb);
@@ -380,7 +392,8 @@ public sealed class SynergyManager : IDisposable, IHostedService
     /// </summary>
     private Task HandleCursorPosition(CursorPositionPayload cursorPos)
     {
-        if (_peers.TryGetValue(cursorPos.ScreenId, out var peer))
+        // Peers are keyed by computer id; the message names the screen.
+        foreach (var peer in _peers.Values.Where(p => p.ScreenId == cursorPos.ScreenId))
         {
             peer.CursorPosition = new Point(cursorPos.X, cursorPos.Y);
             peer.LastSeen = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -412,6 +425,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         {
             // We're switching away from this screen
             _currentScreenId = switchMsg.ToScreenId;
+            if (_currentLayout != null) _currentLayout.CurrentScreenId = _currentScreenId;
             _edgeDetector.UpdateLayout(_currentLayout!, _currentScreenId);
 
             // Warp cursor to target position
@@ -430,11 +444,13 @@ public sealed class SynergyManager : IDisposable, IHostedService
     {
         if (keyEvent.Down)
         {
-            _inputInjector.InjectKeyDown((ushort)keyEvent.KeyCode, (ushort)keyEvent.Modifiers.Count, false);
+            // Scan code 0: the injector maps it from the virtual key. Modifier keys
+            // arrive as their own key events.
+            _inputInjector.InjectKeyDown((ushort)keyEvent.KeyCode, 0, false);
         }
         else
         {
-            _inputInjector.InjectKeyUp((ushort)keyEvent.KeyCode, (ushort)keyEvent.Modifiers.Count, false);
+            _inputInjector.InjectKeyUp((ushort)keyEvent.KeyCode, 0, false);
         }
         await Task.CompletedTask;
     }
@@ -443,7 +459,9 @@ public sealed class SynergyManager : IDisposable, IHostedService
     {
         if (_peers.TryGetValue(heartbeat.ClientId, out var peer))
         {
-            peer.LastSeen = heartbeat.Timestamp;
+            // Local clock: stale-peer cleanup compares against local time, and the
+            // sender's clock may be skewed.
+            peer.LastSeen = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         }
     }
 
@@ -459,7 +477,11 @@ public sealed class SynergyManager : IDisposable, IHostedService
                 if (_isEnabled && _config.WarpEnabled)
                 {
                     // Get current cursor position
-                    var cursorPos = GetCursorPosition();
+                    if (!_cursor.TryGetPosition(out var cursorPos))
+                    {
+                        await Task.Delay(100, _cts.Token);
+                        continue;
+                    }
 
                     // Check if cursor moved significantly
                     if (Math.Abs(cursorPos.X - _lastCursorPosition.X) > 1 ||
@@ -513,6 +535,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
 
         // Notify local screen switch
         _currentScreenId = toScreenId;
+        if (_currentLayout != null) _currentLayout.CurrentScreenId = toScreenId;
         _edgeDetector.UpdateLayout(_currentLayout!, toScreenId);
 
         // Warp local cursor
@@ -601,6 +624,36 @@ public sealed class SynergyManager : IDisposable, IHostedService
     }
 
     /// <summary>
+    /// Takes a layout sent by the panel or a peer: older versions are ignored,
+    /// newer ones are saved so they survive a restart. This machine keeps its own
+    /// current screen when the new layout still contains it.
+    /// </summary>
+    private void ApplyRemoteLayout(ScreenLayout layout)
+    {
+        if (_currentLayout != null && layout.Version < _currentLayout.Version)
+        {
+            _logger.LogDebug("Ignoring Synergy layout v{Incoming}; have v{Current}",
+                layout.Version, _currentLayout.Version);
+            return;
+        }
+
+        if (layout.Screens.Any(s => s.Id == _currentScreenId))
+        {
+            layout.CurrentScreenId = _currentScreenId;
+        }
+        else if (!string.IsNullOrEmpty(layout.CurrentScreenId))
+        {
+            _currentScreenId = layout.CurrentScreenId;
+        }
+
+        _layoutManager.SaveLayout(layout);
+        _currentLayout = _layoutManager.GetLayout();
+        _edgeDetector.UpdateLayout(_currentLayout, _currentScreenId);
+        _logger.LogInformation("Synergy layout received: v{Version}, {Count} screens",
+            _currentLayout.Version, _currentLayout.Screens.Count);
+    }
+
+    /// <summary>
     /// Broadcasts current layout to all peers
     /// </summary>
     private void BroadcastLayoutSync()
@@ -636,84 +689,17 @@ public sealed class SynergyManager : IDisposable, IHostedService
     }
 
     /// <summary>
-    /// Registers the global hotkey (Ctrl+Alt+Shift+M by default)
+    /// Registers the global toggle hotkey (Ctrl+Alt+Shift+M by default).
+    /// It stays registered while the manager runs, so it can turn KVM mode on as well as off.
     /// </summary>
     private void RegisterGlobalHotkey()
     {
-        if (_hotkeyRegistered) return;
-
-        try
+        _hotkey ??= new GlobalHotkey(_logger, () =>
         {
-            // Create a hidden message-only window to receive hotkey messages
-            _hotkeyWindow = CreateWindowEx(
-                0,
-                "STATIC",
-                "UzakEkranSynergyHotkey",
-                0,
-                0, 0, 0, 0,
-                IntPtr.Zero,
-                IntPtr.Zero,
-                IntPtr.Zero,
-                IntPtr.Zero);
-
-            if (_hotkeyWindow == IntPtr.Zero)
-            {
-                _logger.LogError("Failed to create hotkey window");
-                return;
-            }
-
-            // Parse hotkey modifiers
-            uint modifiers = 0;
-            foreach (var mod in _config.Hotkey.Modifiers)
-            {
-                modifiers |= mod.ToLowerInvariant() switch
-                {
-                    "ctrl" => MOD_CONTROL,
-                    "alt" => MOD_ALT,
-                    "shift" => MOD_SHIFT,
-                    "meta" or "win" => MOD_WIN,
-                    _ => 0
-                };
-            }
-
-            // Parse hotkey key
-            uint vk = ParseKey(_config.Hotkey.Key);
-            if (vk == 0)
-            {
-                _logger.LogError("Invalid hotkey key: {Key}", _config.Hotkey.Key);
-                DestroyWindow(_hotkeyWindow);
-                _hotkeyWindow = IntPtr.Zero;
-                return;
-            }
-
-            // Register the hotkey
-            if (!RegisterHotKey(_hotkeyWindow, HOTKEY_ID, modifiers, vk))
-            {
-                var error = Marshal.GetLastWin32Error();
-                _logger.LogError("Failed to register hotkey (Ctrl+Alt+Shift+M). Error: {Error}", error);
-                DestroyWindow(_hotkeyWindow);
-                _hotkeyWindow = IntPtr.Zero;
-                return;
-            }
-
-            _hotkeyRegistered = true;
-
-            // Start message pump thread
-            _hotkeyThread = new Thread(HotkeyMessageLoop)
-            {
-                IsBackground = true,
-                Name = "SynergyHotkeyLoop"
-            };
-            _hotkeyThread.Start();
-
-            _logger.LogInformation("Global hotkey registered: {Modifiers}+{Key}",
-                string.Join("+", _config.Hotkey.Modifiers), _config.Hotkey.Key);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error registering global hotkey");
-            UnregisterGlobalHotkey();
-        }
+            _logger.LogDebug("Global hotkey pressed, toggling Synergy mode");
+            Toggle();
+        });
+        _hotkey.Start(_config.Hotkey);
     }
 
     /// <summary>
@@ -721,150 +707,10 @@ public sealed class SynergyManager : IDisposable, IHostedService
     /// </summary>
     private void UnregisterGlobalHotkey()
     {
-        if (!_hotkeyRegistered) return;
-
-        try
-        {
-            if (_hotkeyWindow != IntPtr.Zero)
-            {
-                UnregisterHotKey(_hotkeyWindow, HOTKEY_ID);
-                DestroyWindow(_hotkeyWindow);
-                _hotkeyWindow = IntPtr.Zero;
-            }
-
-            _hotkeyRegistered = false;
-
-            // The message loop will exit when the window is destroyed
-            if (_hotkeyThread != null && _hotkeyThread.IsAlive)
-            {
-                _hotkeyThread.Join(TimeSpan.FromSeconds(2));
-            }
-            _hotkeyThread = null;
-
-            _logger.LogInformation("Global hotkey unregistered");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error unregistering global hotkey");
-        }
+        _hotkey?.Stop();
     }
 
-    /// <summary>
-    /// Message loop for hotkey window
-    /// </summary>
-    private void HotkeyMessageLoop()
-    {
-        MSG msg;
-        while (GetMessage(out msg, _hotkeyWindow, 0, 0) > 0)
-        {
-            if (msg.message == WM_HOTKEY && msg.wParam == (IntPtr)HOTKEY_ID)
-            {
-                // Hotkey pressed - toggle Synergy mode
-                _logger.LogDebug("Global hotkey pressed, toggling Synergy mode");
-                try
-                {
-                    Toggle();
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Error toggling Synergy mode from hotkey");
-                }
-            }
-
-            TranslateMessage(ref msg);
-            DispatchMessage(ref msg);
-        }
-    }
-
-    /// <summary>
-    /// Parses a key string to virtual key code
-    /// </summary>
-    private static uint ParseKey(string key)
-    {
-        return key.ToUpperInvariant() switch
-        {
-            "A" => 0x41, "B" => 0x42, "C" => 0x43, "D" => 0x44, "E" => 0x45, "F" => 0x46,
-            "G" => 0x47, "H" => 0x48, "I" => 0x49, "J" => 0x4A, "K" => 0x4B, "L" => 0x4C,
-            "M" => 0x4D, "N" => 0x4E, "O" => 0x4F, "P" => 0x50, "Q" => 0x51, "R" => 0x52,
-            "S" => 0x53, "T" => 0x54, "U" => 0x55, "V" => 0x56, "W" => 0x57, "X" => 0x58,
-            "Y" => 0x59, "Z" => 0x5A,
-            "0" => 0x30, "1" => 0x31, "2" => 0x32, "3" => 0x33, "4" => 0x34,
-            "5" => 0x35, "6" => 0x36, "7" => 0x37, "8" => 0x38, "9" => 0x39,
-            "F1" => 0x70, "F2" => 0x71, "F3" => 0x72, "F4" => 0x73, "F5" => 0x74,
-            "F6" => 0x75, "F7" => 0x76, "F8" => 0x77, "F9" => 0x78, "F10" => 0x79,
-            "F11" => 0x7A, "F12" => 0x7B,
-            "ESCAPE" or "ESC" => 0x1B,
-            "SPACE" => 0x20,
-            "TAB" => 0x09,
-            "ENTER" => 0x0D,
-            _ => 0
-        };
-    }
-
-    /// <summary>
-    /// Gets current cursor position
-    /// </summary>
-    private Point GetCursorPosition()
-    {
-        // Use Windows API to get cursor position
-        GetCursorPos(out var point);
-        return new Point(point.X, point.Y);
-    }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool GetCursorPos(out Point lpPoint);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern IntPtr CreateWindowEx(
-        uint dwExStyle,
-        string lpClassName,
-        string lpWindowName,
-        uint dwStyle,
-        int x, int y, int nWidth, int nHeight,
-        IntPtr hWndParent,
-        IntPtr hMenu,
-        IntPtr hInstance,
-        IntPtr lpParam);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool DestroyWindow(IntPtr hWnd);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool TranslateMessage([In] ref MSG lpMsg);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern IntPtr DispatchMessage([In] ref MSG lpMsg);
-
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    private struct MSG
-    {
-        public IntPtr hwnd;
-        public uint message;
-        public IntPtr wParam;
-        public IntPtr lParam;
-        public uint time;
-        public Point pt;
-    }
-
-    private const uint WM_HOTKEY = 0x0312;
-    private const int HOTKEY_ID = 0x9E5F; // Unique ID for our hotkey
-    private const uint MOD_CONTROL = 0x0002;
-    private const uint MOD_ALT = 0x0001;
-    private const uint MOD_SHIFT = 0x0004;
-    private const uint MOD_WIN = 0x0008;
-
-    private IntPtr _hotkeyWindow = IntPtr.Zero;
-    private Thread? _hotkeyThread;
-    private bool _hotkeyRegistered = false;
+    private GlobalHotkey? _hotkey;
 
     public void Dispose()
     {
@@ -881,7 +727,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         catch { }
 
         UninstallMouseHook();
-        UnregisterGlobalHotkey();
+        _hotkey?.Dispose();
         _router.Clear();
         _cts.Dispose();
     }

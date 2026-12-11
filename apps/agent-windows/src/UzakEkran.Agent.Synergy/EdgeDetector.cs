@@ -15,7 +15,10 @@ namespace UzakEkran.Agent.Synergy;
 public sealed class EdgeDetector
 {
     private readonly ILogger<EdgeDetector> _logger;
-    private readonly SynergyConfig _config;
+    private readonly IOptions<SynergyConfig> _options;
+
+    // Read on every check so that a changed configuration applies immediately.
+    private SynergyConfig _config => _options.Value;
     private readonly IScreenLayoutManager _layoutManager;
 
     private ScreenLayout? _currentLayout;
@@ -29,7 +32,7 @@ public sealed class EdgeDetector
         IScreenLayoutManager layoutManager)
     {
         _logger = logger;
-        _config = config.Value;
+        _options = config;
         _layoutManager = layoutManager;
     }
 
@@ -70,16 +73,21 @@ public sealed class EdgeDetector
         if (currentScreen == null)
             return null;
 
-        var bounds = currentScreen.Bounds;
         var threshold = _config.EdgeThreshold;
 
-        // Check if cursor is near any edge
-        var edgeResult = IsNearEdge(cursorX, cursorY, currentScreen.Bounds, threshold);
-        if (!edgeResult.AtEdge || string.IsNullOrEmpty(edgeResult.Edge))
-            return null;
-
-        // Find adjacent screen in that direction
-        var targetScreen = _layoutManager.GetAdjacentScreen(_currentScreenId, edgeResult.Edge!);
+        // In a corner two edges are within the threshold; take the closest edge
+        // that actually has a neighbouring screen.
+        Screen? targetScreen = null;
+        (bool AtEdge, string? Edge, double Position) edgeResult = default;
+        foreach (var candidate in EdgesNear(cursorX, cursorY, currentScreen.Bounds, threshold))
+        {
+            targetScreen = _layoutManager.GetAdjacentScreen(_currentScreenId, candidate.Edge);
+            if (targetScreen != null)
+            {
+                edgeResult = (true, candidate.Edge, candidate.Position);
+                break;
+            }
+        }
         if (targetScreen == null)
             return null;
 
@@ -111,39 +119,21 @@ public sealed class EdgeDetector
     }
 
     /// <summary>
-    /// Checks if point is within edge threshold
+    /// Edges of <paramref name="bounds"/> within <paramref name="threshold"/> pixels
+    /// of the point, closest first, with the point's relative position (0..1) along each.
     /// </summary>
-    private (bool AtEdge, string? Edge, double Position) IsNearEdge(int x, int y, RectInt32 bounds, int threshold)
+    private static IEnumerable<(string Edge, double Position)> EdgesNear(int x, int y, RectInt32 bounds, int threshold)
     {
-        // Check left edge
-        if (x - bounds.X <= threshold)
-        {
-            var position = bounds.Height > 0 ? (double)(y - bounds.Y) / bounds.Height : 0.5;
-            return (true, "left", Math.Clamp(position, 0, 1));
-        }
+        var vertical = bounds.Height > 0 ? Math.Clamp((double)(y - bounds.Y) / bounds.Height, 0, 1) : 0.5;
+        var horizontal = bounds.Width > 0 ? Math.Clamp((double)(x - bounds.X) / bounds.Width, 0, 1) : 0.5;
 
-        // Check right edge
-        if (bounds.Right - x <= threshold)
-        {
-            var position = bounds.Height > 0 ? (double)(y - bounds.Y) / bounds.Height : 0.5;
-            return (true, "right", Math.Clamp(position, 0, 1));
-        }
+        var edges = new List<(string Edge, double Position, int Distance)>();
+        if (x - bounds.X <= threshold) edges.Add(("left", vertical, x - bounds.X));
+        if (bounds.Right - x <= threshold) edges.Add(("right", vertical, bounds.Right - x));
+        if (y - bounds.Y <= threshold) edges.Add(("top", horizontal, y - bounds.Y));
+        if (bounds.Bottom - y <= threshold) edges.Add(("bottom", horizontal, bounds.Bottom - y));
 
-        // Check top edge
-        if (y - bounds.Y <= threshold)
-        {
-            var position = bounds.Width > 0 ? (double)(x - bounds.X) / bounds.Width : 0.5;
-            return (true, "top", Math.Clamp(position, 0, 1));
-        }
-
-        // Check bottom edge
-        if (bounds.Bottom - y <= threshold)
-        {
-            var position = bounds.Width > 0 ? (double)(x - bounds.X) / bounds.Width : 0.5;
-            return (true, "bottom", Math.Clamp(position, 0, 1));
-        }
-
-        return (false, null, 0);
+        return edges.OrderBy(e => e.Distance).Select(e => (e.Edge, e.Position));
     }
 
     /// <summary>

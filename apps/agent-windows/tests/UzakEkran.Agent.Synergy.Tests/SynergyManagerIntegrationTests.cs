@@ -30,6 +30,13 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
     private readonly Mock<IInputInjector> _inputInjectorMock;
     private SynergyManager? _synergyManager;
     private readonly List<byte[]> _sentMessages = new();
+    private readonly string _layoutFile;
+
+    /// <summary>
+    /// HandleMessageAsync takes the payload only; the transport strips the
+    /// 42-byte frame header (version, type, length, message id) first.
+    /// </summary>
+    private static byte[] PayloadOf(byte[] frame) => frame[42..];
 
     public SynergyManagerIntegrationTests()
     {
@@ -50,9 +57,17 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         services.AddSingleton<ILogger<EdgeDetector>>(Mock.Of<ILogger<EdgeDetector>>());
         services.AddSingleton(_transportMock.Object);
         services.AddSingleton(_inputInjectorMock.Object);
-        services.AddSingleton<IScreenLayoutManager, ScreenLayoutManager>();
+        // Each test class instance gets its own layout file instead of %ProgramData%.
+        _layoutFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "UzakEkran.Tests", Guid.NewGuid().ToString("N"), "layout.json");
+        services.AddSingleton(sp => new ScreenLayoutManager(
+            sp.GetRequiredService<ILogger<ScreenLayoutManager>>(),
+            sp.GetRequiredService<IOptions<SynergyConfig>>(),
+            _layoutFile));
+        services.AddSingleton<IScreenLayoutManager>(sp => sp.GetRequiredService<ScreenLayoutManager>());
         services.AddSingleton<EdgeDetector>();
         services.AddSingleton<SynergyProtocol>();
+        // Never read the real mouse: on Windows it would drive edge crossings mid-test.
+        services.AddSingleton<ICursorPositionProvider>(TestCursor.Instance);
         services.AddSingleton<SynergyManager>();
 
         services.Configure<SynergyConfig>(c =>
@@ -278,7 +293,7 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         var cursorMsg = protocol.CreateCursorPosition("screen-remote", 1000, 500);
 
         // Act
-        await _synergyManager.HandleMessageAsync(SynergyMessageType.CursorPosition, cursorMsg, "msg-1");
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.CursorPosition, PayloadOf(cursorMsg), "msg-1");
         await Task.Delay(50);
 
         // Assert
@@ -303,7 +318,7 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         var warpMsg = protocol.CreateCursorWarp("screen-local", 500, 500, true, "screen-remote");
 
         // Act
-        await _synergyManager.HandleMessageAsync(SynergyMessageType.CursorWarp, warpMsg, "msg-1");
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.CursorWarp, PayloadOf(warpMsg), "msg-1");
         await Task.Delay(50);
 
         // Assert
@@ -327,7 +342,7 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         _synergyManager.ScreenSwitched += (screenId) => switchedScreen = screenId;
 
         // Act
-        await _synergyManager.HandleMessageAsync(SynergyMessageType.ScreenSwitch, switchMsg, "msg-1");
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.ScreenSwitch, PayloadOf(switchMsg), "msg-1");
         await Task.Delay(50);
 
         // Assert
@@ -350,11 +365,12 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         var keyMsg = protocol.CreateKeyEvent(0x41, new List<string> { "ctrl" }, true); // Ctrl+A down
 
         // Act
-        await _synergyManager.HandleMessageAsync(SynergyMessageType.KeyEvent, keyMsg, "msg-1");
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.KeyEvent, PayloadOf(keyMsg), "msg-1");
         await Task.Delay(50);
 
         // Assert
-        _inputInjectorMock.Verify(i => i.InjectKeyDown(0x41, 1, false), Times.Once);
+        // Scan code 0 lets the injector map it from the virtual key.
+        _inputInjectorMock.Verify(i => i.InjectKeyDown(0x41, 0, false), Times.Once);
     }
 
     [Fact]
@@ -377,7 +393,7 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         var keyMsg = protocol.CreateKeyEvent(0x41, new List<string>(), true);
 
         // Act
-        await _synergyManager.HandleMessageAsync(SynergyMessageType.KeyEvent, keyMsg, "msg-1");
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.KeyEvent, PayloadOf(keyMsg), "msg-1");
         await Task.Delay(50);
 
         // Assert
@@ -406,13 +422,56 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         var layoutMsg = protocol.CreateLayoutSync(newLayout);
 
         // Act
-        await _synergyManager.HandleMessageAsync(SynergyMessageType.LayoutSync, layoutMsg, "msg-1");
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.LayoutSync, PayloadOf(layoutMsg), "msg-1");
         await Task.Delay(50);
 
         // Assert
         _synergyManager.CurrentLayout.Should().NotBeNull();
-        _synergyManager.CurrentLayout!.Version.Should().Be(5);
+        // Saving bumps the version past the incoming one.
+        _synergyManager.CurrentLayout!.Version.Should().BeGreaterThan(5);
         _synergyManager.CurrentLayout.CurrentScreenId.Should().Be("screen-new");
+        System.IO.File.Exists(_layoutFile).Should().BeTrue("a layout from the panel must survive a restart");
+    }
+
+    [Fact]
+    public async Task HandleIncomingMessage_LayoutSync_KeepsLocalScreenAndLinks()
+    {
+        _synergyManager = _serviceProvider.GetRequiredService<SynergyManager>();
+        var protocol = _serviceProvider.GetRequiredService<SynergyProtocol>();
+
+        // The panel sends one layout to every agent; its currentScreenId is the panel's choice.
+        var fromPanel = CreateTestLayout();
+        fromPanel.Version = 7;
+        fromPanel.CurrentScreenId = "screen-remote";
+        fromPanel.Screens[0].Position = new ScreenPosition { Below = "screen-remote", XOffset = 0, YOffset = 0 };
+        fromPanel.Screens[1].Position = new ScreenPosition { Above = "screen-local", XOffset = 0, YOffset = 1080 };
+
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.LayoutSync, PayloadOf(protocol.CreateLayoutSync(fromPanel)), "msg-1");
+
+        var layout = _synergyManager.CurrentLayout!;
+        layout.CurrentScreenId.Should().Be("screen-local");
+        layout.Screens.Single(s => s.Id == "screen-local").Position.Below.Should().Be("screen-remote");
+        layout.Screens.Single(s => s.Id == "screen-remote").Position.YOffset.Should().Be(1080);
+    }
+
+    [Fact]
+    public async Task HandleIncomingMessage_LayoutSync_IgnoresOlderVersion()
+    {
+        _synergyManager = _serviceProvider.GetRequiredService<SynergyManager>();
+        var protocol = _serviceProvider.GetRequiredService<SynergyProtocol>();
+
+        var newer = CreateTestLayout();
+        newer.Version = 10;
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.LayoutSync, PayloadOf(protocol.CreateLayoutSync(newer)), "msg-1");
+        var saved = _synergyManager.CurrentLayout!.Version;
+
+        var stale = CreateTestLayout();
+        stale.Version = 3;
+        stale.Screens.RemoveAt(1);
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.LayoutSync, PayloadOf(protocol.CreateLayoutSync(stale)), "msg-2");
+
+        _synergyManager.CurrentLayout!.Version.Should().Be(saved);
+        _synergyManager.CurrentLayout.Screens.Should().HaveCount(2);
     }
 
     [Fact]
@@ -436,7 +495,7 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         var configMsg = protocol.CreateConfigUpdate(remoteConfig);
 
         // Act
-        await _synergyManager.HandleMessageAsync(SynergyMessageType.ConfigUpdate, configMsg, "msg-1");
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.ConfigUpdate, PayloadOf(configMsg), "msg-1");
         await Task.Delay(50);
 
         // Assert
@@ -461,7 +520,7 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         var heartbeatMsg = protocol.CreateHeartbeat("remote-computer");
 
         // Act
-        await _synergyManager.HandleMessageAsync(SynergyMessageType.Heartbeat, heartbeatMsg, "msg-1");
+        await _synergyManager.HandleMessageAsync(SynergyMessageType.Heartbeat, PayloadOf(heartbeatMsg), "msg-1");
         await Task.Delay(50);
 
         // Assert
@@ -489,7 +548,7 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         result.Should().NotBeNull();
         result!.Value.Type.Should().Be(SynergyMessageType.CursorPosition);
 
-        var payload = System.Text.Json.JsonSerializer.Deserialize<CursorPositionPayload>((string)result.Value.Payload);
+        var payload = SynergyProtocol.ParsePayload<CursorPositionPayload>((string)result.Value.Payload);
         payload!.X.Should().Be(100);
         payload.Y.Should().Be(200);
         payload.ScreenId.Should().Be("screen-local");

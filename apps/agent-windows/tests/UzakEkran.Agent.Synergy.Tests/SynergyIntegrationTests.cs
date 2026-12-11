@@ -35,6 +35,10 @@ public class SynergyIntegrationTests : IAsyncLifetime
     private readonly TestTransport _transportB;
     private SynergyManager? _managerA;
     private SynergyManager? _managerB;
+    private readonly SynergyConfig _configA;
+    private readonly SynergyConfig _configB;
+    private readonly string _layoutFileA;
+    private readonly string _layoutFileB;
 
     public SynergyIntegrationTests()
     {
@@ -56,11 +60,15 @@ public class SynergyIntegrationTests : IAsyncLifetime
         _transportA.Peer = _transportB;
         _transportB.Peer = _transportA;
 
-        var configA = CreateConfig("computer-A", "screen-A");
-        var configB = CreateConfig("computer-B", "screen-B");
+        _configA = CreateConfig("computer-A", "screen-A");
+        _configB = CreateConfig("computer-B", "screen-B");
 
-        _serviceProviderA = CreateServiceProvider(configA, _loggerMockA.Object, _transportA, _inputInjectorMockA.Object);
-        _serviceProviderB = CreateServiceProvider(configB, _loggerMockB.Object, _transportB, _inputInjectorMockB.Object);
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "UzakEkran.Tests", Guid.NewGuid().ToString("N"));
+        _layoutFileA = System.IO.Path.Combine(dir, "a", "layout.json");
+        _layoutFileB = System.IO.Path.Combine(dir, "b", "layout.json");
+
+        _serviceProviderA = CreateServiceProvider(_configA, _loggerMockA.Object, _transportA, _inputInjectorMockA.Object, _layoutFileA);
+        _serviceProviderB = CreateServiceProvider(_configB, _loggerMockB.Object, _transportB, _inputInjectorMockB.Object, _layoutFileB);
     }
 
     private SynergyConfig CreateConfig(string computerId, string screenId)
@@ -76,26 +84,33 @@ public class SynergyIntegrationTests : IAsyncLifetime
             FocusFollowsMouse = true,
             DebounceMs = 50,
             Hotkey = new HotkeyConfig { Modifiers = new List<string> { "ctrl", "alt", "shift" }, Key = "M" },
+            // Every agent knows the whole layout (normally shared via LayoutSync);
+            // each starts on its own screen.
             Layout = new ScreenLayout
             {
                 Screens = new List<Screen>
                 {
                     new Screen
                     {
-                        Id = screenId,
-                        ComputerId = computerId,
-                        Name = $"{computerId} Screen",
-                        Bounds = computerId == "computer-A"
-                            ? new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 }
-                            : new RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 },
+                        Id = "screen-A",
+                        ComputerId = "computer-A",
+                        Name = "computer-A Screen",
+                        Bounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
                         PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
-                        Position = new ScreenPosition
-                        {
-                            RightOf = computerId == "computer-A" ? otherScreenId : null,
-                            LeftOf = computerId == "computer-B" ? otherScreenId : null
-                        },
+                        Position = new ScreenPosition { RightOf = "screen-B" },
                         DpiScale = 1.0,
-                        IsPrimary = computerId == "computer-A"
+                        IsPrimary = true
+                    },
+                    new Screen
+                    {
+                        Id = "screen-B",
+                        ComputerId = "computer-B",
+                        Name = "computer-B Screen",
+                        Bounds = new RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 },
+                        PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
+                        Position = new ScreenPosition { LeftOf = "screen-A" },
+                        DpiScale = 1.0,
+                        IsPrimary = false
                     }
                 },
                 CurrentScreenId = screenId,
@@ -108,7 +123,8 @@ public class SynergyIntegrationTests : IAsyncLifetime
         SynergyConfig config,
         ILogger<SynergyManager> logger,
         ISynergyTransport transport,
-        IInputInjector inputInjector)
+        IInputInjector inputInjector,
+        string layoutFile)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -116,9 +132,16 @@ public class SynergyIntegrationTests : IAsyncLifetime
         services.AddSingleton<ILogger<EdgeDetector>>(Mock.Of<ILogger<EdgeDetector>>());
         services.AddSingleton(transport);
         services.AddSingleton(inputInjector);
-        services.AddSingleton<IScreenLayoutManager, ScreenLayoutManager>();
+        // Own layout file per agent instead of the shared %ProgramData% one.
+        services.AddSingleton(sp => new ScreenLayoutManager(
+            sp.GetRequiredService<ILogger<ScreenLayoutManager>>(),
+            sp.GetRequiredService<IOptions<SynergyConfig>>(),
+            layoutFile));
+        services.AddSingleton<IScreenLayoutManager>(sp => sp.GetRequiredService<ScreenLayoutManager>());
         services.AddSingleton<EdgeDetector>();
         services.AddSingleton<SynergyProtocol>();
+        // Never read the real mouse: on Windows it would drive edge crossings mid-test.
+        services.AddSingleton<ICursorPositionProvider>(TestCursor.Instance);
         services.AddSingleton<SynergyManager>();
         services.Configure<SynergyConfig>(c =>
         {
@@ -137,6 +160,8 @@ public class SynergyIntegrationTests : IAsyncLifetime
     {
         _managerA = _serviceProviderA.GetRequiredService<SynergyManager>();
         _managerB = _serviceProviderB.GetRequiredService<SynergyManager>();
+        _transportA.Manager = _managerA;
+        _transportB.Manager = _managerB;
 
         // Enable both managers
         _managerA.Enable();
@@ -193,7 +218,7 @@ public class SynergyIntegrationTests : IAsyncLifetime
 
         // Verify warp position on B
         var warpMsg = _transportB.Messages.First(m => m.Type == SynergyMessageType.CursorWarp);
-        var warpPayload = System.Text.Json.JsonSerializer.Deserialize<CursorWarpPayload>((string)warpMsg.Payload);
+        var warpPayload = SynergyProtocol.ParsePayload<CursorWarpPayload>((string)warpMsg.Payload);
         warpPayload!.TargetScreenId.Should().Be("screen-B");
         warpPayload.X.Should().Be(1920); // Left edge of screen B
         ((float)warpPayload.Y).Should().BeApproximately(540f, 5f);
@@ -226,7 +251,7 @@ public class SynergyIntegrationTests : IAsyncLifetime
 
         // Verify warp position on A
         var warpMsg = _transportA.Messages.First(m => m.Type == SynergyMessageType.CursorWarp);
-        var warpPayload = System.Text.Json.JsonSerializer.Deserialize<CursorWarpPayload>((string)warpMsg.Payload);
+        var warpPayload = SynergyProtocol.ParsePayload<CursorWarpPayload>((string)warpMsg.Payload);
         warpPayload!.TargetScreenId.Should().Be("screen-A");
         warpPayload.X.Should().Be(1920); // Right edge of screen A
         ((float)warpPayload.Y).Should().BeApproximately(540f, 5f);
@@ -338,13 +363,16 @@ public class SynergyIntegrationTests : IAsyncLifetime
         _managerA.SendKeyEvent(0x41, new List<string> { "ctrl" }, true); // Ctrl+A
         await Task.Delay(50);
 
-        // Assert - Key event sent to B
-        _transportA.Messages.Should().Contain(m => m.Type == SynergyMessageType.KeyEvent);
-        var keyMsg = _transportA.Messages.First(m => m.Type == SynergyMessageType.KeyEvent);
-        var keyPayload = System.Text.Json.JsonSerializer.Deserialize<KeyEventPayload>((string)keyMsg.Payload);
+        // Assert - Key event received by B (Messages holds what each side received)
+        _transportB.Messages.Should().Contain(m => m.Type == SynergyMessageType.KeyEvent);
+        var keyMsg = _transportB.Messages.First(m => m.Type == SynergyMessageType.KeyEvent);
+        var keyPayload = SynergyProtocol.ParsePayload<KeyEventPayload>((string)keyMsg.Payload);
         keyPayload!.KeyCode.Should().Be(0x41);
         keyPayload.Modifiers.Should().Contain("ctrl");
         keyPayload.Down.Should().BeTrue();
+
+        // ...and B typed it
+        _inputInjectorMockB.Verify(i => i.InjectKeyDown(0x41, 0, false), Times.Once);
     }
 
     [Fact]
@@ -389,9 +417,12 @@ public class SynergyIntegrationTests : IAsyncLifetime
         layoutManagerA.SaveLayout(originalLayoutA);
         layoutManagerB.SaveLayout(originalLayoutB);
 
-        // Create new managers (simulating restart)
-        var newManagerA = _serviceProviderA.GetRequiredService<SynergyManager>();
-        var newManagerB = _serviceProviderB.GetRequiredService<SynergyManager>();
+        // Restart: new service providers (new ScreenLayoutManager and SynergyManager)
+        // that read the same layout files.
+        using var restartedA = (ServiceProvider)CreateServiceProvider(_configA, _loggerMockA.Object, new TestTransport(), _inputInjectorMockA.Object, _layoutFileA);
+        using var restartedB = (ServiceProvider)CreateServiceProvider(_configB, _loggerMockB.Object, new TestTransport(), _inputInjectorMockB.Object, _layoutFileB);
+        using var newManagerA = restartedA.GetRequiredService<SynergyManager>();
+        using var newManagerB = restartedB.GetRequiredService<SynergyManager>();
 
         newManagerA.Enable();
         newManagerB.Enable();
@@ -439,7 +470,7 @@ public class SynergyIntegrationTests : IAsyncLifetime
         var lastX = -1;
         foreach (var msg in cursorMessages)
         {
-            var payload = System.Text.Json.JsonSerializer.Deserialize<CursorPositionPayload>((string)msg.Payload);
+            var payload = SynergyProtocol.ParsePayload<CursorPositionPayload>((string)msg.Payload);
             payload!.X.Should().BeGreaterThan(lastX); // Monotonically increasing
             lastX = payload.X;
         }
@@ -510,53 +541,86 @@ public class SynergyIntegrationTests : IAsyncLifetime
 /// <summary>
 /// Test transport that simulates network conditions
 /// </summary>
+/// <summary>
+/// In-memory link between two managers. <see cref="Messages"/> holds what this
+/// side has received; delivery is in send order, after <see cref="LatencyMs"/>.
+/// </summary>
 public class TestTransport : ISynergyTransport
 {
     public TestTransport? Peer { get; set; }
+    public SynergyManager? Manager { get; set; }
     public int LatencyMs { get; set; } = 0;
     public double PacketLossRate { get; set; } = 0;
     public List<TestMessage> Messages { get; } = new();
     private readonly Random _random = new();
+    private readonly object _lock = new();
+    private Task _delivery = Task.CompletedTask;
 
     public void Send(byte[] data)
     {
+        if (Peer == null) return;
+
         // Simulate packet loss
-        if (_random.NextDouble() < PacketLossRate)
+        double roll;
+        lock (_random) roll = _random.NextDouble();
+        if (roll < PacketLossRate)
             return;
 
-        var protocol = new SynergyProtocol(Mock.Of<ILogger<SynergyProtocol>>());
-        var result = protocol.Deserialize(data);
-
-        if (result.HasValue)
+        if (LatencyMs <= 0)
         {
-            var msg = new TestMessage
-            {
-                Type = result.Value.Type,
-                Payload = (string)result.Value.Payload,
-                MessageId = result.Value.MessageId
-            };
-            Messages.Add(msg);
+            Peer.Receive(data);
+            return;
+        }
 
-            // Deliver to peer with latency
-            if (Peer != null)
+        var deliverAt = DateTime.UtcNow.AddMilliseconds(LatencyMs);
+        lock (_lock)
+        {
+            _delivery = _delivery.ContinueWith(async _ =>
             {
-                Task.Run(async () =>
-                {
-                    if (LatencyMs > 0)
-                        await Task.Delay(LatencyMs);
-                    Peer.Receive(data);
-                });
-            }
+                var wait = deliverAt - DateTime.UtcNow;
+                if (wait > TimeSpan.Zero) await Task.Delay(wait);
+                Peer.Receive(data);
+            }).Unwrap();
         }
     }
 
     internal void Receive(byte[] data)
     {
-        // Called by peer to deliver message
-        // In real test, this would be handled by the manager's message handler
+        var protocol = new SynergyProtocol(Mock.Of<ILogger<SynergyProtocol>>());
+        var result = protocol.Deserialize(data);
+        if (!result.HasValue) return;
+
+        lock (Messages)
+        {
+            Messages.Add(new TestMessage
+            {
+                Type = result.Value.Type,
+                Payload = (string)result.Value.Payload,
+                MessageId = result.Value.MessageId
+            });
+        }
+
+        // Hand the payload to the receiving manager, as WebRtcClient does.
+        Manager?.HandleMessageAsync(result.Value.Type, data[42..], result.Value.MessageId).GetAwaiter().GetResult();
     }
 
-    public void Clear() => Messages.Clear();
+    public void Clear()
+    {
+        lock (Messages) Messages.Clear();
+    }
+}
+
+/// <summary>Cursor source for tests; the position is set explicitly or unavailable.</summary>
+public sealed class TestCursor : ICursorPositionProvider
+{
+    public static TestCursor Instance { get; } = new();
+    public System.Drawing.Point? Position { get; set; }
+
+    public bool TryGetPosition(out System.Drawing.Point position)
+    {
+        position = Position ?? default;
+        return Position.HasValue;
+    }
 }
 
 public class TestMessage

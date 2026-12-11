@@ -69,7 +69,7 @@ export function SynergySettingsPanel({
   if (!config) {
     return (
       <div className="p-4 text-center text-gray-500 dark:text-gray-400">
-        Loading...
+        Yükleniyor...
       </div>
     );
   }
@@ -80,9 +80,9 @@ export function SynergySettingsPanel({
       <div className="p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Synergy Mode</h3>
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Çoklu ekran (KVM)</h3>
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-              Control multiple computers with one keyboard and mouse
+              Tek klavye ve fareyle birden çok bilgisayarı yönetin
             </p>
           </div>
           <button
@@ -93,16 +93,16 @@ export function SynergySettingsPanel({
                 : 'bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600'
             }`}
           >
-            {isEnabled ? 'Enabled' : 'Disabled'}
+            {isEnabled ? 'Açık' : 'Kapalı'}
           </button>
         </div>
       </div>
 
       {/* Hotkey Configuration */}
       <div className="p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
-        <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Toggle Hotkey</h3>
+        <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Aç/kapat kısayolu</h3>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Press the key combination to set a new hotkey. Default: Ctrl+Alt+Shift+M
+          Yeni kısayol için tuş birleşimine basın. Varsayılan: Ctrl+Alt+Shift+M
         </p>
         <div className="flex items-center gap-4">
           <div
@@ -116,7 +116,7 @@ export function SynergySettingsPanel({
                 : 'border-gray-200 dark:border-gray-600 hover:border-gray-300 dark:hover:border-gray-500'
             }`}
             role="button"
-            aria-label={captureHotkey ? 'Press key combination...' : 'Click to set hotkey'}
+            aria-label={captureHotkey ? 'Tuş birleşimine basın...' : 'Kısayolu ayarlamak için tıklayın'}
           >
             {hotkeyModifiers.map((mod) => (
               <kbd key={mod} className="px-2 py-0.5 text-xs font-medium bg-white dark:bg-gray-600 border border-gray-200 dark:border-gray-500 rounded">
@@ -128,7 +128,7 @@ export function SynergySettingsPanel({
               {hotkeyKey}
             </kbd>
             {captureHotkey && (
-              <span className="text-xs text-blue-600 dark:text-blue-400 animate-pulse">Press keys...</span>
+              <span className="text-xs text-blue-600 dark:text-blue-400 animate-pulse">Tuşlara basın...</span>
             )}
           </div>
           <button
@@ -139,7 +139,7 @@ export function SynergySettingsPanel({
             }}
             className="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
           >
-            Reset to default
+            Varsayılana dön
           </button>
         </div>
       </div>
@@ -148,7 +148,7 @@ export function SynergySettingsPanel({
       <div className="p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
         <div className="flex items-center justify-between mb-2">
           <div>
-            <h3 id="edge-threshold-label" className="text-lg font-semibold text-gray-900 dark:text-white">Edge Threshold</h3>
+            <h3 id="edge-threshold-label" className="text-lg font-semibold text-gray-900 dark:text-white">Kenar eşiği</h3>
             <p className="text-sm text-gray-500 dark:text-gray-400">
               Distance from screen edge (in pixels) to trigger screen switch
             </p>
@@ -167,20 +167,20 @@ export function SynergySettingsPanel({
           className="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
         />
         <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-1">
-          <span>1px (sensitive)</span>
-          <span>50px (requires deliberate movement)</span>
+          <span>1px (hassas)</span>
+          <span>50px (bilinçli hareket gerekir)</span>
         </div>
       </div>
 
       {/* Feature Toggles */}
       <div className="p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
-        <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Features</h3>
+        <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Özellikler</h3>
         <div className="space-y-4">
           <label className="flex items-center justify-between">
             <div>
-              <span className="font-medium text-gray-900 dark:text-white">Cursor Warping</span>
+              <span className="font-medium text-gray-900 dark:text-white">İmleci taşı</span>
               <p className="text-sm text-gray-500 dark:text-gray-400">
-                Automatically move cursor to adjacent screen when hitting edge
+                Kenara gelince imleç komşu ekrana geçer
               </p>
             </div>
             <input
@@ -193,9 +193,9 @@ export function SynergySettingsPanel({
 
           <label className="flex items-center justify-between">
             <div>
-              <span className="font-medium text-gray-900 dark:text-white">Focus Follows Mouse</span>
+              <span className="font-medium text-gray-900 dark:text-white">Klavye fareyi izler</span>
               <p className="text-sm text-gray-500 dark:text-gray-400">
-                Keyboard input follows cursor to the active screen
+                Klavye girdisi imlecin bulunduğu ekrana gider
               </p>
             </div>
             <input
@@ -212,7 +212,7 @@ export function SynergySettingsPanel({
       <div className="p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
         <div className="flex items-center justify-between mb-2">
           <div>
-            <h3 id="edge-debounce-label" className="text-lg font-semibold text-gray-900 dark:text-white">Edge Debounce</h3>
+            <h3 id="edge-debounce-label" className="text-lg font-semibold text-gray-900 dark:text-white">Kenar bekleme süresi</h3>
             <p className="text-sm text-gray-500 dark:text-gray-400">
               Minimum time between edge detections to prevent flickering
             </p>
@@ -232,29 +232,29 @@ export function SynergySettingsPanel({
           className="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
         />
         <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-1">
-          <span>0ms (instant)</span>
-          <span>200ms (very stable)</span>
+          <span>0ms (anında)</span>
+          <span>200ms (çok kararlı)</span>
         </div>
       </div>
 
       {/* Current Layout Info */}
       <div className="p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
-        <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-3">Current Layout</h3>
+        <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-3">Geçerli düzen</h3>
         <div className="grid grid-cols-2 gap-4 text-sm">
           <div>
-            <span className="text-gray-500 dark:text-gray-400">Screens:</span>
+            <span className="text-gray-500 dark:text-gray-400">Ekranlar:</span>
             <span className="ml-2 font-mono text-gray-900 dark:text-white">{config.layout.screens.length}</span>
           </div>
           <div>
-            <span className="text-gray-500 dark:text-gray-400">Active Screen:</span>
-            <span className="ml-2 font-mono text-gray-900 dark:text-white">{config.layout.currentScreenId || 'None'}</span>
+            <span className="text-gray-500 dark:text-gray-400">Etkin ekran:</span>
+            <span className="ml-2 font-mono text-gray-900 dark:text-white">{config.layout.currentScreenId || 'Yok'}</span>
           </div>
           <div>
-            <span className="text-gray-500 dark:text-gray-400">Version:</span>
+            <span className="text-gray-500 dark:text-gray-400">Sürüm:</span>
             <span className="ml-2 font-mono text-gray-900 dark:text-white">{config.layout.version}</span>
           </div>
           <div>
-            <span className="text-gray-500 dark:text-gray-400">DPI Scales:</span>
+            <span className="text-gray-500 dark:text-gray-400">DPI ölçekleri:</span>
             <span className="ml-2 font-mono text-gray-900 dark:text-white">
               {config.layout.screens.map((s) => `${s.name}: ${s.dpiScale}x`).join(', ')}
             </span>
@@ -269,8 +269,8 @@ export function SynergySettingsPanel({
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <div>
-            <p className="font-medium">Global Hotkey: <kbd className="px-1.5 py-0.5 bg-white/50 dark:bg-white/10 rounded">{hotkeyModifiers.map(m => m === 'ctrl' ? 'Ctrl' : m === 'alt' ? 'Alt' : m === 'shift' ? 'Shift' : 'Meta').join(' + ')} + {hotkeyKey}</kbd></p>
-            <p className="text-sm opacity-80">Works system-wide when Synergy is enabled and agent has focus</p>
+            <p className="font-medium">Genel kısayol: <kbd className="px-1.5 py-0.5 bg-white/50 dark:bg-white/10 rounded">{hotkeyModifiers.map(m => m === 'ctrl' ? 'Ctrl' : m === 'alt' ? 'Alt' : m === 'shift' ? 'Shift' : 'Meta').join(' + ')} + {hotkeyKey}</kbd></p>
+            <p className="text-sm opacity-80">Çoklu ekran açıkken ajanın çalıştığı bilgisayarda her yerde çalışır</p>
           </div>
         </div>
       </div>

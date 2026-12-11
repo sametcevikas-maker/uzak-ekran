@@ -25,6 +25,7 @@ using MeshVpnModels = UzakEkran.Agent.MeshVpn.Models;
 using UzakEkran.Agent.MeshVpn.ControlPlane;
 using UzakEkran.Agent.MeshVpn.Crypto;
 using UzakEkran.Agent.Network;
+using UzakEkran.Agent.Input.Clipboard;
 using UzakEkran.Agent.Synergy;
 using UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
@@ -119,6 +120,7 @@ internal sealed class Program
             builder.Services.Configure<UpdaterConfig>(builder.Configuration.GetSection("Agent:Updater"));
             builder.Services.Configure<LoggingConfig>(builder.Configuration.GetSection("Agent:Logging"));
             builder.Services.Configure<SynergyConfig>(builder.Configuration.GetSection("Agent:Synergy"));
+            builder.Services.Configure<ClipboardSyncConfig>(builder.Configuration.GetSection("Agent:Clipboard"));
             builder.Services.Configure<MeshVpnConfig>(builder.Configuration.GetSection("Agent:MeshVpn"));
             builder.Services.Configure<MeshVpnModels.MeshVpnSecurityConfig>(builder.Configuration.GetSection("Agent:MeshVpn:Security"));
             builder.Services.Configure<MeshVpnModels.NatTraversalConfig>(builder.Configuration.GetSection("Agent:MeshVpn:NatTraversal"));
@@ -152,11 +154,7 @@ internal sealed class Program
             });
 
             // Synergy services
-            builder.Services.AddSingleton<ScreenLayoutManager>();
-            builder.Services.AddSingleton<EdgeDetector>();
-            builder.Services.AddSingleton<SynergyProtocol>();
-            builder.Services.AddSingleton<SynergyManager>();
-            builder.Services.AddHostedService<SynergyManager>();
+            builder.Services.AddSynergy();
 
             // Mesh VPN services
             builder.Services.AddHttpClient<MtlsClient>();
@@ -179,6 +177,8 @@ internal sealed class Program
                 sp.GetRequiredService<ILogger<ControlPlaneAuthClient>>()));
             builder.Services.AddSingleton<ICapturer, WgcCapturer>();
             builder.Services.AddSingleton<IInputInjector, InputInjector>();
+            builder.Services.AddSingleton<IClipboardAccess, WindowsClipboard>();
+            builder.Services.AddSingleton<ClipboardSyncService>();
             builder.Services.AddSingleton<WebRtcClient>(sp => new WebRtcClient(
                 sp.GetRequiredService<ILogger<WebRtcClient>>(),
                 sp.GetRequiredService<IOptions<NetworkConfig>>(),
@@ -187,7 +187,8 @@ internal sealed class Program
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(WebRtcClient)),
                 sp.GetRequiredService<IVideoEncoder>(),
                 sp.GetRequiredService<BitrateController>(),
-                authClient: sp.GetRequiredService<ControlPlaneAuthClient>()));
+                authClient: sp.GetRequiredService<ControlPlaneAuthClient>(),
+                clipboardSync: sp.GetRequiredService<ClipboardSyncService>()));
             // Register WebRtcClient as ISynergyTransport for SynergyManager
             builder.Services.AddSingleton<ISynergyTransport>(sp => sp.GetRequiredService<WebRtcClient>());
             builder.Services.AddSingleton<AutoUpdater>();
@@ -203,6 +204,15 @@ internal sealed class Program
             }
 
             var host = builder.Build();
+
+            // SynergyManager sends through WebRtcClient (ISynergyTransport), so WebRtcClient
+            // cannot take it in its constructor. Attach it once both exist so that incoming
+            // "synergy" data-channel messages reach the manager.
+            host.Services.GetRequiredService<WebRtcClient>()
+                .AttachSynergyManager(host.Services.GetRequiredService<SynergyManager>());
+
+            // Shared clipboard (roadmap 3.4-3.6): watch the local clipboard for the agent's lifetime.
+            host.Services.GetRequiredService<ClipboardSyncService>().Start();
 
             // Initialize directories
             InitializeDirectories(host.Services.GetRequiredService<ILogger<Program>>());

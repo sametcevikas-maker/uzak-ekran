@@ -165,9 +165,10 @@ docker-compose -f infra/docker/docker-compose.yml up -d
 - [ ] Synergy Protocol v2 implementation
 - [ ] Edge-based switching
 - [ ] Relative mouse warp
-- [ ] Unified Clipboard (Text, RTF, HTML, Images, Files)
-- [ ] Clipboard Loop Prevention
-- [ ] Secret Detection (1Password, Bitwarden)
+- [x] Unified Clipboard: Text, RTF, HTML, Images (Files → Faz 4 dosya transferiyle)
+- [x] Clipboard Loop Prevention (origin + sıra numarası + yankı bastırma)
+- [x] Secret Detection (Windows'un "ExcludeClipboardContentFromMonitorProcessing" / "CanIncludeInClipboardHistory" işaretleri; varsayılan olarak gönderilmez)
+- [x] Panel: sürükle-bırak ekran düzeni editörü (komşuluk yerleşimden hesaplanır, bağlı ajanlara gönderilir; ajan düzeni kaydeder)
 
 ### 📁 Faz 4: Dosya Transferi (Hafta 14-16)
 - [ ] File Transfer Protocol over WebRTC DataChannel

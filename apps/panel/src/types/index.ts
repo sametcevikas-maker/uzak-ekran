@@ -76,7 +76,14 @@ export interface FileTransfer {
 export interface ClipboardItem {
   id: string;
   type: 'text' | 'image' | 'files';
+  /** Plain text, or a PNG data URL for image items. */
   content: string;
+  /** HTML version of a text item, when the source provided one. */
+  html?: string;
+  /** PNG data URL of an image that came with text. */
+  imageUrl?: string;
+  /** The source application (e.g. a password manager) marked it as sensitive. */
+  secret?: boolean;
   timestamp: string;
   sourceComputerId: string;
   synced: boolean;

@@ -9,7 +9,9 @@
     "lint": "next lint",
     "type-check": "tsc --noEmit",
     "test": "jest",
-    "test:watch": "jest --watch"
+    "test:watch": "jest --watch",
+    "test:clipboard": "node --experimental-transform-types --no-warnings --test tests/clipboard-protocol.test.mjs",
+    "test:synergy": "node --experimental-transform-types --no-warnings --test tests/synergy-arrange.test.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
