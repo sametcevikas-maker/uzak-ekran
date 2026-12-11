@@ -35,15 +35,26 @@ const nextConfig = {
       },
     ];
   },
+  // Rewrite hedefleri `next build` sırasında routes-manifest'e yazılır; çalışma
+  // anında (next start / docker run) verilen ortam değişkenleri bunları değiştirmez.
+  // Docker'da adresler derleme argümanıyla gelir (bkz. Dockerfile ve
+  // infra/docker/docker-compose.yml). CONTROL_PLANE_URL / DERP_URL yalnızca sunucu
+  // tarafında kullanılır; NEXT_PUBLIC_* eski .env.local dosyaları için geri dönüş.
   async rewrites() {
+    const controlPlane =
+      process.env.CONTROL_PLANE_URL ||
+      process.env.NEXT_PUBLIC_CONTROL_PLANE_URL ||
+      'http://localhost:8080';
+    const derp =
+      process.env.DERP_URL || process.env.NEXT_PUBLIC_DERP_URL || 'http://localhost:8081';
     return [
       {
         source: '/api/control-plane/:path*',
-        destination: `${process.env.NEXT_PUBLIC_CONTROL_PLANE_URL || 'http://localhost:8080'}/api/v1/:path*`,
+        destination: `${controlPlane}/api/v1/:path*`,
       },
       {
         source: '/api/derp/:path*',
-        destination: `${process.env.NEXT_PUBLIC_DERP_URL || 'http://localhost:8081'}/:path*`,
+        destination: `${derp}/:path*`,
       },
     ];
   },

@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# docker compose ile ayağa kalkan control-plane + DERP + panel için uçtan uca
+# duman testi. CI'daki "Docker Build Test" işi bunu çalıştırır; yerelde de olur:
+#
+#   cd infra/docker
+#   docker compose up -d --build control-plane derp panel
+#   UZEK_ADMIN_EMAIL=... UZEK_ADMIN_PASSWORD=... UZEK_ENROLLMENT_KEY=... ./e2e-smoke.sh
+#
+# Değişkenler compose'a verilenlerle aynı olmalı. Adresler farklıysa
+# CP_URL / DERP_URL / PANEL_URL ile değiştirilebilir.
+set -uo pipefail
+
+CP_URL=${CP_URL:-http://localhost:8080}
+DERP_URL=${DERP_URL:-https://localhost:8081}
+PANEL_URL=${PANEL_URL:-http://localhost:3000}
+: "${UZEK_ADMIN_EMAIL:?UZEK_ADMIN_EMAIL gerekli}"
+: "${UZEK_ADMIN_PASSWORD:?UZEK_ADMIN_PASSWORD gerekli}"
+: "${UZEK_ENROLLMENT_KEY:?UZEK_ENROLLMENT_KEY gerekli}"
+
+body=$(mktemp)
+trap 'rm -f "$body"' EXIT
+failures=0
+
+# HTTP durum kodunu yazar, gövdeyi $body'ye koyar.
+http() { curl -sk -o "$body" -w '%{http_code}' --max-time 15 "$@"; }
+
+check() {
+  local name=$1 expected=$2 actual=$3
+  if [ "$actual" = "$expected" ]; then
+    echo "ok    $name ($actual)"
+  else
+    echo "HATA  $name: beklenen $expected, gelen $actual"
+    head -c 300 "$body"; echo
+    failures=$((failures + 1))
+  fi
+}
+
+json_field() { grep -o "\"$1\":\"[^\"]*\"" "$body" | head -1 | cut -d'"' -f4; }
+
+wait_for() {
+  local url=$1
+  for _ in $(seq 1 60); do
+    [ "$(http "$url")" = "200" ] && return 0
+    sleep 2
+  done
+  echo "HATA  $url 2 dakikada hazır olmadı"
+  return 1
+}
+
+wait_for "$CP_URL/healthz" || exit 1
+wait_for "$PANEL_URL/api/healthz" || exit 1
+
+check "control-plane /healthz" 200 "$(http "$CP_URL/healthz")"
+check "control-plane /metrics" 200 "$(http "$CP_URL/metrics")"
+check "derp /healthz" 200 "$(http "$DERP_URL/healthz")"
+check "panel /api/healthz" 200 "$(http "$PANEL_URL/api/healthz")"
+check "panel ana sayfa" 200 "$(http "$PANEL_URL/")"
+
+login() {
+  http -X POST -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$UZEK_ADMIN_EMAIL\",\"password\":\"$1\"}" "$2"
+}
+
+check "giriş, yanlış şifre" 401 "$(login "yanlis-sifre-$RANDOM" "$CP_URL/api/v1/auth/login")"
+check "giriş, control-plane'e doğrudan" 200 "$(login "$UZEK_ADMIN_PASSWORD" "$CP_URL/api/v1/auth/login")"
+
+# Panelin /api/control-plane/* yönlendirmesi compose ağındaki control-plane'e gitmeli
+check "giriş, panel üzerinden" 200 "$(login "$UZEK_ADMIN_PASSWORD" "$PANEL_URL/api/control-plane/auth/login")"
+token=$(json_field access_token)
+if [ -z "$token" ]; then
+  echo "HATA  panel girişinden access_token gelmedi"
+  failures=$((failures + 1))
+fi
+
+check "/auth/me, panel üzerinden" 200 "$(http -H "Authorization: Bearer $token" "$PANEL_URL/api/control-plane/auth/me")"
+check "/auth/me, token'sız" 401 "$(http "$CP_URL/api/v1/auth/me")"
+
+node_id="e2e-node-$RANDOM"
+register() {
+  http -X POST -H 'Content-Type: application/json' "$@" \
+    -d "{\"node_id\":\"$node_id\",\"public_key\":\"e2e-test-key\",\"hostname\":\"e2e\"}" \
+    "$CP_URL/api/v1/register"
+}
+check "ajan kaydı, anahtarsız" 401 "$(register)"
+check "ajan kaydı, kayıt anahtarıyla" 200 "$(register -H "X-Enrollment-Key: $UZEK_ENROLLMENT_KEY")"
+
+check "düğüm listesi, panel üzerinden" 200 "$(http -H "Authorization: Bearer $token" "$PANEL_URL/api/control-plane/nodes")"
+if grep -q "\"$node_id\"" "$body"; then
+  echo "ok    yeni düğüm listede ($node_id)"
+else
+  echo "HATA  $node_id düğüm listesinde yok"
+  failures=$((failures + 1))
+fi
+
+if [ "$failures" -gt 0 ]; then
+  echo "$failures kontrol başarısız"
+  exit 1
+fi
+echo "Tüm kontroller geçti"

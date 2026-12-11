@@ -172,48 +172,48 @@ jobs:
     name: Docker Build Test
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: infra/docker
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build Control Plane image
-        uses: docker/build-push-action@v5
-        with:
-          context: apps/control-plane
-          push: false
-          tags: uzakekran-control-plane:test
-          load: true
-
-      - name: Build DERP image
-        uses: docker/build-push-action@v5
-        with:
-          context: apps/derp
-          push: false
-          tags: uzakekran-derp:test
-          load: true
-
-      - name: Build Panel image
-        uses: docker/build-push-action@v5
-        with:
-          context: apps/panel
-          push: false
-          tags: uzakekran-panel:test
-          load: true
-
-      - name: Smoke test Panel image
+      - name: Validate compose and Prometheus config
         run: |
-          docker run --rm -d -p 3000:3000 --name panel-test uzakekran-panel:test
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost:3000/api/healthz; then echo; exit_code=0; break; fi
-            exit_code=1; sleep 2
-          done
-          docker logs panel-test | tail -20
-          docker stop panel-test
-          exit $exit_code
+          docker compose config -q
+          docker run --rm -v "$PWD/config:/cfg:ro" --entrypoint promtool \
+            prom/prometheus:v2.50.0 check config /cfg/prometheus.yml
+
+      # Yalnızca bu çalıştırmaya özel rastgele değerler; docker compose infra/docker/.env'i okur
+      - name: Create test secrets
+        run: |
+          {
+            echo "UZEK_ADMIN_EMAIL=e2e@uzak-ekran.local"
+            echo "UZEK_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+            echo "UZEK_JWT_SECRET=$(openssl rand -hex 32)"
+            echo "UZEK_ENROLLMENT_KEY=$(openssl rand -hex 16)"
+          } > .env
+
+      - name: Build images (control-plane, derp, panel)
+        run: docker compose build control-plane derp panel
+
+      - name: Start services
+        run: docker compose up -d --wait --wait-timeout 240 control-plane derp panel
+
+      - name: End-to-end smoke test
+        run: |
+          set -a; . ./.env; set +a
+          bash ./e2e-smoke.sh
+
+      - name: Service logs
+        if: always()
+        run: docker compose logs --no-color --tail 80 control-plane derp panel
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
 
   # ==========================================
   # Integration Tests (Two-Agent)
@@ -222,7 +222,7 @@ jobs:
     name: Two-Agent Integration Tests
     runs-on: windows-latest
     timeout-minutes: 45
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
 
     steps:
       - name: Checkout code
