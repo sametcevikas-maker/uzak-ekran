@@ -165,17 +165,12 @@ internal sealed class Program
             builder.Services.Configure<AudioConfig>(builder.Configuration.GetSection("Agent:Audio"));
 
             // Encoder services
+            // VP8 on libvpx; the factory falls back to it while H.264 (MediaFoundation) is not implemented.
+            // The video source initializes it with the real screen size when a peer connects.
             builder.Services.AddSingleton<CoreIVideoEncoder>(sp =>
             {
-                var logger = sp.GetRequiredService<ILogger<MediaFoundationH264Encoder>>();
+                var logger = sp.GetRequiredService<ILogger<SoftwareVp8Encoder>>();
                 var netConfig = sp.GetRequiredService<IOptions<NetworkConfig>>().Value;
-                if (netConfig.EnableHardwareEncoding && netConfig.PreferredCodec.Equals("h264", StringComparison.OrdinalIgnoreCase))
-                {
-                    var encoder = new MediaFoundationH264Encoder(logger);
-                    // Initialize with default values, will be reconfigured on connect
-                    encoder.Initialize(1920, 1080, netConfig.TargetFrameRate, netConfig.TargetBitrateKbps, 60);
-                    return encoder;
-                }
                 return VideoEncoderFactory.CreateBestEncoder(netConfig.PreferredCodec, netConfig.EnableHardwareEncoding, logger);
             });
 
