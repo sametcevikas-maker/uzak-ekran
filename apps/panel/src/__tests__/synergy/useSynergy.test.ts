@@ -37,7 +37,13 @@ jest.mock('@/lib/synergy/SynergyManager', () => {
   };
 });
 
-import { SynergyManager, __getCurrentMock, __resetMock } from '@/lib/synergy/SynergyManager';
+import { SynergyManager } from '@/lib/synergy/SynergyManager';
+
+// Yardımcılar yalnızca yukarıdaki sahte modülde var; tipleri gerçek modülde olmadığı için requireMock ile alınır.
+const { __getCurrentMock, __resetMock } = jest.requireMock('@/lib/synergy/SynergyManager') as {
+  __getCurrentMock: () => any;
+  __resetMock: () => void;
+};
 
 describe('useSynergy', () => {
   let mockManager: ReturnType<typeof createMockManager>;

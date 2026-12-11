@@ -94,7 +94,7 @@ export function ConnectModal({ isOpen, onClose, onConnect }: ConnectModalProps) 
           <div>
             <h2 className="text-2xl font-bold text-foreground">Bilgisayara Bağlan</h2>
             <p className="text-sm text-muted-foreground mt-1">
-              Bağlanmak istediğiniz bilgisayarın Node ID'sini girin
+              Bağlanmak istediğiniz bilgisayarın Node ID&apos;sini girin
             </p>
           </div>
           <button
@@ -228,7 +228,7 @@ export function ConnectModal({ isOpen, onClose, onConnect }: ConnectModalProps) 
               </li>
               <li className="flex items-start gap-2">
                 <WifiOff className="w-4 h-4 flex-shrink-0" />
-                <span>Firewall 8080 portunu engelliyor mu? (Windows: <code>New-NetFirewallRule -DisplayName "UzakEkran" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow</code>)</span>
+                <span>Firewall 8080 portunu engelliyor mu? (Windows: <code>New-NetFirewallRule -DisplayName &quot;UzakEkran&quot; -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow</code>)</span>
               </li>
               <li className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 flex-shrink-0" />

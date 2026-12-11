@@ -1,21 +1,23 @@
-# Single-stage build for Next.js
+# Next.js paneli (bağlam: apps/panel)
+#   docker build -t uzakekran-panel apps/panel
 FROM node:20-alpine
 
 WORKDIR /app
 
-# Install dependencies
+# Bağımlılıklar (peer çakışmaları için --legacy-peer-deps gerekiyor)
 COPY package*.json ./
-RUN npm install
+RUN npm install --legacy-peer-deps --no-audit --no-fund
 
-# Copy source code
+# Kaynak kod
 COPY . .
 
-# Build the application
+# Derleme
 RUN npm run build
 
-# Create non-root user
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+# Root olmayan kullanıcı
+RUN addgroup --system --gid 1001 nodejs \
+    && adduser --system --uid 1001 nextjs \
+    && chown -R nextjs:nodejs /app/.next
 
 USER nextjs
 
@@ -26,6 +28,7 @@ ENV HOSTNAME="0.0.0.0"
 ENV NODE_ENV=production
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-    CMD wget -q --spider http://localhost:3000/healthz || exit 1
+    CMD wget -q --spider http://127.0.0.1:3000/api/healthz || exit 1
 
-CMD ["node", ".next/standalone/server.js"]
+# next.config.js'te standalone çıktı kapalı; next start ile çalışır.
+CMD ["node_modules/.bin/next", "start", "-H", "0.0.0.0", "-p", "3000"]
