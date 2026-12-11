@@ -327,4 +327,59 @@ public sealed class FileTransferServiceTests : IDisposable
         Assert.False(s.HandleMessage(new byte[] { 0x10, 0, 0 }));
         Assert.True(s.HandleMessage(new byte[] { 0x42, 1 })); // ours, but malformed: ignored
     }
+
+    [Fact]
+    public void Pushed_file_is_offered_and_sent_after_the_panel_accepts()
+    {
+        var data = RandomNumberGenerator.GetBytes(3000);
+        var path = Path.Combine(_root, "gonder.txt"); // outside AllowedRoots: pushing is the user's own choice
+        File.WriteAllBytes(path, data);
+        using var s = Create(c => c.WindowBytes = 100_000);
+
+        var id = s.SendFile(path);
+        var offer = Next(FileMessageType.Offer);
+        Assert.Equal(id, offer.Id);
+        Assert.Equal("gonder.txt", offer.Text);
+        Assert.Equal(1, s.PendingPushCount);
+
+        s.HandleMessage(FileTransferProtocol.Accept(id, 0));
+        Assert.Equal(SHA256.HashData(data), Next(FileMessageType.Complete).Data);
+        s.HandleMessage(FileTransferProtocol.Result(id, FileTransferStatus.Ok));
+        Assert.Equal(0, s.PendingPushCount);
+    }
+
+    [Fact]
+    public void Pushed_offers_are_repeated_when_the_panel_connects()
+    {
+        var path = Path.Combine(_root, "a.txt");
+        File.WriteAllText(path, "x");
+        using var s = Create();
+        var id = s.SendFile(path);
+        Next(FileMessageType.Offer);
+
+        s.PeerConnected();
+        Assert.Equal(id, Next(FileMessageType.Offer).Id);
+    }
+
+    [Fact]
+    public void Declined_push_is_forgotten()
+    {
+        var path = Path.Combine(_root, "a.txt");
+        File.WriteAllText(path, "x");
+        using var s = Create();
+        var id = s.SendFile(path);
+        Next(FileMessageType.Offer);
+        s.HandleMessage(FileTransferProtocol.Result(id, FileTransferStatus.Rejected, "hayır"));
+        Assert.Equal(0, s.PendingPushCount);
+        s.PeerConnected();
+        Assert.False(_sent.TryTake(out var m, 200) && m.Type == FileMessageType.Offer && m.Id == id);
+    }
+
+    [Fact]
+    public void Pushing_a_missing_or_relative_path_throws()
+    {
+        using var s = Create();
+        Assert.Throws<FileNotFoundException>(() => s.SendFile(Path.Combine(_root, "yok.txt")));
+        Assert.Throws<ArgumentException>(() => s.SendFile("goreli.txt"));
+    }
 }

@@ -36,6 +36,12 @@ public sealed class FileTransferConfig
     /// <summary>Acknowledge received data at least this often, in bytes.</summary>
     public int AckEveryBytes { get; set; } = 256 * 1024;
 
+    /// <summary>
+    /// Add "Send to → Uzak Ekran paneline gönder" and a right-click verb in Explorer
+    /// for the signed-in user when the agent starts interactively (roadmap 4.3).
+    /// </summary>
+    public bool ShellIntegration { get; set; } = true;
+
     /// <summary>Most entries returned for one folder.</summary>
     public int MaxListEntries { get; set; } = 5000;
 

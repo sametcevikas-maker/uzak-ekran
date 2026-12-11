@@ -25,7 +25,7 @@ export interface FileSource {
   read(offset: number, length: number): Promise<Uint8Array>;
 }
 
-export type TransferStatus = 'pending' | 'transferring' | 'paused' | 'completed' | 'failed' | 'cancelled';
+export type TransferStatus = 'offered' | 'pending' | 'transferring' | 'paused' | 'completed' | 'failed' | 'cancelled';
 
 export interface TransferInfo {
   id: string;
@@ -60,6 +60,12 @@ export interface EngineEvents {
   send(bytes: Uint8Array): void;
   onUpdate?(info: TransferInfo): void;
   onDownloaded?(info: TransferInfo, blob: Blob): void;
+  /**
+   * A file the agent offers on its own (Explorer "Send to", roadmap 4.3). When
+   * set, such offers wait in status 'offered' for acceptIncoming or
+   * declineIncoming; without it they are refused.
+   */
+  onIncomingOffer?(info: TransferInfo): void;
 }
 
 interface Base {
@@ -131,16 +137,8 @@ export class FileTransferEngine {
   download(remotePath: string, name?: string): string {
     const id = newTransferId();
     const fallback = name ?? remotePath.split(/[\\/]/).filter(Boolean).pop() ?? 'dosya';
-    const down: Download = {
-      info: { ...this.newInfo(id, 'download', fallback, 0), remotePath },
-      samples: [],
-      hasher: new Sha256(),
-      blobs: [],
-      parts: [],
-      partBytes: 0,
-      lastAck: 0,
-      offered: false,
-    };
+    const down = this.newDownload(id, fallback, 0);
+    down.info.remotePath = remotePath;
     this.downloads.set(id, down);
     this.emit(down);
     this.send({ type: FileMsg.Download, id, path: remotePath });
@@ -158,6 +156,22 @@ export class FileTransferEngine {
       this.lists.set(id, { resolve, reject, timer });
       this.send({ type: FileMsg.List, id, path });
     });
+  }
+
+  /** Accepts a file the agent offered on its own. */
+  acceptIncoming(id: string) {
+    const down = this.downloads.get(id);
+    if (!down || down.info.status !== 'offered') return;
+    down.info.status = 'pending';
+    this.onOffer(id, down.info.size, down.info.name);
+  }
+
+  /** Declines a file the agent offered on its own. */
+  declineIncoming(id: string) {
+    const down = this.downloads.get(id);
+    if (!down || down.info.status !== 'offered') return;
+    this.send({ type: FileMsg.Result, id, status: FileStatus.Rejected, message: 'Kullanıcı reddetti' });
+    this.finish(down, 'cancelled', 'Reddedildi');
   }
 
   pause(id: string) {
@@ -200,7 +214,8 @@ export class FileTransferEngine {
       this.send({ type: FileMsg.Offer, id: up.info.id, size: up.source.size, name: up.source.name });
     }
     for (const down of Array.from(this.downloads.values())) {
-      if (isFinal(down.info.status)) continue;
+      // Files the agent pushed have no path: the agent offers them again itself.
+      if (isFinal(down.info.status) || !down.info.remotePath) continue;
       this.send({ type: FileMsg.Download, id: down.info.id, path: down.info.remotePath! });
     }
   }
@@ -359,10 +374,24 @@ export class FileTransferEngine {
   // ---- Download side ----------------------------------------------------
 
   private onOffer(id: string, size: number, name: string) {
-    const down = this.downloads.get(id);
+    let down = this.downloads.get(id);
+    if (!down && this.events.onIncomingOffer) {
+      down = this.newDownload(id, name, size);
+      down.info.status = 'offered';
+      this.downloads.set(id, down);
+      this.emit(down);
+      this.events.onIncomingOffer({ ...down.info });
+      return;
+    }
     if (!down || isFinal(down.info.status)) {
-      // The panel only accepts files it asked for.
+      // Without onIncomingOffer the panel only accepts files it asked for.
       this.send({ type: FileMsg.Result, id, status: FileStatus.Rejected, message: 'İstenmeyen dosya' });
+      return;
+    }
+    if (down.info.status === 'offered') {
+      // Offered again after a reconnect: still waiting for the user.
+      down.info.size = size;
+      down.info.name = name || down.info.name;
       return;
     }
     if (down.offered && size !== down.info.size) {
@@ -479,6 +508,19 @@ export class FileTransferEngine {
       t.info.speed = Math.max(0, (t.info.transferred - first.bytes) / dt);
       t.info.eta = t.info.speed > 0 ? (t.info.size - t.info.transferred) / t.info.speed : null;
     }
+  }
+
+  private newDownload(id: string, name: string, size: number): Download {
+    return {
+      info: this.newInfo(id, 'download', name, size),
+      samples: [],
+      hasher: new Sha256(),
+      blobs: [],
+      parts: [],
+      partBytes: 0,
+      lastAck: 0,
+      offered: false,
+    };
   }
 
   private newInfo(id: string, direction: 'upload' | 'download', name: string, size: number): TransferInfo {

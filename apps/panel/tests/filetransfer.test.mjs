@@ -266,3 +266,46 @@ test('uri-list from the agent turns into Windows paths', async () => {
     { name: 'a#b.txt', path: 'D:\\a#b.txt' },
   ]);
 });
+
+test('files the agent pushes wait for the user, then download', async () => {
+  const data = randomBytes(4_321);
+  const sha = createHash('sha256').update(data).digest();
+  const toAgent = [];
+  const offers = [];
+  const downloaded = [];
+  const engine = new FileTransferEngine({
+    send: (b) => toAgent.push(decodeFileMessage(b)),
+    onIncomingOffer: (i) => offers.push(i),
+    onDownloaded: (i, blob) => downloaded.push({ i, blob }),
+  });
+  const id = 'ffeeddccbbaa99887766554433221100';
+  engine.handle(encodeFileMessage({ type: FileMsg.Offer, id, size: data.length, name: 'gonder.txt' }));
+  assert.equal(offers.length, 1);
+  assert.equal(offers[0].status, 'offered');
+  assert.equal(toAgent.length, 0, 'nothing is accepted before the user says so');
+
+  // Repeated after a reconnect: still waiting, no second prompt.
+  engine.handle(encodeFileMessage({ type: FileMsg.Offer, id, size: data.length, name: 'gonder.txt' }));
+  assert.equal(offers.length, 1);
+  engine.resumeAfterReconnect();
+  assert.equal(toAgent.length, 0);
+
+  engine.acceptIncoming(id);
+  assert.deepEqual(toAgent.at(-1), { type: FileMsg.Accept, id, offset: 0 });
+  engine.handle(encodeFileMessage({ type: FileMsg.Chunk, id, offset: 0, data }));
+  engine.handle(encodeFileMessage({ type: FileMsg.Complete, id, sha256: sha }));
+  assert.equal(downloaded.length, 1);
+  assert.equal(downloaded[0].i.name, 'gonder.txt');
+  assert.equal(toAgent.at(-1).status, FileStatus.Ok);
+});
+
+test('declining a pushed file tells the agent', () => {
+  const toAgent = [];
+  const engine = new FileTransferEngine({ send: (b) => toAgent.push(decodeFileMessage(b)), onIncomingOffer: () => {} });
+  const id = 'ffeeddccbbaa99887766554433221100';
+  engine.handle(encodeFileMessage({ type: FileMsg.Offer, id, size: 1, name: 'x' }));
+  engine.declineIncoming(id);
+  assert.equal(toAgent[0].type, FileMsg.Result);
+  assert.equal(toAgent[0].status, FileStatus.Rejected);
+  assert.equal(engine.transfers()[0].status, 'cancelled');
+});

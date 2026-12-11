@@ -221,6 +221,8 @@ public sealed class FileTransferService : IDisposable
         public required string Path;
         public required long Size;
         public long Acked;
+        /// <summary>Offered by this machine (Explorer "Send to"), not requested by the panel.</summary>
+        public bool Pushed;
         public volatile bool Paused;
         public CancellationTokenSource? Pump;
         public readonly SemaphoreSlim Signal = new(0);
@@ -381,6 +383,43 @@ public sealed class FileTransferService : IDisposable
         var old = Interlocked.Exchange(ref st.Pump, null);
         // Not disposed: the pump may still be reading the token.
         old?.Cancel();
+    }
+
+    // ---- Pushing (Explorer "Send to", roadmap 4.3) ----------------------------------
+
+    /// <summary>
+    /// Offers a local file to the connected panel, which asks its user to accept it.
+    /// Returns the transfer id. When no panel is connected the offer is repeated by
+    /// <see cref="PeerConnected"/>.
+    /// </summary>
+    public string SendFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+            throw new ArgumentException("Tam bir dosya yolu gerekli", nameof(path));
+        var info = new FileInfo(Path.GetFullPath(path));
+        if (!info.Exists) throw new FileNotFoundException("Dosya bulunamadı", info.FullName);
+
+        var id = FileTransferProtocol.NewId();
+        _outgoing[id] = new Outgoing { Id = id, Path = info.FullName, Size = info.Length, Pushed = true };
+        _logger.LogInformation("Offering {Path} ({Size} bytes) to the panel", info.FullName, info.Length);
+        Send(FileTransferProtocol.Offer(id, info.Length, info.Name));
+        return id;
+    }
+
+    /// <summary>Files offered with <see cref="SendFile"/> that the panel has not finished taking.</summary>
+    public int PendingPushCount => _outgoing.Values.Count(o => o.Pushed);
+
+    /// <summary>
+    /// Call when the "file" channel opens: repeats offers of pushed files so the panel
+    /// can accept them, or continue them from where they stopped.
+    /// </summary>
+    public void PeerConnected()
+    {
+        foreach (var st in _outgoing.Values.Where(o => o.Pushed))
+        {
+            StopPump(st);
+            Send(FileTransferProtocol.Offer(st.Id, st.Size, System.IO.Path.GetFileName(st.Path)));
+        }
     }
 
     // ---- Listing -----------------------------------------------------------------

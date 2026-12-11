@@ -69,7 +69,8 @@ export interface FileTransfer {
   speed: number;
   /** Seconds left at the current speed; null or missing while unknown. */
   eta?: number | null;
-  status: 'pending' | 'transferring' | 'paused' | 'completed' | 'failed' | 'cancelled';
+  /** 'offered': a computer pushed it (Explorer "Send to") and it waits for the user. */
+  status: 'offered' | 'pending' | 'transferring' | 'paused' | 'completed' | 'failed' | 'cancelled';
   direction: 'upload' | 'download';
   localPath?: string;
   remotePath?: string;

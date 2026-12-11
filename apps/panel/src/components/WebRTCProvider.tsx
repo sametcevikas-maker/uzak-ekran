@@ -53,6 +53,9 @@ interface WebRTCContextValue {
   downloadRemoteFile: (computerId: string, remotePath: string, name?: string) => void;
   /** Lists a folder on the computer; "" lists its drives. */
   listRemoteDirectory: (computerId: string, path: string) => Promise<DirectoryListing>;
+  /** Accepts or declines a file a computer offered on its own (Explorer "Send to"). */
+  acceptIncomingFile: (transferId: string) => void;
+  declineIncomingFile: (transferId: string) => void;
   pauseTransfer: (transferId: string) => void;
   resumeTransfer: (transferId: string) => void;
   cancelTransfer: (transferId: string) => void;
@@ -316,6 +319,14 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         } else if (info.status === 'failed') {
           addNotification({ type: 'error', title: 'Dosya transferi başarısız', message: `${info.name}: ${info.error ?? ''}` });
         }
+      },
+      onIncomingOffer: (info) => {
+        const computer = useAppStore.getState().computers.find((c) => c.id === computerId);
+        addNotification({
+          type: 'info',
+          title: 'Gelen dosya',
+          message: `${computer?.name ?? 'Bir bilgisayar'} ${info.name} (${Math.max(1, Math.round(info.size / 1024))} KB) göndermek istiyor. Transferler ekranından kabul edin.`,
+        });
       },
       onDownloaded: (info, blob) => {
         const url = URL.createObjectURL(blob);
@@ -1007,6 +1018,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       getFileEngine(computerId).download(remotePath, name);
     },
     listRemoteDirectory: (computerId: string, path: string) => getFileEngine(computerId).list(path),
+    acceptIncomingFile: (transferId: string) => engineForTransfer(transferId)?.acceptIncoming(transferId),
+    declineIncomingFile: (transferId: string) => engineForTransfer(transferId)?.declineIncoming(transferId),
     pauseTransfer: (transferId: string) => engineForTransfer(transferId)?.pause(transferId),
     resumeTransfer: (transferId: string) => engineForTransfer(transferId)?.resume(transferId),
     cancelTransfer: (transferId: string) => engineForTransfer(transferId)?.cancel(transferId),

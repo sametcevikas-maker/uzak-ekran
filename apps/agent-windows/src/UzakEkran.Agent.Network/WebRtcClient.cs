@@ -425,7 +425,13 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         channel.onopen += () =>
         {
             _logger.LogInformation("Data channel opened: {Label}", channel.label);
+            // Repeat "Send to" offers made while no panel was connected.
+            if (channel.label == "file") _fileTransfer?.PeerConnected();
         };
+        if (channel.label == "file" && channel.readyState == RTCDataChannelState.open)
+        {
+            _fileTransfer?.PeerConnected();
+        }
 
         // Handle messages (both text and binary via the same delegate)
         channel.onmessage += (RTCDataChannel dc, DataChannelPayloadProtocols protocol, byte[] data) =>

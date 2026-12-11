@@ -24,7 +24,7 @@ import { formatBytes } from '@/lib/utils';
 
 export function FileTransferPanel() {
   const { fileTransfers, removeFileTransfer, computers } = useAppStore();
-  const { connections, uploadFiles, pauseTransfer, resumeTransfer, cancelTransfer } = useWebRTC();
+  const { connections, uploadFiles, pauseTransfer, resumeTransfer, cancelTransfer, acceptIncomingFile, declineIncomingFile } = useWebRTC();
 
   const connected = Array.from(connections.values()).filter((c) => c.status === 'connected');
   const [target, setTarget] = useState<string>('');
@@ -37,6 +37,7 @@ export function FileTransferPanel() {
     return c ? c.name || c.hostname : id.slice(0, 8);
   };
 
+  const offered = fileTransfers.filter((t) => t.status === 'offered');
   const active = fileTransfers.filter((t) => t.status === 'transferring' || t.status === 'pending' || t.status === 'paused');
   const completed = fileTransfers.filter((t) => t.status === 'completed');
   const failed = fileTransfers.filter((t) => t.status === 'failed' || t.status === 'cancelled');
@@ -81,6 +82,35 @@ export function FileTransferPanel() {
 
       {fileTransfers.length === 0 && (
         <p className="text-center text-muted-foreground text-sm">Henüz dosya transferi yok.</p>
+      )}
+
+      {offered.length > 0 && (
+        <section className="space-y-3">
+          <h3 className="font-medium text-lg">Gelen Dosyalar</h3>
+          {offered.map((t) => (
+            <div key={t.id} className="bg-card border border-primary/40 rounded-lg p-4 flex items-center gap-4">
+              <Download className="w-5 h-5 text-primary flex-shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="font-medium truncate">{t.fileName}</p>
+                <p className="text-xs text-muted-foreground">
+                  {nameOf(t.computerId)} gönderiyor · {formatBytes(t.fileSize)}
+                </p>
+              </div>
+              <button
+                onClick={() => acceptIncomingFile(t.id)}
+                className="px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-sm hover:opacity-90"
+              >
+                Kabul et
+              </button>
+              <button
+                onClick={() => declineIncomingFile(t.id)}
+                className="px-3 py-1.5 rounded-md border border-border text-sm hover:bg-accent"
+              >
+                Reddet
+              </button>
+            </div>
+          ))}
+        </section>
       )}
 
       {active.length > 0 && (

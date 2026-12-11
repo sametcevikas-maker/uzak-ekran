@@ -42,6 +42,24 @@ internal sealed class Program
     [STAThread]
     public static async Task<int> Main(string[] args)
     {
+        // Explorer commands run beside the agent, so they come before the single-instance check.
+        if (args.Length > 0)
+        {
+            switch (args[0].ToLowerInvariant())
+            {
+                case "send-to":
+                    return await SendToShell.SendAsync(args.Skip(1).ToArray());
+                case "shell-install":
+                    SendToShell.Install();
+                    Console.WriteLine("Explorer 'Gönder' menüsü eklendi.");
+                    return 0;
+                case "shell-uninstall":
+                    SendToShell.Uninstall();
+                    Console.WriteLine("Explorer 'Gönder' menüsü kaldırıldı.");
+                    return 0;
+            }
+        }
+
         // Ensure single instance
         var createdNew = false;
         _singleInstanceMutex = new Mutex(true, "Global\\UzakEkranAgentSingleInstance", out createdNew);
@@ -172,6 +190,7 @@ internal sealed class Program
             builder.Services.AddSingleton<IClipboardAccess, WindowsClipboard>();
             builder.Services.AddSingleton<ClipboardSyncService>();
             builder.Services.AddSingleton<FileTransferService>();
+            builder.Services.AddHostedService<SendToPipeServer>();
             builder.Services.AddSingleton<WebRtcClient>(sp => new WebRtcClient(
                 sp.GetRequiredService<ILogger<WebRtcClient>>(),
                 sp.GetRequiredService<IOptions<NetworkConfig>>(),
@@ -207,6 +226,18 @@ internal sealed class Program
 
             // Shared clipboard (roadmap 3.4-3.6): watch the local clipboard for the agent's lifetime.
             host.Services.GetRequiredService<ClipboardSyncService>().Start();
+
+            // Explorer "Send to" entries (roadmap 4.3) belong to the signed-in user, so a
+            // service (session 0) does not add them; run "shell-install" as the user instead.
+            if (Environment.UserInteractive &&
+                host.Services.GetRequiredService<IOptions<FileTransferConfig>>().Value.ShellIntegration)
+            {
+                try { SendToShell.Install(); }
+                catch (Exception ex)
+                {
+                    host.Services.GetRequiredService<ILogger<Program>>().LogWarning(ex, "Explorer 'Send to' entries could not be added");
+                }
+            }
 
             // Initialize directories
             InitializeDirectories(host.Services.GetRequiredService<ILogger<Program>>());
@@ -472,6 +503,9 @@ Commands:
                (--enrollment-key KEY overrides Agent:EnrollmentKey)
   unregister   Explains how to remove this node (done from the panel)
   update       Check for and apply updates
+  send-to FILE...   Offer files to the connected panel (used by Explorer)
+  shell-install     Add 'Send to > Uzak Ekran paneline gönder' for this user
+  shell-uninstall   Remove those Explorer entries
   version      Show version information
   help         Show this help message
 
