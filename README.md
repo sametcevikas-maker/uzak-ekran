@@ -1,6 +1,32 @@
 # Uzak_Ekran - Mesh Remote Desktop
 
+[![CI Pipeline](https://github.com/sametcevikas-maker/uzak-ekran/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/sametcevikas-maker/uzak-ekran/actions/workflows/ci.yml)
+
 Kendi sunucunuzda çalışan, AnyDesk benzeri uzaktan masaüstü çözümü. Claude Code ile geliştirilmiştir.
+
+## 📍 Güncel Durum (11 Aralık 2026)
+
+Proje 1 Aralık 2026'da başladı. Ayrıntılı durum, gerçekleşen tarihler ve kalan süre
+tahminleri için: **[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-11-aralık-2026)**.
+
+| Faz | İlk plan | Gerçekleşen | Durum | Kalan (tahmin) |
+|-----|----------|-------------|-------|----------------|
+| 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
+| 1 Core Mesh VPN | Hafta 3-5 | 10-11 Ara 2026 | 🧱 İskelet | 3-5 hafta |
+| 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 | 🟡 Windows, video kodlayıcı taslak | 1-2 hafta |
+| 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
+| 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
+| 5 Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan kodu) | 🟡 Kısmi | 4-6 hafta |
+| 6 Otomatik Güncelleme | Hafta 23-25 | — | 🧱 İskelet | 2-3 hafta |
+| 7 Mobil & Web | Hafta 26-30 | — | ⬜ Başlanmadı | 6+ hafta |
+
+✅ tamam · 🟡 kısmi · 🧱 iskelet/taslak · ⬜ başlanmadı. Windows için v1.0'a (Faz 0-5)
+kalan iş yaklaşık **10-14 hafta** olarak tahmin ediliyor.
+
+> ⚠️ **Bilinen sorun:** master'daki video kodlayıcılar (`MediaFoundationH264Encoder`,
+> `SoftwareVp8Encoder`) şu an taslak ve gerçek görüntü üretmiyor. 7 Aralık sürümündeki
+> libvpx VP8 yolu geri bağlanana kadar uzak ekran görüntüsü çalışmaz. Ayrıntı:
+> [Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
 
 ## 🎯 Proje Vizyonu
 
@@ -38,161 +64,165 @@ Kendi sunucunuzda çalışan, AnyDesk benzeri uzaktan masaüstü çözümü. Cla
 ## 📦 Monorepo Yapısı
 
 ```
-Uzak_Ekran/
+uzak-ekran/
 ├── apps/
-│   ├── agent-windows/      # C# Windows agent (.NET 8)
-│   ├── agent-macos/        # Swift macOS agent
-│   ├── control-plane/      # Go gRPC/REST server
-│   ├── derp/               # Go DERP relay server
-│   ├── panel/              # React + Next.js web panel
-│   └── cli/                # Go CLI (meshctl)
+│   ├── agent-windows/      # C# Windows ajanı (.NET 8) — asıl ajan
+│   │   ├── src/            # Capture, Encode, Input, Network, Synergy, FileTransfer,
+│   │   │                   # MeshVpn, Recording, WakeOnLan, Print, Updater, Core, Agent
+│   │   ├── tests/          # FileTransfer, Input, Synergy testleri (xUnit)
+│   │   └── taslak/         # Kenara alınmış taslak kod (derlenmez)
+│   ├── agent-macos/        # Swift macOS ajanı (iskelet)
+│   ├── control-plane/      # Go REST + gRPC + Socket.IO sinyal sunucusu
+│   ├── derp/               # Go DERP relay + STUN
+│   ├── panel/              # Next.js 14 + React 18 web paneli
+│   └── deploy/, deploy-single/  # Dağıtım örnek ayarları
 ├── packages/
-│   ├── wireguard/          # Cross-platform WireGuard wrapper
-│   ├── capture/            # Screen capture abstractions
-│   ├── encode/             # Video encode (HW/SW)
-│   ├── input/              # Input injection abstractions
-│   ├── webrtc/             # WebRTC signaling + data channels
-│   ├── synergy/            # Synergy protocol v2
-│   ├── file-transfer/      # File transfer protocol
-│   ├── clipboard/          # Clipboard sync engine
-│   ├── crypto/             # Ed25519, Noise, age, BLAKE3
-│   ├── updater/            # Delta update, rollback, signing
-│   └── telemetry/          # OpenTelemetry, metrics
+│   └── synergy/            # Synergy protokolü (TypeScript)
 ├── infra/
-│   ├── docker/             # Dockerfiles, compose
-│   ├── k8s/                # Helm charts
-│   ├── terraform/          # Cloud infra
-│   └── scripts/            # Build, release, test automation
-└── docs/
-    ├── architecture/       # ADR records
-    ├── api/                # OpenAPI/gRPC specs
-    └── guides/             # User/admin guides
+│   └── docker/             # docker-compose + Prometheus/Grafana/Loki ayarları
+├── docs/                   # Mesh VPN güvenlik/platform notları, ADR'ler
+└── .github/workflows/      # CI: ajan, panel, Go, Docker + ağ simülasyonu
 ```
+
+Yol haritasında planlanan `apps/cli` (meshctl), mobil uygulamalar, diğer paylaşımlı
+paketler (`packages/wireguard`, `capture`, `encode`, `crypto` ...) ile `infra/k8s` ve
+`infra/terraform` henüz yok.
 
 ## 🛠️ Teknoloji Stack
 
 | Katman | Seçim | Gerekçe |
 |--------|-------|---------|
-| **Agent Core** | **Rust/C#/Swift** | Platform native, memory safety |
-| **Control Plane** | **Go** | gRPC first-class, concurrency |
-| **DERP Relay** | **Go** | Tailscale DERP kod tabanı uyumlu |
-| **Panel/Web** | **TypeScript + React + Next.js** | Type safety, SSR, PWA, WebRTC API |
-| **CLI** | **Go** | Control plane ile paylaşılan proto |
-| **Build** | **Turborepo** | Monorepo management |
-| **CI/CD** | **GitHub Actions + cosign/sigstore** | Keyless signing, SLSA provenance |
-| **Observability** | **OpenTelemetry + Prometheus + Grafana** | Vendor-neutral |
+| **Windows Agent** | **C# / .NET 8**: WGC + SharpDX yakalama, SIPSorcery WebRTC, SendInput | Windows API'lerine doğrudan erişim |
+| **macOS Agent** | **Swift** (iskelet) | ScreenCaptureKit, CGEvent |
+| **Control Plane** | **Go**: Gin REST, gRPC, Socket.IO, JWT | gRPC first-class, concurrency |
+| **DERP Relay** | **Go** | Tailscale DERP benzeri relay |
+| **Panel/Web** | **Next.js 14 + React 18 + TypeScript + Zustand + Tailwind** | Type safety, tarayıcı WebRTC API |
+| **CLI** | **Go** (planlandı, henüz yok) | Control plane ile paylaşılan proto |
+| **Build** | **npm workspaces + Turborepo**, `dotnet`, `go` | Monorepo yönetimi |
+| **CI/CD** | **GitHub Actions** (imzalama henüz yok) | Her PR'da derleme + test |
+| **Observability** | **OpenTelemetry + Prometheus** (control plane), Grafana/Loki (compose) | Vendor-neutral |
 
 ## 🚀 Hızlı Başlangıç
 
 ### Ön Koşullar
 
-- Go 1.23+
-- Node.js 20+
-- .NET 8 SDK (Windows agent için)
-- Xcode 15+ (macOS agent için)
-- Docker & Docker Compose
-- Turborepo (`npm install -g turbo`)
+- Node.js 22+ (panel testleri `--experimental-transform-types` kullanıyor)
+- Go 1.26+ (`apps/control-plane/go.mod`)
+- .NET 8 SDK (Windows ajanı; WinForms ve WGC nedeniyle Windows'ta derlenir)
+- Docker & Docker Compose (isteğe bağlı)
 
 ### Geliştirme Ortamı
 
 ```bash
-# Repository'yi klonlayın
-git clone <repo-url>
-cd Uzak_Ekran
+# Depoyu klonlayın
+git clone https://github.com/sametcevikas-maker/uzak-ekran.git
+cd uzak-ekran
 
-# Bağımlılıkları yükleyin
-npm install
+# JS bağımlılıkları (npm workspaces, kilit dosyası depo kökünde)
+npm ci --legacy-peer-deps
 
-# Go modüllerini indirin
-cd apps/control-plane && go mod download
-cd ../derp && go mod download
+# Control plane (HTTP 8080, gRPC 50051)
+cd apps/control-plane
+export UZEK_ADMIN_EMAIL=admin@example.com      # panel giriş hesabı
+export UZEK_ADMIN_PASSWORD='güçlü-bir-parola'
+export UZEK_JWT_SECRET="$(openssl rand -base64 48)"
+go run . -config config.yaml
 
-# Windows agent için NuGet paketlerini restore edin
-cd ../agent-windows && dotnet restore
+# Panel (ayrı terminal, http://localhost:3000)
+cd apps/panel && npm run dev
 
-# macOS agent için Swift paketlerini resolve edin
-cd ../agent-macos && swift package resolve
+# DERP relay (isteğe bağlı)
+cd apps/derp && go run . -config config.yaml
 
-# Panel bağımlılıkları
-cd ../panel && npm install
-
-# Tüm servisleri başlatın (development)
-docker-compose -f infra/docker/docker-compose.yml up -d
-
-# Veya tek tek çalıştırın:
-# Control Plane: cd apps/control-plane && go run main.go -config config.yaml
-# DERP: cd apps/derp && go run main.go -config config.yaml
-# Panel: cd apps/panel && npm run dev
-# Windows Agent: cd apps/agent-windows/src/UzakEkran.Agent && dotnet run
+# Windows ajanı (Windows'ta)
+cd apps/agent-windows && dotnet build -c Release
+dotnet run --project src/UzakEkran.Agent
 ```
+
+Hazır ajan EXE'si ilk çalıştırmada bir sihirbazla anahtar üretir, `appsettings.json`
+oluşturur ve control plane'e kaydolur. Ayrıntılar: [Kullanım Kılavuzu](KULLANIM_KILAVUZU.md).
 
 ### Yapılandırma
 
-1. `apps/control-plane/config.yaml` - Control plane ayarları
+1. `apps/control-plane/config.yaml` - Control plane ayarları (kullanıcılar, JWT, kayıt anahtarı)
 2. `apps/derp/config.yaml` - DERP relay ayarları
-3. `apps/panel/.env.local` - Panel environment variables
+3. `apps/agent-windows/src/UzakEkran.Agent/appsettings.json` - Ajan ayarları (örnek: `appsettings.example.json`)
+4. Panel ortam değişkenleri: `NEXT_PUBLIC_CONTROL_PLANE_URL`, `NEXT_PUBLIC_SOCKET_URL` (varsayılan `http://localhost:8080`)
+
+Önemli ortam değişkenleri: `UZEK_ADMIN_EMAIL`, `UZEK_ADMIN_PASSWORD`, `UZEK_JWT_SECRET`,
+`UZEK_ENROLLMENT_KEY`, `UZEK_REQUIRE_NODE_SIGNATURE`, `UZEK_CONTROL_PLANE_URL` (ajan).
 
 ## 📋 Geliştirme Aşamaları
 
-### ✅ Faz 0: Temel Altyapı (Mevcut)
-- [x] Monorepo kurulumu (Turborepo)
-- [x] Control Plane skeleton (Go + gRPC/REST)
-- [x] DERP Relay skeleton (Go)
-- [x] Windows Agent skeleton (C# .NET 8)
-- [x] macOS Agent skeleton (Swift)
-- [x] Web Panel skeleton (Next.js + React + Tailwind)
-- [x] Docker Compose orchestration
+Ayrıntılı görev tablosu ve kalan süre tahminleri [PROJE_YOL_HARITASI.md](PROJE_YOL_HARITASI.md) içinde.
 
-### 🔄 Faz 1: Core Mesh VPN (Hafta 3-5)
-- [ ] WireGuard userspace entegrasyonu (boringtun/wireguard-go)
+### 🟡 Faz 0: Temel Altyapı (plan: Hafta 1-2 · gerçek: 1-10 Ara 2026)
+- [x] Monorepo kurulumu (npm workspaces + Turborepo)
+- [x] Control Plane (Go REST + gRPC)
+- [x] Gerçek kimlik doğrulama: panel girişi, JWT, imzalı ajan kaydı, kayıt anahtarı
+- [x] DERP Relay (Go, WebSocket relay + STUN)
+- [x] Windows Agent (C# .NET 8, ilk çalıştırma sihirbazı, tek dosya EXE)
+- [x] macOS Agent iskeleti (Swift)
+- [x] Web Panel (Next.js + React + Tailwind)
+- [x] Docker Compose + CI (4 zorunlu kontrol, dal koruması)
+- [ ] `meshctl` CLI
+- [ ] Kalıcı depolama (node kaydı şu an bellekte)
+
+### 🧱 Faz 1: Core Mesh VPN (plan: Hafta 3-5 · gerçek: 10-11 Ara 2026, iskelet)
+- [ ] WireGuard tüneli (C# kripto ve Wintun P/Invoke var; platform katmanları taslak)
 - [ ] Virtual TUN adapter (Wintun/tun/NetworkExtension)
-- [ ] P2P bağlantı yöneticisi (ICE/STUN, NAT traversal)
-- [ ] Key rotation & session management
-- [ ] ACL/Tailnet policy engine
-- [ ] Multi-platform build & packaging
+- [ ] P2P bağlantı yöneticisi (NAT traversal ve DERP istemcisi var; el sıkışma simüle)
+- [ ] Key rotation & session management (kod var, uçtan uca değil)
+- [ ] ACL/Tailnet policy engine (control plane'de var, ajan uygulamıyor)
+- [ ] Multi-platform build & packaging (yalnızca Windows EXE)
 
-### 🖥️ Faz 2: Remote Desktop Core (Hafta 6-10)
-- [ ] Capture Pipeline Abstraction
-- [ ] Windows: WGC Capture + Dirty region tracking
-- [ ] macOS: ScreenCaptureKit + IOSurface zero-copy
-- [ ] Encoder Pipeline: VP9/AV1 (HW) + H.264 fallback
-- [ ] WebRTC Integration (SIPSorcery/webrtc-rs)
-- [ ] Input Injection (SendInput/CGEventPost/uinput)
-- [ ] Web Client Panel (WebRTC viewer)
-- [ ] Latency Optimization (NACK/PLI, FEC, jitter buffer)
+### 🟡 Faz 2: Remote Desktop Core (plan: Hafta 6-10 · gerçek: 1-7 Ara 2026)
+- [x] Capture Pipeline Abstraction
+- [x] Windows: WGC Capture + dirty region tracking
+- [ ] macOS: ScreenCaptureKit (Swift iskeleti var)
+- [ ] Encoder Pipeline: H.264 (MediaFoundation) + VP8 — **şu an taslak, gerçek kodlama yok**
+- [x] WebRTC Integration (SIPSorcery + tarayıcı WebRTC, DataChannel'lar)
+- [x] Input Injection: Windows SendInput (Unicode dahil)
+- [x] Web Client Panel (giriş, bilgisayar listesi, bağlantı penceresi)
+- [ ] Latency Optimization (ABR var; gecikme ölçümü, FEC yok)
 
-### ⌨️ Faz 3: KVM & Clipboard Sync (Hafta 11-13)
-- [ ] Synergy Protocol v2 implementation
-- [ ] Edge-based switching
-- [ ] Relative mouse warp
-- [x] Unified Clipboard: Text, RTF, HTML, Images (Files → Faz 4 dosya transferiyle)
+### ✅ Faz 3: KVM & Clipboard Sync (plan: Hafta 11-13 · gerçek: 10-11 Ara 2026)
+- [x] Synergy Protocol v2 (C# ajan + TS `packages/synergy`)
+- [x] Edge-based switching (kenar, köşe, eşik)
+- [x] Relative mouse warp
+- [x] Unified Clipboard: Text, RTF, HTML, Images (dosyalar Faz 4 dosya transferiyle)
 - [x] Clipboard Loop Prevention (origin + sıra numarası + yankı bastırma)
 - [x] Secret Detection (Windows'un "ExcludeClipboardContentFromMonitorProcessing" / "CanIncludeInClipboardHistory" işaretleri; varsayılan olarak gönderilmez)
-- [x] Panel: sürükle-bırak ekran düzeni editörü (komşuluk yerleşimden hesaplanır, bağlı ajanlara gönderilir; ajan düzeni kaydeder)
+- [x] Panel: "Çoklu Ekran" görünümü, sürükle-bırak ekran düzeni editörü
+- [x] Global kısayol (`Ctrl+Alt+Shift+M`)
 
-### 📁 Faz 4: Dosya Transferi (Hafta 14-16)
-- [ ] File Transfer Protocol over WebRTC DataChannel
-- [ ] Panel UI: File browser, drag-drop
-- [ ] Windows Shell Extension
-- [ ] Large File Support (>4GB)
-- [ ] E2E Encryption (age/rage)
+### ✅ Faz 4: Dosya Transferi (plan: Hafta 14-16 · gerçek: 10-11 Ara 2026)
+- [x] File Transfer Protocol v2 over WebRTC DataChannel (devam ettirilebilir, BLAKE3 doğrulamalı)
+- [x] Panel UI: uzak dosya gezgini, sürükle-bırak, ilerleme/hız/kalan süre, duraklat/devam
+- [x] Windows Explorer "Gönder" menüsü + sağ tık (`send-to`, `shell-install`)
+- [x] Büyük dosya (>4 GB, 64 bit konum)
+- [ ] Linux/macOS dosya yöneticisi entegrasyonu
+- [ ] Sparse dosya ve symlink desteği
+- [ ] Dinlenme halinde şifreleme (age/rage)
 
-### ⚡ Faz 5: Gelişmiş Özellikler (Hafta 17-22)
-- [ ] Session Recording (MP4/WebM)
-- [ ] Wake-on-LAN
-- [ ] Multi-Monitor support
-- [ ] Audio Forwarding (Opus)
+### 🟡 Faz 5: Gelişmiş Özellikler (plan: Hafta 17-22 · gerçek: 11 Ara 2026, ajan kodu)
+- [ ] Session Recording (ajanda ffmpeg kaydı var; kodlayıcı taslak, panel kontrolü yok)
+- [ ] Wake-on-LAN (ajanda magic packet var; panelden tetikleme yok)
+- [ ] Multi-Monitor (yakalayıcı var; akışa ve panele bağlı değil)
+- [ ] Audio Forwarding (WASAPI + Opus var; WebRTC ses izi yok)
+- [ ] Remote Print (servis iskeleti)
 - [ ] VPN Subnet Router / Exit Node
 - [ ] SSH/K8s Integration
+- [ ] Device Posture / Audit Log (yalnızca modeller)
 
-### 🔄 Faz 6: Otomatik Güncelleme (Hafta 23-25)
+### 🧱 Faz 6: Otomatik Güncelleme (plan: Hafta 23-25)
 - [ ] Code Signing Infrastructure (cosign/sigstore)
 - [ ] Delta Updates (bsdiff/zstd)
 - [ ] Update Channels (Stable/Beta/Alpha/Canary)
 - [ ] Rollback Engine
-- [ ] Agent Self-Update
+- [ ] Agent Self-Update (ajanda indirme + imza doğrulaması var; güncelleme sunucusu yok)
 
-### 📱 Faz 7: Mobil & Web (Hafta 26-30)
+### ⬜ Faz 7: Mobil & Web (plan: Hafta 26-30)
 - [ ] iOS/iPadOS app (Swift + NetworkExtension)
 - [ ] Android app (Kotlin + MediaProjection)
 - [ ] Web PWA (WebRTC + WebCodecs + WebGPU)
@@ -224,43 +254,61 @@ Servisler:
 ## 🔧 Geliştirme Komutları
 
 ```bash
-# Tüm projeleri build et
-turbo run build
+# Windows ajanı: derleme + testler (Windows)
+dotnet build apps/agent-windows/UzakEkran.Agent.sln -c Release
+dotnet test apps/agent-windows/UzakEkran.Agent.sln -c Release
 
-# Development modunda çalıştır
-turbo run dev
+# Panel
+cd apps/panel
+npm run type-check
+npm run lint
+npm test                      # Jest
+npm run test:filetransfer     # node --test (dosya transferi protokolü)
+npm run test:clipboard        # node --test (pano protokolü)
+npm run test:synergy          # node --test (ekran düzeni)
+npm run build
 
-# Lint
-turbo run lint
-
-# Test
-turbo run test
-
-# Format
-npm run format
-
-# Type check (panel)
-cd apps/panel && npm run type-check
+# Go servisleri
+cd apps/control-plane && go build ./... && go test ./...
+cd apps/derp && go build ./... && go test ./...
 ```
+
+### Testler ve CI
+
+Her PR'da GitHub Actions şunları çalıştırır; dördü master için zorunlu kontroldür:
+
+| Kontrol | İçerik | Son durum (master `64a51c5`) |
+|---------|--------|------------------------------|
+| Windows Agent Tests | Ajan derlemesi + xUnit (dosya transferi 76, girdi/pano 53, Synergy 119) | ✅ 248 test |
+| Web Panel Tests | tsc, ESLint, Jest (89) + node testleri (36) | ✅ 125 test |
+| Build Verification | `next build`, Go derleme + `go test` | ✅ |
+| Docker Build Test | control-plane, derp, panel imajları + panel duman testi | ✅ |
+
+master korumalıdır: doğrudan push ve force-push kapalı, değişiklikler PR ile girer.
 
 ## 📚 Dokümantasyon
 
-- [Proje Yol Haritası](PROJE_YOL_HARITASI.md) - Detaylı teknik roadmap
-- [Mimari Kararları](docs/architecture/) - ADR kayıtları
-- [API Specs](docs/api/) - OpenAPI/gRPC tanımları
-- [Kullanım Kılavuzları](docs/guides/) - Kullanıcı ve admin rehberleri
+- [Proje Yol Haritası](PROJE_YOL_HARITASI.md) - Faz durumları, süreler, bilinen sorunlar
+- [Kullanım Kılavuzu](KULLANIM_KILAVUZU.md) - Kurulum ve kullanım
+- [ADR 003: Mesh VPN tasarımı](docs/adr/003-mesh-vpn-design.md)
+- [Mesh VPN güvenliği](docs/SECURITY_MESH_VPN.md) · [Çapraz platform Mesh VPN](docs/CROSS_PLATFORM_MESH_VPN.md)
+- [Donanım kodlayıcı test rehberi](HARDWARE_TEST_GUIDE.md)
+- [Sızan anahtarın yenilenmesi](GUVENLIK_ANAHTAR_YENILEME.md)
+- [Tailscale analizi](tailscale-analysis.md)
+- gRPC tanımı: [`apps/control-plane/proto/control.proto`](apps/control-plane/proto/control.proto)
 
 ## 🤝 Katkıda Bulunma
 
-1. Fork yapın
-2. Feature branch oluşturun (`git checkout -b feature/amazing-feature`)
-3. Değişikliklerinizi commit edin (`git commit -m 'Add amazing feature'`)
-4. Branch'inizi push edin (`git push origin feature/amazing-feature`)
-5. Pull Request açın
+1. master'dan bir dal açın (`git checkout -b pc/konu` ya da `claude/konu`)
+2. Değişikliklerinizi commit edin
+3. Dalı push edin ve Pull Request açın
+4. Dört zorunlu kontrol (Windows Agent Tests, Web Panel Tests, Build Verification, Docker Build Test) yeşil olunca birleştirin
+
+master'a doğrudan push ve force-push kapalıdır.
 
 ## ⚖️ Lisans
 
-Bu proje MIT lisansı altında lisanslanmıştır. Detaylar için [LICENSE](LICENSE) dosyasına bakın.
+Proje MIT lisansıyla yayımlanacak şekilde planlandı; `LICENSE` dosyası henüz depoya eklenmedi.
 
 ## 🙏 Teşekkürler
 
