@@ -1,6 +1,7 @@
 # Next.js paneli (bağlam: apps/panel)
 #   docker build -t uzakekran-panel apps/panel
-FROM node:20-alpine
+# Node 22: @babel/* 8.x Node >= 22.18 istiyor (CI da Node 22 kullanıyor).
+FROM node:22-alpine
 
 WORKDIR /app
 
@@ -10,6 +11,19 @@ RUN npm install --legacy-peer-deps --no-audit --no-fund
 
 # Kaynak kod
 COPY . .
+
+# Derleme zamanı adresleri. Next.js bunları `next build` sırasında sabitler;
+# `docker run -e` ile sonradan verilen değerler etkisizdir.
+#   CONTROL_PLANE_URL       panel sunucusunun /api/control-plane/* isteklerini ilettiği
+#                           adres (konteyner ağından erişilebilir olmalı)
+#   NEXT_PUBLIC_SOCKET_URL  tarayıcının Socket.IO ile bağlandığı adres (kullanıcının
+#                           tarayıcısından erişilebilir olmalı)
+ARG CONTROL_PLANE_URL=http://control-plane:8080
+ARG NEXT_PUBLIC_SOCKET_URL=http://localhost:8080
+ARG NEXT_PUBLIC_SIGNALING_URL=http://localhost:8080
+ENV CONTROL_PLANE_URL=$CONTROL_PLANE_URL \
+    NEXT_PUBLIC_SOCKET_URL=$NEXT_PUBLIC_SOCKET_URL \
+    NEXT_PUBLIC_SIGNALING_URL=$NEXT_PUBLIC_SIGNALING_URL
 
 # Derleme
 RUN npm run build
