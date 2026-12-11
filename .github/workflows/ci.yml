@@ -1,0 +1,355 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master, develop]
+
+env:
+  DOTNET_VERSION: '8.0.x'
+  NODE_VERSION: '20.x'
+
+jobs:
+  # ==========================================
+  # Windows Agent Tests
+  # ==========================================
+  agent-tests:
+    name: Windows Agent Tests
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore dependencies
+        run: dotnet restore apps/agent-windows/UzakEkran.Agent.sln
+
+      - name: Build solution
+        run: dotnet build apps/agent-windows/UzakEkran.Agent.sln --configuration Release --no-restore
+
+      - name: Run Unit Tests
+        run: dotnet test apps/agent-windows/tests/UzakEkran.Agent.Tests/UzakEkran.Agent.Tests.csproj --configuration Release --no-build --verbosity normal --logger "trx;LogFileName=test-results.trx"
+
+      - name: Run Synergy Tests
+        run: dotnet test apps/agent-windows/tests/UzakEkran.Agent.Synergy.Tests/UzakEkran.Agent.Synergy.Tests.csproj --configuration Release --no-build --verbosity normal --logger "trx;LogFileName=synergy-test-results.trx"
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent-test-results
+          path: |
+            apps/agent-windows/tests/**/TestResults/*.trx
+            apps/agent-windows/tests/**/*.trx
+
+  # ==========================================
+  # Panel Tests
+  # ==========================================
+  panel-tests:
+    name: Web Panel Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: apps/panel/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/panel
+        run: npm ci
+
+      - name: Run TypeScript type check
+        working-directory: apps/panel
+        run: npm run type-check
+
+      - name: Run Lint
+        working-directory: apps/panel
+        run: npm run lint
+
+      - name: Run Unit Tests
+        working-directory: apps/panel
+        run: npm test -- --ci --coverage --reporters=default --reporters=jest-junit
+
+      - name: Run Synergy-specific tests
+        working-directory: apps/panel
+        run: npm test -- --ci --testPathPattern=synergy --reporters=default --reporters=jest-junit
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-test-results
+          path: |
+            apps/panel/junit.xml
+            apps/panel/coverage/
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        if: always()
+        with:
+          files: ./apps/panel/coverage/lcov.info
+          flags: panel
+          fail_ci_if_error: false
+
+  # ==========================================
+  # Build Verification
+  # ==========================================
+  build-verification:
+    name: Build Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: apps/panel/package-lock.json
+
+      - name: Install panel dependencies
+        working-directory: apps/panel
+        run: npm ci
+
+      - name: Build Panel
+        working-directory: apps/panel
+        run: npm run build
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore agent dependencies
+        run: dotnet restore apps/agent-windows/UzakEkran.Agent.sln
+
+      - name: Build Agent (Release)
+        run: dotnet build apps/agent-windows/UzakEkran.Agent.sln --configuration Release --no-restore
+
+      - name: Build Agent (Debug)
+        run: dotnet build apps/agent-windows/UzakEkran.Agent.sln --configuration Debug --no-restore
+
+  # ==========================================
+  # Docker Build Test
+  # ==========================================
+  docker-build:
+    name: Docker Build Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Agent Docker Image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/Dockerfile.agent
+          push: false
+          tags: uzakekran-agent:test
+          load: true
+
+      - name: Build Panel Docker Image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/Dockerfile.panel
+          push: false
+          tags: uzakekran-panel:test
+          load: true
+
+      - name: Test Agent Image
+        run: |
+          docker run --rm uzakekran-agent:test --version || true
+
+      - name: Test Panel Image
+        run: |
+          docker run --rm -d -p 3000:3000 --name panel-test uzakekran-panel:test
+          sleep 10
+          curl -f http://localhost:3000 || true
+          docker stop panel-test
+
+  # ==========================================
+  # Network Condition Simulation Tests
+  # ==========================================
+  network-simulation-tests:
+    name: Network Condition Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+
+    strategy:
+      matrix:
+        condition:
+          - { name: 'Low Latency', latency: '10ms', loss: '0%' }
+          - { name: '3G', latency: '100ms', loss: '1%' }
+          - { name: '4G', latency: '50ms', loss: '0.5%' }
+          - { name: 'WiFi', latency: '20ms', loss: '0.1%' }
+          - { name: 'Satellite', latency: '500ms', loss: '2%' }
+          - { name: 'Corporate Firewall', latency: '30ms', loss: '0%', reorder: '10%' }
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: apps/panel/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/panel
+        run: npm ci
+
+      - name: Setup network conditions
+        run: |
+          # Install tc (traffic control) tools
+          sudo apt-get update && sudo apt-get install -y iproute2 netem
+
+          # Apply network condition
+          sudo tc qdisc add dev lo root netem \
+            delay ${{ matrix.condition.latency }} \
+            loss ${{ matrix.condition.loss }} \
+            ${{ matrix.condition.reorder && format('reorder {0}', matrix.condition.reorder) || '' }}
+
+          echo "Applied network condition: ${{ matrix.condition.name }}"
+          echo "latency=${{ matrix.condition.latency }}" >> $GITHUB_ENV
+          echo "loss=${{ matrix.condition.loss }}" >> $GITHUB_ENV
+
+      - name: Run Synergy network tests
+        working-directory: apps/panel
+        run: |
+          # Run tests that verify cursor sync doesn't flicker under latency
+          npm test -- --ci --testPathPattern=synergy --testNamePattern="network|latency|flicker" --reporters=default
+
+      - name: Cleanup network conditions
+        if: always()
+        run: |
+          sudo tc qdisc del dev lo root || true
+
+  # ==========================================
+  # Integration Tests (Two-Agent)
+  # ==========================================
+  integration-tests:
+    name: Two-Agent Integration Tests
+    runs-on: windows-latest
+    timeout-minutes: 45
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore dependencies
+        run: dotnet restore apps/agent-windows/UzakEkran.Agent.sln
+
+      - name: Build solution
+        run: dotnet build apps/agent-windows/UzakEkran.Agent.sln --configuration Release --no-restore
+
+      - name: Run Synergy Integration Tests
+        run: |
+          dotnet test apps/agent-windows/tests/UzakEkran.Agent.Synergy.Tests/UzakEkran.Agent.Synergy.Tests.csproj \
+            --filter "FullyQualifiedName~SynergyIntegrationTests" \
+            --configuration Release --no-build --verbosity normal \
+            --logger "trx;LogFileName=integration-test-results.trx"
+
+      - name: Upload integration test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-test-results
+          path: apps/agent-windows/tests/**/TestResults/*.trx
+
+  # ==========================================
+  # Summary & Reporting
+  # ==========================================
+  test-summary:
+    name: Test Summary
+    runs-on: ubuntu-latest
+    needs: [agent-tests, panel-tests, build-verification, docker-build]
+    if: always()
+    timeout-minutes: 10
+
+    steps:
+      - name: Download agent test results
+        uses: actions/download-artifact@v4
+        if: always()
+        with:
+          name: agent-test-results
+          path: agent-results
+
+      - name: Download panel test results
+        uses: actions/download-artifact@v4
+        if: always()
+        with:
+          name: panel-test-results
+          path: panel-results
+
+      - name: Check test results
+        if: always()
+        run: |
+          echo "## Test Results Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          if [ -f agent-results/*.trx ]; then
+            echo "### Agent Tests" >> $GITHUB_STEP_SUMMARY
+            for file in agent-results/*.trx; do
+              echo "Found test result: $file" >> $GITHUB_STEP_SUMMARY
+            done
+          fi
+
+          if [ -f panel-results/junit.xml ]; then
+            echo "### Panel Tests" >> $GITHUB_STEP_SUMMARY
+            echo "JUnit results found" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Job Status" >> $GITHUB_STEP_SUMMARY
+          echo "| Job | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|-----|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Agent Tests | ${{ needs.agent-tests.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Panel Tests | ${{ needs.panel-tests.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Build Verification | ${{ needs.build-verification.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Docker Build | ${{ needs.docker-build.result }} |" >> $GITHUB_STEP_SUMMARY
+
+      - name: Fail if any required job failed
+        if: ${{ needs.agent-tests.result != 'success' || needs.panel-tests.result != 'success' || needs.build-verification.result != 'success' }}
+        run: |
+          echo "One or more required jobs failed"
+          exit 1

@@ -95,6 +95,73 @@ public class MeshVpnConfig
     /// Control plane sync interval in seconds.
     /// </summary>
     public int ControlPlaneSyncIntervalSec { get; set; } = 30;
+
+    /// <summary>
+    /// Subnet router configuration (Phase 5.6).
+    /// </summary>
+    public SubnetRouterConfig SubnetRouter { get; set; } = new();
+
+    /// <summary>
+    /// Exit node configuration (Phase 5.7).
+    /// </summary>
+    public ExitNodeConfig ExitNode { get; set; } = new();
+}
+
+/// <summary>
+/// Subnet router configuration - allows this node to advertise and route local LAN subnets.
+/// </summary>
+public class SubnetRouterConfig
+{
+    /// <summary>
+    /// Enable subnet router functionality.
+    /// </summary>
+    public bool Enabled { get; set; } = false;
+
+    /// <summary>
+    /// List of local subnets to advertise (e.g., ["192.168.1.0/24", "10.0.0.0/8"]).
+    /// </summary>
+    public List<string> AdvertisedSubnets { get; set; } = new();
+
+    /// <summary>
+    /// Auto-detect local subnets from network interfaces.
+    /// </summary>
+    public bool AutoDetectSubnets { get; set; } = true;
+
+    /// <summary>
+    /// Whether to NAT traffic from mesh to local LAN.
+    /// </summary>
+    public bool EnableNat { get; set; } = true;
+
+    /// <summary>
+    /// Metric for subnet routes (lower = higher priority).
+    /// </summary>
+    public int RouteMetric { get; set; } = 100;
+}
+
+/// <summary>
+/// Exit node configuration - routes all mesh traffic through this node's internet connection.
+/// </summary>
+public class ExitNodeConfig
+{
+    /// <summary>
+    /// Enable exit node functionality.
+    /// </summary>
+    public bool Enabled { get; set; } = false;
+
+    /// <summary>
+    /// Allow this node to be used as an exit node by other peers.
+    /// </summary>
+    public bool AllowAsExitNode { get; set; } = false;
+
+    /// <summary>
+    /// Whether this node should route its traffic through another exit node.
+    /// </summary>
+    public bool UseExitNode { get; set; } = false;
+
+    /// <summary>
+    /// Exit node peer ID to use (if UseExitNode is true).
+    /// </summary>
+    public string? ExitNodePeerId { get; set; }
 }
 
 /// <summary>

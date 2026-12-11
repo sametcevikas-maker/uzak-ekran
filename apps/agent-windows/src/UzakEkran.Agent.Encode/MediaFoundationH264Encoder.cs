@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
+using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
 
 namespace UzakEkran.Agent.Encode;
@@ -200,5 +201,56 @@ public sealed class MediaFoundationH264Encoder : IVideoEncoder
         {
             _logger.LogError(ex, "Error disposing H.264 encoder");
         }
+    }
+
+    // Core.Abstractions.IVideoEncoder additional members
+    public IReadOnlyList<VideoPixelFormat> SupportedInputFormats => new[]
+    {
+        VideoPixelFormat.NV12,
+        VideoPixelFormat.BGRA
+    };
+
+    public IReadOnlyList<string> SupportedCodecs => new[] { "h264" };
+
+    bool UzakEkran.Agent.Core.Abstractions.IVideoEncoder.Initialize(int width, int height, int frameRate, int bitrateKbps, int keyframeInterval, VideoPixelFormat inputFormat)
+    {
+        return Initialize(width, height, frameRate, bitrateKbps, keyframeInterval);
+    }
+
+    EncodedFrame? UzakEkran.Agent.Core.Abstractions.IVideoEncoder.EncodeFrame(ReadOnlySpan<byte> frameData, int width, int height, VideoPixelFormat inputFormat, bool forceKeyframe)
+    {
+        // Convert span to CapturedFrame and use existing EncodeFrame
+        var capturedFrame = new CapturedFrame
+        {
+            Width = width,
+            Height = height,
+            Timestamp = DateTime.UtcNow,
+            FrameNumber = Interlocked.Increment(ref _frameCount),
+            PixelData = frameData.ToArray()
+        };
+        return EncodeFrame(capturedFrame, forceKeyframe);
+    }
+
+    public void RequestKeyframe()
+    {
+        // Force keyframe on next frame
+        _frameCount = _keyframeInterval;
+    }
+
+    public EncoderCapabilities GetCapabilities()
+    {
+        return new EncoderCapabilities
+        {
+            MaxWidth = 4096,
+            MaxHeight = 4096,
+            MaxFrameRate = 60,
+            MaxBitrateKbps = 50000,
+            SupportedRateControlModes = new[] { RateControlMode.CBR, RateControlMode.VBR },
+            SupportedProfiles = new[] { "baseline", "main", "high" },
+            SupportedLevels = new[] { "4.0", "4.1", "4.2", "5.0", "5.1" },
+            SupportsBFrames = false,
+            SupportsTemporalScalability = false,
+            SupportsSpatialScalability = false
+        };
     }
 }

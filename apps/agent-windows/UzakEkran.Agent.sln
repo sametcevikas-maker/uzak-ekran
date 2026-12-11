@@ -1,4 +1,4 @@
-Microsoft Visual Studio Solution File, Format Version 12.00
+﻿Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.8.34516.128
 MinimumVisualStudioVersion = 10.0.40219.1
@@ -17,6 +17,10 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.MeshVpn", "src\UzakEkran.Agent.MeshVpn\UzakEkran.Agent.MeshVpn.csproj", "{88888888-8888-8888-8888-888888888888}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Tests", "tests\UzakEkran.Agent.Tests\UzakEkran.Agent.Tests.csproj", "{77777777-7777-7777-7777-777777777777}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{BE519916-2AB3-4BFB-8004-9E1C2A00A5AB}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Print", "src\UzakEkran.Agent.Print\UzakEkran.Agent.Print.csproj", "{304BDCF9-6BE7-4595-AB73-03FB67D45928}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -56,10 +60,15 @@ Global
 		{77777777-7777-7777-7777-777777777777}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{77777777-7777-7777-7777-777777777777}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{77777777-7777-7777-7777-777777777777}.Release|Any CPU.Build.0 = Release|Any CPU
+		{304BDCF9-6BE7-4595-AB73-03FB67D45928}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{304BDCF9-6BE7-4595-AB73-03FB67D45928}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{304BDCF9-6BE7-4595-AB73-03FB67D45928}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{304BDCF9-6BE7-4595-AB73-03FB67D45928}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
+		{304BDCF9-6BE7-4595-AB73-03FB67D45928} = {BE519916-2AB3-4BFB-8004-9E1C2A00A5AB}
 	EndGlobalSection
 EndGlobal

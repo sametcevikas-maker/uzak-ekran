@@ -15,13 +15,15 @@ using SIPSorcery.Net;
 using SIPSorceryMedia.Abstractions;
 using SIPSorceryMedia.Encoders;
 using UzakEkran.Agent.Capture;
+using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Encode;
-using UzakEkran.Agent.Input;
 using UzakEkran.Agent.Synergy;
 using UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
-using EncodeIVideoEncoder = UzakEkran.Agent.Encode.IVideoEncoder;
+using EncodeIVideoEncoder = UzakEkran.Agent.Core.Abstractions.IVideoEncoder;
+using CoreEncodedFrame = UzakEkran.Agent.Core.Abstractions.EncodedFrame;
+using CoreMouseButton = UzakEkran.Agent.Core.Abstractions.MouseButton;
 
 namespace UzakEkran.Agent.Network;
 
@@ -34,7 +36,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private readonly ILogger<WebRtcClient> _logger;
     private readonly NetworkConfig _config;
     private readonly ICapturer _capturer;
-    private readonly IInputInjector _inputInjector;
+    private readonly IInputInjection _inputInjector;
     private readonly HttpClient _httpClient;
     private static readonly JsonSerializerOptions SessionDescriptionJsonOptions = new()
     {
@@ -61,6 +63,8 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private readonly EncodeIVideoEncoder? _videoEncoder;
     private readonly BitrateController? _bitrateController;
     private readonly SynergyManager? _synergyManager;
+    private readonly ISessionRecorder? _sessionRecorder;
+    private uint _rtpTimestamp = 0;
 
     public event Action<string>? Connected;
     public event Action<string>? Disconnected;
@@ -96,6 +100,35 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     }
 
     /// <summary>
+    /// Sends data to the remote peer (async) - implements ISynergyTransport
+    /// </summary>
+    public async Task SendAsync(string peerId, byte[] data, CancellationToken ct = default)
+    {
+        if (!_dataChannels.TryGetValue("synergy", out var channel))
+        {
+            _logger.LogWarning("Synergy data channel not found for SendAsync");
+            return;
+        }
+
+        try
+        {
+            if (channel.readyState == RTCDataChannelState.open)
+            {
+                channel.send(data);
+            }
+            else
+            {
+                _logger.LogWarning("Synergy channel not open, readyState: {State}", channel.readyState);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send data async to {PeerId}", peerId);
+        }
+        await Task.CompletedTask;
+    }
+
+    /// <summary>
     /// Sends Mesh VPN control data via the "meshvpn" data channel
     /// </summary>
     public void SendMeshVpnData(byte[] data)
@@ -120,11 +153,12 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         ILogger<WebRtcClient> logger,
         IOptions<NetworkConfig> config,
         ICapturer capturer,
-        IInputInjector inputInjector,
+        IInputInjection inputInjector,
         HttpClient httpClient,
         EncodeIVideoEncoder? videoEncoder = null,
         BitrateController? bitrateController = null,
-        SynergyManager? synergyManager = null)
+        SynergyManager? synergyManager = null,
+        ISessionRecorder? sessionRecorder = null)
     {
         _logger = logger;
         _config = config.Value;
@@ -134,6 +168,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         _videoEncoder = videoEncoder;
         _bitrateController = bitrateController;
         _synergyManager = synergyManager;
+        _sessionRecorder = sessionRecorder;
     }
 
     public async Task<bool> ConnectAsync(string nodeId, string controlPlaneUrl, CancellationToken cancellationToken = default)
@@ -431,6 +466,21 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                 {
                     _logger.LogInformation("First encoded video frame sent to peer ({Bytes} bytes)", sample.Length);
                 }
+
+                // Also send to session recorder if available
+                if (_sessionRecorder != null)
+                {
+                    var encodedFrame = new CoreEncodedFrame
+                    {
+                        Data = sample,
+                        IsKeyFrame = false,
+                        Timestamp = DateTime.UtcNow,
+                        FrameNumber = sentVideoFrames,
+                        RtpTimestamp = _rtpTimestamp,
+                        RtpDuration = durationRtpUnits
+                    };
+                    _sessionRecorder.EnqueueFrame(encodedFrame);
+                }
             }
             catch (Exception ex)
             {
@@ -481,6 +531,9 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             Console.WriteLine($"[FILE TRANSFER] onmessage: label={channel.label}, protocol={protocol}, data.Length={data.Length}");
             _logger.LogDebug("onmessage: label={Label}, protocol={Protocol}, data.Length={Length}", channel.label, protocol, data.Length);
 
+            // Fire DataReceived event for ISynergyTransport
+            DataReceived?.Invoke(_peerId, data);
+
             // Also write to a test file to verify this is being called - use current directory
             try
             {
@@ -501,7 +554,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             else if (protocol == DataChannelPayloadProtocols.WebRTC_Binary || protocol == DataChannelPayloadProtocols.WebRTC_Binary_Partial)
             {
                 Console.WriteLine($"[FILE TRANSFER] onmessage: label={channel.label}, protocol={protocol}, data.Length={data.Length}, firstByte={data[0]}");
-                HandleBinaryMessage(channel.label, data);
+                _ = HandleBinaryMessage(channel.label, data);
             }
         };
 
@@ -533,7 +586,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         }
     }
 
-    private void HandleBinaryMessage(string label, byte[] data)
+    private async Task HandleBinaryMessage(string label, byte[] data)
     {
         try
         {
@@ -564,7 +617,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     HandleFileMessage(msgType, payload);
                     break;
                 case "clipboard":
-                    HandleClipboardMessage(msgType, payload);
+                    await HandleClipboardMessage(msgType, payload);
                     break;
                 case "synergy":
                     HandleSynergyMessage(data);
@@ -601,14 +654,14 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             case DataChannelMessageType.MouseDown:
                 if (payload.Length >= 1)
                 {
-                    var button = (MouseButton)payload[0];
+                    var button = (CoreMouseButton)payload[0];
                     _inputInjector.InjectMouseDown(button);
                 }
                 break;
             case DataChannelMessageType.MouseUp:
                 if (payload.Length >= 1)
                 {
-                    var button = (MouseButton)payload[0];
+                    var button = (CoreMouseButton)payload[0];
                     _inputInjector.InjectMouseUp(button);
                 }
                 break;
@@ -884,7 +937,7 @@ private void HandleFileEnd(byte[] payload)
         }
     }
 
-    private void HandleClipboardMessage(DataChannelMessageType msgType, byte[] payload)
+    private async Task HandleClipboardMessage(DataChannelMessageType msgType, byte[] payload)
     {
         // Clipboard sync protocol:
         // Type 0: ClipboardText (UTF-8 text)
@@ -899,12 +952,12 @@ private void HandleFileEnd(byte[] payload)
             {
                 case DataChannelMessageType.ClipboardText:
                     var text = System.Text.Encoding.UTF8.GetString(payload);
-                    _inputInjector.SetClipboardText(text);
+                    await _inputInjector.SetClipboardTextAsync(text);
                     _logger.LogInformation("Clipboard text set: {Length} chars", text.Length);
                     break;
 
                 case DataChannelMessageType.ClipboardRequest:
-                    var clipboardText = _inputInjector.GetClipboardText();
+                    var clipboardText = await _inputInjector.GetClipboardTextAsync();
                     if (!string.IsNullOrEmpty(clipboardText))
                     {
                         var response = System.Text.Encoding.UTF8.GetBytes(clipboardText);

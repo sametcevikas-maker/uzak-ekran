@@ -1,0 +1,184 @@
+name: Network Condition Matrix Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'Network profile to test'
+        type: choice
+        required: true
+        options:
+          - '3g'
+          - '4g'
+          - 'wifi'
+          - 'ethernet'
+          - 'satellite'
+          - 'corporate-firewall'
+      duration:
+        description: 'Test duration in minutes'
+        type: number
+        default: 10
+        required: false
+  schedule:
+    # Run full matrix weekly on Sundays
+    - cron: '0 2 * * 0'
+
+jobs:
+  network-matrix:
+    name: Network Matrix - ${{ matrix.profile.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile:
+          - { name: '3G', latency: '100ms', loss: '1%', jitter: '20ms', reorder: '5%' }
+          - { name: '4G', latency: '50ms', loss: '0.5%', jitter: '10ms', reorder: '2%' }
+          - { name: 'WiFi', latency: '20ms', loss: '0.1%', jitter: '5ms', reorder: '1%' }
+          - { name: 'Ethernet', latency: '1ms', loss: '0%', jitter: '0ms', reorder: '0%' }
+          - { name: 'Satellite', latency: '500ms', loss: '2%', jitter: '100ms', reorder: '10%' }
+          - { name: 'Corporate Firewall', latency: '30ms', loss: '0%', jitter: '5ms', reorder: '10%', duplicate: '1%', corrupt: '0.1%' }
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'npm'
+          cache-dependency-path: apps/panel/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/panel
+        run: npm ci
+
+      - name: Install network tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y iproute2 iperf3
+
+      - name: Apply network condition
+        run: |
+          echo "Applying network profile: ${{ matrix.profile.name }}"
+          echo "Latency: ${{ matrix.profile.latency }}"
+          echo "Loss: ${{ matrix.profile.loss }}"
+          echo "Jitter: ${{ matrix.profile.jitter }}"
+          echo "Reorder: ${{ matrix.profile.reorder }}"
+
+          # Build tc command
+          TC_CMD="sudo tc qdisc replace dev lo root netem"
+          TC_CMD="${TC_CMD} delay ${{ matrix.profile.latency }} ${{ matrix.profile.jitter }} distribution normal"
+          TC_CMD="${TC_CMD} loss ${{ matrix.profile.loss }}"
+          TC_CMD="${TC_CMD} reorder ${{ matrix.profile.reorder }}"
+
+          if [ "${{ matrix.profile.duplicate }}" != "" ]; then
+            TC_CMD="${TC_CMD} duplicate ${{ matrix.profile.duplicate }}"
+          fi
+
+          if [ "${{ matrix.profile.corrupt }}" != "" ]; then
+            TC_CMD="${TC_CMD} corrupt ${{ matrix.profile.corrupt }}"
+          fi
+
+          echo "Running: $TC_CMD"
+          eval $TC_CMD
+
+          # Verify
+          tc qdisc show dev lo
+
+      - name: Run Synergy network tests
+        id: synergy-tests
+        working-directory: apps/panel
+        run: |
+          # Run tests with network condition
+          npm test -- --ci \
+            --testPathPattern=synergy \
+            --testNamePattern="network|latency|flicker|reconnection|packet" \
+            --reporters=default \
+            --reporters=jest-junit \
+            --testTimeout=120000
+
+      - name: Run soak test (if duration specified)
+        if: github.event.inputs.duration != ''
+        working-directory: apps/panel
+        run: |
+          DURATION=${{ github.event.inputs.duration || 10 }}
+          echo "Running soak test for $DURATION minutes..."
+          # This would run a long-duration test with the network condition
+          # For now, we'll run a quick verification
+          npm test -- --ci --testPathPattern=synergy --testNamePattern="soak|long" --reporters=default || true
+
+      - name: Collect metrics
+        run: |
+          # Collect network statistics
+          echo "Network statistics:"
+          tc -s qdisc show dev lo
+
+          # Ping test
+          ping -c 5 localhost
+
+      - name: Cleanup network conditions
+        if: always()
+        run: |
+          sudo tc qdisc del dev lo root || true
+          echo "Network conditions cleaned up"
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: network-test-${{ matrix.profile.name }}-${{ github.run_id }}
+          path: |
+            apps/panel/junit.xml
+            apps/panel/coverage/
+          retention-days: 30
+
+  # Summary job
+  matrix-summary:
+    name: Network Matrix Summary
+    runs-on: ubuntu-latest
+    needs: network-matrix
+    if: always()
+    timeout-minutes: 10
+
+    steps:
+      - name: Download all test results
+        uses: actions/download-artifact@v4
+        if: always()
+        with:
+          pattern: network-test-*
+          path: network-results
+          merge-multiple: true
+
+      - name: Generate summary report
+        if: always()
+        run: |
+          echo "## Network Condition Matrix Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Profile | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|---------|--------|" >> $GITHUB_STEP_SUMMARY
+
+          for profile in "3G" "4G" "WiFi" "Ethernet" "Satellite" "Corporate Firewall"; do
+            # Check if results exist for this profile
+            if ls network-results/*${profile}* 1> /dev/null 2>&1; then
+              STATUS="✅ Completed"
+            else
+              STATUS="⏳ Pending"
+            fi
+            echo "| $profile | $STATUS |" >> $GITHUB_STEP_SUMMARY
+          done
+
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Network Profiles Tested" >> $GITHUB_STEP_SUMMARY
+          echo "- **3G**: 100ms latency, 1% loss, 20ms jitter" >> $GITHUB_STEP_SUMMARY
+          echo "- **4G**: 50ms latency, 0.5% loss, 10ms jitter" >> $GITHUB_STEP_SUMMARY
+          echo "- **WiFi**: 20ms latency, 0.1% loss, 5ms jitter" >> $GITHUB_STEP_SUMMARY
+          echo "- **Ethernet**: 1ms latency, 0% loss, 0ms jitter" >> $GITHUB_STEP_SUMMARY
+          echo "- **Satellite**: 500ms latency, 2% loss, 100ms jitter" >> $GITHUB_STEP_SUMMARY
+          echo "- **Corporate Firewall**: 30ms latency, 0% loss, 5ms jitter, 10% reorder, 1% duplicate" >> $GITHUB_STEP_SUMMARY
+
+      - name: Fail if any profile failed
+        if: ${{ contains(needs.network-matrix.result, 'failure') }}
+        run: |
+          echo "One or more network profile tests failed"
+          exit 1

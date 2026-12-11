@@ -16,16 +16,28 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Win32;
+using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Capture;
 using UzakEkran.Agent.Encode;
+using UzakEkran.Agent.FileTransfer;
+using UzakEkran.Agent.FileTransfer.Abstractions;
+using UzakEkran.Agent.FileTransfer.Crypto;
+using UzakEkran.Agent.FileTransfer.Models;
+using UzakEkran.Agent.FileTransfer.Protocol;
+using UzakEkran.Agent.FileTransfer.Service;
 using UzakEkran.Agent.Input;
 using UzakEkran.Agent.MeshVpn;
 using MeshVpnModels = UzakEkran.Agent.MeshVpn.Models;
 using UzakEkran.Agent.MeshVpn.ControlPlane;
 using UzakEkran.Agent.MeshVpn.Crypto;
 using UzakEkran.Agent.Network;
+using UzakEkran.Agent.Recording;
 using UzakEkran.Agent.Synergy;
+using UzakEkran.Agent.WakeOnLan;
+using UzakEkran.Agent.Print;
+using CoreIVideoEncoder = UzakEkran.Agent.Core.Abstractions.IVideoEncoder;
+using CoreIInputInjection = UzakEkran.Agent.Core.Abstractions.IInputInjection;
 using UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
 using UzakEkran.Agent.Updater;
@@ -124,8 +136,20 @@ internal sealed class Program
             builder.Services.Configure<MeshVpnModels.NatTraversalConfig>(builder.Configuration.GetSection("Agent:MeshVpn:NatTraversal"));
             builder.Services.Configure<MeshVpnModels.DerpConfig>(builder.Configuration.GetSection("Agent:MeshVpn:Derp"));
 
+            // Recording services
+            builder.Services.Configure<RecordingConfig>(builder.Configuration.GetSection("Agent:Recording"));
+
+            // Wake-on-LAN services
+            builder.Services.Configure<WakeOnLanConfig>(builder.Configuration.GetSection("Agent:WakeOnLan"));
+
+            // Multi-Monitor services
+            builder.Services.Configure<MultiMonitorConfig>(builder.Configuration.GetSection("Agent:MultiMonitor"));
+
+            // Audio services
+            builder.Services.Configure<AudioConfig>(builder.Configuration.GetSection("Agent:Audio"));
+
             // Encoder services
-            builder.Services.AddSingleton<IVideoEncoder>(sp =>
+            builder.Services.AddSingleton<CoreIVideoEncoder>(sp =>
             {
                 var logger = sp.GetRequiredService<ILogger<MediaFoundationH264Encoder>>();
                 var netConfig = sp.GetRequiredService<IOptions<NetworkConfig>>().Value;
@@ -152,11 +176,26 @@ internal sealed class Program
             });
 
             // Synergy services
+            builder.Services.AddSingleton<IScreenLayoutManager, ScreenLayoutManager>();
             builder.Services.AddSingleton<ScreenLayoutManager>();
             builder.Services.AddSingleton<EdgeDetector>();
             builder.Services.AddSingleton<SynergyProtocol>();
             builder.Services.AddSingleton<SynergyManager>();
             builder.Services.AddHostedService<SynergyManager>();
+
+            // Multi-Monitor services
+            builder.Services.AddSingleton<IMultiMonitorCapture, MultiMonitorCapturer>();
+            builder.Services.AddSingleton<MultiMonitorCapturer>();
+
+            // Audio services
+            builder.Services.AddSingleton<IAudioCapture, WasapiAudioCapturer>();
+            builder.Services.AddSingleton<WasapiAudioCapturer>();
+            builder.Services.AddSingleton<IAudioEncoder>(sp =>
+            {
+                var logger = sp.GetRequiredService<ILogger<OpusAudioEncoder>>();
+                var audioConfig = sp.GetRequiredService<IOptions<AudioConfig>>().Value;
+                return AudioEncoderFactory.CreateBestEncoder(audioConfig.PreferredCodec, audioConfig.EnableHardwareEncoding, logger);
+            });
 
             // Mesh VPN services
             builder.Services.AddHttpClient<MtlsClient>();
@@ -171,17 +210,38 @@ internal sealed class Program
             builder.Services.AddSingleton<MeshVpnManager>();
             builder.Services.AddHostedService<MeshVpnManager>();
 
+            // Recording services
+            builder.Services.AddSingleton<SessionRecorder>();
+            builder.Services.AddHostedService<RecordingHostedService>();
+
+            // Wake-on-LAN services
+            builder.Services.AddSingleton<IWakeOnLanService, WakeOnLanService>();
+            builder.Services.AddHostedService<WakeOnLanHostedService>();
+
+            // Print services
+            builder.Services.Configure<RemotePrintConfig>(builder.Configuration.GetSection("Agent:RemotePrint"));
+            builder.Services.AddSingleton<IPrintService, WindowsPrintService>();
+            builder.Services.AddSingleton<WindowsPrintService>();
+
+            // File Transfer services
+            builder.Services.Configure<FileTransferConfig>(builder.Configuration.GetSection("Agent:FileTransfer"));
+            builder.Services.AddSingleton<IChecksumCalculator, Blake3Checksum>();
+            builder.Services.AddSingleton<IFileTransferProtocol, FileTransferProtocol>();
+            builder.Services.AddSingleton<IFileTransferService, FileTransferService>();
+
             builder.Services.AddHttpClient<WebRtcClient>();
             builder.Services.AddSingleton<ICapturer, WgcCapturer>();
-            builder.Services.AddSingleton<IInputInjector, InputInjector>();
+            builder.Services.AddSingleton<CoreIInputInjection, InputInjector>();
             builder.Services.AddSingleton<WebRtcClient>(sp => new WebRtcClient(
                 sp.GetRequiredService<ILogger<WebRtcClient>>(),
                 sp.GetRequiredService<IOptions<NetworkConfig>>(),
                 sp.GetRequiredService<ICapturer>(),
-                sp.GetRequiredService<IInputInjector>(),
+                sp.GetRequiredService<CoreIInputInjection>(),
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(WebRtcClient)),
-                sp.GetRequiredService<IVideoEncoder>(),
-                sp.GetRequiredService<BitrateController>()));
+                sp.GetRequiredService<CoreIVideoEncoder>(),
+                sp.GetRequiredService<BitrateController>(),
+                sp.GetRequiredService<SynergyManager>(),
+                sp.GetRequiredService<SessionRecorder>()));
             // Register WebRtcClient as ISynergyTransport for SynergyManager
             builder.Services.AddSingleton<ISynergyTransport>(sp => sp.GetRequiredService<WebRtcClient>());
             builder.Services.AddSingleton<AutoUpdater>();
@@ -464,6 +524,8 @@ internal sealed class AgentHostedService : IHostedService
     private readonly AutoUpdater _updater;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly AgentConfig _config;
+    private readonly MultiMonitorCapturer? _multiMonitorCapturer;
+    private readonly MultiMonitorConfig? _multiMonitorConfig;
 
     public AgentHostedService(
         ILogger<AgentHostedService> logger,
@@ -471,7 +533,9 @@ internal sealed class AgentHostedService : IHostedService
         MeshVpnManager meshVpnManager,
         AutoUpdater updater,
         IHostApplicationLifetime lifetime,
-        Microsoft.Extensions.Options.IOptions<AgentConfig> config)
+        Microsoft.Extensions.Options.IOptions<AgentConfig> config,
+        MultiMonitorCapturer? multiMonitorCapturer = null,
+        Microsoft.Extensions.Options.IOptions<MultiMonitorConfig>? multiMonitorConfig = null)
     {
         _logger = logger;
         _webRtcClient = webRtcClient;
@@ -479,6 +543,8 @@ internal sealed class AgentHostedService : IHostedService
         _updater = updater;
         _lifetime = lifetime;
         _config = config.Value;
+        _multiMonitorCapturer = multiMonitorCapturer;
+        _multiMonitorConfig = multiMonitorConfig?.Value;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -498,6 +564,27 @@ internal sealed class AgentHostedService : IHostedService
             _logger.LogError("PrivateKey not configured. Generate a key pair and set Agent:PrivateKey in appsettings.json");
             _lifetime.StopApplication();
             return;
+        }
+
+        // Initialize Multi-Monitor capture if enabled
+        if (_multiMonitorConfig?.Enabled == true && _multiMonitorCapturer != null)
+        {
+            _logger.LogInformation("Initializing Multi-Monitor capture...");
+            var initialized = await _multiMonitorCapturer.InitializeAsync(cancellationToken);
+            if (initialized)
+            {
+                // Start capturing from all monitors by default
+                var monitorIds = _multiMonitorCapturer.CurrentLayout.Monitors.Select(m => m.Id).ToList();
+                if (monitorIds.Count > 0)
+                {
+                    await _multiMonitorCapturer.StartAsync(monitorIds, cancellationToken);
+                    _logger.LogInformation("Multi-Monitor capture started for {Count} monitors", monitorIds.Count);
+                }
+            }
+            else
+            {
+                _logger.LogWarning("Multi-Monitor capture initialization failed, falling back to single monitor capture");
+            }
         }
 
         // Connect Mesh VPN to WebRTC for signaling

@@ -77,6 +77,11 @@ public class CapturedFrame : IDisposable
     public bool IsKeyFrame { get; set; }
 
     /// <summary>
+    /// Gets or sets the monitor ID this frame came from (for multi-monitor support).
+    /// </summary>
+    public string? MonitorId { get; set; }
+
+    /// <summary>
     /// Disposes the frame resources.
     /// </summary>
     public void Dispose()

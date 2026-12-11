@@ -206,6 +206,39 @@ public struct RectInt32
     /// Empty rectangle.
     /// </summary>
     public static RectInt32 Empty => new RectInt32();
+
+    /// <summary>
+    /// Checks if rectangle is empty.
+    /// </summary>
+    public bool IsEmpty => Width == 0 && Height == 0;
+
+    /// <summary>
+    /// Checks if point is inside rectangle.
+    /// </summary>
+    public bool Contains(int x, int y) =>
+        x >= X && x < X + Width && y >= Y && y < Y + Height;
+
+    /// <summary>
+    /// Checks if rectangle intersects with another.
+    /// </summary>
+    public bool Intersects(RectInt32 other) =>
+        !(Right <= other.X || other.Right <= X || Bottom <= other.Y || other.Bottom <= Y);
+
+    /// <summary>
+    /// Returns intersection rectangle with another rectangle.
+    /// </summary>
+    public RectInt32 Intersect(RectInt32 other)
+    {
+        var left = Math.Max(X, other.X);
+        var top = Math.Max(Y, other.Y);
+        var right = Math.Min(Right, other.Right);
+        var bottom = Math.Min(Bottom, other.Bottom);
+
+        if (left >= right || top >= bottom)
+            return Empty;
+
+        return new RectInt32 { X = left, Y = top, Width = right - left, Height = bottom - top };
+    }
 }
 
 /// <summary>

@@ -9,10 +9,12 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
+using UzakEkran.Agent.Core;
+using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
-using UzakEkran.Agent.Input;
 using UzakEkran.Agent.Synergy;
 using UzakEkran.Agent.Synergy.Models;
+using SynergyModels = UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
 using Xunit;
 using FluentAssertions;
@@ -27,7 +29,7 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
     private readonly IServiceProvider _serviceProvider;
     private readonly Mock<ILogger<SynergyManager>> _loggerMock;
     private readonly Mock<ISynergyTransport> _transportMock;
-    private readonly Mock<IInputInjector> _inputInjectorMock;
+    private readonly Mock<IInputInjection> _inputInjectorMock;
     private SynergyManager? _synergyManager;
     private readonly List<byte[]> _sentMessages = new();
 
@@ -35,7 +37,7 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
     {
         _loggerMock = new Mock<ILogger<SynergyManager>>();
         _transportMock = new Mock<ISynergyTransport>();
-        _inputInjectorMock = new Mock<IInputInjector>();
+        _inputInjectorMock = new Mock<IInputInjection>();
 
         _transportMock.Setup(t => t.Send(It.IsAny<byte[]>()))
             .Callback<byte[]>(data => _sentMessages.Add(data));
@@ -94,8 +96,8 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
                     Id = "screen-local",
                     ComputerId = Environment.MachineName,
                     Name = "Local Screen",
-                    Bounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
-                    PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
+                    Bounds = new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
+                    PhysicalBounds = new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
                     Position = new ScreenPosition { RightOf = "screen-remote" },
                     DpiScale = 1.0,
                     IsPrimary = true
@@ -105,8 +107,8 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
                     Id = "screen-remote",
                     ComputerId = "remote-computer",
                     Name = "Remote Screen",
-                    Bounds = new RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 },
-                    PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
+                    Bounds = new SynergyModels.RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 },
+                    PhysicalBounds = new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
                     Position = new ScreenPosition { LeftOf = "screen-local" },
                     DpiScale = 1.0,
                     IsPrimary = false
@@ -189,8 +191,8 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
                     Id = "screen-local",
                     ComputerId = Environment.MachineName,
                     Name = "Local Screen",
-                    Bounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
-                    PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
+                    Bounds = new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
+                    PhysicalBounds = new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
                     Position = new ScreenPosition { RightOf = "screen-remote", Below = "screen-top" },
                     DpiScale = 1.0,
                     IsPrimary = true
@@ -200,8 +202,8 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
                     Id = "screen-remote",
                     ComputerId = "remote-computer",
                     Name = "Remote Screen",
-                    Bounds = new RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 },
-                    PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
+                    Bounds = new SynergyModels.RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 },
+                    PhysicalBounds = new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
                     Position = new ScreenPosition { LeftOf = "screen-local" },
                     DpiScale = 1.0,
                     IsPrimary = false
@@ -211,8 +213,8 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
                     Id = "screen-top",
                     ComputerId = Environment.MachineName,
                     Name = "Top Screen",
-                    Bounds = new RectInt32 { X = 0, Y = -1080, Width = 1920, Height = 1080 },
-                    PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
+                    Bounds = new SynergyModels.RectInt32 { X = 0, Y = -1080, Width = 1920, Height = 1080 },
+                    PhysicalBounds = new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
                     Position = new ScreenPosition { Below = "screen-local" },
                     DpiScale = 1.0,
                     IsPrimary = false
@@ -397,7 +399,7 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         {
             Screens = new List<Screen>
             {
-                new Screen { Id = "screen-new", Name = "New", Bounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 } }
+                new Screen { Id = "screen-new", Name = "New", Bounds = new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 } }
             },
             CurrentScreenId = "screen-new",
             Version = 5
@@ -652,7 +654,7 @@ public class SynergyManagerIntegrationTests : IAsyncLifetime
         {
             Screens = new List<Screen>
             {
-                new Screen { Id = "persist-screen", Name = "Persist", Bounds = new RectInt32 { X = 100, Y = 100, Width = 800, Height = 600 } }
+                new Screen { Id = "persist-screen", Name = "Persist", Bounds = new SynergyModels.RectInt32 { X = 100, Y = 100, Width = 800, Height = 600 } }
             },
             CurrentScreenId = "persist-screen",
             Version = 99

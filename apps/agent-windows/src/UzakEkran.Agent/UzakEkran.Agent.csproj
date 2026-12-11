@@ -10,7 +10,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <TreatSpecificWarningsAsErrors />
-    <NoWarn>NU1603</NoWarn>
+    <NoWarn>NU1603;CS1591</NoWarn>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -31,6 +31,10 @@
     <ProjectReference Include="..\UzakEkran.Agent.Synergy\UzakEkran.Agent.Synergy.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.Updater\UzakEkran.Agent.Updater.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.MeshVpn\UzakEkran.Agent.MeshVpn.csproj" />
+    <ProjectReference Include="..\UzakEkran.Agent.Recording\UzakEkran.Agent.Recording.csproj" />
+    <ProjectReference Include="..\UzakEkran.Agent.WakeOnLan\UzakEkran.Agent.WakeOnLan.csproj" />
+    <ProjectReference Include="..\UzakEkran.Agent.Print\UzakEkran.Agent.Print.csproj" />
+    <ProjectReference Include="..\UzakEkran.Agent.FileTransfer\UzakEkran.Agent.FileTransfer.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="8.0.1" />

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Moq;
+using UzakEkran.Agent.Core;
 using UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
 using Xunit;
@@ -46,7 +47,7 @@ public class SynergyProtocolTests
         result!.Value.Type.Should().Be(SynergyMessageType.CursorPosition);
         result.Value.MessageId.Should().NotBeNullOrEmpty();
 
-        var deserializedPayload = JsonSerializer.Deserialize<CursorPositionPayload>((string)result.Value.Payload);
+        var deserializedPayload = JsonSerializer.Deserialize<CursorPositionPayload>((string)result.Value.Payload, UzakEkran.Agent.Core.JsonOptions.Default);
         deserializedPayload.Should().NotBeNull();
         deserializedPayload!.ScreenId.Should().Be(payload.ScreenId);
         deserializedPayload.X.Should().Be(payload.X);

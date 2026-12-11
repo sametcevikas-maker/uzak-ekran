@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
+using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
 
 namespace UzakEkran.Agent.Encode;
@@ -181,5 +182,55 @@ public sealed class SoftwareVp8Encoder : IVideoEncoder
         _disposed = true;
 
         _logger.LogInformation("Software VP8 encoder disposed");
+    }
+
+    // Core.Abstractions.IVideoEncoder additional members
+    public IReadOnlyList<VideoPixelFormat> SupportedInputFormats => new[]
+    {
+        VideoPixelFormat.NV12,
+        VideoPixelFormat.BGRA,
+        VideoPixelFormat.YUV420P
+    };
+
+    public IReadOnlyList<string> SupportedCodecs => new[] { "vp8", "vp9" };
+
+    bool UzakEkran.Agent.Core.Abstractions.IVideoEncoder.Initialize(int width, int height, int frameRate, int bitrateKbps, int keyframeInterval, VideoPixelFormat inputFormat)
+    {
+        return Initialize(width, height, frameRate, bitrateKbps, keyframeInterval);
+    }
+
+    EncodedFrame? UzakEkran.Agent.Core.Abstractions.IVideoEncoder.EncodeFrame(ReadOnlySpan<byte> frameData, int width, int height, VideoPixelFormat inputFormat, bool forceKeyframe)
+    {
+        var capturedFrame = new CapturedFrame
+        {
+            Width = width,
+            Height = height,
+            Timestamp = DateTime.UtcNow,
+            FrameNumber = Interlocked.Increment(ref _frameCount),
+            PixelData = frameData.ToArray()
+        };
+        return EncodeFrame(capturedFrame, forceKeyframe);
+    }
+
+    public void RequestKeyframe()
+    {
+        _frameCount = _keyframeInterval;
+    }
+
+    public EncoderCapabilities GetCapabilities()
+    {
+        return new EncoderCapabilities
+        {
+            MaxWidth = 4096,
+            MaxHeight = 4096,
+            MaxFrameRate = 60,
+            MaxBitrateKbps = 50000,
+            SupportedRateControlModes = new[] { RateControlMode.CBR, RateControlMode.VBR },
+            SupportedProfiles = new[] { "vp8", "vp9" },
+            SupportedLevels = new[] { "1.0", "2.0" },
+            SupportsBFrames = false,
+            SupportsTemporalScalability = true,
+            SupportsSpatialScalability = false
+        };
     }
 }

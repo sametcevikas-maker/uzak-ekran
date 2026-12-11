@@ -35,7 +35,13 @@ internal sealed class FirstRunWizard
         try
         {
             var json = File.ReadAllText(_configPath);
-            var config = JsonSerializer.Deserialize<AgentConfig>(json, new JsonSerializerOptions
+            using var doc = JsonDocument.Parse(json);
+
+            // Config is under "Agent" section
+            if (!doc.RootElement.TryGetProperty("Agent", out var agentElement))
+                return true;
+
+            var config = JsonSerializer.Deserialize<AgentConfig>(agentElement.GetRawText(), new JsonSerializerOptions
             {
                 PropertyNameCaseInsensitive = true
             });
@@ -161,14 +167,14 @@ internal sealed class FirstRunWizard
             Console.WriteLine();
         }
 
-        // Wrap in "Agent" object with EXACT casing "Agent" (not "agent") for GetSection("Agent")
-        // Use custom naming: wrapper property PascalCase, inner properties CamelCase
+        // Wrap in "Agent" object with EXACT casing "Agent" for GetSection("Agent")
+        // Use PascalCase for properties to match AgentConfig class
         var wrapper = new Dictionary<string, object> { ["Agent"] = config };
         var json = JsonSerializer.Serialize(wrapper, new JsonSerializerOptions
         {
             WriteIndented = true,
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            DictionaryKeyPolicy = JsonNamingPolicy.CamelCase // This would make "agent" - we don't want that
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase, // This applies to properties inside AgentConfig
+            DictionaryKeyPolicy = null // Keep "Agent" key as-is
         });
 
         // Fix: Manually ensure "Agent" key stays PascalCase

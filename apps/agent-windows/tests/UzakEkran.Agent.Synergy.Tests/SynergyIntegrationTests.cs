@@ -9,10 +9,12 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
+using UzakEkran.Agent.Core;
+using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
-using UzakEkran.Agent.Input;
 using UzakEkran.Agent.Synergy;
 using UzakEkran.Agent.Synergy.Models;
+using SynergyModels = UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
 using Xunit;
 using FluentAssertions;
@@ -29,8 +31,8 @@ public class SynergyIntegrationTests : IAsyncLifetime
     private readonly IServiceProvider _serviceProviderB;
     private readonly Mock<ILogger<SynergyManager>> _loggerMockA;
     private readonly Mock<ILogger<SynergyManager>> _loggerMockB;
-    private readonly Mock<IInputInjector> _inputInjectorMockA;
-    private readonly Mock<IInputInjector> _inputInjectorMockB;
+    private readonly Mock<IInputInjection> _inputInjectorMockA;
+    private readonly Mock<IInputInjection> _inputInjectorMockB;
     private readonly TestTransport _transportA;
     private readonly TestTransport _transportB;
     private SynergyManager? _managerA;
@@ -40,8 +42,8 @@ public class SynergyIntegrationTests : IAsyncLifetime
     {
         _loggerMockA = new Mock<ILogger<SynergyManager>>();
         _loggerMockB = new Mock<ILogger<SynergyManager>>();
-        _inputInjectorMockA = new Mock<IInputInjector>();
-        _inputInjectorMockB = new Mock<IInputInjector>();
+        _inputInjectorMockA = new Mock<IInputInjection>();
+        _inputInjectorMockB = new Mock<IInputInjection>();
 
         _inputInjectorMockA.Setup(i => i.InjectMouseMove(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<bool>()));
         _inputInjectorMockA.Setup(i => i.InjectKeyDown(It.IsAny<ushort>(), It.IsAny<ushort>(), It.IsAny<bool>()));
@@ -86,9 +88,9 @@ public class SynergyIntegrationTests : IAsyncLifetime
                         ComputerId = computerId,
                         Name = $"{computerId} Screen",
                         Bounds = computerId == "computer-A"
-                            ? new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 }
-                            : new RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 },
-                        PhysicalBounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
+                            ? new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 }
+                            : new SynergyModels.RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 },
+                        PhysicalBounds = new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 },
                         Position = new ScreenPosition
                         {
                             RightOf = computerId == "computer-A" ? otherScreenId : null,
@@ -108,7 +110,7 @@ public class SynergyIntegrationTests : IAsyncLifetime
         SynergyConfig config,
         ILogger<SynergyManager> logger,
         ISynergyTransport transport,
-        IInputInjector inputInjector)
+        IInputInjection inputInjector)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -240,9 +242,9 @@ public class SynergyIntegrationTests : IAsyncLifetime
         {
             Screens = new List<Screen>
             {
-                new Screen { Id = "screen-A", ComputerId = "computer-A", Name = "A", Bounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { RightOf = "screen-B" } },
-                new Screen { Id = "screen-B", ComputerId = "computer-B", Name = "B", Bounds = new RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-A", RightOf = "screen-C" } },
-                new Screen { Id = "screen-C", ComputerId = "computer-C", Name = "C", Bounds = new RectInt32 { X = 3840, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-B" } }
+                new Screen { Id = "screen-A", ComputerId = "computer-A", Name = "A", Bounds = new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { RightOf = "screen-B" } },
+                new Screen { Id = "screen-B", ComputerId = "computer-B", Name = "B", Bounds = new SynergyModels.RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-A", RightOf = "screen-C" } },
+                new Screen { Id = "screen-C", ComputerId = "computer-C", Name = "C", Bounds = new SynergyModels.RectInt32 { X = 3840, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-B" } }
             },
             CurrentScreenId = "screen-A",
             Version = 1
@@ -252,9 +254,9 @@ public class SynergyIntegrationTests : IAsyncLifetime
         {
             Screens = new List<Screen>
             {
-                new Screen { Id = "screen-A", ComputerId = "computer-A", Name = "A", Bounds = new RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { RightOf = "screen-B" } },
-                new Screen { Id = "screen-B", ComputerId = "computer-B", Name = "B", Bounds = new RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-A", RightOf = "screen-C" } },
-                new Screen { Id = "screen-C", ComputerId = "computer-C", Name = "C", Bounds = new RectInt32 { X = 3840, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-B" } }
+                new Screen { Id = "screen-A", ComputerId = "computer-A", Name = "A", Bounds = new SynergyModels.RectInt32 { X = 0, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { RightOf = "screen-B" } },
+                new Screen { Id = "screen-B", ComputerId = "computer-B", Name = "B", Bounds = new SynergyModels.RectInt32 { X = 1920, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-A", RightOf = "screen-C" } },
+                new Screen { Id = "screen-C", ComputerId = "computer-C", Name = "C", Bounds = new SynergyModels.RectInt32 { X = 3840, Y = 0, Width = 1920, Height = 1080 }, Position = new ScreenPosition { LeftOf = "screen-B" } }
             },
             CurrentScreenId = "screen-B",
             Version = 1

@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
-using UzakEkran.Agent.Input;
 using UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
 
@@ -29,7 +29,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
     private readonly EdgeDetector _edgeDetector;
     private readonly SynergyProtocol _protocol;
     private readonly SynergyMessageRouter _router;
-    private readonly IInputInjector _inputInjector;
+    private readonly IInputInjection _inputInjector;
     private readonly ISynergyTransport _transport;
 
     private readonly CancellationTokenSource _cts = new();
@@ -62,7 +62,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         IScreenLayoutManager layoutManager,
         EdgeDetector edgeDetector,
         SynergyProtocol protocol,
-        IInputInjector inputInjector,
+        IInputInjection inputInjector,
         ISynergyTransport transport)
     {
         _logger = logger;

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
 
 namespace UzakEkran.Agent.Input;
@@ -13,7 +14,7 @@ namespace UzakEkran.Agent.Input;
 /// Windows input injection using SendInput API.
 /// Supports mouse, keyboard, and touch input with high DPI awareness.
 /// </summary>
-public sealed class InputInjector : IDisposable, IInputInjector
+public sealed class InputInjector : IDisposable, IInputInjection
 {
     private readonly ILogger<InputInjector> _logger;
     private readonly InputConfig _config;
@@ -433,6 +434,90 @@ public sealed class InputInjector : IDisposable, IInputInjector
         }
     }
 
+    /// <summary>
+    /// Injects a key down event (IInputInjection compatible signature).
+    /// </summary>
+    public void InjectKeyDown(int keyCode, int scanCode = 0, bool extended = false)
+    {
+        InjectKeyDown((ushort)keyCode, (ushort)scanCode, extended);
+    }
+
+    /// <summary>
+    /// Injects a key up event (IInputInjection compatible signature).
+    /// </summary>
+    public void InjectKeyUp(int keyCode, int scanCode = 0, bool extended = false)
+    {
+        InjectKeyUp((ushort)keyCode, (ushort)scanCode, extended);
+    }
+
+    /// <summary>
+    /// Sets the clipboard text asynchronously.
+    /// </summary>
+    public Task SetClipboardTextAsync(string text)
+    {
+        SetClipboardText(text);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Gets the clipboard text asynchronously.
+    /// </summary>
+    public Task<string> GetClipboardTextAsync()
+    {
+        return Task.FromResult(GetClipboardText());
+    }
+
+    /// <summary>
+    /// Sets the clipboard image asynchronously.
+    /// </summary>
+    public Task SetClipboardImageAsync(byte[] imageData)
+    {
+        // TODO: Implement clipboard image support
+        _logger.LogWarning("SetClipboardImageAsync not yet implemented");
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Gets the clipboard image asynchronously.
+    /// </summary>
+    public Task<byte[]?> GetClipboardImageAsync()
+    {
+        // TODO: Implement clipboard image support
+        _logger.LogWarning("GetClipboardImageAsync not yet implemented");
+        return Task.FromResult<byte[]?>(null);
+    }
+
+    /// <summary>
+    /// Gets input injection statistics.
+    /// </summary>
+    public InputStatistics GetStatistics()
+    {
+        return new InputStatistics
+        {
+            MouseEventsInjected = 0,
+            KeyboardEventsInjected = 0,
+            ClipboardOperations = 0,
+            AverageInjectionLatencyUs = 0,
+            FailedInjections = 0
+        };
+    }
+
+    /// <summary>
+    /// Injects a key press (down and up) with IInputInjection compatible signature.
+    /// </summary>
+    public void InjectKeyPress(int keyCode, int scanCode = 0, bool extended = false, int delayMs = 50)
+    {
+        InjectKeyPress((ushort)keyCode, (ushort)scanCode, extended, delayMs);
+    }
+
+    /// <summary>
+    /// Injects a hotkey combination with IInputInjection compatible signature.
+    /// </summary>
+    public void InjectHotkey(int[] modifiers, int key)
+    {
+        InjectHotkey(Array.ConvertAll(modifiers, m => (ushort)m), (ushort)key);
+    }
+
     private uint GetMouseDownFlags(MouseButton button)
     {
         return button switch
@@ -627,96 +712,4 @@ public sealed class InputInjector : IDisposable, IInputInjector
         public INPUT Input { get; set; }
         public DateTime Timestamp { get; set; }
     }
-}
-
-/// <summary>
-/// Mouse button enumeration.
-/// </summary>
-public enum MouseButton
-{
-    /// <summary>
-    /// Left mouse button.
-    /// </summary>
-    Left = 0,
-
-    /// <summary>
-    /// Right mouse button.
-    /// </summary>
-    Right = 1,
-
-    /// <summary>
-    /// Middle mouse button (scroll wheel).
-    /// </summary>
-    Middle = 2,
-
-    /// <summary>
-    /// First X button (typically back button).
-    /// </summary>
-    XButton1 = 3,
-
-    /// <summary>
-    /// Second X button (typically forward button).
-    /// </summary>
-    XButton2 = 4
-}
-
-/// <summary>
-/// Interface for input injection.
-/// </summary>
-public interface IInputInjector : IDisposable
-{
-    /// <summary>
-    /// Injects a mouse move event.
-    /// </summary>
-    void InjectMouseMove(int x, int y, bool absolute = true);
-
-    /// <summary>
-    /// Injects a mouse button down event.
-    /// </summary>
-    void InjectMouseDown(MouseButton button);
-
-    /// <summary>
-    /// Injects a mouse button up event.
-    /// </summary>
-    void InjectMouseUp(MouseButton button);
-
-    /// <summary>
-    /// Injects a mouse wheel event.
-    /// </summary>
-    void InjectMouseWheel(int delta);
-
-    /// <summary>
-    /// Injects a key down event.
-    /// </summary>
-    void InjectKeyDown(ushort virtualKey, ushort scanCode = 0, bool extended = false);
-
-    /// <summary>
-    /// Injects a key up event.
-    /// </summary>
-    void InjectKeyUp(ushort virtualKey, ushort scanCode = 0, bool extended = false);
-
-    /// <summary>
-    /// Injects text using Unicode input.
-    /// </summary>
-    void InjectText(string text);
-
-    /// <summary>
-    /// Injects a key press (down and up).
-    /// </summary>
-    void InjectKeyPress(ushort virtualKey, ushort scanCode = 0, bool extended = false, int delayMs = 50);
-
-    /// <summary>
-    /// Injects a hotkey combination.
-    /// </summary>
-    void InjectHotkey(ushort[] modifiers, ushort key);
-
-    /// <summary>
-    /// Sets the clipboard text on the remote machine.
-    /// </summary>
-    void SetClipboardText(string text);
-
-    /// <summary>
-    /// Gets the clipboard text from the remote machine.
-    /// </summary>
-    string GetClipboardText();
 }
