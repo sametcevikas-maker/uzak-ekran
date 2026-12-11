@@ -1,8 +1,7 @@
 'use client';
 
 import { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react';
-import io from 'socket.io-client';
-type Socket = ReturnType<typeof io>;
+import { io, type Socket } from 'socket.io-client';
 import { useAppStore } from '@/store';
 import type { Computer, Notification } from '@/types';
 
@@ -28,9 +27,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    // Connect to the signaling namespace with token in query string
-    const signalingUrl = url.replace(/\/$/, '') + '/signaling?token=' + encodeURIComponent(token);
+    // Connect to the signaling namespace; the token goes in the v4 auth payload.
+    const signalingUrl = url.replace(/\/$/, '') + '/signaling';
     const socket = io(signalingUrl, {
+      auth: { token },
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: 10,

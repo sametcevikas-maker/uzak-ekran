@@ -1,8 +1,7 @@
 'use client';
 
 import { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react';
-import io from 'socket.io-client';
-type Socket = ReturnType<typeof io>;
+import { io, type Socket } from 'socket.io-client';
 import { useAppStore } from '@/store';
 import type { ConnectionState, FileTransfer, ClipboardItem } from '@/types';
 import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
@@ -47,7 +46,7 @@ interface WebRTCContextValue {
   sendFileChunk: (computerId: string, offset: number, chunk: Uint8Array) => void;
   sendFileEnd: (computerId: string, checksum: string) => void;
   sendFileRequest: (computerId: string, remotePath: string) => void;
-  /** Sends files to the computer's incoming folder (resumable, SHA-256 verified). */
+  /** Sends files to the computer's incoming folder (resumable, BLAKE3 verified). */
   uploadFiles: (computerId: string, files: File[]) => void;
   /** Downloads a file from the computer by its full path. */
   downloadRemoteFile: (computerId: string, remotePath: string, name?: string) => void;
@@ -184,6 +183,10 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       // Video track will be handled by the video element
     };
 
+    // Ask for the agent's screen. Without a video m-line in our offer the
+    // agent's answer cannot carry its send-only video track.
+    pc.addTransceiver('video', { direction: 'recvonly' });
+
     // Create data channels
     const inputChannel = pc.createDataChannel('input', { ordered: true });
     setupDataChannel(computerId, inputChannel);
@@ -200,9 +203,9 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
     // Connect to signaling server via Socket.IO
     const socketUrl = signalingUrl.replace(/\/$/, '');
-    // socket.io-client v2 has no `auth` option, so the token goes in the query.
+    // The control plane reads the token from the Socket.IO v4 auth payload.
     const socket = io(socketUrl + '/signaling', {
-      query: { token: authToken },
+      auth: { token: authToken },
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: 10,
@@ -335,7 +338,7 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         a.download = info.name;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        addNotification({ type: 'success', title: 'Dosya İndirildi', message: `${info.name} SHA-256 doğrulandı.` });
+        addNotification({ type: 'success', title: 'Dosya İndirildi', message: `${info.name} BLAKE3 ile doğrulandı.` });
       },
     });
     fileEnginesRef.current.set(computerId, engine);

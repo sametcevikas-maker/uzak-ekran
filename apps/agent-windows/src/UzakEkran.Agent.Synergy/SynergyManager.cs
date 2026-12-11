@@ -63,7 +63,7 @@ public sealed class SynergyManager : IDisposable, IHostedService
         IScreenLayoutManager layoutManager,
         EdgeDetector edgeDetector,
         SynergyProtocol protocol,
-        IInputInjector inputInjector,
+        IInputInjection inputInjector,
         ISynergyTransport transport,
         ICursorPositionProvider? cursor = null)
     {

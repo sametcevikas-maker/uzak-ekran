@@ -3,15 +3,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useWebRTC } from './WebRTCProvider';
 import { useAppStore } from '@/store';
-import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Cpu } from 'lucide-react';
+import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle } from 'lucide-react';
 
 interface ConnectionModalProps {
   // Controlled by store
 }
 
 export function ConnectionModal() {
-  const { selectedComputerId, setSelectedComputerId, getComputer, getConnection, addNotification } = useAppStore();
-  const { peerConnections, dataChannels, disconnect, sendInput, requestScreenshot, toggleFullscreen, setQuality } = useWebRTC();
+  const { selectedComputerId, setSelectedComputerId, getComputer, addNotification } = useAppStore();
+  const { peerConnections, dataChannels, connections, disconnect, sendInput, requestScreenshot, toggleFullscreen, setQuality } = useWebRTC();
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [quality, setQualityState] = useState<'low' | 'medium' | 'high'>('high');
   const [audioEnabled, setAudioEnabled] = useState(true);
@@ -19,7 +19,8 @@ export function ConnectionModal() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const computer = selectedComputerId ? getComputer(selectedComputerId) : null;
-  const connection = selectedComputerId ? getConnection(selectedComputerId) : null;
+  // Live connection state lives in WebRTCProvider, not in the store.
+  const connection = selectedComputerId ? connections.get(selectedComputerId) : null;
   const pc = selectedComputerId ? peerConnections.get(selectedComputerId) : null;
 
   // Attach video stream when track is available

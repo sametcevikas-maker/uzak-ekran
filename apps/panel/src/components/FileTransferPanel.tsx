@@ -342,7 +342,7 @@ function TransferItem({
   if (isPaused) detail = 'Duraklatıldı';
   else if (isPending) detail = 'Karşı taraf bekleniyor...';
   else if (isActive) detail = transfer.speed > 0 ? `${formatBytes(transfer.speed)}/s · ${formatEta(transfer.eta)}` : 'Başlıyor...';
-  else if (transfer.status === 'completed') detail = transfer.direction === 'upload' && transfer.remotePath ? transfer.remotePath : 'SHA-256 doğrulandı';
+  else if (transfer.status === 'completed') detail = transfer.direction === 'upload' && transfer.remotePath ? transfer.remotePath : 'BLAKE3 ile doğrulandı';
   else detail = transfer.status === 'cancelled' ? 'İptal edildi' : 'Başarısız';
 
   return (

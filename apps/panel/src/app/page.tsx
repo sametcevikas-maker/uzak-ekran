@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { login, AuthError } from '@/lib/auth';
 import { useAppStore } from '@/store';
 import { useSocket } from '@/components/SocketProvider';
+import { useComputerList } from '@/hooks/useComputerList';
 import { Sidebar } from '@/components/Sidebar';
 import { ComputerGrid } from '@/components/ComputerGrid';
 import { ConnectionModal } from '@/components/ConnectionModal';
@@ -28,6 +29,7 @@ export default function Dashboard() {
     setSelectedComputerId,
   } = useAppStore();
   const { connected: socketConnected, connect } = useSocket();
+  useComputerList();
 
   useEffect(() => {
     if (auth.authenticated && auth.token) {

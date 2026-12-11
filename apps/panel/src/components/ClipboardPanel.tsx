@@ -238,7 +238,7 @@ function ClipboardRow({ item, onCopy }: { item: ClipboardEntry; onCopy: (item: C
 }
 
 
-/** Files copied on a computer: each downloads over the file channel (SHA-256 verified). */
+/** Files copied on a computer: each downloads over the file channel (BLAKE3 verified). */
 function RemoteFileList({ computerId, files }: { computerId: string; files: { name: string; path: string }[] }) {
   const { connections, downloadRemoteFile } = useWebRTC();
   const connected = connections.get(computerId)?.status === 'connected';

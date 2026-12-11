@@ -11,7 +11,7 @@ public static class SynergyServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the Synergy services. The caller must also register
-    /// <see cref="UzakEkran.Agent.Input.IInputInjector"/> and <see cref="ISynergyTransport"/>,
+    /// <see cref="UzakEkran.Agent.Core.Abstractions.IInputInjection"/> and <see cref="ISynergyTransport"/>,
     /// and bind <see cref="Models.SynergyConfig"/>.
     /// </summary>
     public static IServiceCollection AddSynergy(this IServiceCollection services)

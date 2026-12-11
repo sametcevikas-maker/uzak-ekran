@@ -17,7 +17,7 @@ import {
   type FileMessage,
   type FileStatusCode,
 } from './protocol.ts';
-import { Sha256 } from './sha256.ts';
+import { Blake3 } from './blake3.ts';
 
 export interface FileSource {
   name: string;
@@ -75,7 +75,7 @@ interface Base {
 
 interface Upload extends Base {
   source: FileSource;
-  hasher: Sha256 | null;
+  hasher: Blake3 | null;
   sent: number;
   acked: number;
   pumping: boolean;
@@ -85,7 +85,7 @@ interface Upload extends Base {
 }
 
 interface Download extends Base {
-  hasher: Sha256;
+  hasher: Blake3;
   blobs: Blob[];
   parts: Uint8Array[];
   partBytes: number;
@@ -246,7 +246,7 @@ export class FileTransferEngine {
       case FileMsg.Result: this.onResult(m.id, m.status, m.message); break;
       case FileMsg.Offer: this.onOffer(m.id, m.size, m.name); break;
       case FileMsg.Chunk: this.onChunk(m.id, m.offset, m.data); break;
-      case FileMsg.Complete: this.onComplete(m.id, m.sha256); break;
+      case FileMsg.Complete: this.onComplete(m.id, m.hash); break;
       case FileMsg.Cancel: {
         const t = this.get(m.id);
         if (t && !isFinal(t.info.status)) this.finish(t, 'cancelled', 'Karşı taraf iptal etti');
@@ -330,7 +330,7 @@ export class FileTransferEngine {
       const { chunkSize, windowBytes } = this.opts;
       if (!up.hasher) {
         // Resuming: the checksum covers the whole file, so hash what the agent already has.
-        const hasher = new Sha256();
+        const hasher = new Blake3();
         for (let pos = 0; pos < up.sent; ) {
           const len = Math.min(1024 * 1024, up.sent - pos);
           hasher.update(await up.source.read(pos, len));
@@ -361,7 +361,7 @@ export class FileTransferEngine {
         !up.completeSent
       ) {
         up.completeSent = true;
-        this.send({ type: FileMsg.Complete, id: up.info.id, sha256: up.hasher.digest() });
+        this.send({ type: FileMsg.Complete, id: up.info.id, hash: up.hasher.digest() });
       }
     } catch (e) {
       this.send({ type: FileMsg.Cancel, id: up.info.id });
@@ -396,7 +396,7 @@ export class FileTransferEngine {
     }
     if (down.offered && size !== down.info.size) {
       // The file changed on the agent between attempts: start over.
-      down.hasher = new Sha256();
+      down.hasher = new Blake3();
       down.blobs = [];
       down.parts = [];
       down.partBytes = 0;
@@ -439,7 +439,7 @@ export class FileTransferEngine {
     this.emit(down);
   }
 
-  private onComplete(id: string, sha256: Uint8Array) {
+  private onComplete(id: string, hash: Uint8Array) {
     const down = this.downloads.get(id);
     if (!down || isFinal(down.info.status)) return;
     if (down.info.transferred !== down.info.size) {
@@ -447,7 +447,7 @@ export class FileTransferEngine {
       return;
     }
     const actual = down.hasher.digest();
-    if (!equal(actual, sha256)) {
+    if (!equal(actual, hash)) {
       this.send({ type: FileMsg.Result, id, status: FileStatus.ChecksumMismatch, message: '' });
       this.finish(down, 'failed', statusText(FileStatus.ChecksumMismatch, ''));
       return;
@@ -514,7 +514,7 @@ export class FileTransferEngine {
     return {
       info: this.newInfo(id, 'download', name, size),
       samples: [],
-      hasher: new Sha256(),
+      hasher: new Blake3(),
       blobs: [],
       parts: [],
       partBytes: 0,
