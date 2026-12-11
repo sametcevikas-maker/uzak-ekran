@@ -14,6 +14,12 @@ public static class ClipboardMime
 
     /// <summary>PNG image bytes.</summary>
     public const string Png = "image/png";
+
+    /// <summary>
+    /// Files copied in Explorer: UTF-8 RFC 2483 list of file:/// URIs, one per line.
+    /// Sent so the panel can offer them for download; never written back.
+    /// </summary>
+    public const string FileList = "text/uri-list";
 }
 
 /// <summary>One representation of the clipboard content.</summary>
@@ -71,6 +77,9 @@ public sealed class ClipboardSyncConfig
 
     /// <summary>Sync images (sent as PNG).</summary>
     public bool IncludeImages { get; set; } = true;
+
+    /// <summary>Announce files copied in Explorer so the panel can download them (Faz 4).</summary>
+    public bool IncludeFiles { get; set; } = true;
 
     /// <summary>Sync HTML and RTF alongside plain text.</summary>
     public bool IncludeRichText { get; set; } = true;
