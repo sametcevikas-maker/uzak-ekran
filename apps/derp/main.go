@@ -47,10 +47,21 @@ func main() {
 	if err != nil {
 		sugaredLog.Fatalw("Failed to load config", "error", err)
 	}
+	var verify derpserver.VerifyFunc
 	if cfg.VerifyClients {
 		// Fail closed: relaying for anyone while the operator asked for
 		// verification would be a silent security downgrade.
-		sugaredLog.Fatal("verify_clients needs control plane verification, which is not configured yet; set verify_clients: false")
+		if cfg.ControlURL == "" || cfg.VerifyKey == "" {
+			sugaredLog.Fatal("verify_clients needs control_url and verify_key (or UZEK_DERP_VERIFY_KEY)")
+		}
+		if len(cfg.VerifyKey) < 16 {
+			sugaredLog.Fatal("verify_key must be at least 16 characters (openssl rand -hex 32)")
+		}
+		v := &derpserver.ControlVerifier{URL: cfg.ControlURL, Key: cfg.VerifyKey}
+		verify = v.Verify
+		sugaredLog.Infow("Relaying only for nodes the control plane knows", "control_url", cfg.ControlURL)
+	} else {
+		sugaredLog.Warn("verify_clients is off: any client that proves a node key can use this relay")
 	}
 
 	priv, err := loadPrivateKey(cfg)
@@ -63,6 +74,7 @@ func main() {
 		RegionID:   cfg.Region.ID,
 		RegionCode: cfg.Region.Code,
 		RegionName: cfg.Region.Name,
+		Verify:     verify,
 		Logger:     sugaredLog,
 	})
 	sugaredLog.Infow("DERP server key", "public_key", derpServer.PublicKey().String())
@@ -94,7 +106,18 @@ func main() {
 		sugaredLog.Infof("STUN listening on %s", cfg.STUN)
 	}
 
-	g, ctx := errgroup.WithContext(context.Background())
+	baseCtx, stopAll := context.WithCancel(context.Background())
+	defer stopAll()
+	g, ctx := errgroup.WithContext(baseCtx)
+
+	if verify != nil {
+		// Drop clients the control plane no longer knows (deleted nodes,
+		// expired or rotated keys).
+		g.Go(func() error {
+			derpServer.Reverify(ctx, time.Minute)
+			return nil
+		})
+	}
 
 	g.Go(func() error {
 		var err error
@@ -137,6 +160,7 @@ func main() {
 		case sig := <-sigCh:
 			sugaredLog.Infof("Received signal %s, shutting down...", sig)
 		}
+		stopAll()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if stunListener != nil {

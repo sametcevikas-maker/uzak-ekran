@@ -115,6 +115,7 @@ npm ci --legacy-peer-deps            # depo kökünde
 cd apps/panel && npm test && npm run test:filetransfer && npm run test:clipboard && npm run test:synergy
 cd apps/control-plane && go test ./...
 cd apps/derp && go test ./... && cd ../meshd && go test ./...
+apps/meshd/scripts/e2e-control.sh   # control plane + DERP + iki meshd uçtan uca
 ```
 
 ## 📝 Mevcut Dosyalar (Referans)

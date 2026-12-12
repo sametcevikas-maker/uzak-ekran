@@ -17,10 +17,15 @@ type Config struct {
 	// PrivateKeyFile is read at start; when it does not exist a new key is
 	// generated and written there.
 	PrivateKeyFile string `yaml:"private_key_file"`
-	// VerifyClients relays only for nodes the control plane knows. It needs
-	// the control plane mesh API and is refused until that is configured.
-	VerifyClients bool          `yaml:"verify_clients"`
-	Metrics       MetricsConfig `yaml:"metrics"`
+	// VerifyClients relays only for nodes the control plane knows
+	// (ControlURL + VerifyKey). A VerifyKey turns it on by itself.
+	VerifyClients bool `yaml:"verify_clients"`
+	// ControlURL is the control plane's base URL for verification.
+	ControlURL string `yaml:"control_url"`
+	// VerifyKey is shared with the control plane (mesh.derp_verify_key).
+	// Overridden by UZEK_DERP_VERIFY_KEY.
+	VerifyKey string        `yaml:"verify_key"`
+	Metrics   MetricsConfig `yaml:"metrics"`
 }
 
 type ServerConfig struct {
@@ -52,7 +57,9 @@ func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return Default(), nil
+			cfg := Default()
+			cfg.applyEnv()
+			return cfg, nil
 		}
 		return nil, err
 	}
@@ -63,7 +70,21 @@ func Load(path string) (*Config, error) {
 	}
 
 	cfg.applyDefaults()
+	cfg.applyEnv()
 	return &cfg, nil
+}
+
+// applyEnv reads secrets from the environment.
+func (c *Config) applyEnv() {
+	if v := os.Getenv("UZEK_DERP_VERIFY_KEY"); v != "" {
+		c.VerifyKey = v
+	}
+	if v := os.Getenv("UZEK_CONTROL_URL"); v != "" {
+		c.ControlURL = v
+	}
+	if c.VerifyKey != "" {
+		c.VerifyClients = true
+	}
 }
 
 func Default() *Config {

@@ -12,6 +12,8 @@ devam eder. Tasarım ve gerekçeler: [ADR-004](../../docs/adr/004-mesh-vpn-wireg
 | `engine` | wireguard-go cihazını kurar, eş listesini UAPI ile günceller, durum verir |
 | `magicbind` | WireGuard'ın `conn.Bind`'ı: tek UDP soketinde WireGuard + STUN + disco; yol seçimi, DERP yedeği, el sıkışma bekçisi |
 | `disco` | Düğümler arası şifreli keşif mesajları (Ping, Pong, CallMeMaybe) |
+| `control` | Control plane bağlantısı: kayıt, login, uzun yoklama, anahtar döndürme |
+| `filter` | Control plane ACL'ini alıcı düğümde uygulayan durum takipli paket filtresi |
 | `internal/config` | JSON yapılandırma ve anahtar dosyaları |
 | `cmd/meshd` | Komut satırı ve yerel durum API'si |
 
@@ -23,8 +25,7 @@ Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içind
 - Ağ yığını yalnızca `"tun": "userspace"` (gVisor netstack). Mesh trafiği meshd'nin içinde
   kalır; işletim sistemine ağ bağdaştırıcısı eklenmez, yönetici yetkisi gerekmez. Windows
   Wintun desteği sonraki PR'da gelir.
-- Eşler yapılandırma dosyasında elle yazılır. Control plane'den eş listesi alma
-  (kayıt, IP havuzu, ACL) sonraki PR'da gelir.
+- Windows ajanıyla birlikte çalışma (`token_file`) ve paketleme sonraki PR'larda.
 
 ## Derleme ve test
 
@@ -46,7 +47,32 @@ GOOS=windows GOARCH=amd64 go build -o meshd.exe ./cmd/meshd
 GOOS=darwin  GOARCH=arm64 go build ./cmd/meshd
 ```
 
-## İki düğümle yerel deneme
+## Control plane ile çalıştırma
+
+Normal kullanım budur: adres, eşler, DERP haritası ve ACL control plane'den gelir.
+
+```json
+{
+  "state_dir": "/var/lib/meshd",
+  "control_url": "https://control.example.com",
+  "enrollment_key": "<control plane'deki UZEK_ENROLLMENT_KEY>",
+  "status_addr": "127.0.0.1:8181"
+}
+```
+
+meshd ilk açılışta `state_dir` içine düğüm kimliğini (`node_id`, `machine.key`) ve
+anahtarlarını yazar, kendini kaydeder, mesh adresini alır ve eşlerini uzun yoklamayla takip
+eder. Control plane'de kayıt anahtarı tanımlı değilse mesh kapalıdır.
+
+`apps/meshd/scripts/e2e-control.sh` bunu gerçek ikili dosyalarla dener (control plane,
+istemci doğrulamalı DERP, iki meshd): kayıt, ping, ACL ile ping'in düşmesi, etiket kuralı,
+DERP'in tanımadığı anahtarı reddetmesi. CI'da da çalışır.
+
+ACL'i panelden ya da API'den değiştirin (`POST /api/v1/policy`); etiketler
+`PUT /api/v1/nodes/<id>/tags {"tags":["server"]}`. Kural biçimi için
+`apps/control-plane/config.yaml` içindeki `policy` açıklamasına bakın.
+
+## Sabit eşlerle yerel deneme (control plane olmadan)
 
 1. DERP sunucusunu TLS'siz başlatın. `apps/derp/config.yaml` dosyasını `derp-local.yaml`
    olarak kopyalayıp `tls.mode: "off"` ve `private_key_file: "./derp-server.key"` yapın:
@@ -101,10 +127,14 @@ olur. DERP yolunu görmek için B'nin UDP portunu güvenlik duvarında kapatın.
 | `state_dir` | Üretilen anahtarların klasörü |
 | `private_key`, `disco_key` | İsteğe bağlı; boşsa `state_dir` içinden okunur ya da üretilir |
 | `listen_port` | WireGuard + disco UDP portu (0: rastgele) |
-| `addresses` | Bu düğümün mesh adresleri (`100.64.0.0/10`, `fd7a:7a6b:6d73::/48`) |
+| `addresses` | Yalnız control plane olmadan: bu düğümün mesh adresleri (`100.64.0.0/10`, `fd7a:7a6b:6d73::/48`) |
 | `mtu` | Varsayılan 1280 |
 | `tun` | Şimdilik yalnız `userspace` |
-| `derp_url`, `derp_insecure` | Ev DERP sunucusu; `insecure` yalnız test için TLS doğrulamasını kapatır |
+| `derp_url`, `derp_insecure` | Ev DERP sunucusu (control plane ile isteğe bağlı: haritadakini geçersiz kılar); `insecure` yalnız test için TLS doğrulamasını kapatır |
 | `stun_servers` | Dış adresi öğrenmek için STUN sunucuları |
 | `status_addr` | Yerel API (`/status`, `/ping?ip=`); boşsa kapalı |
-| `peers[]` | `name`, `public_key`, `disco_key`, `allowed_ips`, isteğe bağlı `derp_url` ve `endpoints` |
+| `control_url` | Control plane adresi; verilirse `addresses` ve `peers` yazılmaz |
+| `enrollment_key` | Kendi kaydı için anahtar (`UZEK_ENROLLMENT_KEY` ortam değişkeni de olur) |
+| `token_file` | Windows ajanının yazdığı düğüm token'ı; verilirse meshd kendini kaydetmez |
+| `hostname` | Control plane'e bildirilen ad (varsayılan: işletim sisteminin adı) |
+| `peers[]` | Yalnız control plane olmadan: `name`, `public_key`, `disco_key`, `allowed_ips`, isteğe bağlı `derp_url` ve `endpoints` |

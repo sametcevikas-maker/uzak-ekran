@@ -20,12 +20,15 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"runtime"
+	"sync"
 	"syscall"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun/netstack"
 
 	"uzek.local/derp/key"
+	"uzek.local/meshd/control"
 	"uzek.local/meshd/engine"
 	"uzek.local/meshd/internal/config"
 )
@@ -74,6 +77,37 @@ func run(configPath string, verbose bool) error {
 	if err != nil {
 		return err
 	}
+	log.Printf("meshd %s starting", version)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	lv := &live{}
+	if cfg.StatusAddr != "" {
+		srv := &http.Server{Addr: cfg.StatusAddr, Handler: statusMux(lv), ReadHeaderTimeout: 5 * time.Second}
+		ln, err := net.Listen("tcp", cfg.StatusAddr)
+		if err != nil {
+			return fmt.Errorf("status API: %w", err)
+		}
+		log.Printf("status API on http://%s/status", ln.Addr())
+		go srv.Serve(ln)
+		defer srv.Close()
+	}
+
+	if cfg.ControlURL != "" {
+		err = runControlled(ctx, cfg, nodeKey, discoKey, verbose, lv)
+	} else {
+		err = runStatic(ctx, cfg, nodeKey, discoKey, verbose, lv)
+	}
+	log.Print("shutting down")
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+
+// runStatic runs with addresses and peers from the configuration file.
+func runStatic(ctx context.Context, cfg *config.Config, nodeKey, discoKey key.Private, verbose bool, lv *live) error {
 	addrs, err := cfg.Prefixes()
 	if err != nil {
 		return err
@@ -82,8 +116,6 @@ func run(configPath string, verbose bool) error {
 	if err != nil {
 		return err
 	}
-
-	log.Printf("meshd %s starting", version)
 	e, tnet, err := engine.NewNetstack(engine.Config{
 		PrivateKey:   nodeKey,
 		DiscoKey:     discoKey,
@@ -116,41 +148,144 @@ func run(configPath string, verbose bool) error {
 	if err := e.SetPeers(ep); err != nil {
 		return err
 	}
-
-	if cfg.StatusAddr != "" {
-		srv := &http.Server{Addr: cfg.StatusAddr, Handler: statusMux(e, tnet), ReadHeaderTimeout: 5 * time.Second}
-		ln, err := net.Listen("tcp", cfg.StatusAddr)
-		if err != nil {
-			return fmt.Errorf("status API: %w", err)
-		}
-		log.Printf("status API on http://%s/status", ln.Addr())
-		go srv.Serve(ln)
-		defer srv.Close()
-	}
-
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
-	log.Print("shutting down")
+	lv.set(e, tnet)
+	<-ctx.Done()
 	return nil
+}
+
+// runControlled gets addresses and peers from the control plane.
+func runControlled(ctx context.Context, cfg *config.Config, nodeKey, discoKey key.Private, verbose bool, lv *live) error {
+	var tokens control.TokenSource
+	if cfg.TokenFile != "" {
+		tokens = control.TokenFile(cfg.TokenFile)
+		log.Printf("control plane %s (token from %s)", cfg.ControlURL, cfg.TokenFile)
+	} else {
+		enr := &control.Enroller{
+			BaseURL:       cfg.ControlURL,
+			HTTP:          &http.Client{Timeout: 30 * time.Second},
+			StateDir:      cfg.StateDir,
+			EnrollmentKey: cfg.EnrollmentKey,
+			Hostname:      cfg.Hostname,
+		}
+		id, err := enr.NodeID()
+		if err != nil {
+			return err
+		}
+		tokens = enr
+		log.Printf("control plane %s (node id %s)", cfg.ControlURL, id)
+	}
+	n := control.New(control.Options{
+		Client:       &control.Client{BaseURL: cfg.ControlURL, Tokens: tokens},
+		NodeKey:      nodeKey,
+		DiscoKey:     discoKey,
+		SaveNodeKey:  cfg.SaveNodeKey,
+		SaveDiscoKey: cfg.SaveDiscoKey,
+		StateDir:     cfg.StateDir,
+		Hostname:     cfg.Hostname,
+		OS:           runtime.GOOS,
+		Version:      version,
+		DERPURL:      cfg.DERPURL,
+		DERPInsecure: cfg.DERPInsecure,
+		STUNServers:  cfg.STUNServers,
+		Engine: engine.Config{
+			ListenPort: cfg.ListenPort,
+			MTU:        cfg.MTU,
+			Logf:       log.Printf,
+			Verbose:    verbose,
+		},
+		NewEngine: func(ec engine.Config) (*engine.Engine, error) {
+			e, tnet, err := engine.NewNetstack(ec)
+			if err != nil {
+				return nil, err
+			}
+			lv.set(e, tnet)
+			return e, nil
+		},
+		OnEngine: func(e *engine.Engine) {
+			if e == nil {
+				lv.set(nil, nil)
+			}
+		},
+		Logf: log.Printf,
+	})
+	lv.setNode(n)
+	return n.Run(ctx)
+}
+
+// live is what the status API shows; the engine changes when the control
+// plane rotates the node key.
+type live struct {
+	mu   sync.Mutex
+	e    *engine.Engine
+	tnet *netstack.Net
+	node *control.Node
+}
+
+func (l *live) set(e *engine.Engine, tnet *netstack.Net) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.e, l.tnet = e, tnet
+}
+
+func (l *live) setNode(n *control.Node) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.node = n
+}
+
+func (l *live) get() (*engine.Engine, *netstack.Net, *control.Node) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.e, l.tnet, l.node
+}
+
+type statusResponse struct {
+	*engine.Status
+	Control *control.State `json:"control,omitempty"`
+	Filter  *filterStats   `json:"filter,omitempty"`
+}
+
+type filterStats struct {
+	Accepted uint64 `json:"accepted"`
+	Dropped  uint64 `json:"dropped"`
 }
 
 // statusMux serves the local API:
 //
-//	GET /status           engine status as JSON
+//	GET /status           engine (and control plane) status as JSON
 //	GET /ping?ip=<addr>   ICMP echo to a mesh address through the tunnel
-func statusMux(e *engine.Engine, tnet *netstack.Net) http.Handler {
+func statusMux(lv *live) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
+		e, _, n := lv.get()
+		var res statusResponse
+		if e != nil {
+			st := e.Status()
+			res.Status = &st
+		}
+		if n != nil {
+			cs := n.State()
+			res.Control = &cs
+			f := n.Filter()
+			res.Filter = &filterStats{Accepted: f.Accepted.Load(), Dropped: f.Dropped.Load()}
+		}
 		w.Header().Set("Content-Type", "application/json")
+		if e == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
-		enc.Encode(e.Status())
+		enc.Encode(res)
 	})
 	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, r *http.Request) {
 		ip, err := netip.ParseAddr(r.URL.Query().Get("ip"))
 		if err != nil {
 			http.Error(w, "ip parameter required", http.StatusBadRequest)
+			return
+		}
+		_, tnet, _ := lv.get()
+		if tnet == nil {
+			http.Error(w, "not connected yet", http.StatusServiceUnavailable)
 			return
 		}
 		rtt, err := ping(r.Context(), tnet, ip)

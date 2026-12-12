@@ -17,6 +17,10 @@ services:
       - UZEK_JWT_SECRET=${UZEK_JWT_SECRET:-}
       - UZEK_ENROLLMENT_KEY=${UZEK_ENROLLMENT_KEY:-}
       - UZEK_REQUIRE_NODE_SIGNATURE=${UZEK_REQUIRE_NODE_SIGNATURE:-}
+      # Mesh VPN: DERP doğrulama anahtarı (derp servisiyle aynı) ve
+      # meshd'nin DERP'e ulaştığı adres
+      - UZEK_DERP_VERIFY_KEY=${UZEK_DERP_VERIFY_KEY:-}
+      - UZEK_DERP_URL=${UZEK_PUBLIC_DERP_URL:-wss://localhost:8081/derp}
     volumes:
       - ./config/control-plane.yaml:/app/config.yaml:ro
       - control-plane-data:/app/data
@@ -40,6 +44,8 @@ services:
       - "3478:3478/udp"
     environment:
       - CONFIG_PATH=/app/config.yaml
+      # Doluysa DERP yalnızca control plane'in tanıdığı düğümlere röle yapar
+      - UZEK_DERP_VERIFY_KEY=${UZEK_DERP_VERIFY_KEY:-}
     volumes:
       - ./config/derp.yaml:/app/config.yaml:ro
       - derp-certs:/app/certs

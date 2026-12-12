@@ -23,9 +23,11 @@ derp:
       region_name: "Frankfurt"
       nodes:
         - name: "fra-1"
-          hostname: "derp-fra.uzek.local"
-          ipv4: "10.0.1.1"
-          insecure: true
+          hostname: "localhost"
+          # UZEK_DERP_URL (docker-compose: UZEK_PUBLIC_DERP_URL) overrides url
+          url: "wss://localhost:8081/derp"
+          stun: "localhost:3478"
+          insecure: true   # the derp image makes a self-signed certificate
     - region_id: 2
       region_code: "sin"
       region_name: "Singapore"
@@ -44,15 +46,42 @@ derp:
           insecure: true
 
 policy:
+  # Mesh VPN ACL, checked top to bottom (first match wins). src/dst take
+  # "*", "tag:NAME" (tags are set by panel users: PUT /api/v1/nodes/:id/tags),
+  # "node:ID" or a mesh CIDR; node names are not accepted because nodes pick
+  # them. ports "*", "22" or "8000-8100"; protocol tcp, udp, icmp or "*".
+  # Traffic no rule allows is dropped by meshd on the receiving node.
+  # Example: only tag:admin may reach port 22 of tag:server:
+  #   - action: "accept"
+  #     src: ["tag:admin"]
+  #     dst: ["tag:server"]
+  #     ports: ["22"]
+  #     protocol: "tcp"
   default_acl:
     - action: "accept"
-      src: ["tag:owner"]
-      dst: ["tag:owner"]
+      src: ["*"]
+      dst: ["*"]
       ports: ["*"]
       protocol: "*"
   tag_owners: {}
   subnet_routers: []
   exit_nodes: []
+
+mesh:
+  ipv4_prefix: "100.64.0.0/10"
+  ipv6_prefix: "fd7a:7a6b:6d73::/48"
+  # meshd rotates its WireGuard key before it expires.
+  node_key_expiry: "2160h"   # 90 days
+  poll_timeout: "20s"
+  # Shared with the DERP servers so they relay only for known nodes.
+  # Prefer UZEK_DERP_VERIFY_KEY. Empty: DERP servers relay for anyone.
+  derp_verify_key: ""
+  # Keeps mesh addresses and node keys across restarts.
+  state_file: "/app/data/mesh-state.json"
+  # The mesh only runs with an enrollment key (auth.enrollment_key or
+  # UZEK_ENROLLMENT_KEY): otherwise anyone could enroll and join it. true
+  # runs it anyway (only on a closed network).
+  allow_open_enrollment: false
 
 telemetry:
   enabled: false

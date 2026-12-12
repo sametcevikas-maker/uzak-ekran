@@ -150,6 +150,7 @@ func (d *derpConn) run() {
 		c, err := derpclient.Dial(ctx, d.url, d.b.opts.PrivateKey, derpclient.Options{
 			TLSConfig: d.b.opts.DERPTLS,
 			Token:     d.b.opts.DERPToken,
+			ServerKey: d.b.derpServerKey(d.url),
 		})
 		cancel()
 		if err != nil {

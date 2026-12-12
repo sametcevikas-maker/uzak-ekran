@@ -173,3 +173,32 @@ func TestLowOrderDiscoKeyIsRefused(t *testing.T) {
 		t.Fatal("low-order disco key accepted")
 	}
 }
+
+func TestSharedDiscoKeyGivesNoDirectPath(t *testing.T) {
+	b := New(Options{PrivateKey: key.NewPrivate(), DiscoKey: key.NewPrivate()})
+	defer b.Shutdown()
+	victim, attacker := key.NewPrivate().Public(), key.NewPrivate().Public()
+	disco := key.NewPrivate().Public()
+	b.SetPeers([]PeerConfig{{NodeKey: victim, DiscoKey: disco}})
+	b.mu.Lock()
+	if !b.peers[victim].hasDisco {
+		b.mu.Unlock()
+		t.Fatal("victim has no disco")
+	}
+	b.mu.Unlock()
+	// Another node claims the same disco key.
+	b.SetPeers([]PeerConfig{{NodeKey: victim, DiscoKey: disco}, {NodeKey: attacker, DiscoKey: disco}})
+	b.mu.Lock()
+	if b.peers[victim].hasDisco || b.peers[attacker].hasDisco || b.byDisco[disco] != nil {
+		b.mu.Unlock()
+		t.Fatal("shared disco key still routes path messages")
+	}
+	b.mu.Unlock()
+	// The attacker leaves: the victim gets its direct path machinery back.
+	b.SetPeers([]PeerConfig{{NodeKey: victim, DiscoKey: disco}})
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.peers[victim].hasDisco || b.byDisco[disco] != b.peers[victim] {
+		t.Fatal("disco not restored")
+	}
+}

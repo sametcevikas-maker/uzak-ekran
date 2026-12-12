@@ -80,3 +80,6 @@ appsettings.Local.json
 
 # Test raporları
 junit.xml
+
+# control plane yerel çalışma verisi (mesh-state.json)
+apps/control-plane/data/

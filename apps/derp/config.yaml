@@ -18,8 +18,12 @@ stun: ":3478"
 private_key: ""
 private_key_file: "/app/certs/derp-server.key"  # created on first start
 
-# true: relay only for nodes the control plane knows (needs the mesh API; not yet)
+# Relay only for nodes the control plane knows. A verify_key (or
+# UZEK_DERP_VERIFY_KEY, the same value as the control plane's) turns this
+# on; true without a key refuses to start.
 verify_clients: false
+control_url: "http://control-plane:8080"
+verify_key: ""
 
 metrics:
   enabled: true

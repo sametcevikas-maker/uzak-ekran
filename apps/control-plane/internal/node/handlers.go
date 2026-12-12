@@ -1,6 +1,7 @@
 package node
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -78,5 +79,28 @@ func WebSocketHandler(registry *Registry, authMgr *auth.Manager, log *zap.Sugare
 		// WebSocket upgrade would be handled by the main.go
 		// This is just a placeholder for the handler signature
 		c.JSON(http.StatusNotImplemented, gin.H{"error": "websocket handler not implemented here"})
+	}
+}
+
+// SetTagsHandler serves PUT /api/v1/nodes/:id/tags {"tags": ["server"]}.
+func SetTagsHandler(registry *Registry) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req struct {
+			Tags []string `json:"tags"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "tags list required"})
+			return
+		}
+		if err := registry.SetTags(c.Param("id"), req.Tags); err != nil {
+			status := http.StatusNotFound
+			if errors.Is(err, ErrBadTag) {
+				status = http.StatusBadRequest
+			}
+			c.JSON(status, gin.H{"error": err.Error()})
+			return
+		}
+		tags, _ := registry.Tags(c.Param("id"))
+		c.JSON(http.StatusOK, gin.H{"tags": tags})
 	}
 }
