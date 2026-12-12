@@ -16,8 +16,8 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 $summary = Join-Path $out "ajan-calistir-$env:COMPUTERNAME.txt"
 $log = Join-Path $out "ajan-$env:COMPUTERNAME.log"
 $stop = Join-Path $Root 'dur.txt'
-"Ajan calistir $(Get-Date -Format s) $env:COMPUTERNAME" | Set-Content $summary
-function Note([string]$text) { ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss'), $text) | Tee-Object -FilePath $summary -Append }
+"Ajan calistir $(Get-Date -Format s) $env:COMPUTERNAME" | Set-Content -Encoding UTF8 $summary
+function Note([string]$text) { $line = ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss'), $text); Add-Content -Path $summary -Value $line -Encoding UTF8; $line }
 
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {

@@ -23,8 +23,8 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $summary = Join-Path $out "olcum-$stamp.txt"
 $pingCsv = Join-Path $out "olcum-$stamp-ping.csv"
 $statCsv = Join-Path $out "olcum-$stamp-yol.csv"
-"Olcum $(Get-Date -Format s) $env:COMPUTERNAME" | Set-Content $summary
-function Note([string]$text) { ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss.fff'), $text) | Tee-Object -FilePath $summary -Append }
+"Olcum $(Get-Date -Format s) $env:COMPUTERNAME" | Set-Content -Encoding UTF8 $summary
+function Note([string]$text) { $line = ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss.fff'), $text); Add-Content -Path $summary -Value $line -Encoding UTF8; $line }
 "t_ms,faz,ok,rtt_ms" | Set-Content $pingCsv
 "t_ms,faz,path,addr,latency_ms,derp,candidates" | Set-Content $statCsv
 

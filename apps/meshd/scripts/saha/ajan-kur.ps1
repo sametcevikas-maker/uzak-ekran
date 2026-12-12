@@ -18,8 +18,8 @@ $agentDir = Join-Path $Root 'ajan'
 $out = Join-Path $Root 'sonuc'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $summary = Join-Path $out "ajan-kur-$env:COMPUTERNAME.txt"
-"Ajan kur $(Get-Date -Format s) $env:COMPUTERNAME" | Set-Content $summary
-function Note([string]$text) { $text | Tee-Object -FilePath $summary -Append }
+"Ajan kur $(Get-Date -Format s) $env:COMPUTERNAME" | Set-Content -Encoding UTF8 $summary
+function Note([string]$text) { $line = $text; Add-Content -Path $summary -Value $line -Encoding UTF8; $line }
 
 $running = Get-Process -Name UzakEkran.Agent -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($agentDir) }
 if ($running) { Note 'HATA: test ajani calisiyor; once durdurun (dur.txt)'; exit 2 }

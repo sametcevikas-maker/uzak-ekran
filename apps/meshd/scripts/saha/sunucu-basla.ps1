@@ -8,7 +8,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Root,
     [Parameter(Mandatory = $true)][string]$PublicHost,
-    [string]$Repo = (Resolve-Path (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) '..\..\..\..')).Path,
+    [string]$Repo = '',
     [int]$HttpPort = 18080,
     [int]$DerpPort = 18081,
     [int]$StunPort = 13478,
@@ -17,13 +17,15 @@ param(
     [switch]$Hazirla
 )
 $ErrorActionPreference = 'Continue'
+# PS 5.1'de param varsayilaninda betigin yolu bos geliyor: govdede hesapla
+if (-not $Repo) { $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path }
 $out = Join-Path $Root 'sonuc'
 $cfgDir = Join-Path $Root 'sunucu'
 $bin = Join-Path $Root 'bin'
 New-Item -ItemType Directory -Force -Path $out, $cfgDir, $bin | Out-Null
 $summary = Join-Path $out 'sunucu.txt'
-"Sunucu $(Get-Date -Format s) (Hazirla=$Hazirla)" | Add-Content $summary
-function Note([string]$text) { ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss'), $text) | Tee-Object -FilePath $summary -Append }
+"Sunucu $(Get-Date -Format s) (Hazirla=$Hazirla)" | Add-Content -Encoding UTF8 $summary
+function Note([string]$text) { $line = ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss'), $text); Add-Content -Path $summary -Value $line -Encoding UTF8; $line }
 
 function RandHex([int]$bytes) {
     $b = New-Object byte[] $bytes
