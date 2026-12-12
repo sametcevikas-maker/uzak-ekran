@@ -3,3 +3,5 @@ node_modules
 coverage
 junit.xml
 *.log
+# Yerel ortam dosyaları imaja girmemeli (adresleri derleme argümanları verir)
+.env*

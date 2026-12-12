@@ -9,30 +9,26 @@ alerting:
 
 rule_files: []
 
+# Yalnızca /metrics sunan servisler. Panel (Next.js), Postgres ve Redis kendi
+# başına Prometheus metriği sunmuyor; gerekirse postgres-exporter /
+# redis-exporter / node-exporter servisleri eklenip buraya yazılmalı.
 scrape_configs:
   - job_name: 'prometheus'
     static_configs:
       - targets: ['localhost:9090']
 
+  # control-plane metrikleri HTTP API ile aynı portta (:8080/metrics)
   - job_name: 'control-plane'
     static_configs:
-      - targets: ['control-plane:9090']
+      - targets: ['control-plane:8080']
 
+  # DERP metrikleri HTTPS ana portunda (:8081/metrics), sertifika kendinden imzalı
   - job_name: 'derp'
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true
     static_configs:
-      - targets: ['derp:9091']
-
-  - job_name: 'panel'
-    static_configs:
-      - targets: ['panel:3000']
-
-  - job_name: 'postgres'
-    static_configs:
-      - targets: ['postgres:5432']
-
-  - job_name: 'redis'
-    static_configs:
-      - targets: ['redis:6379']
+      - targets: ['derp:8081']
 
   - job_name: 'loki'
     static_configs:
@@ -41,7 +37,3 @@ scrape_configs:
   - job_name: 'grafana'
     static_configs:
       - targets: ['grafana:3000']
-
-  - job_name: 'node-exporter'
-    static_configs:
-      - targets: ['host.docker.internal:9100']
