@@ -12,9 +12,9 @@ public interface IInputInjection : IDisposable
     /// <summary>
     /// Injects a mouse move event.
     /// </summary>
-    /// <param name="x">X coordinate (absolute or relative).</param>
-    /// <param name="y">Y coordinate (absolute or relative).</param>
-    /// <param name="absolute">Whether coordinates are absolute (screen) or relative (delta).</param>
+    /// <param name="x">X: when absolute, a pixel on the virtual desktop (primary monitor's top-left is 0,0); otherwise a delta.</param>
+    /// <param name="y">Y: when absolute, a pixel on the virtual desktop; otherwise a delta.</param>
+    /// <param name="absolute">Whether coordinates are an absolute desktop position or a relative delta.</param>
     void InjectMouseMove(int x, int y, bool absolute = true);
 
     /// <summary>

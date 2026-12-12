@@ -41,6 +41,9 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
 
     private int _width;
     private int _height;
+    // Captured monitor's top-left on the virtual desktop (0,0 for the test pattern).
+    private int _desktopLeft;
+    private int _desktopTop;
     private long _frameNumber;
     private DateTime _lastFrameTime = DateTime.UtcNow;
 
@@ -345,6 +348,8 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
 
                         _width = width;
                         _height = height;
+                        _desktopLeft = desc.DesktopBounds.Left;
+                        _desktopTop = desc.DesktopBounds.Top;
 
                         var stagingDesc = new Texture2DDescription
                         {
@@ -475,6 +480,8 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
             {
                 _width = 1920;
                 _height = 1080;
+                _desktopLeft = 0;
+                _desktopTop = 0;
             }
 
             if (!_testPatternMode)
@@ -620,6 +627,8 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                     {
                         Width = _width,
                         Height = _height,
+                        DesktopLeft = _desktopLeft,
+                        DesktopTop = _desktopTop,
                         Timestamp = DateTime.UtcNow,
                         FrameNumber = Interlocked.Increment(ref _frameNumber),
                         PixelData = pixelData,

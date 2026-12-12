@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useWebRTC } from './WebRTCProvider';
 import { useAppStore } from '@/store';
+import { agentMouseButton, isExtendedKey } from '@/lib/remoteInput';
 import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle } from 'lucide-react';
 
 interface ConnectionModalProps {
@@ -112,6 +113,8 @@ export function ConnectionModal() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // Keys go to the remote computer, not to the browser (Tab, Backspace, Space, F5...).
+    e.preventDefault();
     // Send keyboard events to remote (matches agent protocol)
     if (selectedComputerId && dataChannels.has(selectedComputerId)) {
       const channels = dataChannels.get(selectedComputerId);
@@ -124,13 +127,14 @@ export function ConnectionModal() {
         view.setUint8(0, 5); // KeyDown = 0x05
         view.setUint16(1, e.keyCode || 0, true); // virtualKey
         view.setUint16(3, 0, true); // scanCode (0 = use MapVirtualKey)
-        view.setUint8(5, e.location === KeyboardEvent.DOM_KEY_LOCATION_RIGHT ? 1 : 0); // extended
+        view.setUint8(5, isExtendedKey(e) ? 1 : 0); // extended
         inputChannel.send(data);
       }
     }
   };
 
   const handleKeyUp = (e: React.KeyboardEvent) => {
+    e.preventDefault();
     if (selectedComputerId && dataChannels.has(selectedComputerId)) {
       const channels = dataChannels.get(selectedComputerId);
       const inputChannel = channels?.get('input');
@@ -141,7 +145,7 @@ export function ConnectionModal() {
         view.setUint8(0, 6); // KeyUp = 0x06
         view.setUint16(1, e.keyCode || 0, true);
         view.setUint16(3, 0, true);
-        view.setUint8(5, e.location === KeyboardEvent.DOM_KEY_LOCATION_RIGHT ? 1 : 0);
+        view.setUint8(5, isExtendedKey(e) ? 1 : 0);
         inputChannel.send(data);
       }
     }
@@ -167,8 +171,12 @@ export function ConnectionModal() {
     }
   };
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLVideoElement>, button: number) => {
+  const handleMouseDown = (e: React.MouseEvent<HTMLVideoElement>) => {
+    // Keyboard events only reach the video while it has focus.
+    videoRef.current?.focus();
     if (!selectedComputerId) return;
+    const button = agentMouseButton(e.button);
+    if (button === null) return;
 
     const channels = dataChannels.get(selectedComputerId);
     const inputChannel = channels?.get('input');
@@ -176,13 +184,15 @@ export function ConnectionModal() {
       const data = new ArrayBuffer(2);
       const view = new DataView(data);
       view.setUint8(0, 2); // MouseDown = 0x02
-      view.setUint8(1, button); // 0=left, 1=right, 2=middle
+      view.setUint8(1, button); // agent: 0=left, 1=right, 2=middle
       inputChannel.send(data);
     }
   };
 
-  const handleMouseUp = (e: React.MouseEvent<HTMLVideoElement>, button: number) => {
+  const handleMouseUp = (e: React.MouseEvent<HTMLVideoElement>) => {
     if (!selectedComputerId) return;
+    const button = agentMouseButton(e.button);
+    if (button === null) return;
 
     const channels = dataChannels.get(selectedComputerId);
     const inputChannel = channels?.get('input');
@@ -204,8 +214,10 @@ export function ConnectionModal() {
       const data = new ArrayBuffer(9);
       const view = new DataView(data);
       view.setUint8(0, 4); // MouseWheel = 0x04
-      view.setInt32(1, Math.round(e.deltaX), true);
-      view.setInt32(5, Math.round(e.deltaY), true);
+      // Agent expects pixels (about 100 per wheel notch); Firefox may report lines or pages.
+      const scale = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1;
+      view.setInt32(1, Math.round(e.deltaX * scale), true);
+      view.setInt32(5, Math.round(e.deltaY * scale), true);
       inputChannel.send(data);
     }
   };
@@ -331,8 +343,8 @@ export function ConnectionModal() {
           autoPlay
           playsInline
           onMouseMove={handleMouseMove}
-          onMouseDown={(e) => handleMouseDown(e, 0)}
-          onMouseUp={(e) => handleMouseUp(e, 0)}
+          onMouseDown={handleMouseDown}
+          onMouseUp={handleMouseUp}
           onContextMenu={handleContextMenu}
           onWheel={handleWheel}
           onKeyDown={handleKeyDown}

@@ -50,12 +50,22 @@ public sealed class InputInjector : IDisposable, IInputInjection
     /// <summary>
     /// Injects a mouse move event.
     /// </summary>
-    /// <param name="x">X coordinate.</param>
-    /// <param name="y">Y coordinate.</param>
-    /// <param name="absolute">Whether coordinates are absolute.</param>
+    /// <param name="x">X: a desktop pixel when absolute (virtual desktop, primary monitor at 0,0), else a delta.</param>
+    /// <param name="y">Y: a desktop pixel when absolute, else a delta.</param>
+    /// <param name="absolute">Whether coordinates are an absolute desktop position.</param>
     public void InjectMouseMove(int x, int y, bool absolute = true)
     {
         if (!_config.EnableInjection) return;
+
+        var flags = MOUSEEVENTF_MOVE;
+        if (absolute)
+        {
+            // SendInput's absolute coordinates are 0..65535 across the screen, not pixels.
+            (x, y) = InputMapping.NormalizeAbsolute(x, y,
+                GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            flags |= MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        }
 
         var input = new INPUT
         {
@@ -67,7 +77,7 @@ public sealed class InputInjector : IDisposable, IInputInjection
                     X = x,
                     Y = y,
                     MouseData = 0,
-                    Flags = absolute ? MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE : MOUSEEVENTF_MOVE,
+                    Flags = flags,
                     Time = 0,
                     ExtraInfo = IntPtr.Zero
                 }
@@ -180,7 +190,7 @@ public sealed class InputInjector : IDisposable, IInputInjection
         if (!_config.EnableInjection) return;
 
         var flags = KEYEVENTF_SCANCODE;
-        if (extended) flags |= KEYEVENTF_EXTENDEDKEY;
+        if (extended || InputMapping.IsExtendedKey(virtualKey)) flags |= KEYEVENTF_EXTENDEDKEY;
 
         var input = new INPUT
         {
@@ -212,7 +222,7 @@ public sealed class InputInjector : IDisposable, IInputInjection
         if (!_config.EnableInjection) return;
 
         var flags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP;
-        if (extended) flags |= KEYEVENTF_EXTENDEDKEY;
+        if (extended || InputMapping.IsExtendedKey(virtualKey)) flags |= KEYEVENTF_EXTENDEDKEY;
 
         var input = new INPUT
         {
@@ -614,6 +624,15 @@ public sealed class InputInjector : IDisposable, IInputInjection
     private const uint MOUSEEVENTF_XUP = 0x0100;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+    private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+
+    private const int SM_XVIRTUALSCREEN = 76;
+    private const int SM_YVIRTUALSCREEN = 77;
+    private const int SM_CXVIRTUALSCREEN = 78;
+    private const int SM_CYVIRTUALSCREEN = 79;
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
 
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
