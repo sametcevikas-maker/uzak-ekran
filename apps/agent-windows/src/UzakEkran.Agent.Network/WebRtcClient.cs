@@ -322,7 +322,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         return await _auth.GetAccessTokenAsync(cancellationToken);
     }
 
-    private async Task InitializePeerConnectionAsync()
+    private async Task InitializePeerConnectionAsync(bool clearPendingIceCandidates = true)
     {
         var iceServers = new List<RTCIceServer>();
 
@@ -371,7 +371,10 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         };
 
         _remoteDescriptionSet = false;
-        while (_pendingIceCandidates.TryDequeue(out _)) { }
+        if (clearPendingIceCandidates)
+        {
+            while (_pendingIceCandidates.TryDequeue(out _)) { }
+        }
         _peerConnection = new RTCPeerConnection(config);
 
         _peerConnection.onconnectionstatechange += state =>
@@ -1153,6 +1156,22 @@ private void HandleFileEnd(byte[] payload)
                 return;
             }
 
+            // Every panel session (also a reloaded page) starts with a new offer. SIPSorcery
+            // cannot renegotiate ICE/DTLS on a connection that already had a session, so a
+            // second offer used to get an answer that never connected. Start a fresh
+            // connection; done before the first await, so the ICE candidates that follow the
+            // offer are queued for the new connection.
+            if (NeedsNewPeerConnection(_remoteDescriptionSet, _peerConnection.connectionState))
+            {
+                _logger.LogInformation("New session from {PeerId}: replacing the peer connection", _peerId);
+                _remoteDescriptionSet = false;
+                while (_pendingIceCandidates.TryDequeue(out _)) { }
+                var previous = _peerConnection;
+                previous.close();
+                previous.Dispose();
+                await InitializePeerConnectionAsync(clearPendingIceCandidates: false);
+            }
+
             _logger.LogInformation("Applying WebRTC offer from {PeerId}", _peerId);
             _peerConnection.setRemoteDescription(offer);
             _remoteDescriptionSet = true;
@@ -1552,6 +1571,14 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
             _ => RTCIceTransportPolicy.all
         };
     }
+
+    /// <summary>
+    /// True when an offer must get a new RTCPeerConnection: the current one already
+    /// carried a session or is no longer usable.
+    /// </summary>
+    public static bool NeedsNewPeerConnection(bool remoteDescriptionSet, RTCPeerConnectionState state) =>
+        remoteDescriptionSet ||
+        state is RTCPeerConnectionState.closed or RTCPeerConnectionState.failed or RTCPeerConnectionState.disconnected;
 
     /// <summary>
     /// True for RTCP payload-specific feedback that asks for a new keyframe (PLI or FIR).
