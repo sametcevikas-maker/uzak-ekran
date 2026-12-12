@@ -24,8 +24,9 @@ type Options struct {
 	// NodeKey is the current WireGuard key; RotateKey replaces it.
 	NodeKey  key.Private
 	DiscoKey key.Private
-	// SaveNodeKey stores a rotated node key (nil: not stored).
-	SaveNodeKey func(key.Private) error
+	// SaveNodeKey and SaveDiscoKey store replaced keys (nil: not stored).
+	SaveNodeKey  func(key.Private) error
+	SaveDiscoKey func(key.Private) error
 	// StateDir keeps the last assigned addresses, so that they survive a
 	// control plane restart; empty disables that.
 	StateDir string
@@ -74,10 +75,12 @@ type Node struct {
 
 	// Owned by Run.
 	nodeKey    key.Private
+	discoKey   key.Private
 	eng        *engine.Engine
 	engAddrs   []netip.Prefix
 	engHome    string
 	engKey     key.Public
+	engDisco   key.Public
 	homeRegion int
 	keyExpiry  time.Time
 	keyLogin   time.Time
@@ -90,7 +93,7 @@ func New(opts Options) *Node {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &Node{opts: opts, logf: logf, filter: filter.New(), nodeKey: opts.NodeKey}
+	return &Node{opts: opts, logf: logf, filter: filter.New(), nodeKey: opts.NodeKey, discoKey: opts.DiscoKey}
 }
 
 // State returns the node's control plane state.
@@ -235,7 +238,7 @@ func (n *Node) login(ctx context.Context) (*NetMap, error) {
 	for range 3 {
 		req := LoginRequest{
 			NodeKey:            n.nodeKey.Public().String(),
-			DiscoKey:           n.opts.DiscoKey.Public().String(),
+			DiscoKey:           n.discoKey.Public().String(),
 			Hostname:           n.opts.Hostname,
 			OS:                 n.opts.OS,
 			Version:            n.opts.Version,
@@ -258,6 +261,15 @@ func (n *Node) login(ctx context.Context) (*NetMap, error) {
 			if err := n.rotateKey(); err != nil {
 				return nil, err
 			}
+		case IsCode(err, "disco_key_in_use"):
+			n.logf("control: %v; generating a new disco key", err)
+			k := key.NewPrivate()
+			if n.opts.SaveDiscoKey != nil {
+				if err := n.opts.SaveDiscoKey(k); err != nil {
+					return nil, fmt.Errorf("saving new disco key: %w", err)
+				}
+			}
+			n.discoKey = k
 		default:
 			return nil, err
 		}
@@ -395,10 +407,10 @@ func (n *Node) apply(nm *NetMap) error {
 	}
 	n.homeRegion = dv.homeRegion
 
-	if n.eng == nil || !slices.Equal(n.engAddrs, addrs) || n.engHome != dv.home || n.engKey != n.nodeKey.Public() {
+	if n.eng == nil || !slices.Equal(n.engAddrs, addrs) || n.engHome != dv.home || n.engKey != n.nodeKey.Public() || n.engDisco != n.discoKey.Public() {
 		n.stopEngine()
 		cfg := n.opts.Engine
-		cfg.PrivateKey, cfg.DiscoKey = n.nodeKey, n.opts.DiscoKey
+		cfg.PrivateKey, cfg.DiscoKey = n.nodeKey, n.discoKey
 		cfg.Addresses = addrs
 		cfg.HomeDERP = dv.home
 		cfg.DERPInsecure = dv.insecure
@@ -408,7 +420,7 @@ func (n *Node) apply(nm *NetMap) error {
 		if err != nil {
 			return fmt.Errorf("starting engine: %w", err)
 		}
-		n.eng, n.engAddrs, n.engHome, n.engKey = eng, addrs, dv.home, n.nodeKey.Public()
+		n.eng, n.engAddrs, n.engHome, n.engKey, n.engDisco = eng, addrs, dv.home, n.nodeKey.Public(), n.discoKey.Public()
 		n.logf("control: engine up as %s (%v), home DERP %s", nm.Self.Name, nm.Self.Addresses, dv.home)
 		if n.opts.OnEngine != nil {
 			n.opts.OnEngine(eng)

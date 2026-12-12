@@ -64,3 +64,26 @@ func TestControlVerifier(t *testing.T) {
 		t.Fatal("unreachable control plane accepted")
 	}
 }
+
+func TestReverifyDropsRefusedClients(t *testing.T) {
+	node := key.NewPrivate()
+	var allowed atomic.Bool
+	allowed.Store(true)
+	cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]bool{"allowed": allowed.Load()})
+	}))
+	defer cp.Close()
+	v := &ControlVerifier{URL: cp.URL, Key: "secret", AllowTTL: time.Millisecond, DenyTTL: time.Millisecond}
+	s, url := newTestServer(t, Config{PrivateKey: key.NewPrivate(), Verify: v.Verify})
+	dial(t, url, node)
+	waitClients(t, s, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go s.Reverify(ctx, 20*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	if s.ClientCount() != 1 {
+		t.Fatal("allowed client dropped")
+	}
+	allowed.Store(false)
+	waitClients(t, s, 0)
+}

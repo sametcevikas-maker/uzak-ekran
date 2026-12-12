@@ -463,6 +463,15 @@ func (b *Bind) SetPeers(cfgs []PeerConfig) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	keep := make(map[key.Public]bool, len(cfgs))
+	// A disco key that several peers claim cannot tell them apart: such
+	// peers get no direct path (DERP only) rather than one stealing the
+	// other's path messages.
+	discoUses := make(map[key.Public]int, len(cfgs))
+	for _, c := range cfgs {
+		if !c.DiscoKey.IsZero() {
+			discoUses[c.DiscoKey]++
+		}
+	}
 	for _, c := range cfgs {
 		keep[c.NodeKey] = true
 		p := b.peers[c.NodeKey]
@@ -470,8 +479,14 @@ func (b *Bind) SetPeers(cfgs []PeerConfig) {
 			p = newPeer(c.NodeKey, b.endpointLocked(c.NodeKey))
 			b.peers[c.NodeKey] = p
 		}
-		if p.discoKey != c.DiscoKey || (!p.hasDisco && !c.DiscoKey.IsZero()) {
-			delete(b.byDisco, p.discoKey)
+		if discoUses[c.DiscoKey] > 1 || c.DiscoKey == b.discoPub {
+			if p.hasDisco || p.discoKey != c.DiscoKey {
+				b.logf("magicbind: peer %s shares its disco key with another node; DERP only", c.NodeKey.ShortString())
+			}
+			b.dropDiscoLocked(p)
+			p.discoKey = c.DiscoKey
+		} else if p.discoKey != c.DiscoKey || (!p.hasDisco && !c.DiscoKey.IsZero()) {
+			b.dropDiscoLocked(p)
 			p.discoKey = c.DiscoKey
 			p.hasDisco = false
 			p.resetPaths()
@@ -492,10 +507,20 @@ func (b *Bind) SetPeers(cfgs []PeerConfig) {
 	}
 	for k, p := range b.peers {
 		if !keep[k] {
-			delete(b.byDisco, p.discoKey)
+			b.dropDiscoLocked(p)
 			delete(b.peers, k)
 		}
 	}
+}
+
+// dropDiscoLocked forgets p's disco state (and its index entry, if it is
+// p's).
+func (b *Bind) dropDiscoLocked(p *peer) {
+	if b.byDisco[p.discoKey] == p {
+		delete(b.byDisco, p.discoKey)
+	}
+	p.hasDisco = false
+	p.resetPaths()
 }
 
 func (b *Bind) run() {

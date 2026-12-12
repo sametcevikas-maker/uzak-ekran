@@ -179,6 +179,7 @@ func runControlled(ctx context.Context, cfg *config.Config, nodeKey, discoKey ke
 		NodeKey:      nodeKey,
 		DiscoKey:     discoKey,
 		SaveNodeKey:  cfg.SaveNodeKey,
+		SaveDiscoKey: cfg.SaveDiscoKey,
 		StateDir:     cfg.StateDir,
 		Hostname:     cfg.Hostname,
 		OS:           runtime.GOOS,

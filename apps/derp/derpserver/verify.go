@@ -29,8 +29,16 @@ type ControlVerifier struct {
 	AllowTTL time.Duration
 	DenyTTL  time.Duration
 
-	mu    sync.Mutex
-	cache map[key.Public]verdict
+	mu       sync.Mutex
+	cache    map[key.Public]verdict
+	inflight map[key.Public]*verifyCall
+}
+
+// verifyCall lets concurrent checks of one key share a request.
+type verifyCall struct {
+	done    chan struct{}
+	allowed bool
+	err     error
 }
 
 type verdict struct {
@@ -54,11 +62,39 @@ func (v *ControlVerifier) Verify(ctx context.Context, node key.Public, _ derppro
 		}
 		return ErrNotAllowed
 	}
+	if call, ok := v.inflight[node]; ok {
+		v.mu.Unlock()
+		select {
+		case <-call.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if call.err != nil {
+			return call.err
+		}
+		if !call.allowed {
+			return ErrNotAllowed
+		}
+		return nil
+	}
+	call := &verifyCall{done: make(chan struct{})}
+	if v.inflight == nil {
+		v.inflight = make(map[key.Public]*verifyCall)
+	}
+	v.inflight[node] = call
 	v.mu.Unlock()
 
 	allowed, err := v.ask(ctx, node)
 	if err != nil {
-		return fmt.Errorf("verifying with control plane: %w", err)
+		err = fmt.Errorf("verifying with control plane: %w", err)
+	}
+	v.mu.Lock()
+	delete(v.inflight, node)
+	call.allowed, call.err = allowed, err
+	close(call.done)
+	v.mu.Unlock()
+	if err != nil {
+		return err
 	}
 	ttl := v.DenyTTL
 	if ttl <= 0 {
@@ -70,8 +106,11 @@ func (v *ControlVerifier) Verify(ctx context.Context, node key.Public, _ derppro
 		}
 	}
 	v.mu.Lock()
-	if v.cache == nil || len(v.cache) >= maxVerifyCache {
+	if v.cache == nil {
 		v.cache = make(map[key.Public]verdict)
+	}
+	if len(v.cache) >= maxVerifyCache {
+		v.evictLocked(now)
 	}
 	v.cache[node] = verdict{allowed: allowed, until: now.Add(ttl)}
 	v.mu.Unlock()
@@ -79,6 +118,27 @@ func (v *ControlVerifier) Verify(ctx context.Context, node key.Public, _ derppro
 		return ErrNotAllowed
 	}
 	return nil
+}
+
+// evictLocked makes room: expired answers first, then refusals (cheap to
+// ask again and what a flood of random keys produces), then everything.
+func (v *ControlVerifier) evictLocked(now time.Time) {
+	for k, c := range v.cache {
+		if !now.Before(c.until) {
+			delete(v.cache, k)
+		}
+	}
+	if len(v.cache) < maxVerifyCache {
+		return
+	}
+	for k, c := range v.cache {
+		if !c.allowed {
+			delete(v.cache, k)
+		}
+	}
+	if len(v.cache) >= maxVerifyCache {
+		v.cache = make(map[key.Public]verdict)
+	}
 }
 
 func (v *ControlVerifier) ask(ctx context.Context, node key.Public) (bool, error) {

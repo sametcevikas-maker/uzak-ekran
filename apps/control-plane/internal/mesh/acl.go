@@ -12,11 +12,14 @@ import (
 // ACL patterns (policy.default_acl src/dst):
 //
 //	"*", "all", "autogroup:member"  every node
-//	"tag:NAME"                      nodes tagged NAME (or "tag:NAME")
-//	"node:ID"                       the node with that ID
+//	"tag:NAME"                      nodes a panel user tagged NAME
+//	                                (PUT /api/v1/nodes/:id/tags)
+//	"node:ID"                       the node with exactly that ID
 //	"100.64.0.0/16", "100.64.0.7"   nodes whose mesh address is inside;
 //	                                as a source, the prefix itself
-//	anything else                   a node ID, name or hostname
+//
+// Names and hostnames are not accepted: nodes choose them themselves, so
+// a rule on them could be met by any newly enrolled node.
 //
 // With no rules at all every node may reach every other node.
 
@@ -66,8 +69,9 @@ func matchNode(pattern string, n *aclNode) bool {
 		return false
 	}
 	if tag, ok := strings.CutPrefix(pattern, "tag:"); ok {
+		tag = strings.ToLower(tag)
 		for _, t := range n.Tags {
-			if t == tag || t == pattern {
+			if strings.TrimPrefix(strings.ToLower(t), "tag:") == tag {
 				return true
 			}
 		}
@@ -76,7 +80,24 @@ func matchNode(pattern string, n *aclNode) bool {
 	if id, ok := strings.CutPrefix(pattern, "node:"); ok {
 		return n.ID == id
 	}
-	return n.ID == pattern || strings.EqualFold(n.Name, pattern) || strings.EqualFold(n.Hostname, pattern)
+	return false
+}
+
+// validPattern reports whether p is a pattern matchNode understands.
+func validPattern(p string) bool {
+	if isWildcard(p) {
+		return true
+	}
+	if _, ok := parsePrefixPattern(p); ok {
+		return true
+	}
+	if t, ok := strings.CutPrefix(p, "tag:"); ok {
+		return t != ""
+	}
+	if id, ok := strings.CutPrefix(p, "node:"); ok {
+		return id != ""
+	}
+	return false
 }
 
 // srcPrefixes turns a source pattern into prefixes.
@@ -145,6 +166,11 @@ func ValidateRules(rules []config.ACLRule) error {
 		if len(r.Src) == 0 || len(r.Dst) == 0 {
 			return fmt.Errorf("rule %d: src and dst are required", i)
 		}
+		for _, p := range append(append([]string(nil), r.Src...), r.Dst...) {
+			if !validPattern(p) {
+				return fmt.Errorf("rule %d: %q is not *, tag:NAME, node:ID or an address/CIDR", i, p)
+			}
+		}
 		if _, err := parseProto(r.Protocol); err != nil {
 			return fmt.Errorf("rule %d: %w", i, err)
 		}
@@ -155,14 +181,39 @@ func ValidateRules(rules []config.ACLRule) error {
 	return nil
 }
 
-// compileFilter returns the packet filter for dst: the rules whose dst
-// selects it, with sources turned into prefixes. Invalid rules are skipped
+type compiledRule struct {
+	accept bool
+	proto  string
+	ports  []PortRange
+	src    []string // prefixes for the packet filter
+	srcAll bool
+	dstAll bool
+	srcIDs map[string]bool // nodes the source patterns select
+	dstIDs map[string]bool
+}
+
+// policyView is the ACL evaluated against the current nodes. The store
+// builds it once per map version, so a poll costs O(nodes), not
+// O(nodes^2 * rules).
+type policyView struct {
+	allowAll bool
+	rules    []compiledRule
+	filters  map[string][]FilterRule
+}
+
+var acceptAll = []FilterRule{{Action: "accept", Src: []string{allV4.String(), allV6.String()}}}
+
+// compilePolicy evaluates rules against nodes. Invalid rules are skipped
 // (ValidateRules refuses them when a policy is stored).
-func compileFilter(rules []config.ACLRule, nodes []*aclNode, dst *aclNode) []FilterRule {
+func compilePolicy(rules []config.ACLRule, nodes []*aclNode) *policyView {
+	v := &policyView{filters: make(map[string][]FilterRule, len(nodes))}
 	if len(rules) == 0 {
-		return []FilterRule{{Action: "accept", Src: []string{allV4.String(), allV6.String()}}}
+		v.allowAll = true
+		for _, n := range nodes {
+			v.filters[n.ID] = acceptAll
+		}
+		return v
 	}
-	out := []FilterRule{}
 	for _, r := range rules {
 		action := strings.ToLower(r.Action)
 		if action != "accept" && action != "deny" {
@@ -176,32 +227,81 @@ func compileFilter(rules []config.ACLRule, nodes []*aclNode, dst *aclNode) []Fil
 		if err != nil {
 			continue
 		}
-		selected := false
-		for _, p := range r.Dst {
-			if matchNode(p, dst) {
-				selected = true
-				break
-			}
-		}
-		if !selected {
-			continue
-		}
+		cr := compiledRule{accept: action == "accept", proto: proto, ports: ports, srcIDs: map[string]bool{}, dstIDs: map[string]bool{}}
 		seen := map[netip.Prefix]bool{}
-		var src []string
 		for _, p := range r.Src {
+			if !validPattern(p) {
+				continue
+			}
+			cr.srcAll = cr.srcAll || isWildcard(p)
 			for _, pfx := range srcPrefixes(p, nodes) {
 				if !seen[pfx] {
 					seen[pfx] = true
-					src = append(src, pfx.String())
+					cr.src = append(cr.src, pfx.String())
+				}
+			}
+			for _, n := range nodes {
+				if matchNode(p, n) {
+					cr.srcIDs[n.ID] = true
 				}
 			}
 		}
-		if len(src) == 0 {
+		for _, p := range r.Dst {
+			if !validPattern(p) {
+				continue
+			}
+			cr.dstAll = cr.dstAll || isWildcard(p)
+			for _, n := range nodes {
+				if matchNode(p, n) {
+					cr.dstIDs[n.ID] = true
+				}
+			}
+		}
+		if len(cr.src) == 0 {
 			continue
 		}
-		out = append(out, FilterRule{Action: action, Src: src, Proto: proto, Ports: ports})
+		v.rules = append(v.rules, cr)
+		fr := FilterRule{Action: action, Src: cr.src, Proto: proto, Ports: ports}
+		for id := range cr.dstIDs {
+			v.filters[id] = append(v.filters[id], fr)
+		}
 	}
-	return out
+	for _, n := range nodes {
+		if v.filters[n.ID] == nil {
+			v.filters[n.ID] = []FilterRule{}
+		}
+	}
+	return v
+}
+
+// related reports whether a and b are peers: some accept rule lets one
+// reach the other. Deny rules and ports are left to the receiving node's
+// packet filter.
+func (v *policyView) related(a, b string) bool {
+	if v.allowAll {
+		return true
+	}
+	for _, r := range v.rules {
+		if !r.accept {
+			continue
+		}
+		if (r.srcIDs[a] && r.dstIDs[b]) || (r.srcIDs[b] && r.dstIDs[a]) {
+			return true
+		}
+	}
+	return false
+}
+
+// compileFilter returns dst's packet filter.
+func compileFilter(rules []config.ACLRule, nodes []*aclNode, dst *aclNode) []FilterRule {
+	found := false
+	for _, n := range nodes {
+		found = found || n == dst
+	}
+	if !found {
+		nodes = append(append([]*aclNode(nil), nodes...), dst)
+	}
+	return compilePolicy(rules, nodes).filters[dst.ID]
 }
 
 // acceptsFrom reports whether some accept rule in filter covers one of addrs.

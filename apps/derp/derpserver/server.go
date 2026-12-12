@@ -100,6 +100,38 @@ func NewServer(cfg Config) *Server {
 	}
 }
 
+// Reverify checks connected clients with Verify every interval and drops
+// those it refuses with ErrNotAllowed (deleted nodes, expired or rotated
+// keys). Other errors (the control plane is unreachable) keep clients
+// connected. It returns when ctx ends.
+func (s *Server) Reverify(ctx context.Context, interval time.Duration) {
+	if s.cfg.Verify == nil {
+		return
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		s.mu.RLock()
+		clients := make([]*client, 0, len(s.clients))
+		for _, c := range s.clients {
+			clients = append(clients, c)
+		}
+		s.mu.RUnlock()
+		for _, c := range clients {
+			err := s.cfg.Verify(ctx, c.key, derpproto.ClientInfo{})
+			if errors.Is(err, ErrNotAllowed) {
+				s.log.Infow("DERP client no longer allowed; disconnecting", "node", c.key.ShortString())
+				c.close()
+			}
+		}
+	}
+}
+
 // PublicKey returns the server's public key.
 func (s *Server) PublicKey() key.Public { return s.pub }
 

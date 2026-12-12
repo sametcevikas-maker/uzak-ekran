@@ -99,6 +99,13 @@ type MeshConfig struct {
 	// DERPVerifyKey lets DERP servers ask which node keys may use them.
 	// Overridden by UZEK_DERP_VERIFY_KEY. Empty disables the check.
 	DERPVerifyKey string `yaml:"derp_verify_key"`
+	// StateFile keeps mesh addresses and node keys across restarts
+	// (without it a restart lets nodes claim each other's old addresses).
+	StateFile string `yaml:"state_file"`
+	// AllowOpenEnrollment runs the mesh even without an enrollment key.
+	// Then anyone who reaches the control plane can enroll a node and join
+	// the mesh, so it is off by default.
+	AllowOpenEnrollment bool `yaml:"allow_open_enrollment"`
 }
 
 type PolicyConfig struct {

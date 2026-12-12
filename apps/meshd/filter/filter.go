@@ -29,8 +29,13 @@ var (
 	TCPTimeout  = 10 * time.Minute
 	UDPTimeout  = 2 * time.Minute
 	ICMPTimeout = 30 * time.Second
-	// MaxFlows bounds the flow table.
+	// MaxFlows bounds the flows this node started.
 	MaxFlows = 65536
+	// MaxInboundFlows bounds the flows peers started, in total and per
+	// source address, so that a peer cannot crowd out the node's own
+	// flows or another peer's.
+	MaxInboundFlows     = 32768
+	MaxInboundPerSource = 4096
 )
 
 // PortRange is an inclusive port range.
@@ -64,8 +69,11 @@ type Filter struct {
 	rules atomic.Pointer[[]compiledRule]
 
 	mu        sync.Mutex
-	flows     map[flowKey]time.Time // expiry
+	flows     map[flowKey]time.Time // flows this node started -> expiry
+	inFlows   map[flowKey]time.Time // flows peers started -> expiry
+	perSrc    map[netip.Addr]int    // inFlows per remote address
 	lastPrune time.Time
+	lastForce time.Time
 	now       func() time.Time
 
 	// Counters.
@@ -75,7 +83,7 @@ type Filter struct {
 
 // New returns a Filter that drops every new inbound flow until SetRules.
 func New() *Filter {
-	f := &Filter{flows: make(map[flowKey]time.Time), now: time.Now}
+	f := &Filter{flows: make(map[flowKey]time.Time), inFlows: make(map[flowKey]time.Time), perSrc: make(map[netip.Addr]int), now: time.Now}
 	f.rules.Store(&[]compiledRule{})
 	return f
 }
@@ -143,7 +151,9 @@ func parse(b []byte) (p packet) {
 		p.src = netip.AddrFrom16([16]byte(b[8:24]))
 		p.dst = netip.AddrFrom16([16]byte(b[24:40]))
 		next, rest := b[6], b[40:]
-		// Walk the extension headers that can precede the transport.
+		// Walk the extension headers that can precede the transport. A
+		// chain longer than that, or one ending in a header we cannot
+		// walk, is dropped (p.ok stays false).
 		for range 8 {
 			switch next {
 			case 0, 43, 60: // hop-by-hop, routing, destination options
@@ -151,6 +161,16 @@ func parse(b []byte) (p packet) {
 					return
 				}
 				n := (int(rest[1]) + 1) * 8
+				if len(rest) < n {
+					return
+				}
+				next, rest = rest[0], rest[n:]
+				continue
+			case 51: // authentication header
+				if len(rest) < 8 {
+					return
+				}
+				n := (int(rest[1]) + 2) * 4
 				if len(rest) < n {
 					return
 				}
@@ -168,6 +188,9 @@ func parse(b []byte) (p packet) {
 				continue
 			}
 			break
+		}
+		if isIPv6ExtensionHeader(next) {
+			return
 		}
 		p.proto = next
 		l4 = rest
@@ -197,6 +220,15 @@ func parse(b []byte) (p packet) {
 	}
 	p.ok = true
 	return
+}
+
+// isIPv6ExtensionHeader: IANA's IPv6 extension header numbers.
+func isIPv6ExtensionHeader(n uint8) bool {
+	switch n {
+	case 0, 43, 44, 50, 51, 60, 135, 139, 140, 253, 254:
+		return true
+	}
+	return false
 }
 
 func isEchoRequest(p *packet) bool {
@@ -239,13 +271,14 @@ func (f *Filter) Outbound(b []byte) {
 	if p.proto == protoICMP || p.proto == protoICMPv6 {
 		k.remote = netip.AddrPortFrom(p.dst, 0)
 	}
-	f.track(k)
+	f.trackOut(k)
 }
 
-func (f *Filter) track(k flowKey) {
+func (f *Filter) trackOut(k flowKey) {
 	now := f.now()
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.pruneLocked(now, false)
 	if _, ok := f.flows[k]; !ok && len(f.flows) >= MaxFlows {
 		f.pruneLocked(now, true)
 		if len(f.flows) >= MaxFlows {
@@ -253,17 +286,54 @@ func (f *Filter) track(k flowKey) {
 		}
 	}
 	f.flows[k] = now.Add(timeout(k.proto))
-	f.pruneLocked(now, false)
 }
 
+// trackIn records a flow a peer started; false if the peer (or all peers)
+// already hold their share of the table.
+func (f *Filter) trackIn(k flowKey) bool {
+	now := f.now()
+	src := k.remote.Addr()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pruneLocked(now, false)
+	if _, ok := f.inFlows[k]; !ok {
+		if f.perSrc[src] >= MaxInboundPerSource || len(f.inFlows) >= MaxInboundFlows {
+			f.pruneLocked(now, true)
+			if f.perSrc[src] >= MaxInboundPerSource || len(f.inFlows) >= MaxInboundFlows {
+				return false
+			}
+		}
+		f.perSrc[src]++
+	}
+	f.inFlows[k] = now.Add(timeout(k.proto))
+	return true
+}
+
+// pruneLocked drops expired flows every 10 s; a forced prune (table full)
+// runs at most once a second.
 func (f *Filter) pruneLocked(now time.Time, force bool) {
-	if !force && now.Sub(f.lastPrune) < 10*time.Second {
+	if force {
+		if now.Sub(f.lastForce) < time.Second {
+			return
+		}
+		f.lastForce = now
+	} else if now.Sub(f.lastPrune) < 10*time.Second {
 		return
 	}
 	f.lastPrune = now
 	for k, exp := range f.flows {
 		if now.After(exp) {
 			delete(f.flows, k)
+		}
+	}
+	for k, exp := range f.inFlows {
+		if now.After(exp) {
+			delete(f.inFlows, k)
+			if src := k.remote.Addr(); f.perSrc[src] <= 1 {
+				delete(f.perSrc, src)
+			} else {
+				f.perSrc[src]--
+			}
 		}
 	}
 }
@@ -274,12 +344,15 @@ func (f *Filter) knownFlow(k flowKey) bool {
 	now := f.now()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	exp, ok := f.flows[k]
-	if !ok || now.After(exp) {
-		return false
+	if exp, ok := f.flows[k]; ok && !now.After(exp) {
+		f.flows[k] = now.Add(timeout(k.proto))
+		return true
 	}
-	f.flows[k] = now.Add(timeout(k.proto))
-	return true
+	if exp, ok := f.inFlows[k]; ok && !now.After(exp) {
+		f.inFlows[k] = now.Add(timeout(k.proto))
+		return true
+	}
+	return false
 }
 
 // Inbound reports whether a packet from a peer may be delivered.
@@ -302,20 +375,18 @@ func (f *Filter) Inbound(b []byte) bool {
 			return true
 		}
 		// Only a SYN may start a connection.
-		if p.tcpFlags&0x12 != 0x02 || !f.ruleAccepts(&p) {
+		if p.tcpFlags&0x12 != 0x02 || !f.ruleAccepts(&p) || !f.trackIn(k) {
 			f.Dropped.Add(1)
 			return false
 		}
-		f.track(k)
 	case p.proto == protoUDP:
 		if f.knownFlow(k) {
 			return true
 		}
-		if !f.ruleAccepts(&p) {
+		if !f.ruleAccepts(&p) || !f.trackIn(k) {
 			f.Dropped.Add(1)
 			return false
 		}
-		f.track(k)
 	case isEchoReply(&p):
 		if !f.knownFlow(k) {
 			f.Dropped.Add(1)

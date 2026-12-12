@@ -54,6 +54,9 @@ func TestValidateRules(t *testing.T) {
 		{{Action: "accept", Src: []string{"*"}, Dst: []string{"*"}, Ports: []string{"70000"}}},
 		{{Action: "accept", Src: []string{"*"}, Dst: []string{"*"}, Ports: []string{"90-80"}}},
 		{{Action: "accept", Src: []string{"*"}, Dst: []string{"*"}, Protocol: "sctp"}},
+		// Names are chosen by the nodes themselves.
+		{{Action: "accept", Src: []string{"ops-laptop"}, Dst: []string{"*"}}},
+		{{Action: "accept", Src: []string{"*"}, Dst: []string{"tag:"}}},
 	}
 	for i, r := range bad {
 		if ValidateRules(r) == nil {
@@ -63,5 +66,16 @@ func TestValidateRules(t *testing.T) {
 	good := []config.ACLRule{{Action: "deny", Src: []string{"tag:x"}, Dst: []string{"*"}, Ports: []string{"*"}, Protocol: "*"}}
 	if err := ValidateRules(good); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNamesDoNotMatch(t *testing.T) {
+	n := &aclNode{ID: "ops-laptop", Name: "ops-laptop", Hostname: "ops-laptop", Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.9")}}
+	if matchNode("ops-laptop", n) || matchNode("OPS-LAPTOP", n) || matchNode("node:OPS-LAPTOP", n) || !matchNode("node:ops-laptop", n) {
+		t.Fatal("name matching")
+	}
+	n.Tags = []string{"server"}
+	if !matchNode("tag:Server", n) || matchNode("tag:serv", n) {
+		t.Fatal("tag matching")
 	}
 }

@@ -47,10 +47,11 @@ derp:
 
 policy:
   # Mesh VPN ACL, checked top to bottom (first match wins). src/dst take
-  # "*", "tag:NAME", "node:ID", a node name or a mesh CIDR; ports "*", "22"
-  # or "8000-8100"; protocol tcp, udp, icmp or "*". Traffic no rule allows
-  # is dropped by meshd on the receiving node. Example: only tag:admin may
-  # reach port 22 of tag:server:
+  # "*", "tag:NAME" (tags are set by panel users: PUT /api/v1/nodes/:id/tags),
+  # "node:ID" or a mesh CIDR; node names are not accepted because nodes pick
+  # them. ports "*", "22" or "8000-8100"; protocol tcp, udp, icmp or "*".
+  # Traffic no rule allows is dropped by meshd on the receiving node.
+  # Example: only tag:admin may reach port 22 of tag:server:
   #   - action: "accept"
   #     src: ["tag:admin"]
   #     dst: ["tag:server"]
@@ -75,6 +76,12 @@ mesh:
   # Shared with the DERP servers so they relay only for known nodes.
   # Prefer UZEK_DERP_VERIFY_KEY. Empty: DERP servers relay for anyone.
   derp_verify_key: ""
+  # Keeps mesh addresses and node keys across restarts.
+  state_file: "/app/data/mesh-state.json"
+  # The mesh only runs with an enrollment key (auth.enrollment_key or
+  # UZEK_ENROLLMENT_KEY): otherwise anyone could enroll and join it. true
+  # runs it anyway (only on a closed network).
+  allow_open_enrollment: false
 
 telemetry:
   enabled: false

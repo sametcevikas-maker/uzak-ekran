@@ -36,7 +36,8 @@ COPY --from=builder /app/control-plane /app/control-plane
 COPY config.yaml /app/config.yaml
 
 # Create non-root user
-RUN adduser -D -u 1000 appuser && chown -R appuser:appuser /app
+# /app/data holds mesh-state.json (the control-plane-data volume)
+RUN mkdir -p /app/data && adduser -D -u 1000 appuser && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8080 50051

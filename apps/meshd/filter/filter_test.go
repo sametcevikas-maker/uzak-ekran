@@ -169,6 +169,58 @@ func TestIPv6AndFragments(t *testing.T) {
 	}
 }
 
+func TestLongIPv6HeaderChainIsDropped(t *testing.T) {
+	me6, admin6 := netip.MustParseAddr("fd7a:7a6b:6d73::6440:1"), netip.MustParseAddr("fd7a:7a6b:6d73::6440:2")
+	f := New()
+	f.SetRules([]Rule{
+		{Accept: false, Src: []netip.Prefix{netip.MustParsePrefix("::/0")}, Proto: "tcp", Ports: []PortRange{{22, 22}}},
+		{Accept: true, Src: []netip.Prefix{netip.MustParsePrefix("::/0")}},
+	})
+	chain := func(n int, l4 []byte) []byte {
+		var b []byte
+		for i := range n {
+			next := byte(60)
+			if i == n-1 {
+				next = 6
+			}
+			b = append(b, next, 0, 0, 0, 0, 0, 0, 0)
+		}
+		return ip6(60, admin6, me6, append(b, l4...))
+	}
+	for _, n := range []int{1, 7, 9, 20} {
+		if f.Inbound(chain(n, tcp(1000, 22, syn))) {
+			t.Fatalf("%d destination-option headers bypassed the deny rule", n)
+		}
+	}
+	if !f.Inbound(chain(2, tcp(1000, 80, syn))) {
+		t.Fatal("short chain to an allowed port dropped")
+	}
+}
+
+func TestPeerCannotCrowdOutOwnFlows(t *testing.T) {
+	oldIn, oldPer := MaxInboundFlows, MaxInboundPerSource
+	MaxInboundFlows, MaxInboundPerSource = 100, 10
+	defer func() { MaxInboundFlows, MaxInboundPerSource = oldIn, oldPer }()
+	f := New()
+	f.SetRules([]Rule{{Accept: true, Src: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")}, Proto: "udp", Ports: []PortRange{{53, 53}}}})
+	f.Outbound(ip4(17, me, other, udp(5353, 53)))
+	accepted := 0
+	for i := range 50 {
+		if f.Inbound(ip4(17, admin, me, udp(uint16(2000+i), 53))) {
+			accepted++
+		}
+	}
+	if accepted != 10 {
+		t.Fatalf("one source got %d inbound flows", accepted)
+	}
+	if !f.Inbound(ip4(17, other, me, udp(53, 5353))) {
+		t.Fatal("own flow's reply dropped")
+	}
+	if !f.Inbound(ip4(17, other, me, udp(4000, 53))) {
+		t.Fatal("another peer starved")
+	}
+}
+
 func TestFlowTableIsBounded(t *testing.T) {
 	old := MaxFlows
 	MaxFlows = 10

@@ -91,8 +91,8 @@ func Load(path string) (*Config, error) {
 			return nil, errors.New("with control_url, addresses and peers come from the control plane; remove them")
 		case c.StateDir == "":
 			return nil, errors.New("control_url needs a state_dir (node identity and rotated keys are kept there)")
-		case c.PrivateKey != "":
-			return nil, errors.New("with control_url the node key rotates; keep it in state_dir instead of private_key")
+		case c.PrivateKey != "" || c.DiscoKey != "":
+			return nil, errors.New("with control_url keys rotate; keep them in state_dir instead of private_key/disco_key")
 		}
 		return &c, nil
 	}
@@ -106,8 +106,13 @@ func Load(path string) (*Config, error) {
 }
 
 // SaveNodeKey stores a rotated node key in StateDir.
-func (c *Config) SaveNodeKey(k key.Private) error {
-	path := filepath.Join(c.StateDir, "node.key")
+func (c *Config) SaveNodeKey(k key.Private) error { return c.saveKey("node.key", k) }
+
+// SaveDiscoKey stores a replaced disco key in StateDir.
+func (c *Config) SaveDiscoKey(k key.Private) error { return c.saveKey("disco.key", k) }
+
+func (c *Config) saveKey(name string, k key.Private) error {
+	path := filepath.Join(c.StateDir, name)
 	tmp := path + ".new"
 	if err := os.WriteFile(tmp, []byte(k.String()+"\n"), 0o600); err != nil {
 		return err

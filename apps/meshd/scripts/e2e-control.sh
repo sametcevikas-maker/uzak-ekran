@@ -64,6 +64,8 @@ policy:
     - action: "accept"
       src: ["*"]
       dst: ["*"]
+mesh:
+  state_file: "${WORK}/mesh-state.json"
 telemetry:
   enabled: false
 YAML
@@ -144,6 +146,19 @@ sleep 1.5
 dropped=$(status $B_API | jqf "d['filter']['dropped']")
 [ "$dropped" -gt 0 ] || fail "B'nin filtresi düşen paket saymadı"
 echo "B filtresi $dropped paket düşürdü"
+
+echo "== Etiket ACL'si: yalnız tag:ops -> tag:server; A ops değil, B'yi görmemeli"
+B_ID=$(status $B_API | jqf "d['control']['node_id']")
+curl -fsS -X PUT "http://127.0.0.1:${CP_PORT}/api/v1/nodes/${B_ID}/tags" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"tags":["server"]}' >/dev/null
+policy '{"rules":[{"action":"accept","src":["tag:ops"],"dst":["tag:server"]}]}'
+pa=1
+for _ in $(seq 30); do pa=$(status $A_API | jqf "len(d.get('peers') or [])"); [ "$pa" = 0 ] && break; sleep 0.2; done
+[ "$pa" = 0 ] || fail "A, ACL dışındaki B'yi hâlâ görüyor"
+# Düğüm adlarıyla kural kabul edilmez (düğüm adını kendisi seçer)
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:${CP_PORT}/api/v1/policy" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"rules":[{"action":"accept","src":["e2e-a"],"dst":["*"]}]}')
+[ "$code" = 400 ] || fail "düğüm adıyla kural kabul edildi ($code)"
 
 echo "== ACL geri alındı -> ping yeniden geçmeli"
 policy '{"rules":[{"action":"accept","src":["*"],"dst":["*"]}]}'

@@ -2,7 +2,7 @@
 
 **Durum**: Kabul edildi — 12 Aralık 2026
 **Karar**: 11 Aralık 2026 (karar kartı: "Go meshd + resmi wireguard-go")
-**Yerini aldığı**: ADR-003'ün veri düzlemi kararları (elle yazılmış C# WireGuard/Noise, C# NAT traversal, eski Go DERP). ADR-003'ün kontrol düzlemi hedefleri (kayıt, eş dağıtımı, ACL, DERP haritası) geçerli; ayrıntıları PR2'de bu ADR'ye göre yeniden tanımlanır.
+**Yerini aldığı**: ADR-003'ün veri düzlemi kararları (elle yazılmış C# WireGuard/Noise, C# NAT traversal, eski Go DERP). ADR-003'ün kontrol düzlemi hedefleri (kayıt, eş dağıtımı, ACL, DERP haritası) geçerli; ayrıntıları bu ADR'nin "Control plane bağlantısı" bölümünde.
 **Kod**: `apps/meshd` (modül `uzek.local/meshd`), `apps/derp` (modül `uzek.local/derp`, Go 1.26)
 
 ---
@@ -41,7 +41,7 @@ Bu PR'ın kapsamı: userspace (gVisor netstack) modu, eşler JSON config'ten (ko
 
 ```
               +-------------------------------------------+
-              |  Control plane (Go)            [PR2]      |
+              |  Control plane (Go)                       |
               |  düğüm kaydı, IP havuzu, ACL, eş listesi  |
               +---------+-----------------------+---------+
                   HTTPS |                       | HTTPS
@@ -74,7 +74,7 @@ WebSocket, yol `/derp`, alt protokol `uzakmesh-derp-v1`, normalde TLS (`tls.mode
 Handshake:
 
 1. S→C `ServerHello`: `sürüm(1) | sunucu pub(32) | challenge(32)`
-2. C→S `ClientHello`: `istemci pub(32) | nonce(24) | box(challenge | ClientInfo JSON)` — istemci özel anahtarından sunucu açık anahtarına mühürlenir. Box'ın açılması istemcinin iddia ettiği anahtarın sahibi olduğunu kanıtlar; rastgele challenge tekrar oynatmayı engeller. `ClientInfo`: `version`, opsiyonel `token` (PR2'de control plane düğüm token'ı).
+2. C→S `ClientHello`: `istemci pub(32) | nonce(24) | box(challenge | ClientInfo JSON)` — istemci özel anahtarından sunucu açık anahtarına mühürlenir. Box'ın açılması istemcinin iddia ettiği anahtarın sahibi olduğunu kanıtlar; rastgele challenge tekrar oynatmayı engeller. `ClientInfo`: `version`, opsiyonel `token` (şu an kullanılmıyor: doğrulamada DERP, kanıtlanmış node key'i control plane'e sorar).
 3. Sunucu `Verify` kancası tanımlıysa burada çağrılır; S→C `ServerReady`: `ServerInfo` JSON (`version`, `region_id`, `region`).
 
 | Kod | Çerçeve | Yön | Gövde |
@@ -134,14 +134,51 @@ Aday adresler: yerel arayüz adresleri + STUN reflexive adres. (Pong'daki "seni 
 | Ping geçiren ama WireGuard düşüren yol → DERP | ~31 s | — (WireGuard zamanlayıcılarına bağlı) |
 | 3 düğümlü mesh | Geçti | — |
 
+## Control plane bağlantısı
+
+meshd iki biçimde çalışır: yapılandırma dosyasındaki sabit eşlerle (`peers`, testler ve deneme için) ya da `control_url` ile. İkincisinde adres, eşler, DERP haritası ve paket filtresi control plane'den gelir (`apps/control-plane/internal/mesh`, `apps/meshd/control`).
+
+**Kimlik.** meshd kendini Windows ajanıyla aynı yoldan kaydeder: `state_dir` içindeki P-256 makine anahtarıyla imzalı `POST /api/v1/register` (kayıt anahtarı `X-Enrollment-Key`), sonra access/refresh token. Windows'ta ajan meshd'yi denetlediğinde kendi token'ını `token_file` ile verir (PR3). Control plane düğümün kimliğini token'dan alır; WireGuard (node) ve disco anahtarları login gövdesindedir.
+
+**Uçlar** (hepsi `/api/v1` altında):
+
+| Uç | Kimlik | Görev |
+|----|--------|-------|
+| `POST /mesh/login` | düğüm token'ı | Anahtarlar, endpoint'ler, ev DERP bölgesi → ağ haritası (netmap) |
+| `POST /mesh/poll` | düğüm token'ı | Endpoint bildirir; harita sürümü değişene ya da 20 sn dolana kadar bekler (uzun yoklama) |
+| `POST /mesh/derp/verify` | DERP doğrulama anahtarı | Bu node key röleyi kullanabilir mi? |
+| `GET /mesh/nodes` | panel kullanıcısı | Bütün düğümlerin mesh durumu |
+| `PUT /nodes/:id/tags` | panel kullanıcısı | ACL etiketleri |
+
+**Netmap**: kendi adresleri (`100.64.x.y/32` + aynı sayıyı gömen `fd7a:7a6b:6d73::/48` adresi) ve anahtar süresi; ACL'in izin verdiği eşler (anahtarlar, adresler, endpoint'ler, ev DERP bölgesi); DERP haritası (URL, STUN, isteğe bağlı sabitlenmiş sunucu anahtarı); bu düğüme gelen trafik için paket filtresi. Sürüm sayacı rastgele başlar; her değişiklikte artar ve bekleyen yoklamaları uyandırır.
+
+**Adresler** çakışmasız havuzdan sırayla verilir (`.0`/`.255` ve `100.100.100.0/24` ayrılmış). `mesh.state_file` düğüm → adres, node key ve disco key eşlemesini diskte tutar; control plane yeniden başladığında bir düğüm başkasının adresini ya da anahtarını üstlenemez.
+
+**ACL** (`policy.default_acl`): sırayla, ilk eşleşen kural karar verir. Desenler `*`, `tag:AD` (etiketleri yalnız panel kullanıcısı koyar), `node:ID` ve mesh CIDR'ı. Düğüm adı ve hostname kabul edilmez: onları düğüm kendisi seçer. Control plane ACL'i her harita sürümünde bir kez derler: her düğüm için gelen trafik filtresi ve "eş mi" kümeleri (bir accept kuralı birinden diğerine izin veriyorsa ikisi eştir). Varsayılan kural `* → *`: kayıt anahtarıyla katılan bütün düğümler aynı sahibin cihazlarıdır.
+
+**Paket filtresi** (`apps/meshd/filter`) alıcı düğümde, WireGuard ile ağ yığını arasında çalışır. Düğümün gönderdiği paketler engellenmez ve akış açar; bu akışların yanıtları girer. Yeni gelen akış (TCP SYN, UDP, ICMP echo) kurallara göre karar görür; eşleşme yoksa düşer. ICMP hata mesajları ve ilk olmayan parçalar geçer (PMTU, parçalı yanıtlar). IPv6 uzantı başlığı zinciri 8'den uzunsa ya da yürünemeyen bir başlıkla bitiyorsa paket düşer. Akış tablosu sınırlı: düğümün kendi akışları 65 536, eşlerin açtıkları toplam 32 768 ve kaynak adres başına 4 096.
+
+**Anahtar döndürme**: node key'in süresi var (`mesh.node_key_expiry`, varsayılan 90 gün). meshd sürenin üçte biri (en çok 7 gün) kala yeni anahtar üretir, `state_dir`'e yazar ve yeniden login olur; motor yeni anahtarla yeniden kurulur (1-2 sn kesinti). Süresi dolan anahtar eş listelerinden çıkar ve DERP'te reddedilir. WireGuard oturum anahtarları zaten 2 dakikada bir yenilenir.
+
+**DERP doğrulaması**: `UZEK_DERP_VERIFY_KEY` hem control plane'de hem DERP'te ayarlıysa DERP yeni istemciyi control plane'e sorar (cevap 1 dk önbellekte, aynı anahtar için tek istek), bağlı istemcileri dakikada bir yeniden doğrular ve artık tanınmayanları düşürür. Control plane'e ulaşılamazsa yeni istemci reddedilir (fail closed), bağlı olanlar kalır.
+
+**Kayıt anahtarı şartı**: kayıt anahtarı yoksa herkes düğüm kaydedebilir ve `* → *` kuralıyla bütün düğümlere ulaşabilirdi. Bu yüzden kayıt anahtarı tanımlı değilse mesh kapalıdır (`mesh_disabled`); kapalı bir ağda `mesh.allow_open_enrollment: true` ile açılabilir.
+
 ## Güvenlik
 
 | Tehdit | Etki | Önlem / durum |
 |--------|------|---------------|
 | DERP relay paketleri okur ya da değiştirir | Yok. WireGuard paketleri uçtan uca şifreli ve doğrulanmış; disco NaCl box ile mühürlü. Relay yalnız meta veri görür (kim kiminle, ne zaman, ne kadar) ve paket düşürebilir/geciktirebilir. | Uygulandı. Meta veri görünürlüğü kabul edilen risk (relay'i biz işletiyoruz). |
 | Başkasının node key'iyle DERP'e bağlanıp onun paketlerini almak | Özel anahtar olmadan ClientHello box'ı üretilemez; challenge tekrar oynatmayı önler. | Uygulandı. "En yeni bağlantı kazanır" kuralı yalnız anahtarın kendisi çalınırsa sömürülebilir; o durumda WireGuard kimliği zaten ele geçmiştir. |
-| Sahte DERP sunucusu (MITM) | Trafiği okuyamaz (yukarıdaki satır), ama düşürebilir ve meta veri toplayabilir. | TLS sertifika doğrulaması (`derp_insecure` yalnız self-signed test için). `derpclient` sunucu anahtarını sabitlemeyi destekliyor, **meshd henüz kullanmıyor** → PR2: DERP haritası sunucu anahtarını taşır, meshd sabitler. |
-| Açık relay: kayıtsız istemciler bant ve bellek tüketir (DoS) | Şu an herhangi bir anahtar bağlanabilir. | Sınırlar: 16 KiB paket, istemci başına 512 çerçeve / 1 MiB kuyruk + drop, istemci başına PeerGone token bucket. IP başına bağlantı sınırı yok (reverse proxy arkasında yanıltıcı olur). `verify_clients: true` iken sunucu başlamayı reddeder (fail closed); control plane doğrulaması (PR2) gelene kadar relay internete açık üretim kullanımında kullanılmamalı. |
+| Sahte DERP sunucusu (MITM) | Trafiği okuyamaz (yukarıdaki satır), ama düşürebilir ve meta veri toplayabilir. | TLS sertifika doğrulaması (`derp_insecure` yalnız self-signed test için). DERP haritasında `public_key` verilen sunucunun anahtarı meshd'de sabitlenir. |
+| Açık relay: kayıtsız istemciler bant ve bellek tüketir (DoS) | Doğrulama kapalıyken anahtar kanıtlayan herkes bağlanabilir. | Sınırlar: 16 KiB paket, istemci başına 512 çerçeve / 1 MiB kuyruk + drop, istemci başına PeerGone token bucket. `UZEK_DERP_VERIFY_KEY` ile yalnız control plane'in tanıdığı, süresi dolmamış anahtarlar; bağlı istemciler dakikada bir yeniden doğrulanır. IP başına bağlantı sınırı yok (reverse proxy arkasında yanıltıcı olur). İnternete açık rölede doğrulama açık olmalı. |
+| Kayıt anahtarı olmadan herkesin düğüm kaydedip mesh'e katılması | Varsayılan `* → *` kuralıyla bütün düğümlerin bütün portlarına erişim. | Kayıt anahtarı yoksa mesh kapalı (`mesh_disabled`); yalnız `allow_open_enrollment` ile açılır. |
+| ACL'i düğümün kendi seçtiği adla/etiketle karşılamak | Adı/hostname'i taklit eden yeni düğüm kurala girer; gRPC `RegisterNode` ile kendine etiket koyar. | ACL ad ve hostname kabul etmez; etiketleri yalnız panel kullanıcısı koyar (`PUT /nodes/:id/tags`); gRPC `RegisterNode` yalnız kullanıcı token'ı, `Heartbeat` yalnız düğümün kendisi için. Kalan risk: silinen bir düğümün ID'si (kayıt anahtarı bilen biri tarafından) yeniden kaydedilirse `node:ID` kurallarını devralır. |
+| Yeniden başlatmada başkasının adresini, node ya da disco anahtarını üstlenmek | Adres tabanlı kurallar ve dış güven ilişkileri saldırgana geçer; disco anahtarı paylaşılırsa kurbanın doğrudan yolu kurulamaz. | `mesh.state_file` eşlemeleri saklar; anahtar ve disco anahtarı tekil (`key_in_use`, `disco_key_in_use`); meshd aynı disco anahtarını taşıyan eşlere yalnız DERP ile ulaşır. state_file yoksa yeniden başlatma sonrası istenen adres ilk gelene verilir (uyarı loglanır). |
+| Paket filtresini atlatmak | Port tabanlı deny kuralını geçen trafik. | Uzun IPv6 uzantı zinciri ve yürünemeyen başlık düşer; TCP'de yalnız SYN yeni bağlantı açar; testli. Kalan risk: ilk olmayan parçalar ve ICMP hataları koşulsuz geçer; örtüşen parçaları düşürmek hedef işletim sisteminin yığınına kalır (Linux ve Windows düşürür). |
+| Uzun yoklama yayılımıyla control plane'i yormak | Her endpoint değişikliği bütün bekleyen yoklamaları uyandırır. | ACL sürüm başına bir kez derlenir; bir düğümün endpoint değişiklikleri en çok 5 sn'de bir yayılır; düğüm başına login/poll hız sınırı (5/sn, 20 patlama); gövde 64 KiB, en çok 32 endpoint. |
+| Düğüm dosyalarının okunması | `machine.key` ile düğüm kimliği, `node.key` ile WireGuard kimliği çalınır. | Unix'te 0600. Windows'ta izin bitleri etkisiz: PR3'te `state_dir`'e yalnız SYSTEM ve Administrators DACL'i. |
+| Uç noktaları sahte bildirip eşleri üçüncü bir adrese UDP attırmak | Eşler bildirilen adreslere disco ping atar (yansıtma). | Loopback, link-local, multicast, belirsiz ve mesh adresleri atılır; en çok 32 endpoint; ping hız sınırı (yukarıda). Genel adreslerin STUN ile doğrulanması yok (kalan risk: düşük hacimli yansıtma). |
 | Düşük dereceli (low-order) X25519 anahtarı: kötü niyetli DERP sunucusu ya da eş, NaCl box'ı panik ettirip düğümü çökertebilirdi | Bütün box işlemleri önce `curve25519.X25519` ile anahtarı doğrular (`key.Shared`); geçersiz sunucu anahtarı bağlantıyı reddeder, geçersiz disco anahtarı olan eş yalnız DERP ile konuşur. | Uygulandı, testli. |
 | Yakalanmış bir Ping'i tekrar oynatıp düğümü saldırganın adresine Ping/Pong attırmak (yolu ele geçirme, yansıtma) | Ping'de gönderme zamanı var (±60 s) ve görülen txid'ler saklanır; Pong yalnız Ping'in gittiği adresten kabul edilir; eş başına Ping ve CallMeMaybe hız sınırı. | Uygulandı, testli. Kalan risk: taze bir Ping'i yakalayabilen biri (yol üzerinde, ya da eski bir LAN adayı adresinde) iki düğüm arasında aktarıcı olabilir. İçeriği okuyamaz; veriyi düşürürse WireGuard bekçisi yolu bırakır. |
 | Sahte disco mesajıyla trafiği saldırganın adresine yönlendirmek | Disco box'ını yalnız control plane'in dağıttığı disco anahtarının sahibi üretebilir; Ping içindeki node key beklenen eşle karşılaştırılır; doğrudan yol yalnız txid'si eşleşen Pong'dan sonra kullanılır; CallMeMaybe yalnız DERP'ten (kaynağı anahtar kanıtıyla doğrulanmış) kabul edilir. Yönlendirme başarılı olsa bile WireGuard paketleri okunamaz. | Uygulandı. |
@@ -168,12 +205,9 @@ Aday adresler: yerel arayüz adresleri + STUN reflexive adres. (Pong'daki "seni 
 
 ## Takip işleri
 
-**PR2 — Control plane mesh API**
-- meshd kaydı: node key + disco key + endpoint'ler.
-- Çakışmasız IP havuzu: `100.64.0.0/10` + IPv6 ULA `fd7a:7a6b:6d73::/48`.
-- ACL'e göre filtrelenmiş eş listesi; paket filtresi kuralları meshd içinde uygulanır.
-- Long-poll ile anlık eş güncellemesi; node key rotasyonu.
-- DERP `verify_clients` doğrulamasının control plane üzerinden yapılması; DERP haritasında sunucu anahtarı ve meshd'de sabitleme.
+**PR2 — Control plane mesh API** (yapıldı, yukarıdaki "Control plane bağlantısı")
+- Uçtan uca test: `apps/meshd/scripts/e2e-control.sh` (gerçek ikili dosyalar: control plane + doğrulamalı DERP + iki meshd; ping, ACL, etiket, DERP reddi). CI'da çalışır.
+- Bilinçli olarak sonraya kalanlar: yeni düğümlerin yönetici onayı, panelde mesh görünümü ve etiket düzenleme, control plane'in PostgreSQL'e taşınması (state_file yalnız mesh eşlemelerini tutar).
 
 **PR3 — Windows**
 - Wintun: wireguard-go `tun`; IP ve rotalar: `winipcfg` (`golang.zx2c4.com/wireguard/windows`).

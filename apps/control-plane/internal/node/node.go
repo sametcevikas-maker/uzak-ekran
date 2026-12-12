@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -60,6 +62,49 @@ type Registry struct {
 	log      *zap.SugaredLogger
 	limiter  *rate.Limiter
 	onDelete func(nodeID string)
+	onTags   func(nodeID string)
+}
+
+// SetOnTags installs a callback run after a node's tags change.
+func (r *Registry) SetOnTags(fn func(nodeID string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onTags = fn
+}
+
+// ErrBadTag is returned by SetTags for an invalid tag.
+var ErrBadTag = errors.New("tags must be 1-64 characters of a-z, 0-9, '-', '_' (optionally prefixed with tag:), at most 32")
+
+// SetTags replaces a node's tags (panel users only: the mesh ACL trusts
+// them).
+func (r *Registry) SetTags(nodeID string, tags []string) error {
+	if len(tags) > 32 {
+		return ErrBadTag
+	}
+	clean := make([]string, 0, len(tags))
+	for _, t := range tags {
+		t = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(t)), "tag:")
+		if t == "" || len(t) > 64 || strings.Trim(t, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
+			return ErrBadTag
+		}
+		if !slices.Contains(clean, t) {
+			clean = append(clean, t)
+		}
+	}
+	r.mu.Lock()
+	n, ok := r.nodes[nodeID]
+	if !ok {
+		r.mu.Unlock()
+		return fmt.Errorf("node not found: %s", nodeID)
+	}
+	n.Tags = clean
+	onTags := r.onTags
+	r.mu.Unlock()
+	r.log.Infow("Node tags set", "id", nodeID, "tags", clean)
+	if onTags != nil {
+		onTags(nodeID)
+	}
+	return nil
 }
 
 // SetOnDelete installs a callback run after a node is deleted.
@@ -67,6 +112,12 @@ func (r *Registry) SetOnDelete(fn func(nodeID string)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDelete = fn
+}
+
+// Tags returns a copy of a node's tags.
+func (r *Registry) Tags(nodeID string) ([]string, bool) {
+	_, _, tags, ok := r.Meta(nodeID)
+	return tags, ok
 }
 
 // Meta returns a copy of a node's name, hostname and tags.

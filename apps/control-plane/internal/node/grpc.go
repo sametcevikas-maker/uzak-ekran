@@ -28,6 +28,12 @@ func NewGRPCServer(registry *Registry, authMgr *auth.Manager, log *zap.SugaredLo
 }
 
 func (s *GRPCServer) RegisterNode(ctx context.Context, req *controlpb.RegisterNodeRequest) (*controlpb.RegisterNodeResponse, error) {
+	// Registering through gRPC sets tags (which the mesh ACL trusts) and can
+	// update a node by its public key, so only panel users may do it. Agents
+	// enroll through POST /api/v1/register.
+	if claims, ok := auth.ClaimsFromContext(ctx); !ok || claims.Kind != auth.KindUser {
+		return nil, status.Error(codes.PermissionDenied, "RegisterNode needs a panel user token")
+	}
 	node, err := s.registry.Register(ctx, req)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to register node: %v", err)
@@ -35,12 +41,16 @@ func (s *GRPCServer) RegisterNode(ctx context.Context, req *controlpb.RegisterNo
 
 	isNew := node.RegisteredAt.Equal(node.LastSeen)
 	return &controlpb.RegisterNodeResponse{
-		Node:    toProtoNode(node),
-		IsNew:   isNew,
+		Node:  toProtoNode(node),
+		IsNew: isNew,
 	}, nil
 }
 
 func (s *GRPCServer) Heartbeat(ctx context.Context, req *controlpb.HeartbeatRequest) (*controlpb.HeartbeatResponse, error) {
+	// A node may only report for itself.
+	if claims, ok := auth.ClaimsFromContext(ctx); !ok || (claims.Kind == auth.KindNode && claims.NodeID != req.NodeId) {
+		return nil, status.Error(codes.PermissionDenied, "a node may only send its own heartbeat")
+	}
 	err := s.registry.Heartbeat(ctx, req.NodeId, req.Endpoints)
 	if err != nil {
 		return nil, status.Errorf(codes.NotFound, "node not found: %v", err)

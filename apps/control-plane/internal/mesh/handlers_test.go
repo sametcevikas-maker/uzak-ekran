@@ -30,7 +30,9 @@ type testEnv struct {
 	verify string
 }
 
-func newTestEnv(t *testing.T) *testEnv {
+func newTestEnv(t *testing.T) *testEnv { return newTestEnvWith(t, "", "") }
+
+func newTestEnvWith(t *testing.T, stateFile, disabled string) *testEnv {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	log := zap.NewNop().Sugar()
@@ -40,6 +42,8 @@ func newTestEnv(t *testing.T) *testEnv {
 	}, log)
 	store, err := NewStore(Options{
 		NodeKeyExpiry: 24 * time.Hour,
+		StateFile:     stateFile,
+		RequestRate:   50,
 		Lookup: func(id string) (NodeMeta, bool) {
 			env.mu.Lock()
 			defer env.mu.Unlock()
@@ -68,7 +72,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	env.store = store
 	r := gin.New()
 	RegisterRoutes(r.Group("/api/v1"), HandlerOptions{
-		Store: store, AuthMgr: env.auth, Log: log, PollTimeout: 300 * time.Millisecond, DERPVerifyKey: env.verify,
+		Store: store, AuthMgr: env.auth, Log: log, PollTimeout: 300 * time.Millisecond, DERPVerifyKey: env.verify, Disabled: disabled,
 	})
 	env.srv = httptest.NewServer(r)
 	t.Cleanup(env.srv.Close)
@@ -300,5 +304,75 @@ func TestDERPVerify(t *testing.T) {
 	vr = VerifyResponse{}
 	if env.post("/api/v1/mesh/derp/verify", env.verify, VerifyRequest{NodeKey: ka}, &vr); vr.Allowed {
 		t.Fatal("removed node allowed")
+	}
+}
+
+func TestStateFileKeepsAddressesAndKeys(t *testing.T) {
+	state := t.TempDir() + "/mesh.json"
+	env := newTestEnvWith(t, state, "")
+	ta, tb := env.addNode("a"), env.addNode("b")
+	ka, kb := newKey(), newKey()
+	env.login(ta, ka, nil)
+	nmB := env.login(tb, kb, nil)
+	bAddr := nmB.Self.Addresses[0]
+
+	// Restart: the attacker logs in first, asking for B's address and
+	// offering B's (public) node key.
+	env2 := newTestEnvWith(t, state, "")
+	tAtt := env2.addNode("attacker")
+	if st, code := env2.post("/api/v1/mesh/login", tAtt, LoginRequest{NodeKey: kb, DiscoKey: newKey()}, nil); st != 409 || code != "key_in_use" {
+		t.Fatalf("restored key claimed: %d %s", st, code)
+	}
+	nmAtt := env2.login(tAtt, newKey(), func(r *LoginRequest) { r.RequestedAddresses = []string{bAddr} })
+	if nmAtt.Self.Addresses[0] == bAddr {
+		t.Fatal("attacker got B's address after a restart")
+	}
+	tb2 := env2.addNode("b")
+	if nm := env2.login(tb2, kb, nil); nm.Self.Addresses[0] != bAddr {
+		t.Fatalf("B moved from %s to %s", bAddr, nm.Self.Addresses[0])
+	}
+	// Restored but not yet logged-in nodes are not peers.
+	if nm := env2.login(tb2, kb, nil); len(nm.Peers) != 1 || nm.Peers[0].NodeID != "attacker" {
+		t.Fatalf("peers after restart: %+v", nm.Peers)
+	}
+}
+
+func TestDiscoKeyAndEndpointChecks(t *testing.T) {
+	env := newTestEnv(t)
+	ta, tb := env.addNode("a"), env.addNode("b")
+	disco := newKey()
+	nm := env.login(ta, newKey(), func(r *LoginRequest) {
+		r.DiscoKey = disco
+		r.Endpoints = []string{"127.0.0.1:1", "[fe80::1]:2", "169.254.1.1:3", "224.0.0.1:4", "0.0.0.0:5", "192.168.1.5:41641", "203.0.113.9:41641"}
+	})
+	_ = nm
+	if st, code := env.post("/api/v1/mesh/login", tb, LoginRequest{NodeKey: newKey(), DiscoKey: disco}, nil); st != 409 || code != "disco_key_in_use" {
+		t.Fatalf("shared disco key: %d %s", st, code)
+	}
+	nmB := env.login(tb, newKey(), nil)
+	if eps := nmB.Peers[0].Endpoints; len(eps) != 2 || eps[0] != "192.168.1.5:41641" || eps[1] != "203.0.113.9:41641" {
+		t.Fatalf("endpoints: %v", eps)
+	}
+}
+
+func TestMeshDisabledAndRateLimit(t *testing.T) {
+	env := newTestEnvWith(t, "", "no enrollment key")
+	ta := env.addNode("a")
+	if st, code := env.post("/api/v1/mesh/login", ta, LoginRequest{NodeKey: newKey(), DiscoKey: newKey()}, nil); st != 403 || code != "mesh_disabled" {
+		t.Fatalf("disabled: %d %s", st, code)
+	}
+	env = newTestEnv(t)
+	ta = env.addNode("a")
+	ka := newKey()
+	env.login(ta, ka, nil)
+	limited := false
+	for range 400 {
+		if st, _ := env.post("/api/v1/mesh/poll", ta, PollRequest{Version: 1, NodeKey: ka}, nil); st == 429 {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("polls were never rate limited")
 	}
 }

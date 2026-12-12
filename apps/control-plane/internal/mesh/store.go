@@ -5,31 +5,42 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
 
 	"uzek.local/control-plane/internal/config"
 )
 
 // Errors returned to meshd; handlers map them to status codes.
 var (
-	ErrNodeUnknown = errors.New("node is not registered with the control plane")
-	ErrNotLoggedIn = errors.New("mesh login required")
-	ErrKeyInUse    = errors.New("node key is used by another node")
-	ErrKeyExpired  = errors.New("node key has expired; generate a new one")
-	ErrBadRequest  = errors.New("bad request")
+	ErrNodeUnknown  = errors.New("node is not registered with the control plane")
+	ErrNotLoggedIn  = errors.New("mesh login required")
+	ErrKeyInUse     = errors.New("node key is used by another node")
+	ErrDiscoInUse   = errors.New("disco key is used by another node")
+	ErrKeyExpired   = errors.New("node key has expired; generate a new one")
+	ErrBadRequest   = errors.New("bad request")
+	ErrRateLimited  = errors.New("too many requests")
+	ErrMeshDisabled = errors.New("mesh VPN is disabled on this control plane")
 )
 
-// Limits on what a node may report.
+// Limits on what a node may report and how often.
 const (
 	MaxEndpoints   = 32
 	maxHostnameLen = 255
 	maxShortField  = 64
+	// endpointBumpInterval: endpoint changes of one node wake the other
+	// nodes' polls at most this often.
+	endpointBumpInterval = 5 * time.Second
 )
 
 // NodeMeta is what the node registry knows about a node.
@@ -48,6 +59,9 @@ type Options struct {
 	NodeKeyExpiry time.Duration
 	// OnlineWindow: a node that polled within it counts as online.
 	OnlineWindow time.Duration
+	// StateFile keeps each node's address and keys across restarts; empty
+	// keeps them in memory only.
+	StateFile string
 	// Lookup returns registry data for a node; false means the node was
 	// deleted or never enrolled.
 	Lookup func(nodeID string) (NodeMeta, bool)
@@ -55,6 +69,11 @@ type Options struct {
 	Rules func() []config.ACLRule
 	// DERPMap returns the relay map.
 	DERPMap func() *DERPMap
+	// RequestRate limits each node's login and poll requests (per second;
+	// burst four times as much). Zero: 5.
+	RequestRate float64
+	// Logf reports problems such as a state file that cannot be written.
+	Logf func(format string, args ...any)
 	// Now is for tests.
 	Now func() time.Time
 }
@@ -71,23 +90,30 @@ type entry struct {
 	homeDERP  int
 	keyExpiry time.Time
 	lastSeen  time.Time
+	// loggedIn: the node logged in since this process started (entries
+	// loaded from the state file only reserve the address and keys).
+	loggedIn   bool
+	lastEPBump time.Time
 }
 
-// Store holds the mesh state of every node. It lives in memory, like the
-// node registry; after a restart nodes log in again and keep their
-// addresses through RequestedAddresses.
+// Store holds the mesh state of every node.
 type Store struct {
 	opts Options
 
-	mu      sync.Mutex
-	alloc   *allocator
-	nodes   map[string]*entry
-	byKey   map[string]string // node key -> node ID
-	version uint64
-	changed chan struct{}
+	mu       sync.Mutex
+	alloc    *allocator
+	nodes    map[string]*entry
+	byKey    map[string]string // node key -> node ID
+	byDisco  map[string]string // disco key -> node ID
+	version  uint64
+	changed  chan struct{}
+	bumpWait bool // a delayed bump is scheduled
+	view     *policyView
+	viewVer  uint64
+	limiters map[string]*rate.Limiter
 }
 
-// NewStore creates a Store.
+// NewStore creates a Store and loads StateFile if it exists.
 func NewStore(opts Options) (*Store, error) {
 	if !opts.IPv4Prefix.IsValid() {
 		opts.IPv4Prefix = DefaultIPv4Prefix
@@ -101,8 +127,14 @@ func NewStore(opts Options) (*Store, error) {
 	if opts.OnlineWindow <= 0 {
 		opts.OnlineWindow = 75 * time.Second
 	}
+	if opts.RequestRate <= 0 {
+		opts.RequestRate = 5
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.Logf == nil {
+		opts.Logf = func(string, ...any) {}
 	}
 	if opts.Lookup == nil || opts.Rules == nil || opts.DERPMap == nil {
 		return nil, errors.New("mesh: Lookup, Rules and DERPMap are required")
@@ -115,14 +147,96 @@ func NewStore(opts Options) (*Store, error) {
 	// restarted control plane for the one it already has.
 	var b [8]byte
 	_, _ = rand.Read(b[:])
-	return &Store{
-		opts:    opts,
-		alloc:   alloc,
-		nodes:   make(map[string]*entry),
-		byKey:   make(map[string]string),
-		version: binary.LittleEndian.Uint64(b[:]) >> 16,
-		changed: make(chan struct{}),
-	}, nil
+	s := &Store{
+		opts:     opts,
+		alloc:    alloc,
+		nodes:    make(map[string]*entry),
+		byKey:    make(map[string]string),
+		byDisco:  make(map[string]string),
+		version:  binary.LittleEndian.Uint64(b[:]) >> 16,
+		changed:  make(chan struct{}),
+		limiters: make(map[string]*rate.Limiter),
+	}
+	if err := s.load(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// persisted is one node in the state file.
+type persisted struct {
+	NodeID    string    `json:"node_id"`
+	IPv4      string    `json:"ipv4"`
+	NodeKey   string    `json:"node_key"`
+	DiscoKey  string    `json:"disco_key"`
+	KeyExpiry time.Time `json:"key_expiry"`
+}
+
+func (s *Store) load() error {
+	if s.opts.StateFile == "" {
+		return nil
+	}
+	data, err := os.ReadFile(s.opts.StateFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var list []persisted
+	if err := json.Unmarshal(data, &list); err != nil {
+		return fmt.Errorf("mesh state %s: %w", s.opts.StateFile, err)
+	}
+	for _, p := range list {
+		ip, err := netip.ParseAddr(p.IPv4)
+		if err != nil || !s.alloc.usable(ip) {
+			continue
+		}
+		if _, taken := s.alloc.used[ip]; taken {
+			continue
+		}
+		s.alloc.used[ip] = p.NodeID
+		e := &entry{nodeID: p.NodeID, v4: ip, v6: s.alloc.ipv6For(ip), nodeKey: p.NodeKey, discoKey: p.DiscoKey, keyExpiry: p.KeyExpiry}
+		s.nodes[p.NodeID] = e
+		if p.NodeKey != "" {
+			s.byKey[p.NodeKey] = p.NodeID
+		}
+		if p.DiscoKey != "" {
+			s.byDisco[p.DiscoKey] = p.NodeID
+		}
+	}
+	return nil
+}
+
+// saveLocked writes the state file (atomically). A failure is logged; the
+// in-memory state stays authoritative.
+func (s *Store) saveLocked() {
+	if err := s.writeState(); err != nil {
+		s.opts.Logf("mesh: writing %s: %v", s.opts.StateFile, err)
+	}
+}
+
+func (s *Store) writeState() error {
+	if s.opts.StateFile == "" {
+		return nil
+	}
+	list := make([]persisted, 0, len(s.nodes))
+	for _, e := range s.nodes {
+		list = append(list, persisted{NodeID: e.nodeID, IPv4: e.v4.String(), NodeKey: e.nodeKey, DiscoKey: e.discoKey, KeyExpiry: e.keyExpiry})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].NodeID < list[j].NodeID })
+	data, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.opts.StateFile), 0o700); err != nil {
+		return err
+	}
+	tmp := s.opts.StateFile + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.opts.StateFile)
 }
 
 // bumpLocked publishes a change to every waiting poll.
@@ -149,9 +263,28 @@ func (s *Store) Remove(nodeID string) {
 		return
 	}
 	delete(s.nodes, nodeID)
-	delete(s.byKey, e.nodeKey)
+	if s.byKey[e.nodeKey] == nodeID {
+		delete(s.byKey, e.nodeKey)
+	}
+	if s.byDisco[e.discoKey] == nodeID {
+		delete(s.byDisco, e.discoKey)
+	}
+	delete(s.limiters, nodeID)
 	s.alloc.release(nodeID, e.v4)
+	s.saveLocked()
 	s.bumpLocked()
+}
+
+// Allow applies the per-node request rate limit.
+func (s *Store) Allow(nodeID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.limiters[nodeID]
+	if !ok {
+		l = rate.NewLimiter(rate.Limit(s.opts.RequestRate), int(4*s.opts.RequestRate))
+		s.limiters[nodeID] = l
+	}
+	return l.Allow()
 }
 
 func parseKey(s string) error {
@@ -166,8 +299,9 @@ func parseKey(s string) error {
 	return nil
 }
 
-// cleanEndpoints validates reported endpoints. Addresses inside the mesh's
-// own ranges are dropped: a peer must never be reached through the tunnel.
+// cleanEndpoints validates reported endpoints. Addresses peers must never
+// send to are dropped: the mesh's own ranges (that would loop through the
+// tunnel), loopback, link-local, multicast and unspecified addresses.
 func (s *Store) cleanEndpoints(eps []string) ([]string, error) {
 	if len(eps) > MaxEndpoints {
 		return nil, fmt.Errorf("%w: at most %d endpoints", ErrBadRequest, MaxEndpoints)
@@ -179,7 +313,8 @@ func (s *Store) cleanEndpoints(eps []string) ([]string, error) {
 			return nil, fmt.Errorf("%w: bad endpoint %q", ErrBadRequest, ep)
 		}
 		a := ap.Addr().Unmap()
-		if s.alloc.v4.Contains(a) || s.alloc.v6.Contains(a) || a.IsMulticast() || a.IsUnspecified() {
+		if s.alloc.v4.Contains(a) || s.alloc.v6.Contains(a) || a.IsLoopback() || a.IsLinkLocalUnicast() ||
+			a.IsMulticast() || a.IsUnspecified() || a.Zone() != "" {
 			continue
 		}
 		out = append(out, netip.AddrPortFrom(a, ap.Port()).String())
@@ -226,30 +361,52 @@ func (s *Store) Login(nodeID string, req LoginRequest) (*NetMap, error) {
 	if owner, ok := s.byKey[req.NodeKey]; ok && owner != nodeID {
 		return nil, ErrKeyInUse
 	}
+	if owner, ok := s.byDisco[req.DiscoKey]; ok && owner != nodeID {
+		return nil, ErrDiscoInUse
+	}
+	if req.NodeKey == req.DiscoKey {
+		return nil, fmt.Errorf("%w: node and disco keys must differ", ErrBadRequest)
+	}
 	e, ok := s.nodes[nodeID]
+	identityChanged := false
 	if !ok {
+		// A new node may keep an address it had before (for example from
+		// before a restart without a state file) if nobody holds it.
 		v4, err := s.alloc.assign(nodeID, requested)
 		if err != nil {
 			return nil, err
 		}
 		e = &entry{nodeID: nodeID, v4: v4, v6: s.alloc.ipv6For(v4)}
 		s.nodes[nodeID] = e
+		identityChanged = true
 	}
 	if e.nodeKey != req.NodeKey {
-		if e.nodeKey != "" {
+		if s.byKey[e.nodeKey] == nodeID {
 			delete(s.byKey, e.nodeKey)
 		}
 		e.nodeKey = req.NodeKey
 		e.keyExpiry = now.Add(s.opts.NodeKeyExpiry)
 		s.byKey[req.NodeKey] = nodeID
+		identityChanged = true
 	} else if s.expiredLocked(e) {
 		return nil, ErrKeyExpired
 	}
-	e.discoKey = req.DiscoKey
+	if e.discoKey != req.DiscoKey {
+		if s.byDisco[e.discoKey] == nodeID {
+			delete(s.byDisco, e.discoKey)
+		}
+		e.discoKey = req.DiscoKey
+		s.byDisco[req.DiscoKey] = nodeID
+		identityChanged = true
+	}
 	e.hostname, e.os, e.version = req.Hostname, req.OS, req.Version
 	e.endpoints = eps
 	e.homeDERP = req.HomeDERP
 	e.lastSeen = now
+	e.loggedIn = true
+	if identityChanged {
+		s.saveLocked()
+	}
 	s.bumpLocked()
 	return s.netmapLocked(e), nil
 }
@@ -267,7 +424,7 @@ func (s *Store) Poll(ctx context.Context, nodeID string, req PollRequest, timeou
 
 	s.mu.Lock()
 	e, ok := s.nodes[nodeID]
-	if !ok || e.nodeKey != req.NodeKey {
+	if !ok || !e.loggedIn || e.nodeKey != req.NodeKey {
 		s.mu.Unlock()
 		return nil, ErrNotLoggedIn
 	}
@@ -275,10 +432,11 @@ func (s *Store) Poll(ctx context.Context, nodeID string, req PollRequest, timeou
 		s.mu.Unlock()
 		return nil, ErrKeyExpired
 	}
-	e.lastSeen = s.opts.Now()
+	now := s.opts.Now()
+	e.lastSeen = now
 	if !slices.Equal(e.endpoints, eps) || e.homeDERP != req.HomeDERP {
 		e.endpoints, e.homeDERP = eps, req.HomeDERP
-		s.bumpLocked()
+		s.endpointsChangedLocked(e, now)
 	}
 	if req.Version != s.version {
 		nm := s.netmapLocked(e)
@@ -301,11 +459,32 @@ func (s *Store) Poll(ctx context.Context, nodeID string, req PollRequest, timeou
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok = s.nodes[nodeID]
-	if !ok || e.nodeKey != req.NodeKey {
+	if !ok || !e.loggedIn || e.nodeKey != req.NodeKey {
 		return nil, ErrNotLoggedIn
 	}
 	e.lastSeen = s.opts.Now()
 	return s.netmapLocked(e), nil
+}
+
+// endpointsChangedLocked publishes a node's new endpoints, at most once per
+// endpointBumpInterval per node; later changes are folded into one delayed
+// bump.
+func (s *Store) endpointsChangedLocked(e *entry, now time.Time) {
+	if now.Sub(e.lastEPBump) >= endpointBumpInterval {
+		e.lastEPBump = now
+		s.bumpLocked()
+		return
+	}
+	if s.bumpWait {
+		return
+	}
+	s.bumpWait = true
+	time.AfterFunc(endpointBumpInterval-now.Sub(e.lastEPBump), func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.bumpWait = false
+		s.bumpLocked()
+	})
 }
 
 // Verify answers a DERP server: may this node key use the relay?
@@ -365,7 +544,7 @@ func (s *Store) List() []NodeStatus {
 			Addresses: []string{e.v4.String(), e.v6.String()},
 			Endpoints: slices.Clone(e.endpoints),
 			HomeDERP:  e.homeDERP,
-			Online:    now.Sub(e.lastSeen) < s.opts.OnlineWindow,
+			Online:    e.loggedIn && now.Sub(e.lastSeen) < s.opts.OnlineWindow,
 			LastSeen:  e.lastSeen,
 			KeyExpiry: e.keyExpiry,
 			Expired:   !now.Before(e.keyExpiry),
@@ -378,42 +557,53 @@ func (e *entry) prefixes() []string {
 	return []string{netip.PrefixFrom(e.v4, 32).String(), netip.PrefixFrom(e.v6, 128).String()}
 }
 
-// netmapLocked builds self's map. s.mu must be held.
-func (s *Store) netmapLocked(self *entry) *NetMap {
-	now := s.opts.Now()
-	rules := s.opts.Rules()
-
-	type node struct {
-		e   *entry
-		acl *aclNode
-	}
-	var all []node
-	var selfACL *aclNode
-	aclNodes := make([]*aclNode, 0, len(s.nodes))
+// peerEntries returns the entries that can be peers (logged in, known to
+// the registry) with their ACL view, sorted by address.
+func (s *Store) peerEntries() ([]*entry, []*aclNode) {
+	es := make([]*entry, 0, len(s.nodes))
 	for _, e := range s.nodes {
+		if e.loggedIn {
+			es = append(es, e)
+		}
+	}
+	sort.Slice(es, func(i, j int) bool { return es[i].v4.Less(es[j].v4) })
+	var keep []*entry
+	var nodes []*aclNode
+	for _, e := range es {
 		meta, ok := s.opts.Lookup(e.nodeID)
 		if !ok {
 			continue
 		}
-		n := &aclNode{ID: e.nodeID, Name: meta.Name, Hostname: meta.Hostname, Tags: meta.Tags, Addrs: []netip.Addr{e.v4, e.v6}}
-		aclNodes = append(aclNodes, n)
-		all = append(all, node{e, n})
-		if e == self {
-			selfACL = n
-		}
+		keep = append(keep, e)
+		nodes = append(nodes, &aclNode{ID: e.nodeID, Name: meta.Name, Hostname: meta.Hostname, Tags: meta.Tags, Addrs: []netip.Addr{e.v4, e.v6}})
 	}
-	if selfACL == nil {
-		meta, _ := s.opts.Lookup(self.nodeID)
-		selfACL = &aclNode{ID: self.nodeID, Name: meta.Name, Hostname: meta.Hostname, Tags: meta.Tags, Addrs: []netip.Addr{self.v4, self.v6}}
-	}
-	filter := compileFilter(rules, aclNodes, selfACL)
-	sort.Slice(all, func(i, j int) bool { return all[i].e.v4.Less(all[j].e.v4) })
+	return keep, nodes
+}
 
+// viewLocked returns the ACL evaluated for the current version.
+func (s *Store) viewLocked() *policyView {
+	if s.view == nil || s.viewVer != s.version {
+		_, nodes := s.peerEntries()
+		s.view = compilePolicy(s.opts.Rules(), nodes)
+		s.viewVer = s.version
+	}
+	return s.view
+}
+
+// netmapLocked builds self's map. s.mu must be held.
+func (s *Store) netmapLocked(self *entry) *NetMap {
+	now := s.opts.Now()
+	view := s.viewLocked()
+	meta, _ := s.opts.Lookup(self.nodeID)
+	filter := view.filters[self.nodeID]
+	if filter == nil {
+		filter = []FilterRule{}
+	}
 	nm := &NetMap{
 		Version: s.version,
 		Self: &SelfNode{
 			NodeID:    self.nodeID,
-			Name:      selfACL.Name,
+			Name:      meta.Name,
 			Addresses: self.prefixes(),
 			NodeKey:   self.nodeKey,
 			KeyExpiry: self.keyExpiry,
@@ -422,18 +612,14 @@ func (s *Store) netmapLocked(self *entry) *NetMap {
 		DERPMap:      s.opts.DERPMap(),
 		PacketFilter: filter,
 	}
-	for _, n := range all {
-		e := n.e
-		if e == self || !now.Before(e.keyExpiry) {
-			continue
-		}
-		// Peers are nodes that may send to us or that we may send to.
-		if !acceptsFrom(filter, n.acl.Addrs) && !acceptsFrom(compileFilter(rules, aclNodes, n.acl), selfACL.Addrs) {
+	entries, nodes := s.peerEntries()
+	for i, e := range entries {
+		if e == self || !now.Before(e.keyExpiry) || !view.related(self.nodeID, e.nodeID) {
 			continue
 		}
 		nm.Peers = append(nm.Peers, PeerNode{
 			NodeID:     e.nodeID,
-			Name:       n.acl.Name,
+			Name:       nodes[i].Name,
 			NodeKey:    e.nodeKey,
 			DiscoKey:   e.discoKey,
 			Addresses:  e.prefixes(),

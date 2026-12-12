@@ -12,7 +12,7 @@ tahminleri için: **[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-1
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan (tahmin) |
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Veri düzlemi çalışıyor (userspace) | 1-2 hafta |
+| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Userspace'te uçtan uca; Windows bağdaştırıcısı yok | ~1 hafta |
 | 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 | 🟡 Windows, video kodlayıcı taslak | 1-2 hafta |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -174,8 +174,9 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [x] WireGuard tüneli (`apps/meshd`, wireguard-go; userspace/netstack modu)
 - [ ] Virtual TUN adapter (Wintun/tun/utun ve IP/rota ayarı; sıradaki PR)
 - [x] P2P bağlantı yöneticisi: STUN + imzalı ping ile NAT delme, DERP yedeği, yol değişiminde oturum kopmaz (doğrudan → DERP geçişi testte 1,2 sn)
-- [ ] Key rotation & session management (kod var, uçtan uca değil)
-- [ ] ACL/Tailnet policy engine (control plane'de var, ajan uygulamıyor)
+- [x] Control plane bağlantısı: kayıt, çakışmasız adres havuzu, eş listesi (uzun yoklama), DERP istemci doğrulaması
+- [x] Key rotation & session management (düğüm anahtarı 90 gün, meshd kendisi döndürür)
+- [x] ACL: etiket/düğüm/CIDR kuralları, meshd'de durum takipli paket filtresi (subnet router ve exit node yok)
 - [ ] Multi-platform build & packaging (yalnızca Windows EXE)
 
 ### 🟡 Faz 2: Remote Desktop Core (plan: Hafta 6-10 · gerçek: 1-7 Ara 2026)
@@ -274,6 +275,7 @@ npm run build
 cd apps/control-plane && go build ./... && go test ./...
 cd apps/derp && go build ./... && go test ./...
 cd apps/meshd && go test ./...   # iki/üç düğümlü mesh testleri (netstack, yönetici izni gerekmez)
+apps/meshd/scripts/e2e-control.sh  # control plane + DERP + iki meshd, gerçek ikili dosyalarla
 ```
 
 ### Testler ve CI

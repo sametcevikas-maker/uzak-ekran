@@ -24,6 +24,9 @@ type HandlerOptions struct {
 	// DERPVerifyKey authenticates DERP servers on /mesh/derp/verify; empty
 	// disables that endpoint.
 	DERPVerifyKey string
+	// Disabled, when set, refuses mesh logins and polls with this reason
+	// (for example: no enrollment key, so anyone could join the mesh).
+	Disabled string
 }
 
 const maxBody = 64 << 10
@@ -76,6 +79,12 @@ func writeError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "key_in_use"
 	case errors.Is(err, ErrKeyExpired):
 		status, code = http.StatusConflict, "key_expired"
+	case errors.Is(err, ErrDiscoInUse):
+		status, code = http.StatusConflict, "disco_key_in_use"
+	case errors.Is(err, ErrRateLimited):
+		status, code = http.StatusTooManyRequests, "rate_limited"
+	case errors.Is(err, ErrMeshDisabled):
+		status, code = http.StatusForbidden, "mesh_disabled"
 	case errors.Is(err, ErrPoolExhausted):
 		status, code = http.StatusServiceUnavailable, "pool_exhausted"
 	}
@@ -91,13 +100,30 @@ func bindJSON(c *gin.Context, v any) bool {
 	return true
 }
 
+// admit refuses requests while the mesh is disabled or the node sends too
+// many.
+func admit(c *gin.Context, o HandlerOptions, id string) bool {
+	if o.Disabled != "" {
+		c.JSON(http.StatusForbidden, gin.H{"error": ErrMeshDisabled.Error() + ": " + o.Disabled, "code": "mesh_disabled"})
+		return false
+	}
+	if !o.Store.Allow(id) {
+		writeError(c, ErrRateLimited)
+		return false
+	}
+	return true
+}
+
 func loginHandler(o HandlerOptions) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		id := nodeID(c)
+		if !admit(c, o, id) {
+			return
+		}
 		var req LoginRequest
 		if !bindJSON(c, &req) {
 			return
 		}
-		id := nodeID(c)
 		nm, err := o.Store.Login(id, req)
 		if err != nil {
 			if !errors.Is(err, ErrBadRequest) {
@@ -113,11 +139,15 @@ func loginHandler(o HandlerOptions) gin.HandlerFunc {
 
 func pollHandler(o HandlerOptions) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		id := nodeID(c)
+		if !admit(c, o, id) {
+			return
+		}
 		var req PollRequest
 		if !bindJSON(c, &req) {
 			return
 		}
-		nm, err := o.Store.Poll(c.Request.Context(), nodeID(c), req, o.PollTimeout)
+		nm, err := o.Store.Poll(c.Request.Context(), id, req, o.PollTimeout)
 		if err != nil {
 			if c.Request.Context().Err() != nil {
 				return // client went away
