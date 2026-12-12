@@ -205,7 +205,7 @@ meshd iki biçimde çalışır: yapılandırma dosyasındaki sabit eşlerle (`pe
 - Ajan artık iki süreç (C# ajan + `meshd.exe`); süreç denetimi, güncelleme ve log toplama işi artar.
 - Ayrı bir dil/araç zinciri (Go) Windows paketlemesine girer; imzalı kurulum Faz 6'ya kadar yok.
 - magicbind/disco/DERP protokolü bizim bakımımızda; Tailscale'in olgun NAT traversal'ının (port mapping, birthday paradox, IPv6 ayrıntıları) bir alt kümesi.
-- Gerçek NAT'lar (simetrik NAT, CGNAT, kurumsal firewall) henüz denenmedi; ölçümler loopback.
+- Gerçek ağda yalnız iki düzen denendi (12 Aralık saha testi, aşağıda): aynı ev LAN'ı ve ev NAT'ı ↔ telefon hotspot'u. Simetrik NAT, iki ucu da CGNAT arkasında olan düzen ve kurumsal güvenlik duvarı henüz denenmedi.
 - ADR-003'teki C# MeshVpn kodu PR3'te `apps/agent-windows/taslak/MeshVpn-CSharp/`'a taşındı (derlenmez).
 
 ## Takip işleri
@@ -225,6 +225,13 @@ meshd iki biçimde çalışır: yapılandırma dosyasındaki sabit eşlerle (`pe
 - Windows: meshd.exe, meshctl.exe, wintun.dll ajana gömülü (`apps/agent-windows/paketle.ps1`, tek dosya); `Agent:Mesh:Enabled` varsayılan açık, yönetici yetkisi yoksa kapalı kalır. CI "Agent Package (Windows)" zip'i artifact olarak yükler.
 - Linux/macOS: tar.gz (`apps/meshd/scripts/paketle.sh`), Linux için kısıtlamalı `uzakmesh.service` ve `kur.sh`; CI paketi systemd servisi olarak kurup dener.
 - Güvenlik incelemesi düzeltmeleri yukarıdaki tehdit tablosunda.
-- Sonraya kalanlar: deb/rpm, macOS launchd, tek kullanımlık/süreli kayıt anahtarı, boş ACL'in reddetmesi, iki gerçek PC arasında NAT arkasından saha testi.
+- Sonraya kalanlar: deb/rpm, macOS launchd, tek kullanımlık/süreli kayıt anahtarı, boş ACL'in reddetmesi (son ikisi ve yeni düğüme yönetici onayı üzerinde çalışılıyor).
+
+**Saha testi — iki gerçek Windows PC** (yapıldı, 12 Aralık 2026, PR #18)
+- Paketli ajan (master `8b06582`) iki PC'de, ayrı test control plane'i ve DERP'le; betikler ve yöntem [apps/meshd/scripts/saha/BENIOKU.md](../../apps/meshd/scripts/saha/BENIOKU.md).
+- Aynı ev LAN'ı: doğrudan yol yerel IPv6 üzerinden ~5,6 ms, %0 kayıp; LAN adresleri kapatılınca dış IPv4 üzerinden (hairpin) 1,4 sn'de ~8 ms; UDP kapatılınca 1,4 sn'de DERP; açılınca 1,0 sn'de doğrudan.
+- Ev LAN'ı ↔ telefon hotspot'u: iki dış IPv4 arasında NAT delindi, ~115 ms; UDP kapatılınca 1,6 sn'de DERP, açılınca 1,0 sn'de doğrudan. "DERP'e < 2 sn geçiş" hedefi gerçek ağda tuttu.
+- Düzeltilenler: Tailscale'in IPv6 aralığı (`fd7a:115c:a1e0::/48`) aday adres sayılmıyor; "ağ arayüzü değişti" olayı artık çalışan doğrudan yolu sıfırlamıyor (Teredo/vEthernet yüzünden 4 dakikada 9 yol değişimi oluyordu).
+- Açık kalanlar: hotspot düzeninde yoldan bağımsız ~%24 düzenli ping kaybı (büyük olasılıkla yerel Wi-Fi, doğrulanmadı); Wi-Fi'dan hotspot'a geçişte ~6 sn kesinti (hedef 500 ms); Docker köprüsünün `172.x` adresi aday olarak ilan ediliyor; `UZEK_DERP_URL` STUN portunu 3478 sabitliyor; hız testi yapılmadı.
 
 **Kapsam dışı**: imzalı msi/pkg (Faz 6), subnet router / exit node, macOS cihaz testi.

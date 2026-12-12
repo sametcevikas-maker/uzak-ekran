@@ -1,19 +1,20 @@
 # Mesh Remote Desktop - Proje Yol Haritası
 ## AnyDesk + Tailscale + Synergy Hibriti
 
-> **Son güncelleme:** 12 Aralık 2026 · Faz 1: iki PC arası NAT saha testi yapıldı (doğrudan yol + DERP yedeği gerçek ağda çalıştı)
+> **Son güncelleme:** 12 Aralık 2026 (akşam) · Faz 1 saha testi sonuçları işlendi; panelden uçtan uca
+> görüntü testinde bulunan hatalar (PR #17, #19, #20) düzeltildi
 >
 > Bu belge kodun gerçek durumuna göre güncellendi. Her fazda ilk plandaki süre,
 > gerçekleşen tarih ve kalan iş için tahmin yan yana verilir.
 
 ---
 
-## 📍 Güncel Durum (11 Aralık 2026)
+## 📍 Güncel Durum (12 Aralık 2026)
 
 ### Özet
 
-- Proje **1 Aralık 2026**'da başladı (ilk commit `8bca480`). 11 günde 8 PR birleşti,
-  master'da 32 commit var.
+- Proje **1 Aralık 2026**'da başladı (ilk commit `8bca480`). 12 günde 19 PR birleşti,
+  master'da 74 commit var (`2ef0cbf`).
 - **Windows'ta uçtan uca çalışan akışlar:** panel girişi → bilgisayar listesi → WebRTC
   bağlantısı, klavye/fare, ortak pano (metin, HTML, RTF, görsel), dosya transferi
   (devam ettirilebilir, BLAKE3 doğrulamalı), Explorer "Gönder" menüsü, KVM (kenardan
@@ -27,11 +28,17 @@
   içinde geliyor ve mesh varsayılan açık (ajan yönetici olarak çalışıyorsa). Linux için
   systemd servisli arşiv var. 12 Aralık'ta paketli ajanla iki PC arasında saha testi yapıldı:
   ev ağı ile telefon hotspot'u arasında NAT delinerek doğrudan yol kuruldu (~115 ms), UDP
-  engellenince 1,6 sn'de DERP'e geçti, açılınca 1 sn'de doğrudan yola döndü.
+  engellenince 1,6 sn'de DERP'e geçti, açılınca 1 sn'de doğrudan yola döndü
+  ([sonuçlar](#saha-testi-sonuçları-12-aralık-2026)). Kalan güvenlik varsayılanları (yeni
+  düğüme yönetici onayı, boş ACL'in reddetmesi, tek kullanımlık kayıt anahtarı) üzerinde
+  çalışılıyor, henüz master'da değil.
 - **Video:** 10 Aralık'ta taslak sınıflarla bozulan görüntü kodlama 12 Aralık'ta (PR #12)
-  düzeltildi; ajan yeniden libvpx ile gerçek VP8 kodluyor. MediaFoundation H.264 donanım
-  kodlayıcısı henüz yazılmadı, iki PC arasında tarayıcıda uçtan uca görüntü testi
-  bekliyor ([Bilinen sorunlar](#bilinen-sorunlar)).
+  düzeltildi; ajan yeniden libvpx ile gerçek VP8 kodluyor. Aynı gün panelden diğer PC'ye
+  uçtan uca görüntü testi yapıldı: görüntü geliyor; testte çıkan control plane çökmesi,
+  ajanın yeniden bağlanamaması (PR #17), panelin Socket.IO bağlantı sızıntısı (PR #19),
+  fare/klavye eşlemesi ve kayıptan sonra görüntü donması (PR #20) düzeltildi. Panel sayfası
+  yenilenince ajanın yeni oturumu kuramaması için PR #21 açık. MediaFoundation H.264 donanım
+  kodlayıcısı henüz yazılmadı ([Bilinen sorunlar](#bilinen-sorunlar)).
 
 ### Durum işaretleri
 
@@ -47,8 +54,8 @@
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan iş (tahmin) |
 |-----|----------|-------------|-------|-------------------|
 | **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme) | 🟡 Windows ve Linux'ta uçtan uca ve paketli, iki PC arası NAT saha testi geçti; macOS, boş ACL=reddet, tek kullanımlık kayıt anahtarı kaldı | 2-3 gün |
-| **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 düzeltmesi) | 🟡 Windows, VP8 çalışıyor; H.264 donanım yok | ~1-1,5 hafta (Windows) |
+| **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme PR #13-#16; saha testi PR #18) | 🟡 Windows ve Linux'ta uçtan uca ve paketli, iki PC arası NAT saha testi geçti; yönetici onayı, boş ACL=reddet ve tek kullanımlık kayıt anahtarı yapılıyor; macOS denenmedi | 1-2 gün (+ Mac'te deneme) |
+| **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 ve panelden uçtan uca test düzeltmeleri, PR #12, #17, #19, #20) | 🟡 Windows, VP8 + fare/klavye panelden uçtan uca çalışıyor; H.264 donanım yok | ~1-1,5 hafta (Windows) |
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod) | 🟡 Kısmi | 4-6 hafta |
@@ -64,22 +71,28 @@ macOS ajanları ayrıca 4-6 hafta sürer.
 > süreyi asıl belirleyen, gerçek donanımda (GPU kodlayıcı, iki PC, NAT arkası ağ) test ve
 > entegrasyon. Tahminler kesin değildir; her faz bitişinde güncellenmelidir.
 
-### Test durumu (CI, master `64a51c5`)
+### Test durumu (CI, master `2ef0cbf`)
 
 | Bileşen | Test | Sonuç |
 |---------|------|-------|
 | Windows ajanı: dosya transferi | 76 | ✅ |
-| Windows ajanı: girdi ve pano | 53 | ✅ |
+| Windows ajanı: girdi ve pano (fare/tuş eşlemesi dahil) | 72 | ✅ |
 | Windows ajanı: Synergy / KVM | 119 | ✅ |
-| Windows ajanı: video kodlama (VP8/libvpx, BGRA→I420, video kaynağı) | 31 | ✅ (PR #12) |
-| Panel: Jest (Synergy bileşenleri) | 89 | ✅ |
+| Windows ajanı: video kodlama (VP8/libvpx, BGRA→I420, video kaynağı) | 31 | ✅ |
+| Windows ajanı: mesh (meshd denetimi, token, gömülü paket) | 17 | ✅ |
+| Windows ajanı: genel (control plane token'ı, uzak girdi, SDP PLI/FIR) | 19 | ✅ |
+| Panel: Jest (Synergy bileşenleri, Socket.IO/WebRTC sağlayıcıları, uzak girdi) | 120 | ✅ |
 | Panel: Node testleri (dosya 17, pano 7, düzen 12) | 36 | ✅ |
-| Control plane (Go): `auth`, `node`, `mesh` (adres havuzu, ACL, login/poll, DERP doğrulama) | `go test ./...` | ✅ |
-| DERP (Go): anahtar, STUN, röle sunucusu | `go test ./...` | ✅ |
-| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi | `go test ./...` | ✅ |
-| Mesh uçtan uca: control plane + DERP + iki meshd (gerçek ikili dosyalar) | `apps/meshd/scripts/e2e-control.sh` | ✅ |
+| Control plane (Go): `auth`, `node`, `mesh` (adres havuzu, ACL, login/poll, DERP doğrulama), ajan WebSocket yazma kilidi | 30 test fonksiyonu | ✅ |
+| DERP (Go): anahtar, STUN, röle sunucusu | 16 test fonksiyonu | ✅ |
+| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi, `meshctl` | 37 test fonksiyonu | ✅ (biri ara sıra düşüyor, [Bilinen sorunlar](#bilinen-sorunlar) 6) |
+| Mesh uçtan uca, Linux: control plane + DERP + iki meshd (gerçek ikili dosyalar, TUN, systemd paketi) | `apps/meshd/scripts/e2e-control.sh` | ✅ |
+| Mesh uçtan uca, Windows: Wintun bağdaştırıcısı (CI "Mesh Windows E2E") | `apps/meshd/scripts/e2e-windows.ps1` | ✅ |
+| Windows ajan paketi (meshd + wintun gömülü tek dosya, CI "Agent Package") | `paketle.ps1` + gömülü paket testi | ✅ |
 | Docker imajları (control-plane, derp, panel) + panel duman testi | Build | ✅ |
-| İki ajanlı entegrasyon (Synergy, süreç içi) | PR'larda çalışıyor | ✅ (master push'unda atlanıyor) |
+| İki ajanlı entegrasyon (Synergy, süreç içi) | PR'larda ve master push'unda | ✅ |
+| Mesh saha testi: iki gerçek Windows PC, farklı NAT (elle, 12 Ara) | `apps/meshd/scripts/saha` | ✅ ([sonuçlar](#saha-testi-sonuçları-12-aralık-2026)) |
+| Panelden ajana uçtan uca görüntü/girdi (elle, 12 Ara, iki PC) | — | ✅ PR #17, #19, #20 sonrası (sayfa yenileme PR #21'de) |
 
 Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**,
 **Build Verification**, **Docker Build Test**. master'a yalnızca PR ile girilir.
@@ -92,44 +105,76 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    anahtar kare). `MediaFoundationH264Encoder` hâlâ yazılmadı; `IsAvailable` false döner
    ve fabrika VP8'e düşer, ajan yalnızca VP8 sunar. `BitrateController` kodlayıcıya
    bağlı değil, bit hızı ayardaki sabit değerde (varsayılan 8000 kbps) kalıyor. Ajan
-   ömrü boyunca tek bir `RTCPeerConnection` kullanıyor; panel bağlantısı kapanıp yeniden
-   açılınca ikinci oturum için ajanı yeniden başlatmak gerekebilir (doğrulanmalı).
+   ömrü boyunca tek bir `RTCPeerConnection` kullanıyor: panel sayfası yenilenince ajan
+   yeni oturumu kuramıyor (12 Ara testinde doğrulandı; düzeltmesi PR #21, açık). Diğer
+   PC'de (Celeron J4125) 1080p30 yazılım VP8 işlemciyi %100'e dayıyor; donanım kodlayıcı
+   bu yüzden öncelikli. Ajan panelin tam ekran / ekran görüntüsü isteklerini (0xFE/0xFF)
+   işlemiyor. Panel testinde bulunup düzeltilenler: control plane'in ajan WebSocket'ine
+   aynı anda yazıp çökmesi ve ajanın token hatasıyla geri bağlanamaması (PR #17), panelin
+   control plane yeniden başlayınca ~40 Socket.IO bağlantısı açması (PR #19), farenin sol
+   üst köşede kalması, sağ tıkın sol tık gitmesi, klavyenin çalışmaması ve SDP'de
+   `nack pli`/`ccm fir` olmadığı için kayıptan sonra 3-10 sn donma (PR #20).
    Ekran kilitliyken ve UAC penceresi açıkken izleyici gerçek ekran yerine test desenini
    görür; kilit açılınca ajan gerçek ekrana kendisi döner. Kilit ekranını göstermek için
    ajanın SYSTEM servisi olarak çalışması gerekir.
-2. **Mesh VPN: saha testi ve varsayılan ACL.** `meshd.exe` ajanın içinde geliyor ve mesh
-   varsayılan açık; ama ajan yönetici olarak (servis ya da yükseltilmiş) çalışmıyorsa mesh
-   kapalı kalır. İki PC arası saha testi (12 Ara, `apps/meshd/scripts/saha`) doğrudan yolu
-   ve DERP yedeğini gerçek ağda doğruladı; hotspot tarafında her fazda ~%24 düzenli ping
-   kaybı görüldü, sebebi bulunmadı (yerel Wi-Fi olabilir). Hız testi yapılmadı. Control plane'in varsayılan ACL'i herkesten herkese izin veriyor;
-   Windows'ta mesh bağdaştırıcısına gelen bağlantılar varsayılan olarak yalnız ping'e
-   açık (`Agent:Mesh:WindowsFirewall`). Kayıt anahtarı tek kullanımlık değil. Mesh, control
-   plane'de kayıt anahtarı (`UZEK_ENROLLMENT_KEY`) tanımlı değilse kapalıdır. macOS kodu
-   denenmedi; deb/rpm paketi yok.
+2. **Mesh VPN: güvenlik varsayılanları ve saha testinde kalan bulgular.** İki PC arası saha
+   testi (12 Ara, [sonuçlar](#saha-testi-sonuçları-12-aralık-2026)) doğrudan yolu ve DERP
+   yedeğini gerçek ağda doğruladı. Açık kalanlar:
+   - Control plane'in varsayılan ACL'i herkesten herkese (`*→*`) izin veriyor, boş ACL
+     reddetmiyor ve kayıt anahtarını bilen yeni düğüm yönetici onayı olmadan mesh'e
+     giriyor. Yönetici onayı ve "boş ACL = reddet" üzerinde çalışılıyor; henüz master'da değil.
+   - Kayıt anahtarı tek kullanımlık değil (süresi de yok). Üzerinde çalışılıyor; henüz
+     master'da değil.
+   - Docker'ın çalıştığı PC'de Docker köprüsünün `172.x` adresi de aday adres olarak ilan
+     ediliyor (karşı uçtan ulaşılamayan yol; bağlantıyı bozmuyor, gereksiz deneme).
+   - `UZEK_DERP_URL` ortam değişkeni DERP'in STUN adresini her zaman aynı sunucunun 3478
+     portu yapıyor ve `config.yaml`'daki `stun` değerini eziyor; STUN başka porttan
+     yayınlanınca (saha testinde 13478) bu değişken kullanılamıyor.
+   - Hotspot düzeninde her fazda (DERP dahil) ~%24 düzenli ping kaybı görüldü; yoldan
+     bağımsız, büyük olasılıkla yerel Wi-Fi/hotspot kaynaklı, doğrulanmadı.
+   - Ağ değişiminde (ev Wi-Fi'ı → hotspot) kesinti ~6 sn; hedef 500 ms.
+   - Mesh üzerinden hız (bant genişliği) ölçülmedi.
+   - Ajan yönetici olarak (servis ya da yükseltilmiş) çalışmıyorsa mesh kapalı kalır.
+     Windows'ta mesh bağdaştırıcısına gelen bağlantılar varsayılan olarak yalnız ping'e
+     açık (`Agent:Mesh:WindowsFirewall`). Mesh, control plane'de kayıt anahtarı
+     (`UZEK_ENROLLMENT_KEY`) tanımlı değilse kapalıdır.
+   - macOS kodu bir Mac'te denenmedi; deb/rpm/msi paketi ve imzalama yok (Faz 6).
 3. **Bağlanmamış Faz 5 parçaları.** Ses yakalama ve Opus kodlayıcı WebRTC'ye ses izi
    olarak eklenmiyor; çoklu monitör yakalayıcının kareleri akışa gitmiyor; Wake-on-LAN
-   ve yazıcı servisini panelden ya da control plane'den tetikleyen bir yol yok.
+   ve yazıcı servisini panelden ya da control plane'den tetikleyen bir yol yok. Paketli
+   ajanda ffmpeg yok, bu yüzden oturum kaydı hata veriyor (saha testinde görüldü).
 4. **Control plane durumu bellekte.** Node kaydı ve kullanıcılar bellekte tutuluyor;
-   docker-compose'daki PostgreSQL ve Redis henüz kullanılmıyor.
+   docker-compose'daki PostgreSQL ve Redis henüz kullanılmıyor. Yalnız mesh adres ve
+   anahtar eşlemeleri `mesh.state_file` ile diske yazılıyor.
 5. **Depoda özel anahtar.** `apps/deploy-single/appsettings.json` içinde gerçek bir ajan
    özel anahtarı duruyor. Anahtar yenilenmeli ve dosya depodan çıkarılmalı
    ([GUVENLIK_ANAHTAR_YENILEME.md](GUVENLIK_ANAHTAR_YENILEME.md)).
-6. **CI koşulu.** İki ajanlı entegrasyon işi `refs/heads/main` koşuluna bağlı; dal adı
-   `master` olduğu için master push'larında atlanıyor (PR'larda çalışıyor).
+6. **CI'da ara sıra düşen test.** meshd'nin `TestNodeRotatesExpiredKeyAndAppliesMap`
+   testi (`apps/meshd/control`) zaman zaman "never polled" ile düşüyor ve Build
+   Verification kırmızı oluyor (12 Ara'daki son 5 master çalışmasının 2'sinde: `b48e67d`,
+   `6770314`); yeniden çalıştırınca geçiyor. Test, eş listesi uygulanır uygulanmaz sahte
+   sunucunun yoklama (poll) isteğini de almış olmasını bekliyor; ilk liste giriş yanıtıyla
+   geldiği için yoklama bazen henüz gitmemiş oluyor. Büyük olasılıkla ürün hatası değil,
+   testin beklemesi düzeltilmeli. (Eski "iki ajanlı entegrasyon master'da atlanıyor" sorunu PR #11 ile
+   giderildi.)
 
 ### 🎯 Sıradaki adımlar (öncelik sırasıyla)
 
-1. **Video** (Faz 2.5): VP8/libvpx yolu geri bağlandı (PR #12). Sırada iki PC arasında
-   uçtan uca görüntü testi, ABR'yi bağlama ve yeniden bağlanmada yeni peer connection
-   (1-2 gün), ardından MediaFoundation H.264 (NVENC/QSV/AMF, 3-5 gün).
-2. **İki gerçek Windows PC ile saha testi:** video, girdi, pano, dosya transferi, KVM,
-   "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi).
+1. **Video** (Faz 2.5): VP8 yolu geri bağlandı (PR #12) ve panelden uçtan uca test edildi
+   (PR #17, #19, #20). Sırada sayfa yenilemede yeni peer connection (PR #21, açık), ABR'yi
+   bağlama (1 gün), ardından MediaFoundation H.264 (NVENC/QSV/AMF, 3-5 gün; zayıf
+   işlemcide yazılım VP8 yetmiyor).
+2. **İki gerçek Windows PC ile saha testi:** görüntü ve girdi denendi; sırada pano, dosya
+   transferi, KVM, "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi).
 3. **Faz 5 parçalarını bağla:** ses izi (2-3 gün), çoklu monitör akışı ve panelde monitör
    seçimi (3-5 gün), Wake-on-LAN'ı panelden tetikleme (1-2 gün).
 4. **Güvenlik temizliği:** depodaki özel anahtarı yenile ve kaldır.
-5. **Mesh VPN** (Faz 1): saha testi yapıldı. Sırada varsayılan ACL'i "boşsa reddet" yapmak
-   ve tek kullanımlık kayıt anahtarı (1-2 gün), hotspot'taki düzenli ping kaybını ve mesh
-   üzerinden hızı ölçmek ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md) takip işleri).
+5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18). Üzerinde çalışılanlar: yeni düğüme
+   yönetici onayı, boş ACL'in reddetmesi ve tek kullanımlık kayıt anahtarı. Sonra: Docker
+   köprü adresini aday dışı bırakmak ve `UZEK_DERP_URL` ile STUN portunu ayarlanabilir
+   yapmak (yarım gün), mesh üzerinden hız
+   ölçümü ve hotspot'taki ping kaybının sebebi, ağ değişimindeki ~6 sn kesintiyi kısaltmak,
+   CI'da ara sıra düşen meshd testini düzeltmek.
 6. **Kalıcı depolama:** control plane node kaydını PostgreSQL'e taşı.
 
 ---
@@ -232,7 +277,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ### FAZ 1: Core Mesh VPN — 🟡 Windows ve Linux'ta çalışıyor ve paketli, NAT saha testi geçti
 
-**İlk plan:** Hafta 3-5 · **Gerçekleşen:** 10-11 Aralık 2026 C# iskeleti (hiç paket taşımadı); 12 Aralık'ta Go `meshd` + resmi wireguard-go ile yeniden yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)), control plane'e bağlandı, Windows ajanına gömüldü (PR #13-#16), iki PC arası saha testi yapıldı · **Kalan:** 2-3 gün (boş ACL=reddet, tek kullanımlık kayıt anahtarı, macOS)
+**İlk plan:** Hafta 3-5 · **Gerçekleşen:** 10-11 Aralık 2026 C# iskeleti (hiç paket taşımadı); 12 Aralık'ta Go `meshd` + resmi wireguard-go ile yeniden yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)), control plane'e bağlandı, Windows ajanına gömüldü (PR #13-#16), iki PC arası saha testi yapıldı ve bulunan iki hata düzeltildi (PR #18) · **Kalan:** 1-2 gün (yönetici onayı, boş ACL=reddet ve tek kullanımlık kayıt anahtarı yapılıyor; Docker köprü adresi, DERP STUN portu), macOS için bir Mac gerekiyor
 
 | Görev | Açıklama | Teslimat | Durum |
 |-------|----------|----------|-------|
@@ -249,6 +294,30 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 - 🟡 P2P bağlantı: aynı LAN, aynı NAT (hairpin) ve farklı NAT (ev ↔ hotspot) denemelerinin hepsinde doğrudan yol kuruldu; tek deneme, oran ölçülmedi
 - ✅ DERP fallback < 2 sn geçiş (gerçek ağda 1,4-1,6 sn; geri dönüş 1,0 sn)
 - ⬜ Reconnection < 500ms after network change (ev Wi-Fi'ından hotspot'a geçişte ~6 sn kesinti)
+
+#### Saha testi sonuçları (12 Aralık 2026)
+
+Paketli Windows ajanı (master `8b06582`, meshd gömülü) iki gerçek PC'de, canlı kurulumdan ayrı
+bir test control plane'ine ve DERP'e bağlandı. Ölçüm: mesh adresine 200 ms'de bir ping (800 ms
+zaman aşımı); karşı PC'de meshd'nin UDP'si güvenlik duvarıyla kapatılıp açıldı. Betikler ve
+yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md).
+
+| Düzen | Doğal yol | LAN adresleri kapalı | UDP kapalı → DERP | UDP açıldı → doğrudan |
+|-------|-----------|----------------------|-------------------|-----------------------|
+| Aynı ev LAN'ı | doğrudan, yerel IPv6, ~5,6 ms, %0 kayıp | dış IPv4 üzerinden (hairpin) 1,4 sn'de, ~8 ms | 1,4 sn'de geçti, en uzun kesinti ~1 sn | 1,0 sn |
+| Ev LAN'ı ↔ telefon hotspot'u (farklı NAT) | doğrudan, iki dış IPv4 arası NAT delme, ~115 ms | — | 1,6 sn'de geçti | 1,0 sn |
+
+- Hotspot düzeninde her fazda (DERP dahil) ~%24 düzenli ping kaybı vardı; yoldan bağımsız
+  olduğu için büyük olasılıkla yerel Wi-Fi/hotspot kaynaklı, doğrulanmadı.
+- Ev Wi-Fi'ından hotspot'a geçişte toplam kesinti ~6 sn (IP değişiminden 2,4 sn sonra ilk yanıt).
+- Hız (bant genişliği) testi yapılmadı. Simetrik NAT, iki ucu da operatör NAT'ı (CGNAT)
+  arkasında olan düzen ve kurumsal güvenlik duvarı denenmedi.
+- Testte bulunup düzeltilenler (PR #18): Tailscale'in IPv6 aralığı (`fd7a:115c:a1e0::/48`)
+  aday adres olarak ilan ediliyor, mesh yolu Tailscale tüneline biniyordu; Teredo/vEthernet
+  yüzünden sık gelen "ağ arayüzü değişti" olayı bütün yolları sıfırlıyor, 4 dakikada 9 yol
+  değişimine yol açıyordu (artık çalışan doğrudan yol korunuyor).
+- Testte bulunup açık kalanlar: [Bilinen sorunlar](#bilinen-sorunlar) 2 (Docker köprüsü
+  adresi, DERP STUN portu) ve 3 (pakette ffmpeg yok).
 
 ---
 
@@ -400,11 +469,11 @@ uzak-ekran/
 │   │   ├── tests/             Encode, FileTransfer, Input, Mesh, Synergy testleri
 │   │   └── taslak/            Kenara alınmış taslak kod (derlenmez)
 │   ├── agent-macos/           🧱 Swift iskeleti
-│   ├── control-plane/         ✅ Go REST + gRPC + Socket.IO sinyal sunucusu
-│   ├── derp/                  🟡 Go relay + STUN
+│   ├── control-plane/         ✅ Go REST + gRPC + Socket.IO sinyal sunucusu + mesh API
+│   ├── derp/                  ✅ Go DERP röle + STUN
+│   ├── meshd/                 ✅ Go mesh VPN servisi (wireguard-go) + `meshctl` + saha testi betikleri
 │   ├── panel/                 ✅ Next.js 14 + React 18 + Zustand + Tailwind
 │   ├── deploy/, deploy-single/  Dağıtım örnek ayarları
-│   ├── cli/                   ⬜ meshctl
 │   ├── mobile-ios/            ⬜
 │   └── mobile-android/        ⬜
 ├── packages/
@@ -414,7 +483,7 @@ uzak-ekran/
 │   ├── docker/                ✅ docker-compose + Prometheus/Grafana/Loki ayarları
 │   ├── k8s/                   ⬜
 │   └── terraform/             ⬜
-├── docs/                      ✅ Mesh VPN güvenlik/platform notları, ADR 003
+├── docs/                      ✅ Mesh VPN güvenlik/platform notları, ADR 003 ve 004
 └── .github/workflows/         ✅ CI (ajan, panel, Go, Docker) + ağ simülasyonu
 ```
 
@@ -428,7 +497,7 @@ uzak-ekran/
 | **Control Plane** | Go | **Go** (Gin, gRPC, Socket.IO) | gRPC first-class, concurrency, Tailscale ekosistemi uyumu |
 | **DERP Relay** | Go | **Go** | Tailscale DERP kod tabanı uyumlu |
 | **Panel/Web** | TypeScript + React + Next.js | **Next.js 14 + React 18 + Zustand + Tailwind** | Type safety, SSR, PWA, WebRTC API erişimi |
-| **CLI** | Go | ⬜ Yok | Control plane ile paylaşılan proto, single binary |
+| **CLI** | Go | 🟡 **Go** `meshctl` (`status`, `ping`, `metrics`; login/yönetim yok) | Control plane ile paylaşılan proto, single binary |
 | **Mobile** | Swift / Kotlin | ⬜ Yok | Native platform APIs (NetworkExtension, MediaProjection) |
 | **Build** | Turborepo + Nix | **npm workspaces + Turborepo**, `dotnet`, `go` | Hermetic builds, remote caching, cross-compilation |
 | **CI/CD** | GitHub Actions + cosign/sigstore | **GitHub Actions** (imzalama yok) | Keyless signing, SLSA provenance |
@@ -451,7 +520,9 @@ uzak-ekran/
 | **Binary Size (agent)** | < 50 MB | < 30 MB | < 20 MB |
 | **RAM Usage (idle)** | < 100 MB | < 50 MB | < 30 MB |
 
-> Bu metrikler henüz ölçülmüyor. Not: Windows ajanı şu an self-contained tek dosya EXE
+> Bu metrikler henüz düzenli ölçülmüyor. Mesh için ilk ölçüm 12 Aralık saha testinde: P2P iki
+> düzende de kuruldu (tek deneme, oran yok), mesh ping gecikmesi LAN'da ~5,6 ms, farklı NAT
+> arasında ~115 ms (uzak masaüstü gecikmesi değil). Not: Windows ajanı şu an self-contained tek dosya EXE
 > olarak dağıtılıyor ve MVP'deki 50 MB hedefinin üstünde.
 
 ---
@@ -495,4 +566,4 @@ uzak-ekran/
 ---
 
 *İlk taslak: Claude (Anthropic) — 2025-11-25*
-*Son güncelleme: 12 Aralık 2026 (Faz 1: meshd ajanın içinde, paketleme, `/metrics`, `meshctl`). Bu belge canlıdır; her aşamada güncellenecektir.*
+*Son güncelleme: 12 Aralık 2026 (Faz 1 saha testi sonuçları, panelden uçtan uca test düzeltmeleri, CI test sayıları). Bu belge canlıdır; her aşamada güncellenecektir.*

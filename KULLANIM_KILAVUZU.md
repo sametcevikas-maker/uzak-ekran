@@ -40,7 +40,7 @@
 | 🔐 **Güvenli Bağlantı** | Panelde kullanıcı girişi; ajan kaydı **ECDSA P-256** imzalı; JWT erişim/yenileme token'ları |
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
 | 🔄 **Otomatik Güncelleme** | Ajanda imzalı paket indirme (güncelleme sunucusu henüz yok) |
-| 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta ajan başlatır; paketleme henüz yok |
+| 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta meshd ajanın içinde gelir; Linux için systemd servisli arşiv. İki PC arası saha testinde NAT arkasından doğrudan bağlandı |
 | ⚡ **Tek Dosya EXE** | ~205 MB, self-contained, .NET runtime dahil |
 
 ### 🏗️ Mimari
@@ -526,7 +526,7 @@ Henüz sürüm etiketi yok; geliştirme master dalında sürüyor.
 
 | Tarih | Değişiklikler |
 |-------|---------------|
-| 12 Ara 2026 | Mesh VPN: Go `meshd` + wireguard-go, gerçek DERP, control plane mesh API'si ve ACL, Windows Wintun, meshd ajanın içinde ve varsayılan açık, `meshctl`, `/metrics`, Linux paketi; video VP8 geri bağlandı |
+| 12 Ara 2026 | Mesh VPN: Go `meshd` + wireguard-go, gerçek DERP, control plane mesh API'si ve ACL, Windows Wintun, meshd ajanın içinde ve varsayılan açık, `meshctl`, `/metrics`, Linux paketi; iki PC arası mesh saha testi; video VP8 geri bağlandı; panelden uçtan uca testte bulunan control plane çökmesi, panel bağlantı sızıntısı, fare/klavye ve görüntü donması düzeltildi |
 | 11 Ara 2026 | Faz 3 ve 4 master'a girdi; dosya transferi BLAKE3'e geçti; ses, çoklu monitör, kayıt, WOL, yazıcı için ajan kodu; CI ve dal koruması |
 | 10 Ara 2026 | Gerçek kimlik doğrulama, imzalı ajan kaydı, pano senkronu, KVM düzen editörü, dosya transferi, Mesh VPN iskeleti |
 | 7 Ara 2026 | Otomatik kurulum sihirbazı ve tek dosya EXE |
