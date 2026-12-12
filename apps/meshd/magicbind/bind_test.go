@@ -1,0 +1,175 @@
+package magicbind
+
+import (
+	"net"
+	"net/netip"
+	"testing"
+	"time"
+
+	"golang.zx2c4.com/wireguard/conn"
+
+	"uzek.local/derp/key"
+	"uzek.local/meshd/disco"
+)
+
+// testPeer is a fake peer with its own disco key and UDP socket.
+type testPeer struct {
+	node, disco key.Private
+	shared      key.Shared // with the bind's disco key
+	conn        *net.UDPConn
+}
+
+func openBind(t *testing.T) (*Bind, netip.AddrPort) {
+	t.Helper()
+	b := New(Options{PrivateKey: key.NewPrivate(), DiscoKey: key.NewPrivate()})
+	t.Cleanup(b.Shutdown)
+	fns, port, err := b.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Drain WireGuard-bound packets like wireguard-go would.
+	for _, fn := range fns {
+		go func() {
+			bufs := [][]byte{make([]byte, 2048)}
+			sizes := []int{0}
+			eps := make([]conn.Endpoint, 1)
+			for {
+				if _, err := fn(bufs, sizes, eps); err != nil {
+					return
+				}
+			}
+		}()
+	}
+	return b, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port)
+}
+
+func newTestPeer(t *testing.T, b *Bind) *testPeer {
+	t.Helper()
+	tp := &testPeer{node: key.NewPrivate(), disco: key.NewPrivate()}
+	sh, err := tp.disco.Shared(b.DiscoKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp.shared = sh
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	tp.conn = c
+	b.SetPeers([]PeerConfig{{NodeKey: tp.node.Public(), DiscoKey: tp.disco.Public()}})
+	return tp
+}
+
+// pongs counts Pongs arriving within d.
+func (tp *testPeer) pongs(t *testing.T, d time.Duration) int {
+	t.Helper()
+	n := 0
+	buf := make([]byte, 2048)
+	tp.conn.SetReadDeadline(time.Now().Add(d))
+	for {
+		m, err := tp.conn.Read(buf)
+		if err != nil {
+			return n
+		}
+		msg, err := disco.Open(&tp.shared, buf[:m])
+		if err != nil {
+			continue
+		}
+		if _, ok := msg.(*disco.Pong); ok {
+			n++
+		}
+	}
+}
+
+func TestReplayedOrStalePingsAreIgnored(t *testing.T) {
+	b, addr := openBind(t)
+	tp := newTestPeer(t, b)
+
+	ping := disco.Seal(&tp.shared, tp.disco.Public(), &disco.Ping{TxID: disco.NewTxID(), NodeKey: tp.node.Public(), Sent: time.Now()})
+	tp.conn.WriteToUDPAddrPort(ping, addr)
+	if n := tp.pongs(t, time.Second); n != 1 {
+		t.Fatalf("fresh ping: %d pongs, want 1", n)
+	}
+	tp.conn.WriteToUDPAddrPort(ping, addr) // replay
+	if n := tp.pongs(t, 300*time.Millisecond); n != 0 {
+		t.Fatalf("replayed ping answered %d times", n)
+	}
+	stale := disco.Seal(&tp.shared, tp.disco.Public(), &disco.Ping{TxID: disco.NewTxID(), NodeKey: tp.node.Public(), Sent: time.Now().Add(-2 * PingMaxAge)})
+	tp.conn.WriteToUDPAddrPort(stale, addr)
+	if n := tp.pongs(t, 300*time.Millisecond); n != 0 {
+		t.Fatalf("stale ping answered %d times", n)
+	}
+	// A Ping naming another node key is not answered.
+	other := disco.Seal(&tp.shared, tp.disco.Public(), &disco.Ping{TxID: disco.NewTxID(), NodeKey: key.NewPrivate().Public(), Sent: time.Now()})
+	tp.conn.WriteToUDPAddrPort(other, addr)
+	if n := tp.pongs(t, 300*time.Millisecond); n != 0 {
+		t.Fatalf("ping for another node key answered %d times", n)
+	}
+}
+
+func TestPingRateLimit(t *testing.T) {
+	b, addr := openBind(t)
+	tp := newTestPeer(t, b)
+	for i := 0; i < 200; i++ {
+		ping := disco.Seal(&tp.shared, tp.disco.Public(), &disco.Ping{TxID: disco.NewTxID(), NodeKey: tp.node.Public(), Sent: time.Now()})
+		tp.conn.WriteToUDPAddrPort(ping, addr)
+	}
+	if n := tp.pongs(t, time.Second); n > int(pingBurst)+int(pingRate)+5 {
+		t.Fatalf("%d pongs for a burst of 200 pings, want at most about %v", n, pingBurst+pingRate)
+	}
+}
+
+// A Pong is accepted only from the address the Ping went to.
+func TestPongMustComeFromPingedAddress(t *testing.T) {
+	b, _ := openBind(t)
+	tp := newTestPeer(t, b)
+	target := netip.MustParseAddrPort(tp.conn.LocalAddr().String())
+
+	b.sendPing(tp.node.Public(), target)
+	buf := make([]byte, 2048)
+	tp.conn.SetReadDeadline(time.Now().Add(time.Second))
+	n, from, err := tp.conn.ReadFromUDPAddrPort(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := disco.Open(&tp.shared, buf[:n])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ping := msg.(*disco.Ping)
+	pong := disco.Seal(&tp.shared, tp.disco.Public(), &disco.Pong{TxID: ping.TxID})
+
+	// Delivered from a different address: ignored.
+	b.handleDisco(pong, discoSource{udp: netip.MustParseAddrPort("127.0.0.1:9")})
+	if b.PeerPath(tp.node.Public()) == PathDirect || b.Status().Peers[0].Addr.IsValid() {
+		t.Fatal("pong from an unexpected address was accepted")
+	}
+	// From the pinged address: accepted.
+	tp.conn.WriteToUDPAddrPort(pong, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), from.Port()))
+	deadline := time.Now().Add(time.Second)
+	for {
+		b.mu.Lock()
+		_, ok := b.peers[tp.node.Public()].directAddr(time.Now())
+		b.mu.Unlock()
+		if ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pong from the pinged address was not accepted")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestLowOrderDiscoKeyIsRefused(t *testing.T) {
+	b := New(Options{PrivateKey: key.NewPrivate(), DiscoKey: key.NewPrivate()})
+	defer b.Shutdown()
+	k := key.NewPrivate().Public()
+	b.SetPeers([]PeerConfig{{NodeKey: k, DiscoKey: key.Public{1}}})
+	b.sendPing(k, netip.MustParseAddrPort("127.0.0.1:9")) // must not panic
+	b.discover(k)
+	if b.peers[k].hasDisco {
+		t.Fatal("low-order disco key accepted")
+	}
+}

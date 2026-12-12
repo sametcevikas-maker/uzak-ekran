@@ -3,11 +3,15 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -15,10 +19,11 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 
+	"uzek.local/derp/derpproto"
+	"uzek.local/derp/derpserver"
 	"uzek.local/derp/internal/config"
 	"uzek.local/derp/internal/health"
-	"uzek.local/derp/internal/metrics"
-	"uzek.local/derp/internal/server"
+	"uzek.local/derp/key"
 )
 
 var (
@@ -42,107 +47,102 @@ func main() {
 	if err != nil {
 		sugaredLog.Fatalw("Failed to load config", "error", err)
 	}
+	if cfg.VerifyClients {
+		// Fail closed: relaying for anyone while the operator asked for
+		// verification would be a silent security downgrade.
+		sugaredLog.Fatal("verify_clients needs control plane verification, which is not configured yet; set verify_clients: false")
+	}
 
-	// Initialize metrics
-	metrics.Init(metrics.Config{
-		Enabled: cfg.Metrics.Enabled,
-		Port:    cfg.Metrics.Port,
-	})
+	priv, err := loadPrivateKey(cfg)
+	if err != nil {
+		sugaredLog.Fatalw("Failed to load DERP private key", "error", err)
+	}
 
-	// Create DERP server
-	derpServer := server.NewServer(server.Config{
+	derpServer := derpserver.NewServer(derpserver.Config{
+		PrivateKey: priv,
 		RegionID:   cfg.Region.ID,
 		RegionCode: cfg.Region.Code,
 		RegionName: cfg.Region.Name,
-		STUNAddr:   cfg.STUN,
 		Logger:     sugaredLog,
 	})
+	sugaredLog.Infow("DERP server key", "public_key", derpServer.PublicKey().String())
 
-	// HTTP handler for DERP over HTTP/2
-	httpHandler := server.NewHTTPHandler(derpServer)
-
-	// Health check HTTP handler
-	healthHandler := health.NewHandler(derpServer, sugaredLog)
-
-	// Main HTTP mux
 	mux := http.NewServeMux()
-	mux.Handle("/derp/", httpHandler)
-	mux.Handle("/healthz", healthHandler)
+	mux.Handle(derpproto.Path, derpServer)
+	mux.Handle(derpproto.Path+"/", derpServer)
+	mux.Handle("/healthz", health.NewHandler(derpServer, sugaredLog))
 	mux.Handle("/metrics", promhttp.Handler())
 
-	// TLS config
-	tlsConfig := &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		NextProtos: []string{"h2", "http/1.1"},
-	}
-
-	// Load certificates if not using Let's Encrypt
-	if cfg.TLS.Mode != "letsencrypt" && cfg.TLS.CertFile != "" && cfg.TLS.KeyFile != "" {
-		cert, err := tls.LoadX509KeyPair(cfg.TLS.CertFile, cfg.TLS.KeyFile)
-		if err != nil {
-			sugaredLog.Fatalw("Failed to load TLS certificate", "error", err)
-		}
-		tlsConfig.Certificates = []tls.Certificate{cert}
-	}
-
-	// HTTP server
 	httpServer := &http.Server{
 		Addr:              cfg.Server.HTTPAddr,
 		Handler:           mux,
-		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: 10 * time.Second,
-		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 
-	// Create listeners
 	httpListener, err := net.Listen("tcp", cfg.Server.HTTPAddr)
 	if err != nil {
 		sugaredLog.Fatalw("Failed to listen on HTTP address", "addr", cfg.Server.HTTPAddr, "error", err)
 	}
 
-	// Also listen for STUN (if enabled)
 	var stunListener net.PacketConn
 	if cfg.STUN != "" {
 		stunListener, err = net.ListenPacket("udp", cfg.STUN)
 		if err != nil {
 			sugaredLog.Fatalw("Failed to listen on STUN address", "addr", cfg.STUN, "error", err)
 		}
-		defer stunListener.Close()
 		sugaredLog.Infof("STUN listening on %s", cfg.STUN)
 	}
 
 	g, ctx := errgroup.WithContext(context.Background())
 
-	// Start HTTP server
 	g.Go(func() error {
-		sugaredLog.Infof("DERP HTTP server listening on %s", cfg.Server.HTTPAddr)
-		if cfg.TLS.Mode == "letsencrypt" {
-			return httpServer.ServeTLS(httpListener, "", "")
+		var err error
+		switch strings.ToLower(cfg.TLS.Mode) {
+		case "off":
+			sugaredLog.Infof("DERP HTTP server listening on %s (TLS off)", cfg.Server.HTTPAddr)
+			err = httpServer.Serve(httpListener)
+		case "manual":
+			cert, cerr := tls.LoadX509KeyPair(cfg.TLS.CertFile, cfg.TLS.KeyFile)
+			if cerr != nil {
+				return fmt.Errorf("loading TLS certificate: %w", cerr)
+			}
+			httpServer.TLSConfig = &tls.Config{
+				MinVersion:   tls.VersionTLS12,
+				Certificates: []tls.Certificate{cert},
+				NextProtos:   []string{"http/1.1"},
+			}
+			sugaredLog.Infof("DERP HTTPS server listening on %s", cfg.Server.HTTPAddr)
+			err = httpServer.ServeTLS(httpListener, "", "")
+		default:
+			return fmt.Errorf("tls.mode %q is not supported (use manual, or off behind a TLS reverse proxy)", cfg.TLS.Mode)
 		}
-		return httpServer.ServeTLS(httpListener, cfg.TLS.CertFile, cfg.TLS.KeyFile)
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
 	})
 
-	// Start STUN server if enabled
 	if stunListener != nil {
 		g.Go(func() error {
 			return derpServer.RunSTUN(ctx, stunListener)
 		})
 	}
 
-	// Wait for shutdown signal
 	g.Go(func() error {
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
 		case sig := <-sigCh:
 			sugaredLog.Infof("Received signal %s, shutting down...", sig)
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			return httpServer.Shutdown(shutdownCtx)
 		}
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if stunListener != nil {
+			stunListener.Close()
+		}
+		return httpServer.Shutdown(shutdownCtx)
 	})
 
 	if err := g.Wait(); err != nil {
@@ -151,4 +151,30 @@ func main() {
 	}
 
 	sugaredLog.Info("DERP server stopped gracefully")
+}
+
+// loadPrivateKey returns the configured key, the key from private_key_file
+// (creating it when missing), or a new random key.
+func loadPrivateKey(cfg *config.Config) (key.Private, error) {
+	if cfg.PrivateKey != "" {
+		return key.ParsePrivate(strings.TrimSpace(cfg.PrivateKey))
+	}
+	if cfg.PrivateKeyFile == "" {
+		return key.NewPrivate(), nil
+	}
+	b, err := os.ReadFile(cfg.PrivateKeyFile)
+	if err == nil {
+		return key.ParsePrivate(strings.TrimSpace(string(b)))
+	}
+	if !os.IsNotExist(err) {
+		return key.Private{}, err
+	}
+	k := key.NewPrivate()
+	if err := os.MkdirAll(filepath.Dir(cfg.PrivateKeyFile), 0o700); err != nil {
+		return key.Private{}, err
+	}
+	if err := os.WriteFile(cfg.PrivateKeyFile, []byte(k.String()+"\n"), 0o600); err != nil {
+		return key.Private{}, err
+	}
+	return k, nil
 }

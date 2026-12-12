@@ -12,7 +12,7 @@ tahminleri için: **[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-1
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan (tahmin) |
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| 1 Core Mesh VPN | Hafta 3-5 | 10-11 Ara 2026 | 🧱 İskelet | 3-5 hafta |
+| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Veri düzlemi çalışıyor (userspace) | 1-2 hafta |
 | 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 | 🟡 Windows, video kodlayıcı taslak | 1-2 hafta |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -73,7 +73,8 @@ uzak-ekran/
 │   │   └── taslak/         # Kenara alınmış taslak kod (derlenmez)
 │   ├── agent-macos/        # Swift macOS ajanı (iskelet)
 │   ├── control-plane/      # Go REST + gRPC + Socket.IO sinyal sunucusu
-│   ├── derp/               # Go DERP relay + STUN
+│   ├── derp/               # Go DERP relay + STUN (anahtar doğrulamalı WebSocket röle)
+│   ├── meshd/              # Go mesh VPN servisi (wireguard-go + NAT delme + DERP yedeği)
 │   ├── panel/              # Next.js 14 + React 18 web paneli
 │   └── deploy/, deploy-single/  # Dağıtım örnek ayarları
 ├── packages/
@@ -160,7 +161,7 @@ Ayrıntılı görev tablosu ve kalan süre tahminleri [PROJE_YOL_HARITASI.md](PR
 - [x] Monorepo kurulumu (npm workspaces + Turborepo)
 - [x] Control Plane (Go REST + gRPC)
 - [x] Gerçek kimlik doğrulama: panel girişi, JWT, imzalı ajan kaydı, kayıt anahtarı
-- [x] DERP Relay (Go, WebSocket relay + STUN)
+- [x] DERP Relay (Go, anahtar doğrulamalı WebSocket relay + STUN; 12 Ara'da yeniden yazıldı)
 - [x] Windows Agent (C# .NET 8, ilk çalıştırma sihirbazı, tek dosya EXE)
 - [x] macOS Agent iskeleti (Swift)
 - [x] Web Panel (Next.js + React + Tailwind)
@@ -168,10 +169,11 @@ Ayrıntılı görev tablosu ve kalan süre tahminleri [PROJE_YOL_HARITASI.md](PR
 - [ ] `meshctl` CLI
 - [ ] Kalıcı depolama (node kaydı şu an bellekte)
 
-### 🧱 Faz 1: Core Mesh VPN (plan: Hafta 3-5 · gerçek: 10-11 Ara 2026, iskelet)
-- [ ] WireGuard tüneli (C# kripto ve Wintun P/Invoke var; platform katmanları taslak)
-- [ ] Virtual TUN adapter (Wintun/tun/NetworkExtension)
-- [ ] P2P bağlantı yöneticisi (NAT traversal ve DERP istemcisi var; el sıkışma simüle)
+### 🟡 Faz 1: Core Mesh VPN (plan: Hafta 3-5 · gerçek: 10-12 Ara 2026)
+Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wireguard-go.
+- [x] WireGuard tüneli (`apps/meshd`, wireguard-go; userspace/netstack modu)
+- [ ] Virtual TUN adapter (Wintun/tun/utun ve IP/rota ayarı; sıradaki PR)
+- [x] P2P bağlantı yöneticisi: STUN + imzalı ping ile NAT delme, DERP yedeği, yol değişiminde oturum kopmaz (doğrudan → DERP geçişi testte 1,2 sn)
 - [ ] Key rotation & session management (kod var, uçtan uca değil)
 - [ ] ACL/Tailnet policy engine (control plane'de var, ajan uygulamıyor)
 - [ ] Multi-platform build & packaging (yalnızca Windows EXE)
@@ -271,6 +273,7 @@ npm run build
 # Go servisleri
 cd apps/control-plane && go build ./... && go test ./...
 cd apps/derp && go build ./... && go test ./...
+cd apps/meshd && go test ./...   # iki/üç düğümlü mesh testleri (netstack, yönetici izni gerekmez)
 ```
 
 ### Testler ve CI

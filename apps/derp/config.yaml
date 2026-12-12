@@ -7,7 +7,7 @@ region:
   name: "Frankfurt"
 
 tls:
-  mode: "manual"  # manual, letsencrypt
+  mode: "manual"  # manual (cert_file/key_file) or off (TLS terminated by a reverse proxy)
   cert_file: "/app/certs/derp.crt"
   key_file: "/app/certs/derp.key"
   cert_dir: "/app/certs"
@@ -15,9 +15,11 @@ tls:
 
 stun: ":3478"
 
-private_key: ""  # Generated on first run if empty
+private_key: ""
+private_key_file: "/app/certs/derp-server.key"  # created on first start
 
-verify_clients: true
+# true: relay only for nodes the control plane knows (needs the mesh API; not yet)
+verify_clients: false
 
 metrics:
   enabled: true

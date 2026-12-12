@@ -27,7 +27,8 @@ apps/
 │   └── taslak/             # Kenara alınmış taslak kod (derlenmez)
 ├── agent-macos/            # Swift iskeleti
 ├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT
-├── derp/                   # Go relay + STUN
+├── derp/                   # Go DERP relay + STUN (paketler: key, stun, derpproto, derpclient, derpserver)
+├── meshd/                  # Go mesh VPN servisi: wireguard-go + magicbind (NAT delme, DERP yedeği); ADR-004
 └── panel/                  # Web Dashboard (Next.js 14, React 18)
     ├── src/app/            # App Router pages
     ├── src/components/     # WebRTCProvider, ConnectionModal, FileTransferPanel, ClipboardPanel, Synergy*
@@ -113,6 +114,7 @@ dotnet test apps/agent-windows/UzakEkran.Agent.sln
 npm ci --legacy-peer-deps            # depo kökünde
 cd apps/panel && npm test && npm run test:filetransfer && npm run test:clipboard && npm run test:synergy
 cd apps/control-plane && go test ./...
+cd apps/derp && go test ./... && cd ../meshd && go test ./...
 ```
 
 ## 📝 Mevcut Dosyalar (Referans)
