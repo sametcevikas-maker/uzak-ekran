@@ -1,18 +1,20 @@
 package health
 
 import (
-	"go.uber.org/zap"
+	"encoding/json"
 	"net/http"
 
-	"uzek.local/derp/internal/server"
+	"go.uber.org/zap"
+
+	"uzek.local/derp/derpserver"
 )
 
 type Handler struct {
-	server *server.Server
+	server *derpserver.Server
 	log    *zap.SugaredLogger
 }
 
-func NewHandler(s *server.Server, log *zap.SugaredLogger) *Handler {
+func NewHandler(s *derpserver.Server, log *zap.SugaredLogger) *Handler {
 	return &Handler{
 		server: s,
 		log:    log,
@@ -21,6 +23,9 @@ func NewHandler(s *server.Server, log *zap.SugaredLogger) *Handler {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(`{"status":"ok"}`))
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":     "ok",
+		"clients":    h.server.ClientCount(),
+		"public_key": h.server.PublicKey().String(),
+	})
 }

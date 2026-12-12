@@ -1,3 +1,4 @@
+// Package metrics holds the DERP server's Prometheus metrics.
 package metrics
 
 import (
@@ -6,77 +7,46 @@ import (
 )
 
 var (
-	derpConnectionsTotal = promauto.NewCounter(
-		prometheus.CounterOpts{
-			Name: "derp_connections_total",
-			Help: "Total number of DERP connections",
-		},
-	)
-
-	derpActiveConnections = promauto.NewGauge(
-		prometheus.GaugeOpts{
-			Name: "derp_active_connections",
-			Help: "Number of active DERP connections",
-		},
-	)
-
-	derpBytesReceived = promauto.NewCounter(
-		prometheus.CounterOpts{
-			Name: "derp_bytes_received_total",
-			Help: "Total bytes received",
-		},
-	)
-
-	derpBytesSent = promauto.NewCounter(
-		prometheus.CounterOpts{
-			Name: "derp_bytes_sent_total",
-			Help: "Total bytes sent",
-		},
-	)
-
-	derpMessagesReceived = promauto.NewCounter(
-		prometheus.CounterOpts{
-			Name: "derp_messages_received_total",
-			Help: "Total messages received",
-		},
-	)
-
-	derpMessagesSent = promauto.NewCounter(
-		prometheus.CounterOpts{
-			Name: "derp_messages_sent_total",
-			Help: "Total messages sent",
-		},
-	)
-
-	derpConnectionDuration = promauto.NewHistogram(
-		prometheus.HistogramOpts{
-			Name:    "derp_connection_duration_seconds",
-			Help:    "Connection duration in seconds",
-			Buckets: prometheus.DefBuckets,
-		},
-	)
+	// ConnectionsTotal counts accepted, authenticated client connections.
+	ConnectionsTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "derp_connections_total",
+		Help: "Total number of authenticated DERP connections",
+	})
+	// ActiveConnections is the number of connected clients.
+	ActiveConnections = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "derp_active_connections",
+		Help: "Number of active DERP connections",
+	})
+	// HandshakeFailures counts connections that failed the key proof or
+	// client verification.
+	HandshakeFailures = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "derp_handshake_failures_total",
+		Help: "DERP connections that failed the handshake",
+	})
+	// PacketsRelayed counts packets delivered to a connected destination.
+	PacketsRelayed = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "derp_packets_relayed_total",
+		Help: "Packets relayed to a connected destination",
+	})
+	// BytesRelayed counts payload bytes relayed.
+	BytesRelayed = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "derp_bytes_relayed_total",
+		Help: "Payload bytes relayed",
+	})
+	// PacketsDropped counts packets that could not be delivered.
+	PacketsDropped = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "derp_packets_dropped_total",
+		Help: "Packets dropped, by reason",
+	}, []string{"reason"})
+	// STUNRequests counts STUN binding requests answered.
+	STUNRequests = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "derp_stun_requests_total",
+		Help: "STUN binding requests answered",
+	})
+	// ConnectionDuration observes how long clients stay connected.
+	ConnectionDuration = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "derp_connection_duration_seconds",
+		Help:    "Connection duration in seconds",
+		Buckets: []float64{1, 10, 60, 600, 3600, 6 * 3600, 24 * 3600},
+	})
 )
-
-type Config struct {
-	Enabled bool `yaml:"enabled"`
-	Port    int  `yaml:"port"`
-}
-
-func Init(cfg Config) {
-	if !cfg.Enabled {
-		return
-	}
-	// Metrics are initialized via promauto
-}
-
-func Callback(metrics map[string]interface{}) {
-	if active, ok := metrics["active_connections"].(int); ok {
-		derpActiveConnections.Set(float64(active))
-	}
-	if bytesRecv, ok := metrics["bytes_received"].(int64); ok {
-		derpBytesReceived.Add(float64(bytesRecv))
-	}
-	if bytesSent, ok := metrics["bytes_sent"].(int64); ok {
-		derpBytesSent.Add(float64(bytesSent))
-	}
-}

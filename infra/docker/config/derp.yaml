@@ -16,8 +16,10 @@ tls:
 stun: ":3478"
 
 private_key: ""
+private_key_file: "/app/certs/derp-server.key"  # created on first start
 
-verify_clients: true
+# true: relay only for nodes the control plane knows (needs the mesh API; not yet)
+verify_clients: false
 
 metrics:
   enabled: true

@@ -7,13 +7,20 @@ import (
 )
 
 type Config struct {
-	Server    ServerConfig    `yaml:"server"`
-	TLS       TLSConfig       `yaml:"tls"`
-	Region    RegionConfig    `yaml:"region"`
-	STUN      string          `yaml:"stun"`
-	PrivateKey string         `yaml:"private_key"`
-	VerifyClients bool        `yaml:"verify_clients"`
-	Metrics   MetricsConfig   `yaml:"metrics"`
+	Server ServerConfig `yaml:"server"`
+	TLS    TLSConfig    `yaml:"tls"`
+	Region RegionConfig `yaml:"region"`
+	STUN   string       `yaml:"stun"`
+	// PrivateKey is the server's base64 X25519 key. Empty: PrivateKeyFile
+	// is used, or a new key is generated at every start.
+	PrivateKey string `yaml:"private_key"`
+	// PrivateKeyFile is read at start; when it does not exist a new key is
+	// generated and written there.
+	PrivateKeyFile string `yaml:"private_key_file"`
+	// VerifyClients relays only for nodes the control plane knows. It needs
+	// the control plane mesh API and is refused until that is configured.
+	VerifyClients bool          `yaml:"verify_clients"`
+	Metrics       MetricsConfig `yaml:"metrics"`
 }
 
 type ServerConfig struct {
@@ -21,7 +28,9 @@ type ServerConfig struct {
 }
 
 type TLSConfig struct {
-	Mode             string `yaml:"mode"` // manual, letsencrypt
+	// Mode is "manual" (cert_file/key_file) or "off" (plain HTTP, for local
+	// tests or behind a TLS-terminating reverse proxy).
+	Mode             string `yaml:"mode"`
 	CertFile         string `yaml:"cert_file"`
 	KeyFile          string `yaml:"key_file"`
 	CertDir          string `yaml:"cert_dir"`
@@ -29,14 +38,14 @@ type TLSConfig struct {
 }
 
 type RegionConfig struct {
-	ID          int    `yaml:"id"`
-	Code        string `yaml:"code"`
-	Name        string `yaml:"name"`
+	ID   int    `yaml:"id"`
+	Code string `yaml:"code"`
+	Name string `yaml:"name"`
 }
 
 type MetricsConfig struct {
-	Enabled bool   `yaml:"enabled"`
-	Port    int    `yaml:"port"`
+	Enabled bool `yaml:"enabled"`
+	Port    int  `yaml:"port"`
 }
 
 func Load(path string) (*Config, error) {
@@ -63,8 +72,8 @@ func Default() *Config {
 			HTTPAddr: ":8081",
 		},
 		TLS: TLSConfig{
-			Mode:     "manual",
-			CertDir:  "/app/certs",
+			Mode:    "manual",
+			CertDir: "/app/certs",
 		},
 		Region: RegionConfig{
 			ID:   1,
@@ -72,7 +81,6 @@ func Default() *Config {
 			Name: "Frankfurt",
 		},
 		STUN: ":3478",
-		VerifyClients: true,
 		Metrics: MetricsConfig{
 			Enabled: true,
 			Port:    9091,
