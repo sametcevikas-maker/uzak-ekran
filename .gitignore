@@ -83,3 +83,10 @@ junit.xml
 
 # control plane yerel çalışma verisi (mesh-state.json)
 apps/control-plane/data/
+
+# ajana gömülen meshd.exe / meshctl.exe / wintun.dll (apps/agent-windows/paketle.ps1 doldurur)
+apps/agent-windows/src/UzakEkran.Agent.Mesh/bundle/
+# paketleme çıktıları
+apps/agent-windows/dist/
+apps/agent-windows/obj-paket/
+apps/meshd/dist/

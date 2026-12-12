@@ -1,0 +1,7 @@
+{
+  "control_url": "https://control.example.com",
+  "enrollment_key": "KAYIT-ANAHTARINI-BURAYA-YAZ",
+  "state_dir": "/Library/Application Support/UzakEkran/mesh",
+  "tun": "utun",
+  "status_addr": "127.0.0.1:41112"
+}

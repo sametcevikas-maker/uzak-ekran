@@ -20,4 +20,12 @@
     <InternalsVisibleTo Include="UzakEkran.Agent.Mesh.Tests" />
   </ItemGroup>
 
+  <!-- meshd.exe, meshctl.exe and wintun.dll, when apps/agent-windows/paketle.ps1 put
+       them into bundle\ (git ignores them). Without them the agent has no bundled mesh. -->
+  <ItemGroup>
+    <EmbeddedResource Include="bundle\meshd.exe" LogicalName="meshd-bundle/meshd.exe" Condition="Exists('bundle\meshd.exe')" />
+    <EmbeddedResource Include="bundle\meshctl.exe" LogicalName="meshd-bundle/meshctl.exe" Condition="Exists('bundle\meshctl.exe')" />
+    <EmbeddedResource Include="bundle\wintun.dll" LogicalName="meshd-bundle/wintun.dll" Condition="Exists('bundle\wintun.dll')" />
+  </ItemGroup>
+
 </Project>

@@ -22,6 +22,7 @@ func (staticToken) Invalidate()                             {}
 // with one peer; polls time out quickly.
 type fakeControl struct {
 	mu        sync.Mutex
+	disabled  bool // polls answer 403 mesh_disabled
 	logins    []LoginRequest
 	polls     int
 	peerNode  key.Public
@@ -58,6 +59,11 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 	case "/api/v1/mesh/poll":
 		f.polls++
+		if f.disabled {
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(map[string]string{"error": "mesh disabled", "code": "mesh_disabled"})
+			return
+		}
 		time.Sleep(20 * time.Millisecond)
 		json.NewEncoder(w).Encode(NetMap{Version: 7, Unchanged: true})
 	default:
@@ -125,6 +131,77 @@ func TestNodeRotatesExpiredKeyAndAppliesMap(t *testing.T) {
 	if fc.polls == 0 {
 		t.Fatal("never polled")
 	}
+}
+
+func TestNodeLeavesMeshWhenDisabled(t *testing.T) {
+	fc := &fakeControl{peerNode: key.NewPrivate().Public(), peerDisco: key.NewPrivate().Public()}
+	srv := httptest.NewServer(fc)
+	defer srv.Close()
+	old := MeshDisabledRetry
+	MeshDisabledRetry = time.Hour
+	defer func() { MeshDisabledRetry = old }()
+
+	var mu sync.Mutex
+	var live *engine.Engine
+	n := New(Options{
+		Client:   &Client{BaseURL: srv.URL, Tokens: staticToken("tok")},
+		NodeKey:  key.NewPrivate(),
+		DiscoKey: key.NewPrivate(),
+		StateDir: t.TempDir(),
+		NewEngine: func(c engine.Config) (*engine.Engine, error) {
+			e, _, err := engine.NewNetstack(c)
+			mu.Lock()
+			live = e
+			mu.Unlock()
+			return e, err
+		},
+		OnEngine: func(e *engine.Engine) {
+			if e == nil {
+				mu.Lock()
+				live = nil
+				mu.Unlock()
+			}
+		},
+		SaveNodeKey: func(key.Private) error { return nil },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- n.Run(ctx) }()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for !n.State().Connected {
+		if time.Now().After(deadline) {
+			t.Fatalf("never connected: %+v", n.State())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	fc.mu.Lock()
+	fc.disabled = true
+	fc.mu.Unlock()
+	for {
+		mu.Lock()
+		gone := live == nil
+		mu.Unlock()
+		if gone && !n.State().Connected {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("engine still up after mesh_disabled: %+v", n.State())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	fc.mu.Lock()
+	polls := fc.polls
+	fc.mu.Unlock()
+	time.Sleep(200 * time.Millisecond)
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	if fc.polls != polls || len(fc.logins) > 3 {
+		t.Fatalf("kept asking a control plane with the mesh off (%d polls, %d logins)", fc.polls, len(fc.logins))
+	}
+	cancel()
+	<-done
 }
 
 func TestResolveDERP(t *testing.T) {

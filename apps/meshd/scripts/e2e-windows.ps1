@@ -176,6 +176,14 @@ control_url: "http://127.0.0.1:$cpPort"
     Write-Host "== B -> A ping (gelen trafik, güvenlik duvarı)"
     if (-not (ApiPing $bApi $aIp)) { Fail "B, A'ya ping atamadı" }
 
+    Write-Host "== meshctl ve /metrics"
+    $meshctl = Join-Path $work "bin\meshctl.exe"
+    $out = & $meshctl -addr $aApi status 2>&1 | Out-String
+    Write-Host $out
+    if ($out -cnotmatch [regex]::Escape($bIp)) { Fail "meshctl status B'yi göstermedi" }
+    $metrics = (Invoke-WebRequest -UseBasicParsing "http://$aApi/metrics").Content
+    if ($metrics -cnotmatch "(?m)^uzakmesh_peers 1$") { Fail "/metrics eş sayısını vermedi" }
+
     Write-Host "== A yeniden başlatılıyor: bağdaştırıcı kalkmalı, aynı adres geri gelmeli"
     Stop-Process -Id $a.Id -Force
     for ($i = 0; $i -lt 50; $i++) { if (-not (Get-NetAdapter -Name $ifname -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 200 }

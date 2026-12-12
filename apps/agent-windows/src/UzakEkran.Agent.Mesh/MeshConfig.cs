@@ -7,11 +7,15 @@ namespace UzakEkran.Agent.Mesh;
 /// </summary>
 public sealed class MeshConfig
 {
-    /// <summary>Starts meshd with the agent. Needs meshd.exe and wintun.dll next to the agent and administrator rights (the Windows service runs as SYSTEM).</summary>
-    public bool Enabled { get; set; }
+    /// <summary>Starts meshd with the agent. Needs administrator rights (the Windows service runs as SYSTEM) and meshd.exe with wintun.dll, bundled into the agent or next to it.</summary>
+    public bool Enabled { get; set; } = true;
 
-    /// <summary>meshd executable; a relative path is relative to the agent's folder.</summary>
-    public string MeshdPath { get; set; } = "meshd.exe";
+    /// <summary>
+    /// meshd executable; a relative path is relative to the agent's folder. Empty: meshd.exe
+    /// next to the agent if there is one, otherwise the copy bundled into the agent
+    /// (extracted to the state folder's bin\).
+    /// </summary>
+    public string MeshdPath { get; set; } = "";
 
     /// <summary>meshd's state folder (keys, node token, config). Empty: %ProgramData%\UzakEkran\mesh.</summary>
     public string StateDirectory { get; set; } = "";
@@ -43,9 +47,13 @@ public sealed class MeshConfig
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "UzakEkran", "mesh")
             : Path.GetFullPath(Environment.ExpandEnvironmentVariables(StateDirectory));
 
-    /// <summary>The meshd executable's full path.</summary>
-    public string ResolveMeshdPath()
+    /// <summary>The configured meshd executable's full path, or null when <see cref="MeshdPath"/> is empty.</summary>
+    public string? ResolveMeshdPath()
     {
+        if (string.IsNullOrWhiteSpace(MeshdPath))
+        {
+            return null;
+        }
         var path = Environment.ExpandEnvironmentVariables(MeshdPath);
         return Path.IsPathRooted(path) ? path : Path.Combine(AppContext.BaseDirectory, path);
     }

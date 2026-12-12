@@ -21,36 +21,53 @@ public sealed class MeshdSupervisorTests : IDisposable
     private sealed class FakeLauncher : IMeshdLauncher
     {
         public ConcurrentQueue<IReadOnlyList<string>> Runs { get; } = new();
+        public string? FileName { get; private set; }
         public Func<int, CancellationToken, Task<int>> Behaviour { get; set; } = (_, ct) => Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => -1);
 
         public Task<int> RunAsync(string fileName, IReadOnlyList<string> args, Action<string> onOutput, CancellationToken cancellationToken)
         {
+            FileName = fileName;
             Runs.Enqueue(args);
             onOutput("fake meshd up");
             return Behaviour(Runs.Count, cancellationToken);
         }
     }
 
-    private (MeshdSupervisor sup, FakeLauncher launcher, MeshConfig cfg) Create(Func<CancellationToken, Task<string?>> token, bool enabled = true, bool createMeshd = true)
+    private sealed class FakeBundle : IMeshdBundle
+    {
+        public Dictionary<string, byte[]> Content { get; } = new(StringComparer.Ordinal);
+        public IReadOnlyList<string> Files => Content.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
+        public Stream Open(string name) => new MemoryStream(Content[name], writable: false);
+    }
+
+    private string AgentDir => Path.Combine(_dir, "agent");
+    private string BundleDir => Path.Combine(_dir, "program-files", "mesh");
+
+    private (MeshdSupervisor sup, FakeLauncher launcher, MeshConfig cfg) Create(Func<CancellationToken, Task<string?>> token, bool enabled = true,
+        bool createMeshd = true, string? meshdPath = null, IMeshdBundle? bundle = null, bool elevated = true)
     {
         var meshd = Path.Combine(_dir, "meshd.exe");
         if (createMeshd)
         {
             File.WriteAllText(meshd, "");
         }
+        Directory.CreateDirectory(AgentDir);
         var cfg = new MeshConfig
         {
             Enabled = enabled,
-            MeshdPath = meshd,
+            MeshdPath = meshdPath ?? meshd,
             StateDirectory = Path.Combine(_dir, "state"),
         };
         var launcher = new FakeLauncher();
         var sup = new MeshdSupervisor(Options.Create(cfg), () => "https://control.example.com/", new DelegateMeshTokenSource(token),
-            NullLogger<MeshdSupervisor>.Instance, launcher)
+            NullLogger<MeshdSupervisor>.Instance, launcher, bundle ?? new FakeBundle())
         {
             InitialBackoff = TimeSpan.FromMilliseconds(20),
             MaxBackoff = TimeSpan.FromMilliseconds(80),
             TokenRefreshInterval = TimeSpan.FromMilliseconds(30),
+            AgentDirectory = AgentDir,
+            BundleDirectory = BundleDir,
+            IsElevated = () => elevated,
         };
         return (sup, launcher, cfg);
     }
@@ -77,6 +94,109 @@ public sealed class MeshdSupervisorTests : IDisposable
         await sup.StopAsync(CancellationToken.None);
         Assert.Empty(launcher.Runs);
         Assert.Equal(MeshdState.Disabled, sup.State);
+    }
+
+    [Fact]
+    public void MeshIsOnByDefault()
+    {
+        var cfg = new MeshConfig();
+        Assert.True(cfg.Enabled);
+        Assert.Null(cfg.ResolveMeshdPath());
+    }
+
+    [Fact]
+    public async Task NotElevatedStaysOff()
+    {
+        var (sup, launcher, cfg) = Create(_ => Task.FromResult<string?>("t"), elevated: false);
+        await sup.StartAsync(CancellationToken.None);
+        await WaitFor(() => sup.State == MeshdState.Unavailable, "unavailable state");
+        await sup.StopAsync(CancellationToken.None);
+        Assert.Empty(launcher.Runs);
+        Assert.False(Directory.Exists(cfg.ResolveStateDirectory()));
+    }
+
+    [Fact]
+    public async Task RunsBundledMeshdFromBundleDirectory()
+    {
+        var bundle = new FakeBundle();
+        bundle.Content["meshd.exe"] = new byte[] { 1, 2, 3 };
+        bundle.Content["wintun.dll"] = new byte[] { 4, 5 };
+        bundle.Content["meshctl.exe"] = new byte[] { 6 };
+        var (sup, launcher, _) = Create(_ => Task.FromResult<string?>("t"), createMeshd: false, meshdPath: "", bundle: bundle);
+        await sup.StartAsync(CancellationToken.None);
+        await WaitFor(() => !launcher.Runs.IsEmpty, "meshd start");
+        await sup.StopAsync(CancellationToken.None);
+
+        var expected = Path.Combine(BundleDir, "meshd.exe");
+        Assert.Equal(expected, launcher.FileName);
+        Assert.Equal(expected, sup.MeshdPath);
+        Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(expected));
+        Assert.Equal(new byte[] { 4, 5 }, File.ReadAllBytes(Path.Combine(BundleDir, "wintun.dll")));
+        Assert.True(File.Exists(Path.Combine(BundleDir, "meshctl.exe")));
+        Assert.Empty(Directory.GetFiles(BundleDir, "*.new"));
+    }
+
+    [Fact]
+    public async Task PrefersMeshdNextToAgent()
+    {
+        var bundle = new FakeBundle();
+        bundle.Content["meshd.exe"] = new byte[] { 1 };
+        Directory.CreateDirectory(AgentDir);
+        var local = Path.Combine(AgentDir, "meshd.exe");
+        File.WriteAllText(local, "");
+        var (sup, launcher, _) = Create(_ => Task.FromResult<string?>("t"), createMeshd: false, meshdPath: "", bundle: bundle);
+        await sup.StartAsync(CancellationToken.None);
+        await WaitFor(() => !launcher.Runs.IsEmpty, "meshd start");
+        await sup.StopAsync(CancellationToken.None);
+        Assert.Equal(local, launcher.FileName);
+        Assert.False(Directory.Exists(BundleDir));
+    }
+
+    [Fact]
+    public async Task NoMeshdAnywhereStaysOff()
+    {
+        var (sup, launcher, _) = Create(_ => Task.FromResult<string?>("t"), createMeshd: false, meshdPath: "");
+        await sup.StartAsync(CancellationToken.None);
+        await WaitFor(() => sup.State == MeshdState.Unavailable, "unavailable state");
+        await sup.StopAsync(CancellationToken.None);
+        Assert.Empty(launcher.Runs);
+    }
+
+    [Fact]
+    public void ExtractorRewritesOnlyChangedFiles()
+    {
+        var bundle = new FakeBundle();
+        bundle.Content["meshd.exe"] = new byte[] { 1, 2 };
+        bundle.Content["wintun.dll"] = new byte[] { 3 };
+        var dir = Path.Combine(_dir, "out");
+        Assert.Equal(2, MeshdBundleExtractor.Extract(bundle, dir));
+        Assert.Equal(0, MeshdBundleExtractor.Extract(bundle, dir));
+        bundle.Content["meshd.exe"] = new byte[] { 9 };
+        Assert.Equal(1, MeshdBundleExtractor.Extract(bundle, dir));
+        Assert.Equal(new byte[] { 9 }, File.ReadAllBytes(Path.Combine(dir, "meshd.exe")));
+
+        bundle.Content["../evil.exe"] = new byte[] { 0 };
+        Assert.Throws<InvalidDataException>(() => MeshdBundleExtractor.Extract(bundle, dir));
+    }
+
+    [Fact]
+    public void EmbeddedBundleHasMeshdWhenPackaged()
+    {
+        // apps/agent-windows/paketle.ps1 sets this after it put the files into bundle\.
+        var files = new EmbeddedMeshdBundle().Files;
+        if (Environment.GetEnvironmentVariable("UZEK_EXPECT_MESHD_BUNDLE") == "1")
+        {
+            Assert.Equal(new[] { "meshctl.exe", "meshd.exe", "wintun.dll" }, files);
+            using var s = new EmbeddedMeshdBundle().Open("meshd.exe");
+            var mz = new byte[2];
+            Assert.Equal(2, s.Read(mz, 0, 2));
+            Assert.Equal((byte)'M', mz[0]);
+            Assert.Equal((byte)'Z', mz[1]);
+        }
+        else
+        {
+            Assert.All(files, f => Assert.Contains(f, new[] { "meshctl.exe", "meshd.exe", "wintun.dll" }));
+        }
     }
 
     [Fact]

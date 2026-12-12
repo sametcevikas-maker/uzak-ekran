@@ -183,21 +183,31 @@ jobs:
           go test -race -v ./... 2>&1 | tee meshd-test.log
           grep -E "fallback|recovery|direct after" meshd-test.log || true
 
-      # Real binaries: control plane + DERP (client verification on) + two
-      # meshd: enrollment, mesh addresses, ping through the tunnel, ACL
-      # packet filter, DERP refusing unknown keys; then a third meshd on a
-      # kernel TUN device (sudo): the kernel's own ping goes through it.
-      - name: Mesh end-to-end test
-        env:
-          E2E_TUN: '1'
-        run: apps/meshd/scripts/e2e-control.sh
-
-      - name: Cross-compile meshd (Windows, macOS, Linux arm64)
+      # Linux/macOS archives (meshd, meshctl, systemd unit, kur.sh); the
+      # Windows build is checked here, the Windows package is agent-package.
+      - name: Package meshd (Linux, macOS)
         working-directory: apps/meshd
         run: |
           GOOS=windows GOARCH=amd64 go build -o /dev/null ./...
-          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./...
-          GOOS=linux GOARCH=arm64 go build -o /dev/null ./...
+          scripts/paketle.sh "ci-${GITHUB_SHA::7}"
+
+      # Real binaries: control plane + DERP (client verification on) + two
+      # meshd: enrollment, mesh addresses, ping through the tunnel, ACL
+      # packet filter, DERP refusing unknown keys; then a third meshd on a
+      # kernel TUN device (sudo): the kernel's own ping goes through it;
+      # then the packaged meshd installed by kur.sh as the systemd service.
+      - name: Mesh end-to-end test
+        env:
+          E2E_TUN: '1'
+          E2E_SYSTEMD: '1'
+        run: E2E_PAKET="$PWD/apps/meshd/dist/uzakmesh-ci-${GITHUB_SHA::7}-linux-amd64.tar.gz" apps/meshd/scripts/e2e-control.sh
+
+      - name: Upload meshd archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: uzakmesh-linux-macos
+          path: apps/meshd/dist/*
+          retention-days: 14
 
   # ==========================================
   # Mesh VPN Windows'ta: Wintun bağdaştırıcısı, /32 rotalar, güvenlik
@@ -224,6 +234,46 @@ jobs:
       - name: Mesh end-to-end test (Wintun)
         shell: powershell
         run: apps/meshd/scripts/e2e-windows.ps1
+
+  # ==========================================
+  # Windows ajan paketi: meshd.exe, meshctl.exe ve wintun.dll gömülü tek
+  # dosya UzakEkran.Agent.exe (zorunlu kontrol değil)
+  # ==========================================
+  agent-package:
+    name: Agent Package (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/meshd/go.mod
+          cache-dependency-path: apps/meshd/go.sum
+
+      - name: Package agent with meshd
+        shell: powershell
+        run: apps/agent-windows/paketle.ps1 -Surum ("ci-" + $env:GITHUB_SHA.Substring(0, 7))
+
+      - name: Embedded meshd bundle test
+        env:
+          UZEK_EXPECT_MESHD_BUNDLE: '1'
+        run: dotnet test apps/agent-windows/tests/UzakEkran.Agent.Mesh.Tests/UzakEkran.Agent.Mesh.Tests.csproj -c Release --filter "FullyQualifiedName~EmbeddedBundle"
+
+      - name: Upload agent package
+        uses: actions/upload-artifact@v4
+        with:
+          name: uzakekran-agent-win-x64
+          path: apps/agent-windows/dist/*
+          retention-days: 14
 
   # ==========================================
   # Docker: sunucu tarafı imajları

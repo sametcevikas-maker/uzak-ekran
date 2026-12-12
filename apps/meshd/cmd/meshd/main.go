@@ -286,7 +286,8 @@ type filterStats struct {
 // statusMux serves the local API:
 //
 //	GET /status           engine (and control plane) status as JSON
-//	GET /ping?ip=<addr>   ICMP echo to a mesh address through the tunnel
+//	GET /metrics          the same in the Prometheus text format
+//	GET /ping?ip=<addr>   ICMP echo to a mesh address through the tunnel (userspace)
 func statusMux(lv *live) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
@@ -309,6 +310,24 @@ func statusMux(lv *live) http.Handler {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		enc.Encode(res)
+	})
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		e, _, n := lv.get()
+		var st *engine.Status
+		if e != nil {
+			s := e.Status()
+			st = &s
+		}
+		var cs *control.State
+		var fs *filterStats
+		if n != nil {
+			c := n.State()
+			cs = &c
+			f := n.Filter()
+			fs = &filterStats{Accepted: f.Accepted.Load(), Dropped: f.Dropped.Load()}
+		}
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		writeMetrics(w, lv.tun, st, cs, fs)
 	})
 	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, r *http.Request) {
 		ip, err := netip.ParseAddr(r.URL.Query().Get("ip"))
