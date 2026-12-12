@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # Control Plane
   control-plane:
@@ -12,6 +10,13 @@ services:
     environment:
       - CONFIG_PATH=/app/config.yaml
       - GIN_MODE=release
+      # Gizli değerler config dosyası yerine buradan (infra/docker/.env, bkz. .env.example).
+      # Boş bırakılanlar config.yaml'daki değerle kalır.
+      - UZEK_ADMIN_EMAIL=${UZEK_ADMIN_EMAIL:-}
+      - UZEK_ADMIN_PASSWORD=${UZEK_ADMIN_PASSWORD:-}
+      - UZEK_JWT_SECRET=${UZEK_JWT_SECRET:-}
+      - UZEK_ENROLLMENT_KEY=${UZEK_ENROLLMENT_KEY:-}
+      - UZEK_REQUIRE_NODE_SIGNATURE=${UZEK_REQUIRE_NODE_SIGNATURE:-}
     volumes:
       - ./config/control-plane.yaml:/app/config.yaml:ro
       - control-plane-data:/app/data
@@ -53,12 +58,17 @@ services:
     build:
       context: ../../apps/panel
       dockerfile: Dockerfile
+      # Next.js adresleri derleme sırasında sabitler; çalışma anı ortam
+      # değişkenleri etkisizdir. Adres değişirse imajı yeniden derleyin
+      # (docker compose build panel).
+      args:
+        # Panel sunucusu -> control-plane (compose ağı içinden)
+        CONTROL_PLANE_URL: http://control-plane:8080
+        # Tarayıcı -> control-plane Socket.IO (kullanıcının tarayıcısından)
+        NEXT_PUBLIC_SOCKET_URL: ${UZEK_PUBLIC_CONTROL_PLANE_URL:-http://localhost:8080}
+        NEXT_PUBLIC_SIGNALING_URL: ${UZEK_PUBLIC_CONTROL_PLANE_URL:-http://localhost:8080}
     ports:
       - "3000:3000"
-    environment:
-      - NEXT_PUBLIC_CONTROL_PLANE_URL=http://control-plane:8080
-      - NEXT_PUBLIC_DERP_URL=http://derp:8081
-      - NEXT_PUBLIC_SOCKET_URL=http://control-plane:8080
     restart: unless-stopped
     depends_on:
       control-plane:
