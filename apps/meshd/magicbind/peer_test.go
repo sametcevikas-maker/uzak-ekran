@@ -85,3 +85,28 @@ func TestUsableRemoteSkipsExcludedRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkChangeKeepsWorkingDirectPath(t *testing.T) {
+	b := New(Options{PrivateKey: key.NewPrivate(), DiscoKey: key.NewPrivate()})
+	defer b.Shutdown()
+	k := key.NewPrivate().Public()
+	p := newPeer(k, nil)
+	now := time.Now()
+	lan := netip.MustParseAddrPort("192.168.1.160:41641")
+	c := p.addCandidate(lan, time.Time{})
+	c.lastPong, c.latency = now, 4*time.Millisecond
+	p.chooseBest(now)
+	b.mu.Lock()
+	b.peers[k] = p
+	b.mu.Unlock()
+
+	b.onNetworkChange()
+
+	if addr, ok := p.directAddr(now); !ok || addr != lan {
+		t.Fatalf("direct path dropped on a network change: %v %v", addr, ok)
+	}
+	// It is still dropped when it stops answering.
+	if _, ok := p.directAddr(now.Add(TrustWindow + time.Millisecond)); ok {
+		t.Fatal("unanswered path still trusted after the trust window")
+	}
+}

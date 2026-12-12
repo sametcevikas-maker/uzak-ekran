@@ -38,21 +38,28 @@ func (b *Bind) maybeRefreshEndpoints(now time.Time) {
 	}
 }
 
-// onNetworkChange drops direct paths (they may be gone) so that traffic
-// uses DERP until discovery finds paths on the new network.
+// onNetworkChange re-verifies every active peer's paths at once. A direct
+// path is kept: it still has to answer within TrustWindow, so a path that
+// the change really broke falls back to DERP within that time, while one
+// that still works (most changes are an unrelated adapter, a temporary IPv6
+// address or a Teredo address coming and going) is not interrupted. The
+// field test saw paths reset and traffic hop over DERP ten times in half an
+// hour on a PC whose network never changed.
 func (b *Bind) onNetworkChange() {
 	b.mu.Lock()
 	var active []PeerConfig
 	now := time.Now()
 	for k, p := range b.peers {
-		p.resetPaths()
 		if p.active(now) {
 			p.lastDiscovery = now
+			p.lastHeartbeat = now
 			active = append(active, PeerConfig{NodeKey: k})
 		}
 	}
 	b.mu.Unlock()
 	for _, p := range active {
+		// discover pings every candidate, the current path included, and
+		// sends our new candidates through DERP.
 		b.discover(p.NodeKey)
 	}
 }
