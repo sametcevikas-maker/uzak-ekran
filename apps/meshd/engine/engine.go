@@ -44,8 +44,9 @@ type Config struct {
 	// IncludeLoopback advertises loopback candidates (several nodes on one
 	// machine).
 	IncludeLoopback bool
-	// MeshPrefixes are never advertised as candidates; defaults to the
-	// CGNAT range and the mesh ULA range.
+	// MeshPrefixes are never used as direct path candidates (ours or a
+	// peer's); defaults to the CGNAT range, the mesh ULA range and
+	// Tailscale's ULA range.
 	MeshPrefixes []netip.Prefix
 
 	// Filter, when set, applies the control plane's ACL to packets from
@@ -95,7 +96,16 @@ type Engine struct {
 var (
 	CGNATPrefix   = netip.MustParsePrefix("100.64.0.0/10")
 	MeshULAPrefix = netip.MustParsePrefix("fd7a:7a6b:6d73::/48")
+	// TailscaleULAPrefix holds Tailscale's IPv6 addresses. A "direct" path
+	// to such an address runs inside the Tailscale tunnel (seen in the
+	// two-PC field test), so it is never a candidate either.
+	TailscaleULAPrefix = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
 )
+
+// DefaultMeshPrefixes is Config.MeshPrefixes when it is nil.
+func DefaultMeshPrefixes() []netip.Prefix {
+	return []netip.Prefix{CGNATPrefix, MeshULAPrefix, TailscaleULAPrefix}
+}
 
 // NewNetstack starts an Engine whose network stack runs in this process
 // (gVisor netstack): no TUN device and no administrator rights are needed.
@@ -136,7 +146,7 @@ func New(cfg Config, tdev tun.Device) (*Engine, error) {
 		logf = func(string, ...any) {}
 	}
 	if cfg.MeshPrefixes == nil {
-		cfg.MeshPrefixes = []netip.Prefix{CGNATPrefix, MeshULAPrefix}
+		cfg.MeshPrefixes = DefaultMeshPrefixes()
 	}
 	if cfg.Filter != nil {
 		tdev = filter.Wrap(tdev, cfg.Filter)

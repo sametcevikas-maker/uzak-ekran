@@ -12,7 +12,7 @@ tahminleri için: **[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-1
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan (tahmin) |
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; NAT saha testi kaldı | 1-2 gün |
+| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; iki PC arası NAT saha testi geçti | 2-3 gün |
 | 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 | 🟡 Windows, VP8 çalışıyor; H.264 donanım yok | ~1-1,5 hafta |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -179,7 +179,8 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [x] ACL: etiket/düğüm/CIDR kuralları, meshd'de durum takipli paket filtresi (subnet router ve exit node yok)
 - [x] Sağlık ölçümleri: meshd Prometheus `/metrics` (yol, gecikme, bayt, DERP/control durumu)
 - [x] Paketleme: Windows tek dosya ajan zip'i (`apps/agent-windows/paketle.ps1`), Linux/macOS tar.gz + systemd servisi (`apps/meshd/scripts/paketle.sh`); msi/deb/rpm ve imzalama yok
-- [ ] İki gerçek PC arası NAT arkasından saha testi; macOS cihazda deneme
+- [x] İki gerçek PC arası NAT arkasından saha testi (12 Ara: ev ağı ↔ telefon hotspot'u doğrudan yol ~115 ms, UDP kapanınca DERP'e 1,6 sn; betikler `apps/meshd/scripts/saha`)
+- [ ] macOS cihazda deneme; boş ACL = reddet; tek kullanımlık kayıt anahtarı
 
 ### 🟡 Faz 2: Remote Desktop Core (plan: Hafta 6-10 · gerçek: 1-7 Ara 2026)
 - [x] Capture Pipeline Abstraction

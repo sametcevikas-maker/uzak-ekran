@@ -75,8 +75,9 @@ type Options struct {
 	// IncludeLoopback advertises loopback addresses as candidates (for
 	// several nodes on one machine, as in tests).
 	IncludeLoopback bool
-	// ExcludePrefixes are never advertised as candidates (the mesh's own
-	// address ranges, so that a peer is never reached through the tunnel).
+	// ExcludePrefixes are never candidates, neither advertised nor taken
+	// from a peer's CallMeMaybe (the mesh's own address ranges, and other
+	// overlay networks, so that a peer is never reached through a tunnel).
 	ExcludePrefixes []netip.Prefix
 	// Logf logs; nil discards.
 	Logf func(format string, args ...any)

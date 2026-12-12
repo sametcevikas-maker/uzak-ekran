@@ -1,7 +1,7 @@
 # Mesh Remote Desktop - Proje Yol Haritası
 ## AnyDesk + Tailscale + Synergy Hibriti
 
-> **Son güncelleme:** 12 Aralık 2026 · Faz 1: meshd ajanın içinde, mesh varsayılan açık; `/metrics`, `meshctl`, Linux/macOS paketleri
+> **Son güncelleme:** 12 Aralık 2026 · Faz 1: iki PC arası NAT saha testi yapıldı (doğrudan yol + DERP yedeği gerçek ağda çalıştı)
 >
 > Bu belge kodun gerçek durumuna göre güncellendi. Her fazda ilk plandaki süre,
 > gerçekleşen tarih ve kalan iş için tahmin yan yana verilir.
@@ -25,7 +25,9 @@
   çalışıyor. Control plane'den kayıt, adres, eş listesi ve ACL alıyor; ACL düğümde paket
   filtresiyle uygulanıyor. Windows'ta Wintun bağdaştırıcısıyla çalışıyor; `meshd.exe` ajanın
   içinde geliyor ve mesh varsayılan açık (ajan yönetici olarak çalışıyorsa). Linux için
-  systemd servisli arşiv var. Gerçek NAT arkasında iki PC arası saha testi kaldı.
+  systemd servisli arşiv var. 12 Aralık'ta paketli ajanla iki PC arasında saha testi yapıldı:
+  ev ağı ile telefon hotspot'u arasında NAT delinerek doğrudan yol kuruldu (~115 ms), UDP
+  engellenince 1,6 sn'de DERP'e geçti, açılınca 1 sn'de doğrudan yola döndü.
 - **Video:** 10 Aralık'ta taslak sınıflarla bozulan görüntü kodlama 12 Aralık'ta (PR #12)
   düzeltildi; ajan yeniden libvpx ile gerçek VP8 kodluyor. MediaFoundation H.264 donanım
   kodlayıcısı henüz yazılmadı, iki PC arasında tarayıcıda uçtan uca görüntü testi
@@ -45,7 +47,7 @@
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan iş (tahmin) |
 |-----|----------|-------------|-------|-------------------|
 | **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme) | 🟡 Windows ve Linux'ta uçtan uca ve paketli; NAT saha testi ve macOS kaldı | 1-2 gün (saha testi) |
+| **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme) | 🟡 Windows ve Linux'ta uçtan uca ve paketli, iki PC arası NAT saha testi geçti; macOS, boş ACL=reddet, tek kullanımlık kayıt anahtarı kaldı | 2-3 gün |
 | **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 düzeltmesi) | 🟡 Windows, VP8 çalışıyor; H.264 donanım yok | ~1-1,5 hafta (Windows) |
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -97,8 +99,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    ajanın SYSTEM servisi olarak çalışması gerekir.
 2. **Mesh VPN: saha testi ve varsayılan ACL.** `meshd.exe` ajanın içinde geliyor ve mesh
    varsayılan açık; ama ajan yönetici olarak (servis ya da yükseltilmiş) çalışmıyorsa mesh
-   kapalı kalır. Gerçek NAT'lar arkasında iki PC arası saha testi yapılmadı (ölçümler
-   loopback ve CI). Control plane'in varsayılan ACL'i herkesten herkese izin veriyor;
+   kapalı kalır. İki PC arası saha testi (12 Ara, `apps/meshd/scripts/saha`) doğrudan yolu
+   ve DERP yedeğini gerçek ağda doğruladı; hotspot tarafında her fazda ~%24 düzenli ping
+   kaybı görüldü, sebebi bulunmadı (yerel Wi-Fi olabilir). Hız testi yapılmadı. Control plane'in varsayılan ACL'i herkesten herkese izin veriyor;
    Windows'ta mesh bağdaştırıcısına gelen bağlantılar varsayılan olarak yalnız ping'e
    açık (`Agent:Mesh:WindowsFirewall`). Kayıt anahtarı tek kullanımlık değil. Mesh, control
    plane'de kayıt anahtarı (`UZEK_ENROLLMENT_KEY`) tanımlı değilse kapalıdır. macOS kodu
@@ -124,9 +127,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 3. **Faz 5 parçalarını bağla:** ses izi (2-3 gün), çoklu monitör akışı ve panelde monitör
    seçimi (3-5 gün), Wake-on-LAN'ı panelden tetikleme (1-2 gün).
 4. **Güvenlik temizliği:** depodaki özel anahtarı yenile ve kaldır.
-5. **Mesh VPN saha testi** (Faz 1): paketli ajanla iki gerçek PC arasında NAT arkasından
-   doğrudan yol ve DERP yedeği (1-2 gün); ardından varsayılan ACL'i "boşsa reddet" yapmak
-   ve tek kullanımlık kayıt anahtarı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md) takip işleri).
+5. **Mesh VPN** (Faz 1): saha testi yapıldı. Sırada varsayılan ACL'i "boşsa reddet" yapmak
+   ve tek kullanımlık kayıt anahtarı (1-2 gün), hotspot'taki düzenli ping kaybını ve mesh
+   üzerinden hızı ölçmek ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md) takip işleri).
 6. **Kalıcı depolama:** control plane node kaydını PostgreSQL'e taşı.
 
 ---
@@ -227,25 +230,25 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ---
 
-### FAZ 1: Core Mesh VPN — 🟡 Windows ve Linux'ta çalışıyor ve paketli, saha testi kaldı
+### FAZ 1: Core Mesh VPN — 🟡 Windows ve Linux'ta çalışıyor ve paketli, NAT saha testi geçti
 
-**İlk plan:** Hafta 3-5 · **Gerçekleşen:** 10-11 Aralık 2026 C# iskeleti (hiç paket taşımadı); 12 Aralık'ta Go `meshd` + resmi wireguard-go ile yeniden yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)), control plane'e bağlandı, Windows ajanına gömüldü (PR #13-#16) · **Kalan:** 1-2 gün saha testi
+**İlk plan:** Hafta 3-5 · **Gerçekleşen:** 10-11 Aralık 2026 C# iskeleti (hiç paket taşımadı); 12 Aralık'ta Go `meshd` + resmi wireguard-go ile yeniden yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)), control plane'e bağlandı, Windows ajanına gömüldü (PR #13-#16), iki PC arası saha testi yapıldı · **Kalan:** 2-3 gün (boş ACL=reddet, tek kullanımlık kayıt anahtarı, macOS)
 
 | Görev | Açıklama | Teslimat | Durum |
 |-------|----------|----------|-------|
 | **1.1** | **Agent daemon** (Rust) - system service / launchd / Windows service | Background süreç, auto-start, log rotation | ✅ Windows servisi + ilk çalıştırma sihirbazı (C#); Linux/macOS yok |
 | **1.2** | **Network stack**: Virtual TUN adapter (Windows: Wintun, Linux: `tun`, macOS: `NetworkExtension`) | `mesh0` interface, IPv6 ULA (fd7a:...), route management | ✅ Windows Wintun (winipcfg ile adres, /32 eş rotaları, güvenlik duvarı kuralı, sabit adaptör GUID'i) ve Linux tun (iproute2); C# ajan meshd.exe'yi başlatıp token veriyor. macOS utun kodu denenmedi |
-| **1.3** | **P2P bağlantı yöneticisi**: ICE/STUN, NAT traversal, DERP fallback | Direct → Relay → Failed state machine | ✅ meshd magicbind: STUN, imzalı disco ping + CallMeMaybe ile NAT delme, DERP yedeği, WireGuard bekçisi; DERP sunucusu gerçek röle. Gerçek NAT'larda saha testi bekliyor |
+| **1.3** | **P2P bağlantı yöneticisi**: ICE/STUN, NAT traversal, DERP fallback | Direct → Relay → Failed state machine | ✅ meshd magicbind: STUN, imzalı disco ping + CallMeMaybe ile NAT delme, DERP yedeği, WireGuard bekçisi; DERP sunucusu gerçek röle. Saha testinde (ev ağı ↔ telefon hotspot'u) NAT delindi; Tailscale IPv6 aralığı aday dışı bırakıldı, ağ arayüzü değişince çalışan yol artık sıfırlanmıyor |
 | **1.4** | **Key rotation & session management** | Periodic rekey, seamless handover | ✅ WireGuard oturum yenileme (2 dk) wireguard-go'dan; yol değişiminde oturum kopmuyor. Düğüm anahtarları 90 günde sona erer, meshd süresi dolmadan kendisi döndürür; control plane anahtar ve adresleri yeniden başlatmada korur |
 | **1.5** | **ACL/Tailnet policy engine** | Tag-based ACL, subnet routers, exit nodes | 🟡 Etiket/düğüm/CIDR kurallı ACL control plane'de derlenir, meshd alıcı tarafta durum takipli paket filtresiyle uygular; etiketleri yalnız yönetici atar. Subnet router ve exit node yok |
 | **1.6** | **Health metrics & telemetry** (OpenTelemetry) | Latency, bandwidth, packet loss, connection type | ✅ meshd Prometheus `/metrics` (eş başına yol doğrudan/DERP, gecikme, bayt, el sıkışma; DERP ve control bağlantısı, filtre sayaçları) ve `meshctl status`; control plane OpenTelemetry + `/metrics`. Paket kaybı ölçülmüyor |
 | **1.7** | **Multi-platform build & packaging** | `.msi`, `.deb`, `.rpm`, `.pkg`, `.tar.gz` | 🟡 Windows: tek dosya ajan zip'i, meshd + wintun gömülü (`paketle.ps1`, CI artifact). Linux/macOS: `.tar.gz` + systemd servisi + `kur.sh` (CI'da servis olarak kurulup deneniyor). msi/deb/rpm/pkg ve imzalama yok |
 
-**Kritik Başarı Kriterleri:** (henüz ölçülmedi)
+**Kritik Başarı Kriterleri:** (12 Aralık saha testi, iki Windows PC)
 - ⬜ 3 platformda (Win/Linux/macOS) agent çalışıyor
-- ⬜ P2P bağlantı %95+ başarılı (local LAN, same NAT, different NAT)
-- 🟡 DERP fallback < 2 sn geçiş (netstack testinde 1,1-1,2 sn; gerçek ağda ölçülmedi)
-- ⬜ Reconnection < 500ms after network change
+- 🟡 P2P bağlantı: aynı LAN, aynı NAT (hairpin) ve farklı NAT (ev ↔ hotspot) denemelerinin hepsinde doğrudan yol kuruldu; tek deneme, oran ölçülmedi
+- ✅ DERP fallback < 2 sn geçiş (gerçek ağda 1,4-1,6 sn; geri dönüş 1,0 sn)
+- ⬜ Reconnection < 500ms after network change (ev Wi-Fi'ından hotspot'a geçişte ~6 sn kesinti)
 
 ---
 

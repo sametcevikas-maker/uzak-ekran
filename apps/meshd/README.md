@@ -31,6 +31,11 @@ Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içind
 - Kayıt anahtarı tek kullanımlık değil ve süresi dolmaz; Linux düğümünün yapılandırmasında kalır.
 - Varsayılan mesh ACL'i herkesten herkese izin verir (kural listesi boşsa da izin):
   gerçek kurulumda `policy` ile daraltın.
+- Ağ değişiminde (ör. Wi-Fi'dan hotspot'a) kesinti saha testinde ~6 sn sürdü.
+- Docker köprüsü gibi yerel arayüzlerin STUN/aday adresleri de ilan edilir; `UZEK_DERP_URL`
+  STUN portunu her zaman 3478 kabul eder.
+
+İki gerçek PC ile saha testi betikleri ve ölçüm yöntemi: [scripts/saha/BENIOKU.md](scripts/saha/BENIOKU.md).
 
 ## Derleme ve test
 
