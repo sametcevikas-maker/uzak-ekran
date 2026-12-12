@@ -84,6 +84,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    bağlı değil, bit hızı ayardaki sabit değerde (varsayılan 8000 kbps) kalıyor. Ajan
    ömrü boyunca tek bir `RTCPeerConnection` kullanıyor; panel bağlantısı kapanıp yeniden
    açılınca ikinci oturum için ajanı yeniden başlatmak gerekebilir (doğrulanmalı).
+   Ekran kilitliyken ve UAC penceresi açıkken izleyici gerçek ekran yerine test desenini
+   görür; kilit açılınca ajan gerçek ekrana kendisi döner. Kilit ekranını göstermek için
+   ajanın SYSTEM servisi olarak çalışması gerekir.
 2. **Mesh VPN el sıkışması simüle ediliyor.** `MeshVpnManager` WireGuard el sıkışmasını
    ağa göndermeden "başarılı" sayıyor; Windows/Linux/macOS WireGuard katmanları taslak.
 3. **Bağlanmamış Faz 5 parçaları.** Ses yakalama ve Opus kodlayıcı WebRTC'ye ses izi
