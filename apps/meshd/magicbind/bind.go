@@ -111,6 +111,7 @@ type Bind struct {
 	byDisco   map[key.Public]*peer
 	endpoints map[key.Public]*Endpoint
 	derps     map[string]*derpConn
+	derpKeys  map[string]key.Public // pinned relay keys by URL
 	stunTx    map[stun.TxID]string
 	reflexive map[string]netip.AddrPort
 	localEPs  []netip.AddrPort
@@ -165,6 +166,23 @@ func New(opts Options) *Bind {
 	b.wg.Add(1)
 	go b.run()
 	return b
+}
+
+// SetDERPServerKeys pins relay keys by URL. New connections to a relay
+// with a pinned key fail unless the relay presents that key.
+func (b *Bind) SetDERPServerKeys(keys map[string]key.Public) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.derpKeys = make(map[string]key.Public, len(keys))
+	for u, k := range keys {
+		b.derpKeys[u] = k
+	}
+}
+
+func (b *Bind) derpServerKey(url string) key.Public {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.derpKeys[url]
 }
 
 // NodeKey returns the node's public key.

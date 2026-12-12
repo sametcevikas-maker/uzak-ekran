@@ -19,6 +19,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun/netstack"
 
 	"uzek.local/derp/key"
+	"uzek.local/meshd/filter"
 	"uzek.local/meshd/magicbind"
 )
 
@@ -46,6 +47,10 @@ type Config struct {
 	// MeshPrefixes are never advertised as candidates; defaults to the
 	// CGNAT range and the mesh ULA range.
 	MeshPrefixes []netip.Prefix
+
+	// Filter, when set, applies the control plane's ACL to packets from
+	// peers (nil lets every packet from a configured peer in).
+	Filter *filter.Filter
 
 	Logf func(format string, args ...any)
 	// Verbose enables wireguard-go's verbose log.
@@ -118,6 +123,9 @@ func New(cfg Config, tdev tun.Device) (*Engine, error) {
 	if cfg.MeshPrefixes == nil {
 		cfg.MeshPrefixes = []netip.Prefix{CGNATPrefix, MeshULAPrefix}
 	}
+	if cfg.Filter != nil {
+		tdev = filter.Wrap(tdev, cfg.Filter)
+	}
 	var tlsCfg *tls.Config
 	if cfg.DERPInsecure {
 		tlsCfg = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // opt-in for self-signed test relays
@@ -180,6 +188,16 @@ func (e *Engine) NodeKey() key.Public { return e.bind.NodeKey() }
 
 // DiscoKey returns the node's public disco key.
 func (e *Engine) DiscoKey() key.Public { return e.bind.DiscoKey() }
+
+// Addresses returns the node's mesh addresses.
+func (e *Engine) Addresses() []netip.Prefix { return slices.Clone(e.cfg.Addresses) }
+
+// LocalEndpoints returns the addresses peers may reach this node at
+// (interface addresses and the STUN-discovered public address).
+func (e *Engine) LocalEndpoints() []netip.AddrPort { return e.bind.LocalEndpoints() }
+
+// SetDERPServerKeys pins relay keys by URL.
+func (e *Engine) SetDERPServerKeys(keys map[string]key.Public) { e.bind.SetDERPServerKeys(keys) }
 
 // SetPeers replaces the peer set. Existing WireGuard sessions of peers that
 // stay are kept.

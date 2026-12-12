@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
@@ -30,6 +31,7 @@ import (
 	"uzek.local/control-plane/internal/auth"
 	"uzek.local/control-plane/internal/config"
 	"uzek.local/control-plane/internal/derp"
+	"uzek.local/control-plane/internal/mesh"
 	"uzek.local/control-plane/internal/node"
 	"uzek.local/control-plane/internal/policy"
 	"uzek.local/control-plane/internal/telemetry"
@@ -859,6 +861,21 @@ func main() {
 
 	// Initialize policy engine
 	policyEngine := policy.NewEngine(cfg.Policy, log)
+	if err := mesh.ValidateRules(cfg.Policy.DefaultACL); err != nil {
+		log.Fatalw("Invalid policy.default_acl", "error", err)
+	}
+	policyEngine.SetValidator(mesh.ValidateRules)
+
+	// Mesh VPN state (meshd login, long poll, DERP verification)
+	meshStore, err := newMeshStore(cfg, registry, policyEngine)
+	if err != nil {
+		log.Fatalw("Invalid mesh configuration", "error", err)
+	}
+	registry.SetOnDelete(meshStore.Remove)
+	policyEngine.SetOnChange(meshStore.Changed)
+	if cfg.Mesh.DERPVerifyKey == "" {
+		log.Infow("Mesh DERP verification is off (set UZEK_DERP_VERIFY_KEY on the control plane and the DERP servers to turn it on)")
+	}
 
 	// Initialize auth manager
 	authMgr := auth.NewManager(cfg.Auth, log)
@@ -1318,14 +1335,14 @@ func main() {
 		api.GET("/derp/map", derp.GetMapHandler(derpMap))
 	}
 
-	// Mesh VPN API: requires node token
-	node.RegisterMeshRoutes(api, &node.MeshHandlerConfig{
-		Registry:     registry,
-		DERPMap:      derpMap,
-		PolicyEngine: policyEngine,
-		AuthMgr:      authMgr,
-		Log:          log,
-		Config:       cfg,
+	// Mesh VPN API (see internal/mesh): node token, DERP verify key, or
+	// panel user depending on the route.
+	mesh.RegisterRoutes(router.Group("/api/v1"), mesh.HandlerOptions{
+		Store:         meshStore,
+		AuthMgr:       authMgr,
+		Log:           log,
+		PollTimeout:   cfg.Mesh.PollTimeout,
+		DERPVerifyKey: cfg.Mesh.DERPVerifyKey,
 	})
 
 	// Management API: panel users only
@@ -1426,4 +1443,32 @@ func socketIOToken(h *socket.Handshake) string {
 		return vals[0]
 	}
 	return ""
+}
+
+// newMeshStore builds the mesh state from the configuration.
+func newMeshStore(cfg *config.Config, registry *node.Registry, policyEngine *policy.Engine) (*mesh.Store, error) {
+	var v4, v6 netip.Prefix
+	var err error
+	if cfg.Mesh.IPv4Prefix != "" {
+		if v4, err = netip.ParsePrefix(cfg.Mesh.IPv4Prefix); err != nil {
+			return nil, fmt.Errorf("mesh.ipv4_prefix: %w", err)
+		}
+	}
+	if cfg.Mesh.IPv6Prefix != "" {
+		if v6, err = netip.ParsePrefix(cfg.Mesh.IPv6Prefix); err != nil {
+			return nil, fmt.Errorf("mesh.ipv6_prefix: %w", err)
+		}
+	}
+	derpMap := mesh.DERPMapFromConfig(cfg.DERP)
+	return mesh.NewStore(mesh.Options{
+		IPv4Prefix:    v4,
+		IPv6Prefix:    v6,
+		NodeKeyExpiry: cfg.Mesh.NodeKeyExpiry,
+		Lookup: func(id string) (mesh.NodeMeta, bool) {
+			name, hostname, tags, ok := registry.Meta(id)
+			return mesh.NodeMeta{Name: name, Hostname: hostname, Tags: tags}, ok
+		},
+		Rules:   policyEngine.Rules,
+		DERPMap: func() *mesh.DERPMap { return derpMap },
+	})
 }

@@ -35,6 +35,19 @@ type Config struct {
 	// StatusAddr is the local HTTP API (status, ping); empty disables it.
 	StatusAddr string `json:"status_addr"`
 
+	// ControlURL is the control plane's base URL (for example
+	// https://control.example.com). With it, addresses and peers come from
+	// the control plane and Addresses/Peers must be empty.
+	ControlURL string `json:"control_url"`
+	// EnrollmentKey is sent when meshd registers itself
+	// (UZEK_ENROLLMENT_KEY overrides it).
+	EnrollmentKey string `json:"enrollment_key"`
+	// TokenFile, when set, holds a node token written by the Windows agent;
+	// meshd then does not register itself.
+	TokenFile string `json:"token_file"`
+	// Hostname reported to the control plane (default: the OS hostname).
+	Hostname string `json:"hostname"`
+
 	Peers []PeerConfig `json:"peers"`
 }
 
@@ -66,13 +79,40 @@ func Load(path string) (*Config, error) {
 	if c.TUN != "userspace" {
 		return nil, fmt.Errorf("tun %q is not supported by this build (use \"userspace\")", c.TUN)
 	}
+	if v := os.Getenv("UZEK_ENROLLMENT_KEY"); v != "" {
+		c.EnrollmentKey = v
+	}
+	if c.Hostname == "" {
+		c.Hostname, _ = os.Hostname()
+	}
+	if c.ControlURL != "" {
+		switch {
+		case len(c.Addresses) > 0 || len(c.Peers) > 0:
+			return nil, errors.New("with control_url, addresses and peers come from the control plane; remove them")
+		case c.StateDir == "":
+			return nil, errors.New("control_url needs a state_dir (node identity and rotated keys are kept there)")
+		case c.PrivateKey != "":
+			return nil, errors.New("with control_url the node key rotates; keep it in state_dir instead of private_key")
+		}
+		return &c, nil
+	}
 	if len(c.Addresses) == 0 {
-		return nil, errors.New("addresses: at least one mesh address is required")
+		return nil, errors.New("addresses: at least one mesh address is required (or set control_url)")
 	}
 	if c.DERPURL == "" {
 		return nil, errors.New("derp_url is required (peers find each other through DERP)")
 	}
 	return &c, nil
+}
+
+// SaveNodeKey stores a rotated node key in StateDir.
+func (c *Config) SaveNodeKey(k key.Private) error {
+	path := filepath.Join(c.StateDir, "node.key")
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, []byte(k.String()+"\n"), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // Prefixes parses Addresses.

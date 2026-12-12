@@ -1,0 +1,154 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"uzek.local/derp/key"
+	"uzek.local/meshd/engine"
+)
+
+type staticToken string
+
+func (s staticToken) Token(context.Context) (string, error) { return string(s), nil }
+func (staticToken) Invalidate()                             {}
+
+// fakeControl refuses the first login with key_expired, then serves a map
+// with one peer; polls time out quickly.
+type fakeControl struct {
+	mu        sync.Mutex
+	logins    []LoginRequest
+	polls     int
+	peerNode  key.Public
+	peerDisco key.Public
+}
+
+func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "Bearer tok" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch r.URL.Path {
+	case "/api/v1/mesh/login":
+		var req LoginRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.logins = append(f.logins, req)
+		if len(f.logins) == 1 {
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]string{"error": "expired", "code": "key_expired"})
+			return
+		}
+		json.NewEncoder(w).Encode(NetMap{
+			Version: 7,
+			Self:    &SelfNode{NodeID: "n1", Name: "n1", Addresses: []string{"100.64.0.1/32"}, NodeKey: req.NodeKey, KeyExpiry: time.Now().Add(time.Hour)},
+			Peers: []PeerNode{{
+				NodeID: "n2", Name: "n2", NodeKey: f.peerNode.String(), DiscoKey: f.peerDisco.String(),
+				Addresses: []string{"100.64.0.2/32"}, AllowedIPs: []string{"100.64.0.2/32"}, HomeDERP: 1,
+			}},
+			DERPMap:      &DERPMap{HomeRegion: 1, Regions: []DERPRegion{{RegionID: 1, Nodes: []DERPNode{{URL: "ws://127.0.0.1:1/derp"}}}}},
+			PacketFilter: []FilterRule{{Action: "accept", Src: []string{"100.64.0.2/32"}, Proto: "icmp"}},
+		})
+	case "/api/v1/mesh/poll":
+		f.polls++
+		time.Sleep(20 * time.Millisecond)
+		json.NewEncoder(w).Encode(NetMap{Version: 7, Unchanged: true})
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func TestNodeRotatesExpiredKeyAndAppliesMap(t *testing.T) {
+	fc := &fakeControl{peerNode: key.NewPrivate().Public(), peerDisco: key.NewPrivate().Public()}
+	srv := httptest.NewServer(fc)
+	defer srv.Close()
+
+	first := key.NewPrivate()
+	var saved []key.Private
+	var engines []*engine.Engine
+	var mu sync.Mutex
+	n := New(Options{
+		Client:      &Client{BaseURL: srv.URL, Tokens: staticToken("tok")},
+		NodeKey:     first,
+		DiscoKey:    key.NewPrivate(),
+		SaveNodeKey: func(k key.Private) error { mu.Lock(); saved = append(saved, k); mu.Unlock(); return nil },
+		StateDir:    t.TempDir(),
+		Hostname:    "test",
+		NewEngine: func(c engine.Config) (*engine.Engine, error) {
+			e, _, err := engine.NewNetstack(c)
+			if err == nil {
+				mu.Lock()
+				engines = append(engines, e)
+				mu.Unlock()
+			}
+			return e, err
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- n.Run(ctx) }()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for n.State().Peers != 1 || !n.State().Connected {
+		if time.Now().After(deadline) {
+			t.Fatalf("map not applied: %+v", n.State())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(saved) != 1 || len(fc.logins) < 2 {
+		t.Fatalf("saved %d keys, %d logins", len(saved), len(fc.logins))
+	}
+	if fc.logins[0].NodeKey != first.Public().String() || fc.logins[1].NodeKey != saved[0].Public().String() {
+		t.Fatal("second login did not use the rotated key")
+	}
+	if len(engines) != 1 || engines[0].NodeKey() != saved[0].Public() {
+		t.Fatal("engine not started with the rotated key")
+	}
+	st := engines[0].Status()
+	if len(st.Peers) != 1 || st.Peers[0].NodeKey != fc.peerNode || st.Peers[0].DERP != "ws://127.0.0.1:1/derp" {
+		t.Fatalf("engine peers: %+v", st.Peers)
+	}
+	if fc.polls == 0 {
+		t.Fatal("never polled")
+	}
+}
+
+func TestResolveDERP(t *testing.T) {
+	pin := key.NewPrivate().Public()
+	m := &DERPMap{
+		HomeRegion:  1,
+		STUNServers: []string{"stun.example:3478"},
+		Regions: []DERPRegion{
+			{RegionID: 1, Nodes: []DERPNode{{URL: "wss://a/derp", STUN: "a:3478", Insecure: true}}},
+			{RegionID: 2, Nodes: []DERPNode{{URL: "wss://b/derp", PublicKey: pin.String()}}},
+		},
+	}
+	n := New(Options{})
+	v := n.resolveDERP(m)
+	if v.home != "wss://a/derp" || v.homeRegion != 1 || !v.insecure || v.keys["wss://b/derp"] != pin {
+		t.Fatalf("%+v", v)
+	}
+	n = New(Options{DERPURL: "wss://b/derp"})
+	v = n.resolveDERP(m)
+	if v.home != "wss://b/derp" || v.homeRegion != 2 || v.insecure {
+		t.Fatalf("override: %+v", v)
+	}
+	p, err := toEnginePeer(PeerNode{NodeKey: pin.String(), DiscoKey: pin.String(), AllowedIPs: []string{"100.64.0.5/32"}, HomeDERP: 1}, v)
+	if err != nil || p.DERP != "wss://a/derp" {
+		t.Fatalf("peer on another relay: %+v %v", p, err)
+	}
+}

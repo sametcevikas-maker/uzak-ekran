@@ -1,0 +1,149 @@
+package mesh
+
+import (
+	"crypto/subtle"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
+	"uzek.local/control-plane/internal/auth"
+)
+
+// HandlerOptions configures the mesh HTTP API.
+type HandlerOptions struct {
+	Store   *Store
+	AuthMgr *auth.Manager
+	Log     *zap.SugaredLogger
+	// PollTimeout is how long a poll waits for a change. It must stay
+	// below the HTTP server's write timeout.
+	PollTimeout time.Duration
+	// DERPVerifyKey authenticates DERP servers on /mesh/derp/verify; empty
+	// disables that endpoint.
+	DERPVerifyKey string
+}
+
+const maxBody = 64 << 10
+
+// RegisterRoutes mounts the mesh API on g (the /api/v1 group, without
+// authentication middleware):
+//
+//	POST /mesh/login         node token: keys, endpoints -> network map
+//	POST /mesh/poll          node token: long poll for a newer map
+//	POST /mesh/derp/verify   DERP servers (verify key)
+//	GET  /mesh/nodes         panel users: every node's mesh state
+func RegisterRoutes(g *gin.RouterGroup, o HandlerOptions) {
+	if o.PollTimeout <= 0 {
+		o.PollTimeout = 20 * time.Second
+	}
+	// The HTTP server's write timeout is 30 s.
+	o.PollTimeout = min(o.PollTimeout, 25*time.Second)
+	nodes := g.Group("/mesh", o.AuthMgr.GinMiddleware(), auth.RequireKind(auth.KindNode))
+	nodes.POST("/login", loginHandler(o))
+	nodes.POST("/poll", pollHandler(o))
+
+	g.POST("/mesh/derp/verify", verifyHandler(o))
+
+	users := g.Group("/mesh", o.AuthMgr.GinMiddleware(), auth.RequireKind(auth.KindUser))
+	users.GET("/nodes", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"nodes": o.Store.List()})
+	})
+}
+
+func nodeID(c *gin.Context) string {
+	v, _ := c.Get(auth.CtxClaims)
+	if claims, ok := v.(*auth.Claims); ok {
+		return claims.NodeID
+	}
+	return ""
+}
+
+// writeError maps store errors to responses with a machine-readable code
+// that meshd acts on.
+func writeError(c *gin.Context, err error) {
+	status, code := http.StatusInternalServerError, "internal"
+	switch {
+	case errors.Is(err, ErrBadRequest):
+		status, code = http.StatusBadRequest, "bad_request"
+	case errors.Is(err, ErrNodeUnknown):
+		status, code = http.StatusUnauthorized, "node_unknown"
+	case errors.Is(err, ErrNotLoggedIn):
+		status, code = http.StatusPreconditionFailed, "login_required"
+	case errors.Is(err, ErrKeyInUse):
+		status, code = http.StatusConflict, "key_in_use"
+	case errors.Is(err, ErrKeyExpired):
+		status, code = http.StatusConflict, "key_expired"
+	case errors.Is(err, ErrPoolExhausted):
+		status, code = http.StatusServiceUnavailable, "pool_exhausted"
+	}
+	c.JSON(status, gin.H{"error": err.Error(), "code": code})
+}
+
+func bindJSON(c *gin.Context, v any) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBody)
+	if err := c.ShouldBindJSON(v); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body", "code": "bad_request"})
+		return false
+	}
+	return true
+}
+
+func loginHandler(o HandlerOptions) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req LoginRequest
+		if !bindJSON(c, &req) {
+			return
+		}
+		id := nodeID(c)
+		nm, err := o.Store.Login(id, req)
+		if err != nil {
+			if !errors.Is(err, ErrBadRequest) {
+				o.Log.Warnw("Mesh login refused", "node_id", id, "error", err)
+			}
+			writeError(c, err)
+			return
+		}
+		o.Log.Infow("Mesh login", "node_id", id, "addresses", nm.Self.Addresses, "peers", len(nm.Peers))
+		c.JSON(http.StatusOK, nm)
+	}
+}
+
+func pollHandler(o HandlerOptions) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req PollRequest
+		if !bindJSON(c, &req) {
+			return
+		}
+		nm, err := o.Store.Poll(c.Request.Context(), nodeID(c), req, o.PollTimeout)
+		if err != nil {
+			if c.Request.Context().Err() != nil {
+				return // client went away
+			}
+			writeError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, nm)
+	}
+}
+
+func verifyHandler(o HandlerOptions) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if o.DERPVerifyKey == "" {
+			c.JSON(http.StatusNotFound, gin.H{"error": "DERP verification is not enabled (set UZEK_DERP_VERIFY_KEY)"})
+			return
+		}
+		got, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(o.DERPVerifyKey)) != 1 {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid verify key"})
+			return
+		}
+		var req VerifyRequest
+		if !bindJSON(c, &req) {
+			return
+		}
+		c.JSON(http.StatusOK, o.Store.Verify(req.NodeKey))
+	}
+}

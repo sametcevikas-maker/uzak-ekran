@@ -1,8 +1,10 @@
 package config
 
 import (
-	"strings"
+	"net"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -13,12 +15,13 @@ type Config struct {
 	Auth      AuthConfig      `yaml:"auth"`
 	DERP      DERPConfig      `yaml:"derp"`
 	Policy    PolicyConfig    `yaml:"policy"`
+	Mesh      MeshConfig      `yaml:"mesh"`
 	Telemetry TelemetryConfig `yaml:"telemetry"`
 }
 
 type ServerConfig struct {
-	GRPCAddr string `yaml:"grpc_addr"`
-	HTTPAddr string `yaml:"http_addr"`
+	GRPCAddr string    `yaml:"grpc_addr"`
+	HTTPAddr string    `yaml:"http_addr"`
 	TLS      TLSConfig `yaml:"tls"`
 }
 
@@ -61,9 +64,9 @@ type DERPConfig struct {
 }
 
 type DERPRegion struct {
-	RegionID   int      `yaml:"region_id"`
-	RegionCode string   `yaml:"region_code"`
-	RegionName string   `yaml:"region_name"`
+	RegionID   int        `yaml:"region_id"`
+	RegionCode string     `yaml:"region_code"`
+	RegionName string     `yaml:"region_name"`
 	Nodes      []DERPNode `yaml:"nodes"`
 }
 
@@ -73,29 +76,52 @@ type DERPNode struct {
 	IPv4     string `yaml:"ipv4"`
 	IPv6     string `yaml:"ipv6"`
 	Insecure bool   `yaml:"insecure"` // For self-signed certs in dev
+	// URL is the relay's WebSocket URL (wss://host:port/derp). Empty:
+	// wss://<hostname>/derp.
+	URL string `yaml:"url"`
+	// STUN is the relay's STUN address (host:port). Empty: <hostname>:3478.
+	STUN string `yaml:"stun"`
+	// PublicKey pins the relay's key (its /healthz shows it). Optional.
+	PublicKey string `yaml:"public_key"`
+}
+
+// MeshConfig configures the mesh VPN API used by meshd.
+type MeshConfig struct {
+	// IPv4Prefix and IPv6Prefix are the mesh address ranges.
+	IPv4Prefix string `yaml:"ipv4_prefix"`
+	IPv6Prefix string `yaml:"ipv6_prefix"`
+	// NodeKeyExpiry is how long a node's WireGuard key is valid; meshd
+	// rotates it before then.
+	NodeKeyExpiry time.Duration `yaml:"node_key_expiry"`
+	// PollTimeout is how long a long poll waits for changes (keep it
+	// below the HTTP write timeout of 30 s).
+	PollTimeout time.Duration `yaml:"poll_timeout"`
+	// DERPVerifyKey lets DERP servers ask which node keys may use them.
+	// Overridden by UZEK_DERP_VERIFY_KEY. Empty disables the check.
+	DERPVerifyKey string `yaml:"derp_verify_key"`
 }
 
 type PolicyConfig struct {
-	DefaultACL      []ACLRule `yaml:"default_acl"`
-	TagOwners       map[string]string `yaml:"tag_owners"`
-	SubnetRouters   []string `yaml:"subnet_routers"`
-	ExitNodes       []string `yaml:"exit_nodes"`
+	DefaultACL    []ACLRule         `yaml:"default_acl"`
+	TagOwners     map[string]string `yaml:"tag_owners"`
+	SubnetRouters []string          `yaml:"subnet_routers"`
+	ExitNodes     []string          `yaml:"exit_nodes"`
 }
 
 type ACLRule struct {
-	Action   string   `yaml:"action"` // accept, deny
-	Src      []string `yaml:"src"`    // tags, CIDRs
-	Dst      []string `yaml:"dst"`    // tags, CIDRs
-	Ports    []string `yaml:"ports"`  // port ranges
+	Action   string   `yaml:"action"`   // accept, deny
+	Src      []string `yaml:"src"`      // tags, CIDRs
+	Dst      []string `yaml:"dst"`      // tags, CIDRs
+	Ports    []string `yaml:"ports"`    // port ranges
 	Protocol string   `yaml:"protocol"` // tcp, udp, icmp
 }
 
 type TelemetryConfig struct {
-	Enabled        bool   `yaml:"enabled"`
-	ServiceName    string `yaml:"service_name"`
-	OTLPEndpoint   string `yaml:"otlp_endpoint"`
-	MetricsPort    int    `yaml:"metrics_port"`
-	SamplingRate   float64 `yaml:"sampling_rate"`
+	Enabled      bool    `yaml:"enabled"`
+	ServiceName  string  `yaml:"service_name"`
+	OTLPEndpoint string  `yaml:"otlp_endpoint"`
+	MetricsPort  int     `yaml:"metrics_port"`
+	SamplingRate float64 `yaml:"sampling_rate"`
 }
 
 func Load(path string) (*Config, error) {
@@ -131,6 +157,23 @@ func (c *Config) applyEnv() {
 	}
 	if v := os.Getenv("UZEK_REQUIRE_NODE_SIGNATURE"); v != "" {
 		c.Auth.RequireNodeSignature = v == "1" || strings.EqualFold(v, "true")
+	}
+	if v := os.Getenv("UZEK_DERP_VERIFY_KEY"); v != "" {
+		c.Mesh.DERPVerifyKey = v
+	}
+	// UZEK_DERP_URL sets the address clients use for the default region's
+	// first relay (for example wss://derp.example.com:8081/derp); its STUN
+	// address becomes the same host on port 3478.
+	if v := os.Getenv("UZEK_DERP_URL"); v != "" {
+		for i := range c.DERP.Regions {
+			if c.DERP.Regions[i].RegionCode == c.DERP.DefaultRegion && len(c.DERP.Regions[i].Nodes) > 0 {
+				n := &c.DERP.Regions[i].Nodes[0]
+				n.URL = v
+				if u, err := url.Parse(v); err == nil && u.Hostname() != "" {
+					n.STUN = net.JoinHostPort(u.Hostname(), "3478")
+				}
+			}
+		}
 	}
 }
 
@@ -173,7 +216,7 @@ func Default() *Config {
 		},
 		Policy: PolicyConfig{
 			DefaultACL: []ACLRule{
-				{Action: "accept", Src: []string{"tag:owner"}, Dst: []string{"tag:owner"}, Ports: []string{"*"}},
+				{Action: "accept", Src: []string{"*"}, Dst: []string{"*"}, Ports: []string{"*"}},
 			},
 		},
 		Telemetry: TelemetryConfig{

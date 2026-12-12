@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-		"sync"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -59,6 +59,25 @@ type Registry struct {
 	byPubKey map[string]*Node
 	log      *zap.SugaredLogger
 	limiter  *rate.Limiter
+	onDelete func(nodeID string)
+}
+
+// SetOnDelete installs a callback run after a node is deleted.
+func (r *Registry) SetOnDelete(fn func(nodeID string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onDelete = fn
+}
+
+// Meta returns a copy of a node's name, hostname and tags.
+func (r *Registry) Meta(nodeID string) (name, hostname string, tags []string, ok bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	n, ok := r.nodes[nodeID]
+	if !ok {
+		return "", "", nil, false
+	}
+	return n.Name, n.Hostname, append([]string(nil), n.Tags...), true
 }
 
 func NewRegistry(log *zap.SugaredLogger) *Registry {
@@ -174,16 +193,20 @@ func (r *Registry) ListOnline() []*Node {
 
 func (r *Registry) Delete(nodeID string) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	node, ok := r.nodes[nodeID]
 	if !ok {
+		r.mu.Unlock()
 		return fmt.Errorf("node not found: %s", nodeID)
 	}
 
 	delete(r.nodes, nodeID)
 	delete(r.byPubKey, node.PublicKey)
+	onDelete := r.onDelete
+	r.mu.Unlock()
 	r.log.Infow("Node deleted", "id", nodeID)
+	if onDelete != nil {
+		onDelete(nodeID)
+	}
 	return nil
 }
 
@@ -219,21 +242,21 @@ var ErrPublicKeyTaken = errors.New("public key already registered under a differ
 // RegisterSimple registers a node without proto request
 func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) (*Node, error) {
 	node := &Node{
-		ID:            nodeID,
-		PublicKey:     publicKey,
-		Name:          nodeID,
-		Hostname:      hostname,
-		OS:            "windows",
-		Arch:          "amd64",
-		Version:       "1.0.0",
-		Endpoints:     []string{},
-		DERPRegion:    "",
-		Tags:          []string{},
-		Capabilities:  []string{},
-		Metadata:      map[string]string{},
-		RegisteredAt:  time.Now(),
-		LastSeen:      time.Now(),
-		Online:        true,
+		ID:           nodeID,
+		PublicKey:    publicKey,
+		Name:         nodeID,
+		Hostname:     hostname,
+		OS:           "windows",
+		Arch:         "amd64",
+		Version:      "1.0.0",
+		Endpoints:    []string{},
+		DERPRegion:   "",
+		Tags:         []string{},
+		Capabilities: []string{},
+		Metadata:     map[string]string{},
+		RegisteredAt: time.Now(),
+		LastSeen:     time.Now(),
+		Online:       true,
 	}
 
 	r.mu.Lock()
@@ -296,7 +319,7 @@ func (r *Registry) cleanupStaleNodes() {
 
 // WebSocket upgrader
 var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
+	CheckOrigin:     func(r *http.Request) bool { return true },
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
 }
