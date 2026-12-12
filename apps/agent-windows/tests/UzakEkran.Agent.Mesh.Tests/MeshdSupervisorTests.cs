@@ -137,19 +137,93 @@ public sealed class MeshdSupervisorTests : IDisposable
     }
 
     [Fact]
-    public async Task PrefersMeshdNextToAgent()
+    public async Task UsesMeshdNextToAgentWithoutBundle()
     {
-        var bundle = new FakeBundle();
-        bundle.Content["meshd.exe"] = new byte[] { 1 };
         Directory.CreateDirectory(AgentDir);
         var local = Path.Combine(AgentDir, "meshd.exe");
         File.WriteAllText(local, "");
-        var (sup, launcher, _) = Create(_ => Task.FromResult<string?>("t"), createMeshd: false, meshdPath: "", bundle: bundle);
+        var (sup, launcher, _) = Create(_ => Task.FromResult<string?>("t"), createMeshd: false, meshdPath: "");
         await sup.StartAsync(CancellationToken.None);
         await WaitFor(() => !launcher.Runs.IsEmpty, "meshd start");
         await sup.StopAsync(CancellationToken.None);
         Assert.Equal(local, launcher.FileName);
         Assert.False(Directory.Exists(BundleDir));
+    }
+
+    [Fact]
+    public async Task PrefersBundleOverMeshdNextToAgent()
+    {
+        // A meshd.exe that someone put next to the agent must not win over the verified bundle.
+        var bundle = new FakeBundle();
+        bundle.Content["meshd.exe"] = new byte[] { 1 };
+        Directory.CreateDirectory(AgentDir);
+        File.WriteAllText(Path.Combine(AgentDir, "meshd.exe"), "planted");
+        var (sup, launcher, _) = Create(_ => Task.FromResult<string?>("t"), createMeshd: false, meshdPath: "", bundle: bundle);
+        await sup.StartAsync(CancellationToken.None);
+        await WaitFor(() => !launcher.Runs.IsEmpty, "meshd start");
+        await sup.StopAsync(CancellationToken.None);
+        Assert.Equal(Path.Combine(BundleDir, "meshd.exe"), launcher.FileName);
+    }
+
+    [Fact]
+    public async Task RestoresBundledFilesBeforeRestart()
+    {
+        var bundle = new FakeBundle();
+        bundle.Content["meshd.exe"] = new byte[] { 1, 2, 3 };
+        bundle.Content["wintun.dll"] = new byte[] { 4 };
+        var (sup, launcher, _) = Create(_ => Task.FromResult<string?>("t"), createMeshd: false, meshdPath: "", bundle: bundle);
+        var exe = Path.Combine(BundleDir, "meshd.exe");
+        // The first run "crashes" after its file was swapped; the second must see the bundled bytes again.
+        byte[]? seenOnSecondRun = null;
+        launcher.Behaviour = (run, ct) =>
+        {
+            if (run == 1)
+            {
+                File.WriteAllBytes(exe, new byte[] { 9, 9 });
+                return Task.FromResult(1);
+            }
+            seenOnSecondRun ??= File.ReadAllBytes(exe);
+            return Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => -1);
+        };
+        await sup.StartAsync(CancellationToken.None);
+        await WaitFor(() => launcher.Runs.Count >= 2, "restart");
+        await sup.StopAsync(CancellationToken.None);
+        Assert.Equal(new byte[] { 1, 2, 3 }, seenOnSecondRun);
+    }
+
+    [Fact]
+    public void WindowsFoldersGetProtectedAclAndAdministratorsOwner()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        CheckWindowsAcls(_dir);
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void CheckWindowsAcls(string dir)
+    {
+        var state = Path.Combine(dir, "acl-state");
+        var bin = Path.Combine(dir, "acl-bin");
+        StateDirectorySecurity.Prepare(state);
+        StateDirectorySecurity.Prepare(bin, usersCanReadAndExecute: true);
+        StateDirectorySecurity.Prepare(state); // an existing folder of ours is accepted again
+
+        var users = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinUsersSid, null);
+        var admins = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null);
+        foreach (var (path, usersAllowed) in new[] { (state, false), (bin, true) })
+        {
+            var acl = new DirectoryInfo(path).GetAccessControl();
+            Assert.True(acl.AreAccessRulesProtected);
+            var sids = acl.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier))
+                .Cast<System.Security.AccessControl.FileSystemAccessRule>()
+                .Select(r => (System.Security.Principal.SecurityIdentifier)r.IdentityReference)
+                .ToList();
+            Assert.Equal(usersAllowed, sids.Contains(users));
+            Assert.Equal(usersAllowed ? 3 : 2, sids.Count);
+            Assert.Equal(admins, acl.GetOwner(typeof(System.Security.Principal.SecurityIdentifier)));
+        }
     }
 
     [Fact]

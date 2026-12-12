@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   meshd.exe ve meshctl.exe'yi derler, wintun.dll'i indirir; üçünü tek klasöre koyar.
 
@@ -57,7 +57,8 @@ try {
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $tmp)
     $dll = Join-Path $tmp "wintun\bin\amd64\wintun.dll"
     $sig = Get-AuthenticodeSignature $dll
-    if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -cnotmatch "WireGuard LLC") {
+    $imzalayan = if ($sig.SignerCertificate) { $sig.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) } else { "" }
+    if ($sig.Status -ne "Valid" -or $imzalayan -cne "WireGuard LLC") {
         throw "wintun.dll imzası doğrulanamadı: $($sig.Status) $($sig.SignerCertificate.Subject)"
     }
     Copy-Item $dll (Join-Path $Cikti "wintun.dll") -Force

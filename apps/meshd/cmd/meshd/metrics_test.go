@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
@@ -49,5 +51,28 @@ func TestMetrics(t *testing.T) {
 	writeMetrics(&b, "userspace", nil, nil, nil)
 	if !strings.Contains(b.String(), "uzakmesh_engine_up 0") || strings.Contains(b.String(), "uzakmesh_peers") {
 		t.Fatalf("no engine:\n%s", b.String())
+	}
+}
+
+func TestHostCheck(t *testing.T) {
+	h := hostCheck("127.0.0.1:41112", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	for host, want := range map[string]int{
+		"127.0.0.1:41112":        200,
+		"localhost:41112":        200,
+		"LOCALHOST":              200,
+		"[::1]:41112":            200,
+		"127.0.0.2":              200,
+		"evil.example.com":       403,
+		"evil.example.com:41112": 403,
+		"10.0.0.5:41112":         403,
+		"":                       403,
+	} {
+		r := httptest.NewRequest("GET", "/status", nil)
+		r.Host = host
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("Host %q: %d, want %d", host, w.Code, want)
+		}
 	}
 }

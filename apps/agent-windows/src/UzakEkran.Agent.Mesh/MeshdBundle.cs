@@ -68,28 +68,31 @@ public static class MeshdBundleExtractor
     }
 }
 
+/// <summary>The meshd.exe the agent runs and where it came from.</summary>
+public sealed record MeshdLocation(string Path, bool FromBundle);
+
 /// <summary>Decides which meshd.exe the agent runs.</summary>
 public static class MeshdLocator
 {
     public const string ExeName = "meshd.exe";
 
     /// <summary>
-    /// Where the bundled files are extracted: %ProgramFiles%\UzakEkran\mesh. Only
-    /// administrators can create or change files there, so a local user cannot plant a
-    /// meshd.exe that the agent then runs as SYSTEM (unlike %ProgramData%, where users
-    /// may create folders).
+    /// Where the bundled files are extracted: %ProgramFiles%\UzakEkran\mesh. The folder
+    /// gets a protected ACL (SYSTEM and Administrators full control, Users read and
+    /// execute, Administrators as owner), so a local user cannot plant or swap a
+    /// meshd.exe that the agent then runs as SYSTEM.
     /// </summary>
     public static string DefaultBundleDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "UzakEkran", "mesh");
 
     /// <summary>
-    /// The configured <see cref="MeshConfig.MeshdPath"/>; otherwise meshd.exe in
-    /// <paramref name="agentDirectory"/>; otherwise the bundled copy, extracted to
-    /// <paramref name="bundleDirectory"/>. Null when there is none, with the reason in
-    /// <paramref name="problem"/>; <paramref name="configured"/> tells whether the
-    /// missing file was asked for explicitly.
+    /// The configured <see cref="MeshConfig.MeshdPath"/>; otherwise the copy bundled into
+    /// the agent, extracted to <paramref name="bundleDirectory"/>; otherwise (builds
+    /// without a bundle) meshd.exe in <paramref name="agentDirectory"/>. Null when there
+    /// is none, with the reason in <paramref name="problem"/>; <paramref name="configured"/>
+    /// tells whether the missing file was asked for explicitly.
     /// </summary>
-    public static string? Find(MeshConfig config, string agentDirectory, string bundleDirectory, IMeshdBundle bundle,
+    public static MeshdLocation? Find(MeshConfig config, string agentDirectory, string bundleDirectory, IMeshdBundle bundle,
         out string? problem, out bool configured)
     {
         problem = null;
@@ -99,25 +102,32 @@ public static class MeshdLocator
         {
             if (File.Exists(explicitPath))
             {
-                return explicitPath;
+                return new MeshdLocation(explicitPath, FromBundle: false);
             }
             problem = $"{explicitPath} not found (Agent:Mesh:MeshdPath)";
             return null;
         }
 
+        if (bundle.Files.Contains(ExeName, StringComparer.Ordinal))
+        {
+            ExtractBundle(bundle, bundleDirectory);
+            return new MeshdLocation(Path.Combine(bundleDirectory, ExeName), FromBundle: true);
+        }
+
         var nextToAgent = Path.Combine(agentDirectory, ExeName);
         if (File.Exists(nextToAgent))
         {
-            return nextToAgent;
-        }
-
-        if (bundle.Files.Contains(ExeName, StringComparer.Ordinal))
-        {
-            MeshdBundleExtractor.Extract(bundle, bundleDirectory);
-            return Path.Combine(bundleDirectory, ExeName);
+            return new MeshdLocation(nextToAgent, FromBundle: false);
         }
 
         problem = "this agent build has no meshd.exe (package it with apps/agent-windows/paketle.ps1, or put meshd.exe and wintun.dll next to the agent)";
         return null;
+    }
+
+    /// <summary>Secures <paramref name="bundleDirectory"/> and writes the bundle into it (again: restores changed files).</summary>
+    public static void ExtractBundle(IMeshdBundle bundle, string bundleDirectory)
+    {
+        StateDirectorySecurity.Prepare(bundleDirectory, usersCanReadAndExecute: true);
+        MeshdBundleExtractor.Extract(bundle, bundleDirectory);
     }
 }

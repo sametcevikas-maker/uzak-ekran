@@ -63,6 +63,12 @@ func TestPingAndErrors(t *testing.T) {
 	if err := c.status(&b, false); err != nil || !strings.Contains(b.String(), "Eş yok") {
 		t.Fatalf("status: %v %q", err, b.String())
 	}
+	if err := c.ping(&b, "-f"); err == nil || !strings.Contains(err.Error(), "geçerli bir IP") {
+		t.Fatalf("ping with a flag as address: %v", err)
+	}
+	if got := clean("pc\x1b]0;x\x07\u202e1"); got != "pc?]0;x??1" {
+		t.Fatalf("clean: %q", got)
+	}
 	dead := &client{base: "http://127.0.0.1:1", http: &http.Client{Timeout: time.Second}}
 	if err := dead.status(&b, false); err == nil || !strings.Contains(err.Error(), "ulaşılamadı") {
 		t.Fatalf("dead meshd: %v", err)

@@ -40,7 +40,7 @@ public sealed class MeshdSupervisor : BackgroundService
     /// <summary>How often the token file is refreshed.</summary>
     internal TimeSpan TokenRefreshInterval { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>Folder searched for meshd.exe before the bundled copy.</summary>
+    /// <summary>Folder searched for meshd.exe when the agent has no bundled copy.</summary>
     internal string AgentDirectory { get; set; } = AppContext.BaseDirectory;
 
     /// <summary>Where the bundled meshd.exe, wintun.dll and meshctl.exe are extracted.</summary>
@@ -97,7 +97,8 @@ public sealed class MeshdSupervisor : BackgroundService
             return;
         }
 
-        string meshd, stateDir, tokenFile, configFile;
+        MeshdLocation meshd;
+        string stateDir, tokenFile, configFile;
         try
         {
             stateDir = _config.ResolveStateDirectory();
@@ -117,7 +118,7 @@ public sealed class MeshdSupervisor : BackgroundService
                 return;
             }
             meshd = found;
-            MeshdPath = meshd;
+            MeshdPath = meshd.Path;
             tokenFile = Path.Combine(stateDir, "node.token");
             configFile = Path.Combine(stateDir, "meshd.json");
             File.WriteAllText(configFile, MeshdConfigFile.Build(_config, controlUrl, stateDir, tokenFile, Environment.MachineName));
@@ -212,7 +213,7 @@ public sealed class MeshdSupervisor : BackgroundService
         }
     }
 
-    private async Task RunMeshdAsync(string meshd, string configFile, CancellationToken ct)
+    private async Task RunMeshdAsync(MeshdLocation meshd, string configFile, CancellationToken ct)
     {
         var args = new List<string> { "-config", configFile };
         if (_config.Verbose)
@@ -229,7 +230,12 @@ public sealed class MeshdSupervisor : BackgroundService
             int code;
             try
             {
-                code = await _launcher.RunAsync(meshd, args, line => _logger.LogInformation("meshd: {Line}", line), ct).ConfigureAwait(false);
+                if (meshd.FromBundle && Starts > 1)
+                {
+                    // Before each restart: the bundled files are rewritten if anything changed them.
+                    MeshdLocator.ExtractBundle(_bundle, BundleDirectory);
+                }
+                code = await _launcher.RunAsync(meshd.Path, args, line => _logger.LogInformation("meshd: {Line}", line), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

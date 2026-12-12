@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -88,14 +89,15 @@ func run(configPath string, verbose bool) error {
 
 	lv := &live{tun: cfg.TUN}
 	if cfg.StatusAddr != "" {
-		srv := &http.Server{Addr: cfg.StatusAddr, Handler: statusMux(lv), ReadHeaderTimeout: 5 * time.Second}
-		ln, err := net.Listen("tcp", cfg.StatusAddr)
-		if err != nil {
-			return fmt.Errorf("status API: %w", err)
+		srv := &http.Server{Addr: cfg.StatusAddr, Handler: hostCheck(cfg.StatusAddr, statusMux(lv)), ReadHeaderTimeout: 5 * time.Second}
+		if ln, err := net.Listen("tcp", cfg.StatusAddr); err != nil {
+			// The mesh works without it; meshctl and the agent's diagnostics do not.
+			log.Printf("status API: %v (running without it)", err)
+		} else {
+			log.Printf("status API on http://%s/status", ln.Addr())
+			go srv.Serve(ln)
+			defer srv.Close()
 		}
-		log.Printf("status API on http://%s/status", ln.Addr())
-		go srv.Serve(ln)
-		defer srv.Close()
 	}
 
 	if cfg.ControlURL != "" {
@@ -276,6 +278,29 @@ type statusResponse struct {
 	TUN     string         `json:"tun"`
 	Control *control.State `json:"control,omitempty"`
 	Filter  *filterStats   `json:"filter,omitempty"`
+}
+
+// hostCheck answers only requests whose Host is a loopback name or the
+// configured status address, so a web page cannot read the API through DNS
+// rebinding.
+func hostCheck(statusAddr string, h http.Handler) http.Handler {
+	ownHost, _, _ := net.SplitHostPort(statusAddr)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if hh, _, err := net.SplitHostPort(host); err == nil {
+			host = hh
+		}
+		host = strings.Trim(host, "[]")
+		ok := strings.EqualFold(host, "localhost") || (ownHost != "" && host == strings.Trim(ownHost, "[]"))
+		if ip, err := netip.ParseAddr(host); err == nil && ip.IsLoopback() {
+			ok = true
+		}
+		if !ok {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 type filterStats struct {

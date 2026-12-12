@@ -20,6 +20,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -28,6 +29,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"uzek.local/meshd/control"
 	"uzek.local/meshd/engine"
@@ -125,7 +127,7 @@ func (c *client) status(w io.Writer, raw bool) error {
 		return err
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(res.Body)
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody))
 	if err != nil {
 		return err
 	}
@@ -159,14 +161,14 @@ func printStatus(w io.Writer, st *status, now time.Time) {
 	if st.Control != nil {
 		name = st.Control.Name
 	}
-	fmt.Fprintf(w, "Bu düğüm:  %s %s  %s\n", name, strings.Join(addrs, " "), stack)
+	fmt.Fprintf(w, "Bu düğüm:  %s %s  %s\n", clean(name), strings.Join(addrs, " "), stack)
 	if st.Control != nil {
 		cs := st.Control
 		state := "bağlı"
 		if !cs.Connected {
 			state = "bağlı değil"
 			if cs.LastError != "" {
-				state += ": " + cs.LastError
+				state += ": " + clean(cs.LastError)
 			}
 		}
 		fmt.Fprintf(w, "Control:   %s (harita %d", state, cs.MapVersion)
@@ -180,14 +182,14 @@ func printStatus(w io.Writer, st *status, now time.Time) {
 		if !d.Connected {
 			state = "bağlı değil"
 			if d.Error != "" {
-				state += ": " + d.Error
+				state += ": " + clean(d.Error)
 			}
 		}
 		home := ""
 		if d.Home {
 			home = " (ev)"
 		}
-		fmt.Fprintf(w, "DERP:      %s%s %s\n", d.URL, home, state)
+		fmt.Fprintf(w, "DERP:      %s%s %s\n", clean(d.URL), home, state)
 	}
 	if st.Filter != nil {
 		fmt.Fprintf(w, "Filtre:    %d kabul, %d düşürüldü\n", st.Filter.Accepted, st.Filter.Dropped)
@@ -217,13 +219,28 @@ func printStatus(w io.Writer, st *status, now time.Time) {
 		if !p.LastHandshake.IsZero() {
 			hs = ago(now.Sub(p.LastHandshake)) + " önce"
 		}
-		name := p.Name
+		name := clean(p.Name)
 		if name == "" {
 			name = p.NodeKey.ShortString()
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, peerAddr(p), path, lat, hs, bytesStr(p.RxBytes), bytesStr(p.TxBytes))
 	}
 	tw.Flush()
+}
+
+// maxBody bounds what meshctl reads from the status API.
+const maxBody = 8 << 20
+
+// clean replaces control and bidirectional-override characters: names and
+// errors come from other nodes and the control plane, and must not drive the
+// terminal.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 func peerAddr(p engine.PeerStatus) string {
@@ -259,18 +276,23 @@ func bytesStr(n uint64) string {
 
 // ping uses meshd's /ping in userspace mode and the system ping with a TUN
 // device (meshd's own stack is not used then).
-func (c *client) ping(w io.Writer, ip string) error {
+func (c *client) ping(w io.Writer, arg string) error {
+	addr, err := netip.ParseAddr(arg)
+	if err != nil {
+		return fmt.Errorf("%q geçerli bir IP adresi değil (örnek: meshctl ping 100.64.0.2)", arg)
+	}
+	ip := addr.String()
 	res, err := c.get("/ping?ip=" + url.QueryEscape(ip))
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
-	body, _ := io.ReadAll(res.Body)
+	body, _ := io.ReadAll(io.LimitReader(res.Body, maxBody))
 	if res.StatusCode == http.StatusServiceUnavailable && strings.Contains(string(body), "system TUN") {
 		return systemPing(w, ip)
 	}
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s", strings.TrimSpace(string(body)))
+		return fmt.Errorf("%s", clean(strings.TrimSpace(string(body))))
 	}
 	var r struct {
 		RTT   float64 `json:"rtt_ms"`
@@ -280,7 +302,7 @@ func (c *client) ping(w io.Writer, ip string) error {
 		return err
 	}
 	if r.Error != "" {
-		return fmt.Errorf("%s: %s", ip, r.Error)
+		return fmt.Errorf("%s: %s", ip, clean(r.Error))
 	}
 	fmt.Fprintf(w, "%s: yanıt %.2f ms (tünel üzerinden)\n", ip, r.RTT)
 	return nil

@@ -35,6 +35,22 @@ func TestLoadAgentWrittenConfig(t *testing.T) {
 	}
 }
 
+func TestWindowsFirewallDefaultsOff(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "meshd.json")
+	body := `{"state_dir": "` + filepath.ToSlash(dir) + `", "control_url": "https://control.example.com"}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *c.WindowsFirewall {
+		t.Fatal("windows_firewall must default to false")
+	}
+}
+
 func TestTUNNames(t *testing.T) {
 	for _, ok := range []string{"userspace", "UzakMesh", "uzakmesh0", "utun", "mesh-1.a_b"} {
 		if err := checkTUNName(ok); err != nil {
