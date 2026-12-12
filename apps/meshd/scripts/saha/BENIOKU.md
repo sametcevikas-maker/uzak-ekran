@@ -26,8 +26,9 @@ Betikler ASCII yazılmıştır (Windows PowerShell 5.1 BOM'suz dosyayı ANSI oku
 
 Her faz için ping sayısı, kayıp, RTT ve en uzun kesinti; meshd'nin gördüğü yol ve adres ile
 yolun faz başından kaç saniye sonra oturduğu `sonuc\olcum-*.txt`'ye yazılır; ham veri CSV'lerde.
-`-Hiz` her faz sonunda karşı PC'nin mesh adresine scp ile 16 MB gönderir (karşı PC'de sshd ve
-22'ye mesh adresinden izin gerekir).
+`-Hiz` her faz sonunda karşı PC'nin mesh adresine scp ile `-HizMB` (varsayılan 16) MB gönderir;
+karşı PC'de sshd gerekir, 22/TCP'yi yalnız mesh bağdaştırıcısında ve yalnız bu PC'nin mesh
+adresine açan kuralı (`UzakEkranMeshSaha-olcum-ssh`) betik kendisi ekler ve sonunda siler.
 
 ## Sıra
 
@@ -45,3 +46,22 @@ yolun faz başından kaç saniye sonra oturduğu `sonuc\olcum-*.txt`'ye yazılı
 
 Gerçek NAT geçişi için iki PC farklı ağlarda olmalı (örneğin biri telefon hotspot'unda); aynı
 LAN'daki iki PC birbirini yerel adresten bulur.
+
+## İlk sonuçlar (12 Aralık 2026, master 8b06582 paketi)
+
+İki Windows PC; sunucu bunlardan birinde. Ping 200 ms aralık, 800 ms zaman aşımı.
+
+| Düzen | Doğal yol | Bir engel sonrası | UDP kapalı (DERP) | Geri dönüş |
+|-------|-----------|-------------------|-------------------|------------|
+| Aynı ev LAN'ı | doğrudan, yerel IPv6, ~5,6 ms, %0 kayıp | LAN adresleri kapalı: dış IPv4 üzerinden (hairpin) 1,4 sn'de, ~8 ms | 1,4 sn'de DERP, en uzun kesinti ~1 sn | 1,0 sn'de doğrudan |
+| Ev LAN'ı ↔ telefon hotspot'u (farklı NAT) | doğrudan, iki dış IPv4 arası NAT delme, ~115 ms | - | 1,6 sn'de DERP | 1,0 sn'de doğrudan |
+
+- Hotspot düzeninde her fazda (DERP dahil) ~1 sn'de bir düzenli ~%24 ping kaybı vardı; yoldan
+  bağımsız olduğu için büyük olasılıkla yerel Wi-Fi/hotspot kaynaklı, doğrulanmadı.
+- Ev Wi-Fi'ından hotspot'a geçişte toplam kesinti ~6 sn (IP değişiminden 2,4 sn sonra ilk yanıt).
+- Bulunup düzeltilenler: Tailscale'in IPv6 aralığı aday adres olarak ilan ediliyordu (yol
+  Tailscale tüneline biniyordu); hiç ağ değiştirmeyen PC'de Teredo/vEthernet yüzünden sık
+  "network interfaces changed" olayı bütün yolları sıfırlayıp 4 dakikada 9 yol değişimine yol
+  açıyordu (artık çalışan yol korunuyor).
+- Açık: Docker köprüsünün adresi (172.x) STUN/aday olarak ilan ediliyor; `UZEK_DERP_URL` STUN
+  portunu 3478 sabitliyor; pakette ffmpeg yok (oturum kaydı hata veriyor); hız testi yapılmadı.
