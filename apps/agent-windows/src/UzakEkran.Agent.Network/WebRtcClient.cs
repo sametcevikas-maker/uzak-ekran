@@ -1160,11 +1160,13 @@ private void HandleFileEnd(byte[] payload)
 
             var answer = _peerConnection.createAnswer(new RTCAnswerOptions());
             _peerConnection.setLocalDescription(answer);
+            // The browser only asks for keyframes (PLI/FIR) if our SDP says we take them.
+            var sentAnswer = new RTCSessionDescriptionInit { type = answer.type, sdp = SdpFeedback.AddKeyframeRequests(answer.sdp) };
             await SendSignalingMessage(new SignalingMessage
             {
                 Type = "answer",
                 PeerId = _nodeId,
-                Payload = JsonSerializer.SerializeToElement(answer, SessionDescriptionJsonOptions),
+                Payload = JsonSerializer.SerializeToElement(sentAnswer, SessionDescriptionJsonOptions),
                 Target = _peerId
             });
 
@@ -1192,12 +1194,13 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         var offer = _peerConnection.createOffer(new RTCOfferOptions());
         await _peerConnection.setLocalDescription(offer);
 
-        // Send offer to target peer via signaling
+        // Send offer to target peer via signaling; with keyframe-request feedback (see SdpFeedback).
+        var sentOffer = new RTCSessionDescriptionInit { type = offer.type, sdp = SdpFeedback.AddKeyframeRequests(offer.sdp) };
         await SendSignalingMessage(new SignalingMessage
         {
             Type = "offer",
             PeerId = _nodeId,
-            Payload = JsonSerializer.SerializeToElement(_peerConnection.localDescription, SessionDescriptionJsonOptions),
+            Payload = JsonSerializer.SerializeToElement(sentOffer, SessionDescriptionJsonOptions),
             Target = targetPeerId
         });
 
