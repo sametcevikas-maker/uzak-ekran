@@ -41,7 +41,6 @@ type PeerStatus struct {
 	Addr       netip.AddrPort `json:"addr,omitempty"`
 	LatencyMs  float64        `json:"latency_ms,omitempty"`
 	DERP       string         `json:"derp"`
-	DERPMs     float64        `json:"derp_latency_ms,omitempty"`
 	Active     bool           `json:"active"`
 	Candidates int            `json:"candidates"`
 }
@@ -75,9 +74,6 @@ func (b *Bind) Status() Status {
 			Candidates: len(p.candidates),
 			Path:       PathNone,
 		}
-		if !p.lastDERPPong.IsZero() {
-			ps.DERPMs = ms(p.derpLatency)
-		}
 		if addr, ok := p.directAddr(now); ok {
 			ps.Path, ps.Addr = PathDirect, addr
 			ps.LatencyMs = ms(p.candidates[addr].latency)
@@ -105,10 +101,10 @@ func (b *Bind) PeerPath(k key.Public) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.peers[k]
-	switch {
-	case p == nil || p.lastSend.IsZero():
+	if p == nil || p.lastSend.IsZero() {
 		return PathNone
-	case func() bool { _, ok := p.directAddr(now); return ok }():
+	}
+	if _, ok := p.directAddr(now); ok {
 		return PathDirect
 	}
 	return PathDERP

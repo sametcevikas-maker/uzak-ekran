@@ -20,9 +20,9 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"uzek.local/derp/derpproto"
+	"uzek.local/derp/derpserver"
 	"uzek.local/derp/internal/config"
 	"uzek.local/derp/internal/health"
-	"uzek.local/derp/derpserver"
 	"uzek.local/derp/key"
 )
 

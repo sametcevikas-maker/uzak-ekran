@@ -11,9 +11,6 @@ import (
 	"uzek.local/meshd/disco"
 )
 
-// seenAsTTL is how long an address a peer saw us at stays a candidate.
-const seenAsTTL = 2 * time.Minute
-
 // maybeRefreshEndpoints re-runs STUN and re-reads interface addresses
 // periodically, and at once when the interfaces change.
 func (b *Bind) maybeRefreshEndpoints(now time.Time) {
@@ -122,10 +119,10 @@ func (b *Bind) announceEndpoints() {
 }
 
 // updateLocalEndpoints recomputes our candidate addresses: interface
-// addresses, STUN results and addresses peers saw us at.
+// addresses and STUN results. (Addresses in Pongs are not used: a relaying
+// attacker could otherwise get its own address advertised to every peer.)
 func (b *Bind) updateLocalEndpoints() {
 	addrs := interfaceAddrs(b.opts.IncludeLoopback)
-	now := time.Now()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	port := b.port
@@ -137,13 +134,6 @@ func (b *Bind) updateLocalEndpoints() {
 		eps = append(eps, ap)
 	}
 	for _, a := range b.reflexive {
-		add(a)
-	}
-	for a, t := range b.seenAs {
-		if now.Sub(t) > seenAsTTL {
-			delete(b.seenAs, a)
-			continue
-		}
 		add(a)
 	}
 	for _, a := range addrs {

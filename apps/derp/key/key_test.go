@@ -43,7 +43,10 @@ func TestPublicVector(t *testing.T) {
 func TestSealOpen(t *testing.T) {
 	a, b := NewPrivate(), NewPrivate()
 	msg := []byte("merhaba")
-	sealed := a.Seal(b.Public(), msg)
+	sealed, err := a.Seal(b.Public(), msg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	got, ok := b.Open(a.Public(), sealed)
 	if !ok || !bytes.Equal(got, msg) {
 		t.Fatal("open failed")
@@ -65,4 +68,18 @@ func mustHex(t *testing.T, s string) []byte {
 		t.Fatal(err)
 	}
 	return k[:]
+}
+
+// Low-order points must be refused, not panic (a malicious server or peer
+// could otherwise crash a node).
+func TestLowOrderKeysAreRefused(t *testing.T) {
+	a := NewPrivate()
+	for _, lo := range []Public{{}, {1}} {
+		if _, err := a.Seal(lo, []byte("x")); err == nil {
+			t.Fatalf("Seal accepted low-order key %x", lo)
+		}
+		if _, ok := a.Open(lo, make([]byte, 64)); ok {
+			t.Fatalf("Open accepted low-order key %x", lo)
+		}
+	}
 }

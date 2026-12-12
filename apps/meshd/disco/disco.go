@@ -11,8 +11,11 @@
 // out can take part, and nobody on the path can forge or read a message.
 //
 // Messages:
-//   - Ping: txid(12) | sender node key(32). Sent to every candidate address
-//     of a peer; a Pong back proves the path works in both directions.
+//   - Ping: txid(12) | sender node key(32) | send time (Unix ms, 8). Sent to
+//     every candidate address of a peer; a Pong back proves the path works
+//     in both directions. Receivers drop Pings outside a time window and
+//     Pings whose txid they have already seen, so a captured Ping cannot be
+//     replayed later.
 //   - Pong: txid(12) | ip(16) | port(2), the address the Ping came from
 //     (what the pinger looks like from here).
 //   - CallMeMaybe: n × (ip(16) | port(2)), the sender's own candidate
@@ -26,6 +29,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/netip"
+	"time"
 
 	"uzek.local/derp/key"
 )
@@ -67,6 +71,8 @@ type Message interface{ appendBody([]byte) []byte }
 type Ping struct {
 	TxID    TxID
 	NodeKey key.Public
+	// Sent is when the Ping was created (millisecond precision).
+	Sent time.Time
 }
 
 // Pong answers a Ping.
@@ -83,7 +89,8 @@ type CallMeMaybe struct {
 func (m *Ping) appendBody(b []byte) []byte {
 	b = append(b, typePing, version)
 	b = append(b, m.TxID[:]...)
-	return append(b, m.NodeKey[:]...)
+	b = append(b, m.NodeKey[:]...)
+	return binary.BigEndian.AppendUint64(b, uint64(m.Sent.UnixMilli()))
 }
 
 func (m *Pong) appendBody(b []byte) []byte {
@@ -131,35 +138,35 @@ func SenderKey(pkt []byte) (key.Public, bool) {
 	return k, true
 }
 
-// Seal encodes m from priv to peer.
-func Seal(priv key.Private, peer key.Public, m Message) []byte {
-	pub := priv.Public()
+// Seal encodes m, sealed with the precomputed key between the sender (whose
+// public disco key is senderPub) and the receiver.
+func Seal(shared *key.Shared, senderPub key.Public, m Message) []byte {
 	b := make([]byte, 0, headerLen+128)
 	b = append(b, Magic...)
-	b = append(b, pub[:]...)
-	return append(b, priv.Seal(peer, m.appendBody(nil))...)
+	b = append(b, senderPub[:]...)
+	return append(b, shared.Seal(m.appendBody(nil))...)
 }
 
 // ErrMalformed is returned for packets that fail to open or parse.
 var ErrMalformed = errors.New("disco: malformed or unauthenticated message")
 
-// Open authenticates and decodes a disco packet sent by sender to priv.
-func Open(priv key.Private, sender key.Public, pkt []byte) (Message, error) {
-	k, ok := SenderKey(pkt)
-	if !ok || k != sender {
+// Open authenticates and decodes a disco packet with the precomputed key
+// between its sender (see SenderKey) and the receiver.
+func Open(shared *key.Shared, pkt []byte) (Message, error) {
+	if !Is(pkt) {
 		return nil, ErrMalformed
 	}
-	body, ok := priv.Open(sender, pkt[headerLen:])
+	body, ok := shared.Open(pkt[headerLen:])
 	if !ok || len(body) < 2 {
 		return nil, ErrMalformed
 	}
 	typ, b := body[0], body[2:] // body[1] is the version; newer versions only append
 	switch typ {
 	case typePing:
-		if len(b) < txIDLen+key.Len {
+		if len(b) < txIDLen+key.Len+8 {
 			return nil, ErrMalformed
 		}
-		m := &Ping{}
+		m := &Ping{Sent: time.UnixMilli(int64(binary.BigEndian.Uint64(b[txIDLen+key.Len:])))}
 		copy(m.TxID[:], b[:txIDLen])
 		copy(m.NodeKey[:], b[txIDLen:txIDLen+key.Len])
 		return m, nil

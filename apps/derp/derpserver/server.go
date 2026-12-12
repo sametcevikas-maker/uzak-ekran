@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -22,16 +23,22 @@ import (
 )
 
 const (
-	// sendQueueLen is the per-client queue of frames waiting to be written.
-	// When it is full, packets are dropped (like a full UDP buffer).
-	sendQueueLen = 512
+	// sendQueueLen and sendQueueBytes bound the per-client queue of frames
+	// waiting to be written. When either is reached, packets are dropped
+	// (like a full UDP buffer) so that a slow reader cannot pin memory.
+	sendQueueLen   = 512
+	sendQueueBytes = 1 << 20
 	// idleTimeout closes clients that send nothing (nodes ping every ~20 s).
 	idleTimeout = 90 * time.Second
 	// handshakeTimeout bounds the key proof.
 	handshakeTimeout = 10 * time.Second
 	writeTimeout     = 10 * time.Second
-	// peerGoneInterval rate-limits PeerGone replies per destination.
-	peerGoneInterval = time.Second
+	// peerGoneRate and peerGoneBurst rate-limit PeerGone replies per client.
+	peerGoneRate  = 20.0
+	peerGoneBurst = 40.0
+	// minSTUNRequest drops shorter requests so that the responder never
+	// sends more than it receives (no reflection amplification).
+	minSTUNRequest = 44
 )
 
 // VerifyFunc decides whether an authenticated node key may use the relay.
@@ -68,9 +75,11 @@ type client struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	connected time.Time
+	queued    atomic.Int64 // bytes in send
 
-	mu       sync.Mutex
-	goneSent map[key.Public]time.Time
+	mu         sync.Mutex
+	goneTokens float64
+	goneLast   time.Time
 }
 
 // NewServer returns a Server. A zero PrivateKey gets a random one.
@@ -174,12 +183,13 @@ func (s *Server) handshake(ctx context.Context, conn *websocket.Conn) (*client, 
 		return nil, err
 	}
 	return &client{
-		key:       nodeKey,
-		conn:      conn,
-		send:      make(chan []byte, sendQueueLen),
-		done:      make(chan struct{}),
-		connected: time.Now(),
-		goneSent:  make(map[key.Public]time.Time),
+		key:        nodeKey,
+		conn:       conn,
+		send:       make(chan []byte, sendQueueLen),
+		done:       make(chan struct{}),
+		connected:  time.Now(),
+		goneTokens: peerGoneBurst,
+		goneLast:   time.Now(),
 	}, nil
 }
 
@@ -270,6 +280,7 @@ func (s *Server) writeLoop(c *client) {
 		case <-c.done:
 			return
 		case frame = <-c.send:
+			c.queued.Add(-int64(len(frame)))
 		case <-ping.C:
 			n++
 			frame = derpproto.EncodePing(derpproto.FramePing, n)
@@ -296,30 +307,31 @@ func (c *client) enqueue(frame []byte) bool {
 		return false
 	default:
 	}
+	if c.queued.Load()+int64(len(frame)) > sendQueueBytes {
+		return false
+	}
 	select {
 	case c.send <- frame:
+		c.queued.Add(int64(len(frame)))
 		return true
 	default:
 		return false
 	}
 }
 
+// peerGone tells the client that k is not here, at most peerGoneRate times
+// per second (token bucket), so that sends to random keys cannot make the
+// server do unbounded work.
 func (c *client) peerGone(k key.Public, reason byte) {
 	c.mu.Lock()
 	now := time.Now()
-	last, ok := c.goneSent[k]
-	if ok && now.Sub(last) < peerGoneInterval {
+	c.goneTokens = min(peerGoneBurst, c.goneTokens+now.Sub(c.goneLast).Seconds()*peerGoneRate)
+	c.goneLast = now
+	if c.goneTokens < 1 {
 		c.mu.Unlock()
 		return
 	}
-	c.goneSent[k] = now
-	if len(c.goneSent) > 4096 {
-		for k2, t := range c.goneSent {
-			if now.Sub(t) > peerGoneInterval {
-				delete(c.goneSent, k2)
-			}
-		}
-	}
+	c.goneTokens--
 	c.mu.Unlock()
 	c.enqueue(derpproto.EncodePeerGone(k, reason))
 }
@@ -341,7 +353,7 @@ func (s *Server) RunSTUN(ctx context.Context, conn net.PacketConn) error {
 	for {
 		n, addr, err := conn.ReadFrom(buf)
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
 			var ne net.Error
@@ -349,6 +361,9 @@ func (s *Server) RunSTUN(ctx context.Context, conn net.PacketConn) error {
 				continue
 			}
 			return err
+		}
+		if n < minSTUNRequest {
+			continue
 		}
 		tx, err := stun.ParseRequest(buf[:n])
 		if err != nil {

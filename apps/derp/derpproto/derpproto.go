@@ -38,8 +38,9 @@ const (
 	Path = "/derp"
 	// Subprotocol is the WebSocket subprotocol name.
 	Subprotocol = "uzakmesh-derp-v1"
-	// MaxPacketSize is the largest packet payload a node may send.
-	MaxPacketSize = 64 << 10
+	// MaxPacketSize is the largest packet payload a node may send. WireGuard
+	// packets are at most the tunnel MTU plus 32 bytes.
+	MaxPacketSize = 16 << 10
 	// MaxFrameSize bounds a whole frame (type + key + payload).
 	MaxFrameSize = 1 + key.Len + MaxPacketSize
 	// ChallengeLen is the length of the server's handshake challenge.
@@ -118,11 +119,15 @@ func EncodeClientHello(priv key.Private, serverPub key.Public, challenge [Challe
 	msg := make([]byte, 0, ChallengeLen+len(infoJSON))
 	msg = append(msg, challenge[:]...)
 	msg = append(msg, infoJSON...)
+	sealed, err := priv.Seal(serverPub, msg)
+	if err != nil {
+		return nil, fmt.Errorf("derp: unusable server key: %w", err)
+	}
 	pub := priv.Public()
-	b := make([]byte, 0, 1+key.Len+len(msg)+64)
+	b := make([]byte, 0, 1+key.Len+len(sealed))
 	b = append(b, byte(FrameClientHello))
 	b = append(b, pub[:]...)
-	return append(b, priv.Seal(serverPub, msg)...), nil
+	return append(b, sealed...), nil
 }
 
 // DecodeClientHello opens a ClientHello with the server's private key and

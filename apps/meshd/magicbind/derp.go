@@ -263,6 +263,11 @@ func (b *Bind) handleDERPPacket(src key.Public, data []byte) {
 	if p == nil {
 		return
 	}
+	if wgType(data) == wgTransport {
+		if s, ok := b.indexes.Load(wgIndex(data)); ok {
+			s.(*wgSession).confirmed.Store(true)
+		}
+	}
 	cp := make([]byte, len(data))
 	copy(cp, data)
 	select {

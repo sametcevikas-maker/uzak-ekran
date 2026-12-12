@@ -99,7 +99,8 @@ type Bind struct {
 	nodePub  key.Public
 	discoPub key.Public
 
-	blockDirect atomic.Bool
+	blockDirect   atomic.Bool
+	blockDirectWG atomic.Bool
 
 	mu        sync.Mutex
 	conn4     *net.UDPConn
@@ -112,12 +113,14 @@ type Bind struct {
 	derps     map[string]*derpConn
 	stunTx    map[stun.TxID]string
 	reflexive map[string]netip.AddrPort
-	seenAs    map[netip.AddrPort]time.Time
 	localEPs  []netip.AddrPort
 	lastSTUN  time.Time
 	ifaceSig  string
 
-	udpEPs sync.Map // netip.AddrPort -> *udpEndpoint
+	// indexes maps our WireGuard session indexes (from handshake messages
+	// we send) to the peer, so that transport packets can be attributed to
+	// a peer for the handshake watchdog whatever address they come from.
+	indexes sync.Map // uint32 -> *wgSession
 
 	derpRecv chan derpPacket
 
@@ -151,7 +154,6 @@ func New(opts Options) *Bind {
 		derps:     make(map[string]*derpConn),
 		stunTx:    make(map[stun.TxID]string),
 		reflexive: make(map[string]netip.AddrPort),
-		seenAs:    make(map[netip.AddrPort]time.Time),
 		derpRecv:  make(chan derpPacket, 1024),
 		shutdown:  make(chan struct{}),
 	}
@@ -174,6 +176,11 @@ func (b *Bind) DiscoKey() key.Public { return b.discoPub }
 // SetDirectBlocked drops all direct UDP traffic in both directions while
 // true, as a UDP-blocking firewall would. For tests and diagnostics.
 func (b *Bind) SetDirectBlocked(blocked bool) { b.blockDirect.Store(blocked) }
+
+// SetDirectWireGuardBlocked drops WireGuard packets sent over direct paths
+// while true but lets discovery through, like a middlebox that passes small
+// packets only. For tests of the handshake watchdog.
+func (b *Bind) SetDirectWireGuardBlocked(blocked bool) { b.blockDirectWG.Store(blocked) }
 
 // Open implements conn.Bind.
 func (b *Bind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
@@ -310,19 +317,18 @@ func (b *Bind) makeUDPReceive(c *net.UDPConn, closeCh chan struct{}) conn.Receiv
 				b.handleDisco(pkt, discoSource{udp: ap})
 				continue
 			}
+			if wgType(pkt) == wgTransport {
+				if s, ok := b.indexes.Load(wgIndex(pkt)); ok {
+					s.(*wgSession).confirmed.Store(true)
+				}
+			}
 			sizes[0] = n
-			eps[0] = b.udpEndpoint(ap)
+			// A fresh value per packet: caching by source address would let
+			// spoofed sources grow memory without bound.
+			eps[0] = &udpEndpoint{ap: ap}
 			return 1, nil
 		}
 	}
-}
-
-func (b *Bind) udpEndpoint(ap netip.AddrPort) conn.Endpoint {
-	if ep, ok := b.udpEPs.Load(ap); ok {
-		return ep.(*udpEndpoint)
-	}
-	ep, _ := b.udpEPs.LoadOrStore(ap, &udpEndpoint{ap: ap})
-	return ep.(*udpEndpoint)
 }
 
 func (b *Bind) makeDERPReceive(closeCh chan struct{}) conn.ReceiveFunc {
@@ -363,7 +369,24 @@ func (b *Bind) sendToPeer(k key.Public, bufs [][]byte) error {
 		return nil // removed peer: drop, as a dead UDP path would
 	}
 	p.lastSend = now
+	var sessions []*wgSession
+	for _, buf := range bufs {
+		if t := wgType(buf); t == wgInitiation || t == wgResponse {
+			s := &wgSession{p: p, at: now}
+			b.indexes.Store(wgIndex(buf), s)
+			sessions = append(sessions, s)
+		}
+	}
 	addr, direct := p.directAddr(now)
+	if direct {
+		for _, s := range sessions {
+			if !p.checkWatchdog(now, s) {
+				b.logf("magicbind: direct path to %s at %s carries no WireGuard traffic, using DERP for %v", k.ShortString(), addr, DirectBanDuration)
+				direct = false
+				break
+			}
+		}
+	}
 	var dc *derpConn
 	discover := false
 	if !direct {
@@ -396,7 +419,7 @@ func (b *Bind) sendToPeer(k key.Public, bufs [][]byte) error {
 }
 
 func (b *Bind) sendUDP(ap netip.AddrPort, pkt []byte) error {
-	if b.blockDirect.Load() {
+	if b.blockDirect.Load() || (b.blockDirectWG.Load() && wgType(pkt) != 0) {
 		return nil
 	}
 	b.mu.Lock()
@@ -429,12 +452,21 @@ func (b *Bind) SetPeers(cfgs []PeerConfig) {
 			p = newPeer(c.NodeKey, b.endpointLocked(c.NodeKey))
 			b.peers[c.NodeKey] = p
 		}
-		if p.discoKey != c.DiscoKey {
+		if p.discoKey != c.DiscoKey || (!p.hasDisco && !c.DiscoKey.IsZero()) {
 			delete(b.byDisco, p.discoKey)
 			p.discoKey = c.DiscoKey
+			p.hasDisco = false
 			p.resetPaths()
+			if !c.DiscoKey.IsZero() {
+				sh, err := b.opts.DiscoKey.Shared(c.DiscoKey)
+				if err != nil {
+					b.logf("magicbind: peer %s has an unusable disco key (%v); DERP only", c.NodeKey.ShortString(), err)
+				} else {
+					p.shared, p.hasDisco = sh, true
+				}
+			}
 		}
-		if !c.DiscoKey.IsZero() {
+		if p.hasDisco {
 			b.byDisco[c.DiscoKey] = p
 		}
 		p.derp = c.DERP
@@ -457,9 +489,21 @@ func (b *Bind) run() {
 		case <-b.shutdown:
 			return
 		case now := <-t.C:
+			b.pruneIndexes(now)
 			b.maybeRefreshEndpoints(now)
 			b.heartbeat(now)
 			b.closeIdleDERPs(now)
 		}
 	}
+}
+
+// pruneIndexes forgets session indexes older than any WireGuard session can
+// live (keys are rejected after 180 s).
+func (b *Bind) pruneIndexes(now time.Time) {
+	b.indexes.Range(func(k, v any) bool {
+		if now.Sub(v.(*wgSession).at) > 4*time.Minute {
+			b.indexes.Delete(k)
+		}
+		return true
+	})
 }

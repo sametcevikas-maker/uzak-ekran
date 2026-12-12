@@ -1,20 +1,66 @@
 package magicbind
 
 import (
+	"encoding/binary"
 	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"uzek.local/derp/key"
 	"uzek.local/meshd/disco"
 )
 
-// maxCandidates bounds the addresses tracked per peer.
-const maxCandidates = 64
+const (
+	// maxCandidates bounds the addresses tracked per peer.
+	maxCandidates = 64
+	// maxSeenPings bounds the replay cache per peer.
+	maxSeenPings = 4096
+	// pingRate/pingBurst limit Pings answered per peer (token bucket).
+	pingRate  = 20.0
+	pingBurst = 40.0
+	// callMeMaybeInterval is the minimum gap between CallMeMaybes handled
+	// per peer.
+	callMeMaybeInterval = time.Second
+	// maxUnansweredDirectInits is how many WireGuard handshake initiations
+	// may go over a direct path without any WireGuard data coming back from
+	// the peer before the path is distrusted (see DirectBanDuration).
+	maxUnansweredDirectInits = 1
+)
 
-// peer is the path state of one peer. Guarded by Bind.mu.
+var (
+	// PingMaxAge is how far a Ping's send time may be from our clock. Older
+	// (replayed) Pings are dropped.
+	PingMaxAge = 60 * time.Second
+	// DirectBanDuration is how long a direct path that passes Pings but not
+	// WireGuard traffic stays unused (a broken middlebox, or someone
+	// relaying discovery but dropping data).
+	DirectBanDuration = 30 * time.Second
+)
+
+// WireGuard message types (first byte of every WireGuard packet).
+const (
+	wgInitiation = 1
+	wgResponse   = 2
+	wgTransport  = 4
+)
+
+// wgIndex returns the session index at bytes 4-8: the sender's index in
+// initiations and responses, the receiver's index in transport packets.
+func wgIndex(pkt []byte) uint32 { return binary.LittleEndian.Uint32(pkt[4:8]) }
+
+func wgType(pkt []byte) byte {
+	if len(pkt) < 8 || pkt[1] != 0 || pkt[2] != 0 || pkt[3] != 0 {
+		return 0
+	}
+	return pkt[0]
+}
+
+// peer is the path state of one peer. Guarded by Bind.mu except wgRecv.
 type peer struct {
 	nodeKey  key.Public
 	discoKey key.Public
+	shared   key.Shared // box key with discoKey; valid when hasDisco
+	hasDisco bool
 	derp     string
 	ep       *Endpoint
 	derpEP   *derpEndpoint
@@ -22,13 +68,29 @@ type peer struct {
 	cfgEndpoints map[netip.AddrPort]bool
 	candidates   map[netip.AddrPort]*candidate
 	pending      map[disco.TxID]pendingPing
+	seenPings    map[disco.TxID]time.Time
 
 	best          netip.AddrPort
 	lastSend      time.Time
 	lastDiscovery time.Time
 	lastHeartbeat time.Time
-	derpLatency   time.Duration
-	lastDERPPong  time.Time
+	lastCMM       time.Time
+	pingTokens    float64
+	pingLast      time.Time
+
+	// Handshake watchdog: recent handshake messages sent over the direct
+	// path, and until when the direct path is banned.
+	directSessions []*wgSession
+	directBanUntil time.Time
+}
+
+// wgSession is a WireGuard session index we announced in a handshake
+// message. It is confirmed when a transport packet for it arrives, which
+// proves that the peer completed the handshake and its traffic reaches us.
+type wgSession struct {
+	p         *peer
+	at        time.Time
+	confirmed atomic.Bool
 }
 
 type candidate struct {
@@ -39,9 +101,8 @@ type candidate struct {
 }
 
 type pendingPing struct {
-	to      netip.AddrPort // zero: sent through DERP
-	sent    time.Time
-	viaDERP bool
+	to   netip.AddrPort
+	sent time.Time
 }
 
 func newPeer(k key.Public, ep *Endpoint) *peer {
@@ -52,6 +113,8 @@ func newPeer(k key.Public, ep *Endpoint) *peer {
 		cfgEndpoints: make(map[netip.AddrPort]bool),
 		candidates:   make(map[netip.AddrPort]*candidate),
 		pending:      make(map[disco.TxID]pendingPing),
+		seenPings:    make(map[disco.TxID]time.Time),
+		pingTokens:   pingBurst,
 	}
 }
 
@@ -119,7 +182,7 @@ func (p *peer) evictCandidate() {
 
 // directAddr returns the direct path to use now, if one is trusted.
 func (p *peer) directAddr(now time.Time) (netip.AddrPort, bool) {
-	if !p.best.IsValid() {
+	if !p.best.IsValid() || now.Before(p.directBanUntil) {
 		return netip.AddrPort{}, false
 	}
 	c := p.candidates[p.best]
@@ -132,6 +195,10 @@ func (p *peer) directAddr(now time.Time) (netip.AddrPort, bool) {
 // chooseBest picks the trusted candidate with the lowest latency, keeping
 // the current one unless another is clearly faster.
 func (p *peer) chooseBest(now time.Time) {
+	if now.Before(p.directBanUntil) {
+		p.best = netip.AddrPort{}
+		return
+	}
 	var best netip.AddrPort
 	var bestLat time.Duration
 	for ap, c := range p.candidates {
@@ -155,6 +222,43 @@ func (p *peer) active(now time.Time) bool {
 	return !p.lastSend.IsZero() && now.Sub(p.lastSend) < ActiveTimeout
 }
 
+// allowPing takes a token from the peer's Ping budget.
+func (p *peer) allowPing(now time.Time) bool {
+	p.pingTokens = min(pingBurst, p.pingTokens+now.Sub(p.pingLast).Seconds()*pingRate)
+	p.pingLast = now
+	if p.pingTokens < 1 {
+		return false
+	}
+	p.pingTokens--
+	return true
+}
+
+// checkWatchdog is called (with Bind.mu held) for every WireGuard handshake
+// message (initiation or response) about to be sent over the direct path.
+// When the previous maxUnansweredDirectInits such messages within a minute
+// all went unanswered (no transport packet for their session arrived, by
+// any path), the direct path loses WireGuard traffic although it passes
+// discovery: it is banned for DirectBanDuration and false is returned.
+func (p *peer) checkWatchdog(now time.Time, s *wgSession) bool {
+	unanswered := 0
+	for _, prev := range p.directSessions {
+		if !prev.confirmed.Load() && now.Sub(prev.at) < time.Minute {
+			unanswered++
+		}
+	}
+	if unanswered >= maxUnansweredDirectInits {
+		p.directSessions = nil
+		p.directBanUntil = now.Add(DirectBanDuration)
+		p.best = netip.AddrPort{}
+		return false
+	}
+	p.directSessions = append(p.directSessions, s)
+	if len(p.directSessions) > maxUnansweredDirectInits {
+		p.directSessions = p.directSessions[len(p.directSessions)-maxUnansweredDirectInits:]
+	}
+	return true
+}
+
 // heartbeat keeps direct paths of active peers verified and probes peers
 // that have none.
 func (b *Bind) heartbeat(now time.Time) {
@@ -172,12 +276,17 @@ func (b *Bind) heartbeat(now time.Time) {
 				delete(p.pending, tx)
 			}
 		}
+		for tx, t := range p.seenPings {
+			if now.Sub(t) > 2*PingMaxAge {
+				delete(p.seenPings, tx)
+			}
+		}
 		for ap, c := range p.candidates {
 			if !c.learned.IsZero() && !p.cfgEndpoints[ap] && now.Sub(c.learned) > 2*time.Minute && now.Sub(c.lastPong) > 2*time.Minute {
 				delete(p.candidates, ap)
 			}
 		}
-		if !p.active(now) || p.discoKey.IsZero() {
+		if !p.active(now) || !p.hasDisco || now.Before(p.directBanUntil) {
 			continue
 		}
 		if addr, ok := p.directAddr(now); ok {
@@ -212,7 +321,7 @@ func (b *Bind) heartbeat(now time.Time) {
 func (b *Bind) discover(k key.Public) {
 	b.mu.Lock()
 	p := b.peers[k]
-	if p == nil || p.discoKey.IsZero() {
+	if p == nil || !p.hasDisco {
 		b.mu.Unlock()
 		return
 	}
@@ -235,7 +344,7 @@ func (b *Bind) sendPing(k key.Public, to netip.AddrPort) {
 	now := time.Now()
 	b.mu.Lock()
 	p := b.peers[k]
-	if p == nil || p.discoKey.IsZero() {
+	if p == nil || !p.hasDisco {
 		b.mu.Unlock()
 		return
 	}
@@ -244,7 +353,7 @@ func (b *Bind) sendPing(k key.Public, to netip.AddrPort) {
 	if c := p.candidates[to]; c != nil {
 		c.lastPing = now
 	}
-	pkt := disco.Seal(b.opts.DiscoKey, p.discoKey, &disco.Ping{TxID: tx, NodeKey: b.nodePub})
+	pkt := disco.Seal(&p.shared, b.discoPub, &disco.Ping{TxID: tx, NodeKey: b.nodePub, Sent: now})
 	b.mu.Unlock()
 	b.sendUDP(to, pkt)
 }
@@ -252,11 +361,11 @@ func (b *Bind) sendPing(k key.Public, to netip.AddrPort) {
 func (b *Bind) sendDiscoDERP(k key.Public, m disco.Message) {
 	b.mu.Lock()
 	p := b.peers[k]
-	if p == nil || p.discoKey.IsZero() {
+	if p == nil || !p.hasDisco {
 		b.mu.Unlock()
 		return
 	}
-	pkt := disco.Seal(b.opts.DiscoKey, p.discoKey, m)
+	pkt := disco.Seal(&p.shared, b.discoPub, m)
 	dc := b.derpConnLocked(p.derpURL(b.opts.HomeDERP))
 	b.mu.Unlock()
 	if dc != nil {
@@ -278,16 +387,20 @@ func (b *Bind) handleDisco(pkt []byte, src discoSource) {
 	}
 	b.mu.Lock()
 	p := b.byDisco[sender]
-	b.mu.Unlock()
-	if p == nil {
-		return // not a configured peer
+	var shared key.Shared
+	if p != nil {
+		shared = p.shared
 	}
-	msg, err := disco.Open(b.opts.DiscoKey, sender, pkt)
-	if err != nil {
-		return
+	b.mu.Unlock()
+	if p == nil || !p.hasDisco {
+		return // not a configured peer
 	}
 	if src.viaDERP && src.derpNode != p.nodeKey {
 		return // the disco key belongs to another node
+	}
+	msg, err := disco.Open(&shared, pkt)
+	if err != nil {
+		return
 	}
 	now := time.Now()
 
@@ -296,7 +409,18 @@ func (b *Bind) handleDisco(pkt []byte, src discoSource) {
 		if m.NodeKey != p.nodeKey {
 			return
 		}
-		pong := disco.Seal(b.opts.DiscoKey, sender, &disco.Pong{TxID: m.TxID, Src: src.udp})
+		if age := now.Sub(m.Sent); age > PingMaxAge || age < -PingMaxAge {
+			return // replayed, or the clocks are far apart
+		}
+		b.mu.Lock()
+		if _, dup := p.seenPings[m.TxID]; dup || len(p.seenPings) >= maxSeenPings || !p.allowPing(now) {
+			b.mu.Unlock()
+			return
+		}
+		p.seenPings[m.TxID] = now
+		b.mu.Unlock()
+
+		pong := disco.Seal(&shared, b.discoPub, &disco.Pong{TxID: m.TxID, Src: src.udp})
 		if src.viaDERP {
 			b.sendDERPTo(p.nodeKey, pong)
 			return
@@ -313,30 +437,24 @@ func (b *Bind) handleDisco(pkt []byte, src discoSource) {
 		}
 
 	case *disco.Pong:
+		if src.viaDERP {
+			return // we only ping direct paths
+		}
 		b.mu.Lock()
 		pp, ok := p.pending[m.TxID]
-		if !ok {
+		if !ok || pp.to != src.udp {
 			b.mu.Unlock()
-			return
+			return // not ours, or not from the address we pinged
 		}
 		delete(p.pending, m.TxID)
-		if pp.viaDERP {
-			p.derpLatency = now.Sub(pp.sent)
-			p.lastDERPPong = now
-			b.mu.Unlock()
-			return
-		}
 		c := p.addCandidate(pp.to, time.Time{})
 		c.lastPong = now
 		c.latency = now.Sub(pp.sent)
-		hadDirect := p.best.IsValid()
+		_, hadDirect := p.directAddr(now)
 		p.chooseBest(now)
-		newBest := p.best
-		if m.Src.IsValid() {
-			b.seenAs[m.Src] = now
-		}
+		newBest, haveDirect := p.directAddr(now)
 		b.mu.Unlock()
-		if !hadDirect && newBest.IsValid() {
+		if !hadDirect && haveDirect {
 			b.logf("magicbind: direct path to %s at %s (%v)", p.nodeKey.ShortString(), newBest, c.latency.Round(time.Microsecond))
 		}
 
@@ -345,9 +463,14 @@ func (b *Bind) handleDisco(pkt []byte, src discoSource) {
 			return // only accepted through the relay, which authenticates the node
 		}
 		b.mu.Lock()
+		if now.Sub(p.lastCMM) < callMeMaybeInterval {
+			b.mu.Unlock()
+			return
+		}
+		p.lastCMM = now
 		var targets []netip.AddrPort
 		for _, ap := range m.Endpoints {
-			if !ap.IsValid() || ap.Port() == 0 {
+			if !ap.IsValid() || ap.Port() == 0 || !ap.Addr().IsGlobalUnicast() && !ap.Addr().IsLoopback() {
 				continue
 			}
 			c := p.addCandidate(ap, now)

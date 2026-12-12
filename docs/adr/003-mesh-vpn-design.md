@@ -1,5 +1,7 @@
 # ADR-003: Mesh VPN Design — WireGuard + DERP Relay Architecture
 
+> **Not (12 Aralık 2026):** Bu ADR'nin veri düzlemi kararlarının (C# WireGuard/Noise, C# NAT traversal, eski DERP) yerini [ADR-004](004-mesh-vpn-wireguard-go.md) aldı. Buradaki C# kod hiç paket taşımadı; aşağıdaki "implementation status" bilgileri güncel değil.
+
 **Status**: Accepted  
 **Date**: 2025-12-09  
 **Author**: Network Protocol Engineer  

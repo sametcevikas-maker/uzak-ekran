@@ -162,7 +162,33 @@ jobs:
         working-directory: apps/derp
         run: |
           go build ./...
-          go test ./...
+          go vet ./...
+          go test -race ./...
+
+      - name: Setup Go (meshd)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/meshd/go.mod
+          cache-dependency-path: apps/meshd/go.sum
+
+      # Mesh VPN daemon: unit tests and in-process mesh tests (netstack, no
+      # TUN device or root needed): direct path discovery, DERP-only,
+      # direct -> DERP fallback time, three-node mesh.
+      - name: Build and test meshd
+        working-directory: apps/meshd
+        run: |
+          set -o pipefail
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go test -race -v ./... 2>&1 | tee meshd-test.log
+          grep -E "fallback|recovery|direct after" meshd-test.log || true
+
+      - name: Cross-compile meshd (Windows, macOS, Linux arm64)
+        working-directory: apps/meshd
+        run: |
+          GOOS=windows GOARCH=amd64 go build -o /dev/null ./...
+          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./...
+          GOOS=linux GOARCH=arm64 go build -o /dev/null ./...
 
   # ==========================================
   # Docker: sunucu tarafı imajları

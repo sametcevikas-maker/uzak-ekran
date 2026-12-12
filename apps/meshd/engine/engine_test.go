@@ -58,7 +58,7 @@ func newNode(t *testing.T, name, ip, derpURL, stunAddr string) *node {
 		STUNServers:     []string{stunAddr},
 		IncludeLoopback: true,
 		Logf: func(f string, a ...any) {
-			t.Logf("%s: %s", name, fmt.Sprintf(f, a...))
+			t.Logf("%s %s: %s", time.Now().Format("05.000"), name, fmt.Sprintf(f, a...))
 		},
 	})
 	if err != nil {
@@ -289,6 +289,46 @@ func TestFailoverToDERPAndBack(t *testing.T) {
 	t.Logf("DERP -> direct recovery after %v", d.Round(time.Millisecond))
 	close(stop)
 	<-done
+}
+
+// TestWatchdogLeavesPathThatDropsWireGuard covers a direct path that passes
+// discovery but not WireGuard (a broken middlebox, or someone relaying
+// Pings and dropping data): traffic must move to DERP.
+func TestWatchdogLeavesPathThatDropsWireGuard(t *testing.T) {
+	derpURL, stunAddr := testDERP(t)
+	a := newNode(t, "a", "100.64.0.1", derpURL, stunAddr)
+	b := newNode(t, "b", "100.64.0.2", derpURL, stunAddr)
+	mesh(t, a, b)
+	serveEcho(t, b, 80)
+	echo(t, a, b, 80, []byte("ilk"))
+	waitPath(t, a, b, magicbind.PathDirect, 10*time.Second, func() { echo(t, a, b, 80, []byte("ping")) })
+
+	a.e.Bind().SetDirectWireGuardBlocked(true)
+	b.e.Bind().SetDirectWireGuardBlocked(true)
+	start := time.Now()
+	t.Logf("%s WireGuard blocked on direct paths", start.Format("05.000"))
+	// WireGuard notices the silence after 15 s and re-handshakes every 5 s;
+	// the watchdog gives up on the direct path after one unanswered one.
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	c, err := a.net.DialContextTCPAddrPort(ctx, netip.AddrPortFrom(b.ip, 80))
+	if err != nil {
+		t.Fatalf("dial after blocking WireGuard on the direct path: %v", err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(45 * time.Second))
+	msg := []byte("derp uzerinden")
+	if _, err := c.Write(msg); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len(msg))
+	if _, err := io.ReadFull(c, got); err != nil {
+		t.Fatalf("no traffic after the direct path broke: %v", err)
+	}
+	t.Logf("watchdog: traffic back over DERP after %v", time.Since(start).Round(time.Second))
+	if p := a.e.Bind().PeerPath(b.e.NodeKey()); p != magicbind.PathDERP {
+		t.Fatalf("path = %q, want derp", p)
+	}
 }
 
 func TestPeerRemovalAndReAdd(t *testing.T) {

@@ -84,28 +84,64 @@ func ParsePrivate(s string) (Private, error) {
 	return k, nil
 }
 
-// Seal encrypts msg for peer with NaCl box (X25519, XSalsa20-Poly1305) and a
-// random nonce. The result is nonce (24 bytes) followed by the sealed box.
-func (k Private) Seal(peer Public, msg []byte) []byte {
+// ErrLowOrder is returned for a peer key that is a low-order point, which
+// would make the shared secret all zeros.
+var ErrLowOrder = errors.New("key: low-order public key")
+
+// Shared is a precomputed NaCl box key (X25519 + XSalsa20-Poly1305) between
+// two parties. Precomputing once per peer avoids a scalar multiplication per
+// message.
+type Shared struct{ k [Len]byte }
+
+// Shared returns the box key between k and peer. It fails for low-order
+// peer keys instead of panicking.
+func (k Private) Shared(peer Public) (Shared, error) {
+	if _, err := curve25519.X25519(k[:], peer[:]); err != nil {
+		return Shared{}, ErrLowOrder
+	}
+	var s Shared
+	priv := [Len]byte(k)
+	pub := [Len]byte(peer)
+	box.Precompute(&s.k, &pub, &priv)
+	return s, nil
+}
+
+// Seal encrypts msg with a random nonce. The result is the nonce (24 bytes)
+// followed by the sealed box.
+func (s *Shared) Seal(msg []byte) []byte {
 	var nonce [24]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		panic("key: crypto/rand failed: " + err.Error())
 	}
-	priv := [Len]byte(k)
-	pub := [Len]byte(peer)
-	return box.Seal(nonce[:], msg, &nonce, &pub, &priv)
+	return box.SealAfterPrecomputation(nonce[:], msg, &nonce, &s.k)
 }
 
-// Open reverses Seal for a message sealed by peer to k.
-func (k Private) Open(peer Public, sealed []byte) ([]byte, bool) {
+// Open reverses Seal.
+func (s *Shared) Open(sealed []byte) ([]byte, bool) {
 	if len(sealed) < 24+box.Overhead {
 		return nil, false
 	}
 	var nonce [24]byte
 	copy(nonce[:], sealed[:24])
-	priv := [Len]byte(k)
-	pub := [Len]byte(peer)
-	return box.Open(nil, sealed[24:], &nonce, &pub, &priv)
+	return box.OpenAfterPrecomputation(nil, sealed[24:], &nonce, &s.k)
+}
+
+// Seal encrypts msg for peer (see Shared.Seal).
+func (k Private) Seal(peer Public, msg []byte) ([]byte, error) {
+	s, err := k.Shared(peer)
+	if err != nil {
+		return nil, err
+	}
+	return s.Seal(msg), nil
+}
+
+// Open reverses Seal for a message sealed by peer to k.
+func (k Private) Open(peer Public, sealed []byte) ([]byte, bool) {
+	s, err := k.Shared(peer)
+	if err != nil {
+		return nil, false
+	}
+	return s.Open(sealed)
 }
 
 // IsZero reports whether p is the zero key.

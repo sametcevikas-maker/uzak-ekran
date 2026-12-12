@@ -3,14 +3,25 @@ package disco
 import (
 	"net/netip"
 	"testing"
+	"time"
 
 	"uzek.local/derp/key"
 )
 
+func shared(t *testing.T, a key.Private, b key.Public) *key.Shared {
+	t.Helper()
+	s, err := a.Shared(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &s
+}
+
 func TestRoundTrip(t *testing.T) {
 	a, b := key.NewPrivate(), key.NewPrivate()
+	ab, ba := shared(t, a, b.Public()), shared(t, b, a.Public())
 	msgs := []Message{
-		&Ping{TxID: NewTxID(), NodeKey: key.NewPrivate().Public()},
+		&Ping{TxID: NewTxID(), NodeKey: key.NewPrivate().Public(), Sent: time.UnixMilli(time.Now().UnixMilli())},
 		&Pong{TxID: NewTxID(), Src: netip.MustParseAddrPort("203.0.113.9:41641")},
 		&Pong{TxID: NewTxID(), Src: netip.MustParseAddrPort("[2001:db8::7]:5")},
 		&CallMeMaybe{Endpoints: []netip.AddrPort{
@@ -20,7 +31,7 @@ func TestRoundTrip(t *testing.T) {
 		&CallMeMaybe{},
 	}
 	for _, m := range msgs {
-		pkt := Seal(a, b.Public(), m)
+		pkt := Seal(ab, a.Public(), m)
 		if !Is(pkt) {
 			t.Fatal("sealed packet not recognised")
 		}
@@ -28,7 +39,7 @@ func TestRoundTrip(t *testing.T) {
 		if !ok || sk != a.Public() {
 			t.Fatal("wrong sender key")
 		}
-		got, err := Open(b, a.Public(), pkt)
+		got, err := Open(ba, pkt)
 		if err != nil {
 			t.Fatalf("%T: %v", m, err)
 		}
@@ -40,16 +51,14 @@ func TestRoundTrip(t *testing.T) {
 
 func TestOpenRejectsForgery(t *testing.T) {
 	a, b, mallory := key.NewPrivate(), key.NewPrivate(), key.NewPrivate()
-	pkt := Seal(mallory, b.Public(), &Ping{TxID: NewTxID()})
-	// Mallory claims to be a.
-	pub := a.Public()
-	copy(pkt[len(Magic):], pub[:])
-	if _, err := Open(b, a.Public(), pkt); err == nil {
+	// Mallory seals with its own key but claims to be a.
+	pkt := Seal(shared(t, mallory, b.Public()), a.Public(), &Ping{TxID: NewTxID()})
+	if _, err := Open(shared(t, b, a.Public()), pkt); err == nil {
 		t.Fatal("forged ping accepted")
 	}
-	// Wrong recipient.
-	pkt = Seal(a, mallory.Public(), &Ping{TxID: NewTxID()})
-	if _, err := Open(b, a.Public(), pkt); err == nil {
+	// Sealed for someone else.
+	pkt = Seal(shared(t, a, mallory.Public()), a.Public(), &Ping{TxID: NewTxID()})
+	if _, err := Open(shared(t, b, a.Public()), pkt); err == nil {
 		t.Fatal("ping for someone else accepted")
 	}
 }

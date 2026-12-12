@@ -49,9 +49,11 @@ func Is(b []byte) bool {
 		binary.BigEndian.Uint32(b[4:8]) == magicCookie
 }
 
-// Request returns a Binding request with the given transaction ID.
+// Request returns a Binding request with the given transaction ID. It is
+// padded (SOFTWARE attribute) to 48 bytes, longer than any response, so
+// that servers can refuse short requests and never amplify traffic.
 func Request(tx TxID) []byte {
-	const software = "uzakmesh"
+	const software = "uzakmesh stun client 1.0"
 	attrLen := 4 + len(software) + pad(len(software))
 	b := make([]byte, headerLen+attrLen)
 	binary.BigEndian.PutUint16(b[0:2], typeBindingRequest)
