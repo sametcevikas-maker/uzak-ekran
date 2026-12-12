@@ -4,16 +4,17 @@
 
 Kendi sunucunuzda çalışan, AnyDesk benzeri uzaktan masaüstü çözümü. Claude Code ile geliştirilmiştir.
 
-## 📍 Güncel Durum (11 Aralık 2026)
+## 📍 Güncel Durum (12 Aralık 2026)
 
-Proje 1 Aralık 2026'da başladı. Ayrıntılı durum, gerçekleşen tarihler ve kalan süre
-tahminleri için: **[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-11-aralık-2026)**.
+Proje 1 Aralık 2026'da başladı; 12 günde 19 PR birleşti. Ayrıntılı durum, gerçekleşen
+tarihler ve kalan süre tahminleri için:
+**[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-12-aralık-2026)**.
 
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan (tahmin) |
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; iki PC arası NAT saha testi geçti | 2-3 gün |
-| 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 | 🟡 Windows, VP8 çalışıyor; H.264 donanım yok | ~1-1,5 hafta |
+| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; iki PC arası NAT saha testi geçti; güvenlik varsayılanları yapılıyor | 1-2 gün (+ Mac'te deneme) |
+| 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara düzeltmeler) | 🟡 Windows, VP8 + fare/klavye panelden uçtan uca çalışıyor; H.264 donanım yok | ~1-1,5 hafta |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | 5 Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan kodu) | 🟡 Kısmi | 4-6 hafta |
@@ -23,8 +24,15 @@ tahminleri için: **[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-1
 ✅ tamam · 🟡 kısmi · 🧱 iskelet/taslak · ⬜ başlanmadı. Windows için v1.0'a (Faz 0-5)
 kalan iş yaklaşık **10-14 hafta** olarak tahmin ediliyor.
 
+> ℹ️ **Mesh VPN (Faz 1):** 12 Aralık'ta iki gerçek PC arasında saha testi yapıldı: aynı
+> LAN'da doğrudan yol ~5,6 ms, ev ağı ile telefon hotspot'u arasında NAT delinerek ~115 ms;
+> UDP kapanınca 1,4-1,6 sn'de DERP'e geçiyor, açılınca 1 sn'de doğrudan yola dönüyor.
+> Ayrıntı: [Mesh saha testi](#mesh-vpn-saha-testi-12-aralık-2026).
+>
 > ℹ️ **Video:** ajan görüntüyü libvpx ile VP8 olarak kodluyor (12 Aralık'ta geri
-> bağlandı). MediaFoundation H.264 donanım kodlayıcısı henüz yok. Ayrıntı:
+> bağlandı) ve panelden uçtan uca denendi; testte çıkan çökme, bağlantı sızıntısı,
+> fare/klavye ve donma hataları düzeltildi (PR #17, #19, #20). Sayfa yenilemede yeniden
+> bağlanma PR #21'de. MediaFoundation H.264 donanım kodlayıcısı henüz yok. Ayrıntı:
 > [Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
 
 ## 🎯 Proje Vizyonu
@@ -97,7 +105,8 @@ paketler (`packages/wireguard`, `capture`, `encode`, `crypto` ...) ile `infra/k8
 | **Control Plane** | **Go**: Gin REST, gRPC, Socket.IO, JWT | gRPC first-class, concurrency |
 | **DERP Relay** | **Go** | Tailscale DERP benzeri relay |
 | **Panel/Web** | **Next.js 14 + React 18 + TypeScript + Zustand + Tailwind** | Type safety, tarayıcı WebRTC API |
-| **CLI** | **Go** (planlandı, henüz yok) | Control plane ile paylaşılan proto |
+| **Mesh VPN** | **Go** `meshd` + resmi wireguard-go, Wintun (Windows) / tun (Linux) | Denetlenmiş WireGuard; NAT delme + DERP yedeği ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)) |
+| **CLI** | **Go** `meshctl` (`status`, `ping`, `metrics`; login/yönetim henüz yok) | meshd'nin yerel API'si üzerinden |
 | **Build** | **npm workspaces + Turborepo**, `dotnet`, `go` | Monorepo yönetimi |
 | **CI/CD** | **GitHub Actions** (imzalama henüz yok) | Her PR'da derleme + test |
 | **Observability** | **OpenTelemetry + Prometheus** (control plane), Grafana/Loki (compose) | Vendor-neutral |
@@ -173,14 +182,37 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [x] WireGuard tüneli (`apps/meshd`, wireguard-go; userspace/netstack modu)
 - [x] Virtual TUN adapter: Windows Wintun ve Linux tun, yalnız eş rotaları (macOS utun kodu denenmedi)
 - [x] Windows ajanı meshd.exe'yi başlatıyor ve düğüm token'ını veriyor; meshd.exe + wintun.dll ajanın içinde, mesh varsayılan açık (ajan yönetici olarak çalışıyorsa)
-- [x] P2P bağlantı yöneticisi: STUN + imzalı ping ile NAT delme, DERP yedeği, yol değişiminde oturum kopmaz (doğrudan → DERP geçişi testte 1,2 sn)
+- [x] P2P bağlantı yöneticisi: STUN + imzalı ping ile NAT delme, DERP yedeği, yol değişiminde oturum kopmaz (doğrudan → DERP geçişi CI testinde 1,2 sn, saha testinde 1,4-1,6 sn)
 - [x] Control plane bağlantısı: kayıt, çakışmasız adres havuzu, eş listesi (uzun yoklama), DERP istemci doğrulaması
 - [x] Key rotation & session management (düğüm anahtarı 90 gün, meshd kendisi döndürür)
 - [x] ACL: etiket/düğüm/CIDR kuralları, meshd'de durum takipli paket filtresi (subnet router ve exit node yok)
 - [x] Sağlık ölçümleri: meshd Prometheus `/metrics` (yol, gecikme, bayt, DERP/control durumu)
 - [x] Paketleme: Windows tek dosya ajan zip'i (`apps/agent-windows/paketle.ps1`), Linux/macOS tar.gz + systemd servisi (`apps/meshd/scripts/paketle.sh`); msi/deb/rpm ve imzalama yok
-- [x] İki gerçek PC arası NAT arkasından saha testi (12 Ara: ev ağı ↔ telefon hotspot'u doğrudan yol ~115 ms, UDP kapanınca DERP'e 1,6 sn; betikler `apps/meshd/scripts/saha`)
-- [ ] macOS cihazda deneme; boş ACL = reddet; tek kullanımlık kayıt anahtarı
+- [x] İki gerçek PC arası NAT arkasından saha testi (12 Ara, PR #18; sonuçlar aşağıda)
+- [ ] Yeni düğüme yönetici onayı, boş ACL = reddet, tek kullanımlık kayıt anahtarı (üzerinde çalışılıyor)
+- [ ] Docker köprüsünün `172.x` adresini aday dışı bırakma; DERP STUN portunu ayarlanabilir yapma
+- [ ] Mesh üzerinden hız ölçümü; ağ değişiminde kesintiyi ~6 sn'den 500 ms'nin altına indirme
+- [ ] macOS cihazda deneme
+
+#### Mesh VPN saha testi (12 Aralık 2026)
+
+Paketli Windows ajanı (meshd gömülü) iki gerçek PC'de, ayrı bir test control plane'ine ve
+DERP'e bağlandı. Mesh adresine 200 ms'de bir ping atıldı; karşı PC'de meshd'nin UDP'si
+güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
+[apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md).
+
+| Düzen | Doğal yol | UDP kapalı → DERP | UDP açıldı → doğrudan |
+|-------|-----------|-------------------|-----------------------|
+| Aynı ev LAN'ı | doğrudan, yerel IPv6, ~5,6 ms, %0 kayıp (LAN kapalıyken dış IPv4 üzerinden ~8 ms) | 1,4 sn | 1,0 sn |
+| Ev LAN'ı ↔ telefon hotspot'u (farklı NAT) | doğrudan, NAT delindi, ~115 ms | 1,6 sn | 1,0 sn |
+
+- Testte bulunup düzeltilenler (PR #18): Tailscale'in IPv6 aralığı aday adres sayılıyordu
+  (mesh yolu Tailscale tüneline biniyordu); ağ arayüzü değişim olayları çalışan yolu
+  sıfırlıyordu (4 dakikada 9 yol değişimi).
+- Açık kalanlar: hotspot düzeninde yoldan bağımsız ~%24 düzenli ping kaybı (büyük olasılıkla
+  yerel Wi-Fi, doğrulanmadı); Wi-Fi'dan hotspot'a geçişte ~6 sn kesinti; hız testi yapılmadı;
+  Docker köprüsü adresi aday olarak ilan ediliyor; `UZEK_DERP_URL` STUN portunu 3478 sabitliyor;
+  pakette ffmpeg olmadığı için oturum kaydı hata veriyor.
 
 ### 🟡 Faz 2: Remote Desktop Core (plan: Hafta 6-10 · gerçek: 1-7 Ara 2026)
 - [x] Capture Pipeline Abstraction
@@ -188,9 +220,11 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [ ] macOS: ScreenCaptureKit (Swift iskeleti var)
 - [x] Encoder Pipeline: VP8 (libvpx, yazılım)
 - [ ] Encoder Pipeline: H.264 donanım (MediaFoundation) ve ABR bağlantısı
-- [x] WebRTC Integration (SIPSorcery + tarayıcı WebRTC, DataChannel'lar)
-- [x] Input Injection: Windows SendInput (Unicode dahil)
+- [x] WebRTC Integration (SIPSorcery + tarayıcı WebRTC, DataChannel'lar; PLI/FIR ile anahtar kare isteği)
+- [x] Input Injection: Windows SendInput (Unicode dahil; panelden mutlak fare konumu, sağ/orta tık, özel tuşlar)
 - [x] Web Client Panel (giriş, bilgisayar listesi, bağlantı penceresi)
+- [x] Panelden diğer PC'ye uçtan uca görüntü ve girdi testi (12 Ara; düzeltmeler PR #17, #19, #20)
+- [ ] Panel sayfası yenilenince yeniden bağlanma (PR #21, açık)
 - [ ] Latency Optimization (ABR var; gecikme ölçümü, FEC yok)
 
 ### ✅ Faz 3: KVM & Clipboard Sync (plan: Hafta 11-13 · gerçek: 10-11 Ara 2026)
@@ -291,12 +325,17 @@ apps/meshd/scripts/paketle.sh 1.0.0       # meshd + meshctl, Linux/macOS tar.gz 
 
 Her PR'da GitHub Actions şunları çalıştırır; dördü master için zorunlu kontroldür:
 
-| Kontrol | İçerik | Son durum (master `64a51c5`) |
+| Kontrol | İçerik | Son durum (master `2ef0cbf`) |
 |---------|--------|------------------------------|
-| Windows Agent Tests | Ajan derlemesi + xUnit (dosya transferi 76, girdi/pano 53, Synergy 119) | ✅ 248 test |
-| Web Panel Tests | tsc, ESLint, Jest (89) + node testleri (36) | ✅ 125 test |
-| Build Verification | `next build`, Go derleme + `go test` | ✅ |
+| Windows Agent Tests | Ajan derlemesi + xUnit (dosya transferi 76, girdi/pano 72, Synergy 119, video 31, mesh 17, genel 19) | ✅ 334 test |
+| Web Panel Tests | tsc, ESLint, Jest (120) + node testleri (36) | ✅ 156 test |
+| Build Verification | `next build`, Go derleme + `go test` (control plane, DERP, meshd), meshd paketi, Linux mesh uçtan uca testi | ✅ |
 | Docker Build Test | control-plane, derp, panel imajları + panel duman testi | ✅ |
+
+Zorunlu olmayan işler: Mesh Windows E2E (Wintun), Agent Package (Windows; meshd gömülü
+ajan zip'i artifact olarak), Two-Agent Integration Tests. Son master çalışmasında hepsi yeşil.
+meshd'nin bir testi ara sıra zamanlama yüzünden düşüyor ve Build Verification'ı kırmızı
+yapıyor; yeniden çalıştırınca geçiyor ([Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar) 6).
 
 master korumalıdır: doğrudan push ve force-push kapalı, değişiklikler PR ile girer.
 
@@ -304,7 +343,8 @@ master korumalıdır: doğrudan push ve force-push kapalı, değişiklikler PR i
 
 - [Proje Yol Haritası](PROJE_YOL_HARITASI.md) - Faz durumları, süreler, bilinen sorunlar
 - [Kullanım Kılavuzu](KULLANIM_KILAVUZU.md) - Kurulum ve kullanım
-- [ADR 003: Mesh VPN tasarımı](docs/adr/003-mesh-vpn-design.md)
+- [ADR-004: Mesh VPN veri düzlemi, Go `meshd` + wireguard-go](docs/adr/004-mesh-vpn-wireguard-go.md) · [meshd](apps/meshd/README.md) · [Mesh saha testi](apps/meshd/scripts/saha/BENIOKU.md)
+- [ADR 003: Mesh VPN ilk tasarımı](docs/adr/003-mesh-vpn-design.md) (veri düzlemi kararlarının yerini ADR-004 aldı)
 - [Mesh VPN güvenliği](docs/SECURITY_MESH_VPN.md) · [Çapraz platform Mesh VPN](docs/CROSS_PLATFORM_MESH_VPN.md)
 - [Donanım kodlayıcı test rehberi](HARDWARE_TEST_GUIDE.md)
 - [Sızan anahtarın yenilenmesi](GUVENLIK_ANAHTAR_YENILEME.md)
