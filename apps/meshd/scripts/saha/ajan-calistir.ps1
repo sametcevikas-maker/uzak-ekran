@@ -15,6 +15,7 @@ $out = Join-Path $Root 'sonuc'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $summary = Join-Path $out "ajan-calistir-$env:COMPUTERNAME.txt"
 $log = Join-Path $out "ajan-$env:COMPUTERNAME.log"
+$logErr = Join-Path $out "ajan-$env:COMPUTERNAME.err.log"
 $stop = Join-Path $Root 'dur.txt'
 "Ajan calistir $(Get-Date -Format s) $env:COMPUTERNAME" | Set-Content -Encoding UTF8 $summary
 function Note([string]$text) { $line = ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss'), $text); Add-Content -Path $summary -Value $line -Encoding UTF8; $line }
@@ -37,13 +38,23 @@ if (-not (Test-Path $marker)) { (Test-Path $meshDir).ToString() | Set-Content $m
 Note ("ProgramFiles mesh klasoru onceden vardi: " + (Get-Content $marker))
 
 Note "ajan baslatiliyor ($Dakika dk sinir)"
-$proc = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', "`"$agentExe`" > `"$log`" 2>&1" -WorkingDirectory $agentDir -WindowStyle Hidden -PassThru
+# cmd /c ile yonlendirme kullanma: dortten fazla tirnakta cmd ilk ve son tirnagi silip komutu bozuyor.
+# Ajanin konsol logu stderr'e gider (LogToStandardErrorThreshold = Trace): $logErr.
+$proc = Start-Process -FilePath $agentExe -WorkingDirectory $agentDir -NoNewWindow -PassThru `
+    -RedirectStandardOutput $log -RedirectStandardError $logErr
+$null = $proc.Handle   # PS 5.1: cikis kodunu sonradan okuyabilmek icin
+Note ("ajan sureci " + $proc.Id)
 $deadline = (Get-Date).AddMinutes($Dakika)
 $reported = $false
 while ($true) {
     Start-Sleep -Seconds 2
     $agent = Get-Process -Name UzakEkran.Agent -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($agentDir) }
-    if (-not $agent) { Note 'ajan kendiliginden durdu'; break }
+    if (-not $agent) {
+        $code = if ($proc.HasExited) { $proc.ExitCode } else { '?' }
+        Note "ajan kendiliginden durdu (cikis kodu $code); log sonu:"
+        foreach ($f in $log, $logErr) { if (Test-Path $f) { Get-Content $f -Tail 15 | ForEach-Object { Note ('   ' + $_) } } }
+        break
+    }
     if (-not $reported) {
         try {
             $s = Invoke-RestMethod -TimeoutSec 2 'http://127.0.0.1:41112/status'

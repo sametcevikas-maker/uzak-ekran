@@ -12,7 +12,7 @@ Betikler ASCII yazılmıştır (Windows PowerShell 5.1 BOM'suz dosyayı ANSI oku
 | `sunucu-basla.ps1` | sunucu PC (Docker + Go) | hayır | `gizli.json` (kayıt anahtarı, DERP doğrulama anahtarı, JWT) üretir; control plane ve DERP'i Linux için derler, mevcut `docker-control-plane` / `docker-derp` imajlarında ayrı portlarla (18080, 18081, 13478/udp) başlatır. `-Hazirla` yalnız ayarları üretir |
 | `sunucu-durdur.ps1` | sunucu PC | hayır | logları `sonuc\`'a alır, test konteynerlerini ve ağını siler |
 | `ajan-kur.ps1` | her PC | hayır | CI paketini (`uzakekran-agent-win-x64` artifact'ı ya da içindeki zip) açar, SHA-256'yı doğrular, düğüm anahtarı üretir, `appsettings.json`'a düğüm adı, control plane, kayıt anahtarı ve ayrı mesh durum klasörü (`%ProgramData%\UzakEkranMeshSaha`) yazar |
-| `ajan-calistir.ps1` | her PC | **evet** | ajanı gizli pencerede çalıştırır; `<Root>\dur.txt` oluşunca ya da süre dolunca ajanı ve meshd'yi durdurur, test kalıntılarını (durum klasörü, `UzakEkran-Mesh-*-UzakMesh` ve `UzakEkranMeshSaha-*` güvenlik duvarı kuralları, önceden yoksa `%ProgramFiles%\UzakEkran\mesh`) siler |
+| `ajan-calistir.ps1` | her PC | **evet** | ajanı çalıştırır (log `sonuc\ajan-<PC>.err.log`); `<Root>\dur.txt` oluşunca ya da süre dolunca ajanı ve meshd'yi durdurur, test kalıntılarını (durum klasörü, `UzakEkran-Mesh-*-UzakMesh` ve `UzakEkranMeshSaha-*` güvenlik duvarı kuralları, önceden yoksa `%ProgramFiles%\UzakEkran\mesh`) siler |
 | `olcum.ps1` | bir PC | hayır | mesh adresine 200 ms'de bir ping atar, yerel meshd `/status`'unu kaydeder; karşı PC'de (ssh, yönetici oturum) meshd'nin UDP'sini güvenlik duvarıyla engelleyip kaldırır |
 
 ## Ölçüm fazları (`olcum.ps1`)
