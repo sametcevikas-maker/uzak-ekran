@@ -943,15 +943,15 @@ func main() {
 	type SignalingBridge struct {
 		mu                sync.RWMutex
 		socketIOConns     map[string]*socket.Socket // nodeID -> Socket.IO socket
-		legacyWSConns     map[string]*websocket.Conn // nodeID -> legacy WebSocket
-		wsNodeIDs         map[*websocket.Conn]string // WebSocket -> nodeID
+		legacyWSConns     map[string]*legacyConn     // nodeID -> legacy WebSocket
+		wsNodeIDs         map[*legacyConn]string     // WebSocket -> nodeID
 		socketIONodeIDs   map[*socket.Socket]string  // Socket.IO socket -> nodeID
 	}
 
 	bridge := &SignalingBridge{
 		socketIOConns:   make(map[string]*socket.Socket),
-		legacyWSConns:   make(map[string]*websocket.Conn),
-		wsNodeIDs:       make(map[*websocket.Conn]string),
+		legacyWSConns:   make(map[string]*legacyConn),
+		wsNodeIDs:       make(map[*legacyConn]string),
 		socketIONodeIDs: make(map[*socket.Socket]string),
 	}
 
@@ -1050,8 +1050,8 @@ func main() {
 
 			bridge.mu.RLock()
 			ws := bridge.legacyWSConns[target]
+			bridge.mu.RUnlock()
 			if ws == nil {
-				bridge.mu.RUnlock()
 				log.Warnw("No legacy WebSocket connected for signaling target", "type", eventType, "target", target)
 				return
 			}
@@ -1061,7 +1061,6 @@ func main() {
 					log.Warnw("Failed to forward Socket.IO signaling to legacy WebSocket", "type", eventType, "target", target, "error", writeErr)
 				}
 			}
-			bridge.mu.RUnlock()
 		}
 
 		cli.On("offer", func(args ...any) { forwardSocketSignal("offer", args...) })
@@ -1069,30 +1068,48 @@ func main() {
 		cli.On("ice-candidate", func(args ...any) { forwardSocketSignal("ice-candidate", args...) })
 
 		cli.On("peer-connected", func(args ...any) {
-			msg := args[0].(map[string]interface{})
+			if len(args) == 0 {
+				return
+			}
+			msg, ok := args[0].(map[string]interface{})
+			if !ok {
+				return
+			}
 			if target, ok := msg["target"].(string); ok {
 				signalingNsp.To(socket.Room(target)).Emit("peer-connected", msg)
 
 				bridge.mu.RLock()
-				if ws, ok := bridge.legacyWSConns[target]; ok {
-					jsonBytes, _ := json.Marshal(args[0])
-					ws.WriteMessage(websocket.TextMessage, jsonBytes)
-				}
+				ws := bridge.legacyWSConns[target]
 				bridge.mu.RUnlock()
+				if ws != nil {
+					jsonBytes, _ := json.Marshal(msg)
+					if err := ws.WriteMessage(websocket.TextMessage, jsonBytes); err != nil {
+						log.Warnw("Failed to forward peer-connected to legacy WebSocket", "target", target, "error", err)
+					}
+				}
 			}
 		})
 
 		cli.On("peer-disconnected", func(args ...any) {
-			msg := args[0].(map[string]interface{})
+			if len(args) == 0 {
+				return
+			}
+			msg, ok := args[0].(map[string]interface{})
+			if !ok {
+				return
+			}
 			if target, ok := msg["target"].(string); ok {
 				signalingNsp.To(socket.Room(target)).Emit("peer-disconnected", msg)
 
 				bridge.mu.RLock()
-				if ws, ok := bridge.legacyWSConns[target]; ok {
-					jsonBytes, _ := json.Marshal(args[0])
-					ws.WriteMessage(websocket.TextMessage, jsonBytes)
-				}
+				ws := bridge.legacyWSConns[target]
 				bridge.mu.RUnlock()
+				if ws != nil {
+					jsonBytes, _ := json.Marshal(msg)
+					if err := ws.WriteMessage(websocket.TextMessage, jsonBytes); err != nil {
+						log.Warnw("Failed to forward peer-disconnected to legacy WebSocket", "target", target, "error", err)
+					}
+				}
 			}
 		})
 
@@ -1151,15 +1168,17 @@ func main() {
 			return
 		}
 
-		ws, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+		rawWS, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		log.Errorw("WebSocket upgrade failed", "error", err)
 		return
 	}
+	// All writes to this connection go through ws.WriteMessage, which is
+	// serialised: signaling reaches it from several goroutines.
+	ws := newLegacyConn(rawWS)
 
 	// Set WebSocket timeouts - short read deadline to detect dead connections
 	ws.SetReadDeadline(time.Now().Add(30 * time.Second))
-	ws.SetWriteDeadline(time.Time{})
 	ws.EnableWriteCompression(false)
 
 	// Track last activity for idle timeout
@@ -1285,6 +1304,7 @@ func main() {
 				// 2. Forward to legacy WebSocket target (for legacy WS agents)
 				bridge.mu.RLock()
 				targetWS := bridge.legacyWSConns[target]
+				bridge.mu.RUnlock()
 				if targetWS != nil {
 					// Add peerId to forwarded message
 					forwarded := make(map[string]interface{}, len(signalMsg)+1)
@@ -1303,7 +1323,6 @@ func main() {
 				} else {
 					log.Warnw("No legacy WebSocket connected for signaling target", "type", msgType, "target", target)
 				}
-				bridge.mu.RUnlock()
 			} else {
 				log.Infow("Signaling message received (no target)", "from", nodeID, "type", msgType)
 			}

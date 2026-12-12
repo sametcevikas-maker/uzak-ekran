@@ -179,9 +179,12 @@ public sealed class ControlPlaneAuthClient : IDisposable
         await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!string.IsNullOrEmpty(_accessToken) && DateTimeOffset.UtcNow < _accessExpiresAt - RenewBefore)
+            // UtcNow + RenewBefore, not _accessExpiresAt - RenewBefore: the expiry can be
+            // DateTimeOffset.MinValue, and MinValue - 60 s throws ArgumentOutOfRangeException.
+            var current = Volatile.Read(ref _accessToken);
+            if (!string.IsNullOrEmpty(current) && DateTimeOffset.UtcNow + RenewBefore < _accessExpiresAt)
             {
-                return _accessToken;
+                return current;
             }
 
             if (!string.IsNullOrEmpty(_refreshToken) && await TryRefreshLockedAsync(cancellationToken).ConfigureAwait(false))
@@ -198,8 +201,13 @@ public sealed class ControlPlaneAuthClient : IDisposable
         }
     }
 
-    /// <summary>Forgets the current access token so the next call renews it.</summary>
-    public void InvalidateAccessToken() => _accessExpiresAt = DateTimeOffset.MinValue;
+    /// <summary>
+    /// Forgets the current access token so the next <see cref="GetAccessTokenAsync"/>
+    /// refreshes it (or registers again). Called when the control plane rejects the token,
+    /// for example after it restarted. Only the token reference is cleared: it is written
+    /// atomically, so this needs no lock.
+    /// </summary>
+    public void InvalidateAccessToken() => Volatile.Write(ref _accessToken, string.Empty);
 
     private async Task<RegistrationResult> RegisterLockedAsync(CancellationToken cancellationToken)
     {
