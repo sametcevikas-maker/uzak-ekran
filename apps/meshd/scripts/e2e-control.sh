@@ -7,6 +7,9 @@
 #   3. Panel yöneticisi ACL'yi "yalnız tcp/22" yapar: ping artık düşer
 #      (B'nin paket filtresi), politika geri alınınca yeniden geçer.
 #   4. DERP, control plane'in tanımadığı bir anahtarı reddeder.
+#   5. (Linux, parolasız sudo varsa) Üçüncü meshd sistem TUN aygıtıyla çalışır:
+#      çekirdeğin kendi ping'i tünelden B'ye gider, B de C'nin adresine ulaşır.
+#      E2E_TUN=1 bu adımı zorunlu, E2E_TUN=0 kapalı yapar.
 #
 # Kullanım: apps/meshd/scripts/e2e-control.sh   (depo kökünden ya da herhangi bir yerden)
 set -euo pipefail
@@ -14,9 +17,12 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 WORK=$(mktemp -d)
 PIDS=()
+TUN_NAME=uzake2e0
 cleanup() {
+  if [ -f "$WORK/c.pid" ]; then sudo -n kill "$(cat "$WORK/c.pid")" 2>/dev/null || true; sleep 0.5; fi
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  [ -d "$WORK/state-c" ] && sudo -n rm -rf "$WORK/state-c" 2>/dev/null
   if [ "${KEEP:-0}" != 1 ]; then rm -rf "$WORK"; else echo "loglar: $WORK"; fi
 }
 trap cleanup EXIT
@@ -179,5 +185,50 @@ allowed=$(curl -s -X POST "http://127.0.0.1:${CP_PORT}/api/v1/mesh/derp/verify" 
 derp_clients=$(curl -s "http://127.0.0.1:${DERP_PORT}/healthz" | jqf "d['clients']")
 [ "$derp_clients" -ge 2 ] || fail "meshd'ler doğrulamalı DERP'e bağlanamadı ($derp_clients)"
 echo "DERP'te $derp_clients doğrulanmış istemci"
+
+tun_possible() { [ "$(uname)" = Linux ] && [ -c /dev/net/tun ] && command -v ip >/dev/null && command -v ping >/dev/null && sudo -n true 2>/dev/null; }
+if [ "${E2E_TUN:-auto}" = 0 ]; then
+  echo "== TUN adımı atlandı (E2E_TUN=0)"
+elif ! tun_possible; then
+  [ "${E2E_TUN:-auto}" = 1 ] && fail "TUN adımı için Linux, /dev/net/tun, ip, ping ve parolasız sudo gerekir"
+  echo "== TUN adımı atlandı (Linux + parolasız sudo + ip gerekir)"
+else
+  echo "== C: sistem TUN aygıtı ($TUN_NAME), çekirdek ping'i tünelden geçmeli"
+  cat > "$WORK/c.json" <<JSON
+{
+  "state_dir": "${WORK}/state-c",
+  "hostname": "e2e-c",
+  "control_url": "http://127.0.0.1:${CP_PORT}",
+  "status_addr": "127.0.0.1:18183",
+  "tun": "${TUN_NAME}"
+}
+JSON
+  sudo -n sh -c 'echo $$ > "$1"; exec env UZEK_ENROLLMENT_KEY="$2" "$3" -config "$4" >"$5" 2>&1' sh \
+    "$WORK/c.pid" "$ENROLL_KEY" "$WORK/meshd" "$WORK/c.json" "$WORK/meshd-c.log" &
+  C_API=127.0.0.1:18183
+  pc=0
+  for _ in $(seq 100); do
+    pc=$(status $C_API | jqf "len(d.get('peers') or [])" 2>/dev/null || echo 0)
+    [ "$pc" = 2 ] && break
+    sleep 0.2
+  done
+  [ "$pc" = 2 ] || fail "C eşlerini görmedi ($pc)"
+  C_IP=$(status $C_API | jqf "d['addresses'][0].split('/')[0]")
+  [ "$(status $C_API | jqf "d['tun']")" = "$TUN_NAME" ] || fail "C TUN kipinde değil"
+  ip -4 addr show dev "$TUN_NAME" | grep -q "inet $C_IP/32" || fail "$TUN_NAME üzerinde $C_IP/32 yok"
+  for dst in "$A_IP" "$B_IP"; do
+    ip route show dev "$TUN_NAME" | grep -q "^$dst " || fail "$dst için $TUN_NAME rotası yok"
+  done
+  ip route show dev "$TUN_NAME" | grep -q "100.64.0.0/10" && fail "tüm mesh aralığı TUN'a yönlendirilmiş (yalnız eşler olmalı)"
+  ping -c 3 -W 2 "$B_IP" >"$WORK/ping-c-b.txt" 2>&1 || fail "çekirdek ping'i C -> B geçmedi: $(cat "$WORK/ping-c-b.txt")"
+  tail -1 "$WORK/ping-c-b.txt"
+  ok=False
+  for _ in $(seq 20); do ok=$(ping_ok $B_API "$C_IP"); [ "$ok" = True ] && break; sleep 0.5; done
+  [ "$ok" = True ] || fail "B -> C ping geçmedi (çekirdek yanıt vermedi)"
+  sudo -n kill "$(cat "$WORK/c.pid")"; rm -f "$WORK/c.pid" 2>/dev/null || sudo -n rm -f "$WORK/c.pid"
+  for _ in $(seq 30); do ip link show "$TUN_NAME" >/dev/null 2>&1 || break; sleep 0.2; done
+  ip link show "$TUN_NAME" >/dev/null 2>&1 && fail "meshd kapanınca $TUN_NAME kaldırılmadı"
+  echo "TUN kipi: adres, yalnız eş rotaları, iki yönde ping, kapanışta temizlik tamam"
+fi
 
 echo "TAMAM: mesh uçtan uca testi geçti"

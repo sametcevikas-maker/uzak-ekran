@@ -24,9 +24,16 @@ type Config struct {
 	// Addresses are this node's mesh addresses, e.g. "100.64.0.1/32".
 	Addresses []string `json:"addresses"`
 	MTU       int      `json:"mtu"`
-	// TUN selects the network stack: "userspace" runs it inside meshd
-	// (no TUN device, no administrator rights).
+	// TUN selects the network stack: "userspace" runs it inside meshd (no
+	// TUN device, no administrator rights; only meshd's /ping reaches the
+	// mesh); any other value is the name of a system TUN device ("UzakMesh"
+	// on Windows, "uzakmesh0" on Linux; macOS picks a utunN) that the whole
+	// machine uses. A TUN device needs administrator (root) rights.
 	TUN string `json:"tun"`
+	// WindowsFirewall adds a Windows firewall rule that lets inbound mesh
+	// traffic in on the TUN device (default true; the mesh ACL is applied
+	// by meshd's packet filter).
+	WindowsFirewall *bool `json:"windows_firewall"`
 
 	DERPURL      string   `json:"derp_url"`
 	DERPInsecure bool     `json:"derp_insecure"`
@@ -76,8 +83,12 @@ func Load(path string) (*Config, error) {
 	if c.TUN == "" {
 		c.TUN = "userspace"
 	}
-	if c.TUN != "userspace" {
-		return nil, fmt.Errorf("tun %q is not supported by this build (use \"userspace\")", c.TUN)
+	if err := checkTUNName(c.TUN); err != nil {
+		return nil, err
+	}
+	if c.WindowsFirewall == nil {
+		t := true
+		c.WindowsFirewall = &t
 	}
 	if v := os.Getenv("UZEK_ENROLLMENT_KEY"); v != "" {
 		c.EnrollmentKey = v
@@ -103,6 +114,37 @@ func Load(path string) (*Config, error) {
 		return nil, errors.New("derp_url is required (peers find each other through DERP)")
 	}
 	return &c, nil
+}
+
+// Userspace reports whether meshd runs its own network stack.
+func (c *Config) Userspace() bool { return c.TUN == "userspace" }
+
+func checkTUNName(name string) error {
+	if name == "userspace" {
+		return nil
+	}
+	if len(name) > 15 {
+		return fmt.Errorf("tun %q: at most 15 characters", name)
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
+			return fmt.Errorf("tun %q: use letters, digits, '-', '_' or '.'", name)
+		}
+	}
+	return nil
+}
+
+// PrepareStateDir creates StateDir and limits it to this user (and, on
+// Windows, SYSTEM and Administrators): it holds private keys and the node
+// token.
+func (c *Config) PrepareStateDir() error {
+	if c.StateDir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(c.StateDir, 0o700); err != nil {
+		return err
+	}
+	return secureDir(c.StateDir)
 }
 
 // SaveNodeKey stores a rotated node key in StateDir.

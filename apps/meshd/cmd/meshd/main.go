@@ -31,6 +31,7 @@ import (
 	"uzek.local/meshd/control"
 	"uzek.local/meshd/engine"
 	"uzek.local/meshd/internal/config"
+	"uzek.local/meshd/ostun"
 )
 
 var version = "dev"
@@ -73,6 +74,9 @@ func run(configPath string, verbose bool) error {
 	if err != nil {
 		return err
 	}
+	if err := cfg.PrepareStateDir(); err != nil {
+		return err
+	}
 	nodeKey, discoKey, err := cfg.Keys()
 	if err != nil {
 		return err
@@ -82,7 +86,7 @@ func run(configPath string, verbose bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	lv := &live{}
+	lv := &live{tun: cfg.TUN}
 	if cfg.StatusAddr != "" {
 		srv := &http.Server{Addr: cfg.StatusAddr, Handler: statusMux(lv), ReadHeaderTimeout: 5 * time.Second}
 		ln, err := net.Listen("tcp", cfg.StatusAddr)
@@ -116,7 +120,7 @@ func runStatic(ctx context.Context, cfg *config.Config, nodeKey, discoKey key.Pr
 	if err != nil {
 		return err
 	}
-	e, tnet, err := engine.NewNetstack(engine.Config{
+	e, tnet, err := newEngine(cfg, engine.Config{
 		PrivateKey:   nodeKey,
 		DiscoKey:     discoKey,
 		ListenPort:   cfg.ListenPort,
@@ -194,7 +198,7 @@ func runControlled(ctx context.Context, cfg *config.Config, nodeKey, discoKey ke
 			Verbose:    verbose,
 		},
 		NewEngine: func(ec engine.Config) (*engine.Engine, error) {
-			e, tnet, err := engine.NewNetstack(ec)
+			e, tnet, err := newEngine(cfg, ec)
 			if err != nil {
 				return nil, err
 			}
@@ -212,9 +216,37 @@ func runControlled(ctx context.Context, cfg *config.Config, nodeKey, discoKey ke
 	return n.Run(ctx)
 }
 
+// newEngine starts an engine on meshd's own network stack or on a system
+// TUN device, as configured. tnet is nil for a TUN device.
+func newEngine(cfg *config.Config, ec engine.Config) (*engine.Engine, *netstack.Net, error) {
+	if cfg.Userspace() {
+		return engine.NewNetstack(ec)
+	}
+	mtu := ec.MTU
+	if mtu <= 0 {
+		mtu = engine.DefaultMTU
+	}
+	ec.MTU = mtu
+	dev, router, err := ostun.Open(ostun.Options{
+		Name:     cfg.TUN,
+		MTU:      mtu,
+		Firewall: *cfg.WindowsFirewall,
+		Logf:     log.Printf,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	name, _ := dev.Name()
+	log.Printf("TUN device %s", name)
+	ec.Router = router
+	e, err := engine.New(ec, dev)
+	return e, nil, err
+}
+
 // live is what the status API shows; the engine changes when the control
 // plane rotates the node key.
 type live struct {
+	tun  string
 	mu   sync.Mutex
 	e    *engine.Engine
 	tnet *netstack.Net
@@ -241,6 +273,7 @@ func (l *live) get() (*engine.Engine, *netstack.Net, *control.Node) {
 
 type statusResponse struct {
 	*engine.Status
+	TUN     string         `json:"tun"`
 	Control *control.State `json:"control,omitempty"`
 	Filter  *filterStats   `json:"filter,omitempty"`
 }
@@ -258,7 +291,7 @@ func statusMux(lv *live) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		e, _, n := lv.get()
-		var res statusResponse
+		res := statusResponse{TUN: lv.tun}
 		if e != nil {
 			st := e.Status()
 			res.Status = &st
@@ -283,9 +316,13 @@ func statusMux(lv *live) http.Handler {
 			http.Error(w, "ip parameter required", http.StatusBadRequest)
 			return
 		}
-		_, tnet, _ := lv.get()
+		e, tnet, _ := lv.get()
 		if tnet == nil {
-			http.Error(w, "not connected yet", http.StatusServiceUnavailable)
+			msg := "not connected yet"
+			if e != nil {
+				msg = "meshd uses a system TUN device; use the system ping"
+			}
+			http.Error(w, msg, http.StatusServiceUnavailable)
 			return
 		}
 		rtt, err := ping(r.Context(), tnet, ip)
