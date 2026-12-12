@@ -9,8 +9,11 @@ module.exports = {
     '^@/store/(.*)$': '<rootDir>/src/store/$1',
     '^@/types/(.*)$': '<rootDir>/src/types/$1',
   },
+  // next/babel already compiles TypeScript. The Babel 8 @babel/preset-typescript
+  // must not run on top of it: it cannot compile enums from Babel 7's parser
+  // ("Cannot read properties of undefined (reading 'members')").
   transform: {
-    '^.+\\.(ts|tsx|js|jsx)$': ['babel-jest', { presets: ['next/babel', '@babel/preset-typescript'] }],
+    '^.+\\.(ts|tsx|js|jsx)$': ['babel-jest', { presets: ['next/babel'] }],
   },
   collectCoverageFrom: [
     'src/**/*.{ts,tsx}',

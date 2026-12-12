@@ -23,6 +23,7 @@ import {
 import { FileTransferEngine, fileSource, type TransferInfo } from '@/lib/filetransfer/engine';
 import { isFileProtocolMessage, type DirectoryListing } from '@/lib/filetransfer/protocol';
 import { parseUriList } from '@/lib/filetransfer/uriList';
+import { closeSocket, offerActionOnSignalingConnect } from '@/lib/signaling';
 
 /** Largest clipboard payload sent or accepted (matches the agent default). */
 const CLIPBOARD_MAX_BYTES = 16 * 1024 * 1024;
@@ -144,6 +145,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         updateConnection(computerId, { status: 'connected' });
       } else if (state === 'disconnected' || state === 'failed') {
         updateConnection(computerId, { status: 'disconnected' });
+        // A failed session does not come back: close its signaling socket too.
+        if (state === 'failed') closeSession(computerId, pc);
       } else if (state === 'connecting') {
         updateConnection(computerId, { status: 'connecting' });
       }
@@ -204,11 +207,14 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     // Connect to signaling server via Socket.IO
     const socketUrl = signalingUrl.replace(/\/$/, '');
     // The control plane reads the token from the Socket.IO v4 auth payload.
+    // A reconnect sends the panel's current token: the one given here may
+    // have expired by the time the control plane restarts.
     const socket = io(socketUrl + '/signaling', {
-      auth: { token: authToken },
+      auth: (cb) => cb({ token: useAppStore.getState().auth.token || authToken }),
       transports: ['websocket', 'polling'],
       reconnection: true,
-      reconnectionAttempts: 10,
+      // Retries until the session is closed; one socket per session.
+      reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000,
       timeout: 10000,
@@ -216,22 +222,48 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
     signalingSocketsRef.current.set(computerId, socket);
 
-    socket.on('connect', async () => {
+    const p2pUp = () => pc.connectionState === 'connected';
+    let everConnected = false;
+    let offerInFlight = false;
+
+    // Runs on every (re)connect of the signaling socket. Only the first one
+    // makes an offer; see offerActionOnSignalingConnect.
+    const sendOfferIfNeeded = async () => {
+      if (offerInFlight) return; // that call sends on the socket once it is ready
+      try {
+        const action = offerActionOnSignalingConnect(pc);
+        if (action === 'create') {
+          offerInFlight = true;
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+        } else if (action === 'none') {
+          return;
+        }
+        // Emitting while disconnected would be buffered and sent again next
+        // to the resend on reconnect; the next "connect" sends it instead.
+        const description = pc.localDescription;
+        if (!socket.connected || !description) return;
+        socket.emit('offer', {
+          target: computerId,
+          payload: { type: description.type, sdp: description.sdp },
+        });
+      } catch (error) {
+        console.error('Could not send WebRTC offer to', computerId, error);
+      } finally {
+        offerInFlight = false;
+      }
+    };
+
+    socket.on('connect', () => {
       console.log('Socket.IO signaling connected for', computerId);
-      updateConnection(computerId, { status: 'connecting' });
-
-      // Create offer
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-
-      socket.emit('offer', {
-        target: computerId,
-        payload: offer,
-      });
+      everConnected = true;
+      if (!p2pUp()) updateConnection(computerId, { status: 'connecting' });
+      void sendOfferIfNeeded();
     });
 
     socket.on('offer', async (msg: SignalingMessage) => {
-      if (msg.payload) {
+      if (!msg.payload) return;
+      try {
         await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
@@ -239,18 +271,28 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
           target: computerId,
           payload: answer,
         });
+      } catch (error) {
+        console.error('Could not answer WebRTC offer from', computerId, error);
       }
     });
 
     socket.on('answer', async (msg: SignalingMessage) => {
-      if (msg.payload) {
+      // A second answer to the same offer (it may be sent again after a
+      // signaling reconnect) has nothing to apply to.
+      if (!msg.payload || pc.signalingState !== 'have-local-offer') return;
+      try {
         await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
+      } catch (error) {
+        console.error('Could not apply WebRTC answer from', computerId, error);
       }
     });
 
     socket.on('ice-candidate', async (msg: SignalingMessage) => {
-      if (msg.payload) {
+      if (!msg.payload) return;
+      try {
         await pc.addIceCandidate(new RTCIceCandidate(msg.payload));
+      } catch (error) {
+        console.warn('Could not add ICE candidate from', computerId, error);
       }
     });
 
@@ -264,13 +306,51 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
     socket.on('disconnect', (reason: string) => {
       console.log('Signaling disconnected for', computerId, reason);
-      updateConnection(computerId, { status: 'disconnected' });
+      // The media path is peer to peer: a control plane restart does not end it.
+      if (p2pUp()) return;
+      if (socket.active) {
+        // Socket.IO reconnects by itself; the session is still being set up.
+        updateConnection(computerId, { status: 'connecting' });
+      } else {
+        // The server closed the socket (for example it rejected the token).
+        updateConnection(computerId, { status: 'disconnected', error: 'Signaling connection closed' });
+        closeSession(computerId, pc);
+      }
     });
 
     socket.on('connect_error', (error: Error) => {
       console.error('Signaling connection error for', computerId, error);
+      // Once signaling has worked, an error is one failed reconnection
+      // attempt; Socket.IO keeps retrying.
+      if (everConnected) return;
       updateConnection(computerId, { status: 'failed', error: 'Signaling connection failed' });
+      closeSession(computerId, pc);
     });
+  };
+
+  /**
+   * Closes a computer's peer connection, data channels and signaling socket.
+   * With `onlyPc`, only that session is closed: a late event of a session
+   * that was already replaced must not close the new one.
+   */
+  const closeSession = (computerId: string, onlyPc?: RTCPeerConnection) => {
+    const pc = peerConnectionsRef.current.get(computerId);
+    if (onlyPc && pc !== onlyPc) return;
+
+    const socket = signalingSocketsRef.current.get(computerId);
+    if (socket) {
+      signalingSocketsRef.current.delete(computerId);
+      closeSocket(socket);
+    }
+
+    const channels = dataChannelsRef.current.get(computerId);
+    dataChannelsRef.current.delete(computerId);
+    channels?.forEach((channel) => channel.close());
+
+    if (pc) {
+      peerConnectionsRef.current.delete(computerId);
+      pc.close();
+    }
   };
 
   const toStoreTransfer = (computerId: string, info: TransferInfo): FileTransfer => ({
@@ -364,8 +444,9 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
     channel.onclose = () => {
       console.log(`Data channel closed: ${channel.label} for ${computerId}`);
+      // Only forget this channel: after a reconnect the label belongs to the new session.
       const channels = dataChannelsRef.current.get(computerId);
-      channels?.delete(channel.label);
+      if (channels?.get(channel.label) === channel) channels.delete(channel.label);
     };
 
     channel.onerror = (error) => {
@@ -848,22 +929,27 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    // An unfinished earlier attempt is replaced, not left running next to the new one.
+    closeSession(computerId);
     await createPeerConnection(computerId, signalingUrl, authToken);
   };
 
   const disconnect = (computerId: string) => {
-    const pc = peerConnectionsRef.current.get(computerId);
-    if (pc) {
-      pc.close();
-      peerConnectionsRef.current.delete(computerId);
-    }
-
-    const channels = dataChannelsRef.current.get(computerId);
-    channels?.forEach((channel) => channel.close());
-    dataChannelsRef.current.delete(computerId);
-
+    closeSession(computerId);
     updateConnection(computerId, { status: 'disconnected' });
   };
+
+  // Close every session (and its signaling socket) when the provider goes away.
+  useEffect(() => {
+    const peerConnections = peerConnectionsRef.current;
+    const sockets = signalingSocketsRef.current;
+    return () => {
+      const computerIds = new Set(Array.from(peerConnections.keys()).concat(Array.from(sockets.keys())));
+      computerIds.forEach((computerId) => closeSession(computerId));
+    };
+    // closeSession only reads refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const sendData = (computerId: string, label: string, data: ArrayBuffer | Uint8Array) => {
     const channels = dataChannelsRef.current.get(computerId);
