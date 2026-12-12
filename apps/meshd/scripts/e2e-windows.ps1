@@ -41,7 +41,7 @@ $verifyKey = Rand 24; $enrollKey = Rand 12; $adminPass = Rand 12; $jwt = Rand 32
 
 function Stop-All {
     foreach ($p in $procs) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
-    foreach ($n in @("UzakEkran-Mesh-In-$ifname", "UzakEkran-Mesh-UDP-$ifname")) {
+    foreach ($n in @("UzakEkran-Mesh-In-$ifname", "UzakEkran-Mesh-UDP-$ifname", "UzakEkran-Mesh-ICMP4-$ifname", "UzakEkran-Mesh-ICMP6-$ifname")) {
         Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     }
 }
@@ -168,13 +168,25 @@ control_url: "http://127.0.0.1:$cpPort"
     if ($addr.PrefixLength -ne 32) { Fail "$aIp önek uzunluğu $($addr.PrefixLength), 32 olmalı" }
     if (-not (Get-NetRoute -InterfaceAlias $ifname -DestinationPrefix "$bIp/32" -ErrorAction SilentlyContinue)) { Fail "$bIp/32 rotası yok" }
     if (Get-NetRoute -InterfaceAlias $ifname -DestinationPrefix "100.64.0.0/10" -ErrorAction SilentlyContinue) { Fail "tüm mesh aralığı bağdaştırıcıya yönlendirilmiş" }
-    if (-not (Get-NetFirewallRule -Name "UzakEkran-Mesh-In-$ifname" -ErrorAction SilentlyContinue)) { Fail "güvenlik duvarı kuralı yok" }
+    # windows_firewall varsayılan kapalı: yalnız ping ve meshd'nin UDP'si açılır, bağdaştırıcıya her şeyi açan kural yok.
+    foreach ($n in @("UzakEkran-Mesh-UDP-$ifname", "UzakEkran-Mesh-ICMP4-$ifname")) {
+        if (-not (Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue)) { Fail "güvenlik duvarı kuralı $n yok" }
+    }
+    if (Get-NetFirewallRule -Name "UzakEkran-Mesh-In-$ifname" -ErrorAction SilentlyContinue) { Fail "windows_firewall kapalıyken her şeyi açan kural eklenmiş" }
     $guid1 = (Get-NetAdapter -Name $ifname).InterfaceGuid
 
     Write-Host "== Windows ping'i A -> B (bağdaştırıcı üzerinden)"
     if (-not (SysPing $bIp)) { Fail "Windows ping'i $bIp'ye ulaşmadı" }
     Write-Host "== B -> A ping (gelen trafik, güvenlik duvarı)"
     if (-not (ApiPing $bApi $aIp)) { Fail "B, A'ya ping atamadı" }
+
+    Write-Host "== meshctl ve /metrics"
+    $meshctl = Join-Path $work "bin\meshctl.exe"
+    $out = & $meshctl -addr $aApi status 2>&1 | Out-String
+    Write-Host $out
+    if ($out -cnotmatch [regex]::Escape($bIp)) { Fail "meshctl status B'yi göstermedi" }
+    $metrics = (Invoke-WebRequest -UseBasicParsing "http://$aApi/metrics").Content
+    if ($metrics -cnotmatch "(?m)^uzakmesh_peers 1$") { Fail "/metrics eş sayısını vermedi" }
 
     Write-Host "== A yeniden başlatılıyor: bağdaştırıcı kalkmalı, aynı adres geri gelmeli"
     Stop-Process -Id $a.Id -Force

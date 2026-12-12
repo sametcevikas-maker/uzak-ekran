@@ -17,7 +17,7 @@ apps/
 │   │   ├── UzakEkran.Agent.Network/   # WebRTC (SIPSorcery), ControlPlaneAuthClient
 │   │   ├── UzakEkran.Agent.Synergy/   # KVM: kenar geçişi, imleç aktarımı, düzen, kısayol
 │   │   ├── UzakEkran.Agent.FileTransfer/ # Dosya transferi protokol v2, BLAKE3
-│   │   ├── UzakEkran.Agent.Mesh/      # meshd.exe'yi başlatır, düğüm token'ını verir (MeshdSupervisor); eski C# mesh kodu taslak/'ta
+│   │   ├── UzakEkran.Agent.Mesh/      # meshd.exe'yi başlatır, düğüm token'ını verir (MeshdSupervisor); meshd.exe+wintun.dll gömülü (bundle/, paketle.ps1); eski C# mesh kodu taslak/'ta
 │   │   ├── UzakEkran.Agent.Recording/ # Oturum kaydı (ffmpeg)
 │   │   ├── UzakEkran.Agent.WakeOnLan/ # Magic packet
 │   │   ├── UzakEkran.Agent.Print/     # Uzak yazıcı (iskelet)
@@ -28,7 +28,7 @@ apps/
 ├── agent-macos/            # Swift iskeleti
 ├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT
 ├── derp/                   # Go DERP relay + STUN (paketler: key, stun, derpproto, derpclient, derpserver)
-├── meshd/                  # Go mesh VPN servisi: wireguard-go + magicbind (NAT delme, DERP yedeği); ADR-004
+├── meshd/                  # Go mesh VPN servisi: wireguard-go + magicbind (NAT delme, DERP yedeği); meshctl, /metrics; packaging/ (systemd); ADR-004
 └── panel/                  # Web Dashboard (Next.js 14, React 18)
     ├── src/app/            # App Router pages
     ├── src/components/     # WebRTCProvider, ConnectionModal, FileTransferPanel, ClipboardPanel, Synergy*
@@ -117,6 +117,10 @@ cd apps/control-plane && go test ./...
 cd apps/derp && go test ./... && cd ../meshd && go test ./...
 apps/meshd/scripts/e2e-control.sh   # control plane + DERP + iki meshd uçtan uca (sudo varsa Linux TUN adımı da)
 # Windows, yönetici PowerShell: apps\meshd\scripts\e2e-windows.ps1  (Wintun)
+
+# Paketleme
+apps/meshd/scripts/paketle.sh <sürüm>      # Linux/macOS tar.gz (meshd, meshctl, systemd servisi)
+# Windows: apps\agent-windows\paketle.ps1 -Surum <sürüm>  (tek dosya ajan, meshd + wintun gömülü)
 ```
 
 ## 📝 Mevcut Dosyalar (Referans)

@@ -21,9 +21,10 @@ type Options struct {
 	// Linux). macOS always picks the next free utunN.
 	Name string
 	MTU  int
-	// Firewall lets inbound traffic on the device through the Windows
-	// firewall; meshd's own packet filter applies the mesh ACL. Ignored
-	// elsewhere.
+	// Firewall lets every inbound connection on the device through the
+	// Windows firewall (meshd's own packet filter applies the mesh ACL).
+	// Without it only ping and meshd's own UDP are let in; other services
+	// follow the firewall's public-network rules. Ignored elsewhere.
 	Firewall bool
 	Logf     func(format string, args ...any)
 }

@@ -1,0 +1,47 @@
+# UzakEkran mesh VPN servisi (meshd). kur.sh /etc/systemd/system/ altına koyar.
+[Unit]
+Description=UzakEkran mesh VPN (meshd)
+Documentation=https://github.com/sametcevikas-maker/uzak-ekran/tree/master/apps/meshd
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/meshd -config /etc/uzakmesh/meshd.json
+Restart=on-failure
+RestartSec=5
+
+# Anahtarlar ve düğüm kimliği /var/lib/uzakmesh'te (yapılandırmadaki state_dir).
+StateDirectory=uzakmesh
+StateDirectoryMode=0700
+ConfigurationDirectory=uzakmesh
+
+# meshd TUN aygıtını açar, adres ve rotaları ip(8) ile ayarlar: yalnız ağ yönetimi yetkisi.
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=
+NoNewPrivileges=yes
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+ProtectProc=invisible
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

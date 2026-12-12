@@ -30,9 +30,11 @@ type Config struct {
 	// on Windows, "uzakmesh0" on Linux; macOS picks a utunN) that the whole
 	// machine uses. A TUN device needs administrator (root) rights.
 	TUN string `json:"tun"`
-	// WindowsFirewall adds a Windows firewall rule that lets inbound mesh
-	// traffic in on the TUN device (default true; the mesh ACL is applied
-	// by meshd's packet filter).
+	// WindowsFirewall adds a Windows firewall rule that lets every inbound
+	// connection in on the TUN device (default false: only ping and meshd's
+	// own UDP are let in, other services follow the firewall's rules for
+	// public networks; the mesh ACL is applied by meshd's packet filter
+	// either way).
 	WindowsFirewall *bool `json:"windows_firewall"`
 
 	DERPURL      string   `json:"derp_url"`
@@ -87,8 +89,8 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if c.WindowsFirewall == nil {
-		t := true
-		c.WindowsFirewall = &t
+		f := false
+		c.WindowsFirewall = &f
 	}
 	if v := os.Getenv("UZEK_ENROLLMENT_KEY"); v != "" {
 		c.EnrollmentKey = v

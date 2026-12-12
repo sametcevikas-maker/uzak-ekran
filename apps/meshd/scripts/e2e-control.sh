@@ -10,6 +10,11 @@
 #   5. (Linux, parolasız sudo varsa) Üçüncü meshd sistem TUN aygıtıyla çalışır:
 #      çekirdeğin kendi ping'i tünelden B'ye gider, B de C'nin adresine ulaşır.
 #      E2E_TUN=1 bu adımı zorunlu, E2E_TUN=0 kapalı yapar.
+#   6. (E2E_SYSTEMD=1 ve E2E_PAKET=<uzakmesh-*-linux-amd64.tar.gz>) Paketlenmiş
+#      meshd kur.sh ile systemd servisi olarak kurulur (uzakmesh.service'in
+#      kısıtlamalarıyla); çekirdek ping'i tünelden B'ye gider, sonra kaldırılır.
+#      Makinede uzakmesh zaten kuruluysa adım durur. Yalnız CI gibi atılacak
+#      makinelerde açın: /etc/uzakmesh ve /var/lib/uzakmesh'i silip temizler.
 #
 # Kullanım: apps/meshd/scripts/e2e-control.sh   (depo kökünden ya da herhangi bir yerden)
 set -euo pipefail
@@ -19,6 +24,10 @@ WORK=$(mktemp -d)
 PIDS=()
 TUN_NAME=uzake2e0
 cleanup() {
+  if [ -f "$WORK/systemd-kuruldu" ]; then
+    sudo -n "$(cat "$WORK/systemd-kuruldu")/kur.sh" kaldir >/dev/null 2>&1 || true
+    sudo -n rm -rf /etc/uzakmesh /var/lib/uzakmesh 2>/dev/null || true
+  fi
   if [ -f "$WORK/c.pid" ]; then sudo -n kill "$(cat "$WORK/c.pid")" 2>/dev/null || true; sleep 0.5; fi
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
   wait 2>/dev/null || true
@@ -45,7 +54,7 @@ ENROLL_KEY=$(openssl rand -hex 12)
 echo "== derleme"
 (cd "$ROOT/apps/control-plane" && go build -o "$WORK/control-plane" .)
 (cd "$ROOT/apps/derp" && go build -o "$WORK/derp" .)
-(cd "$ROOT/apps/meshd" && go build -o "$WORK/meshd" ./cmd/meshd)
+(cd "$ROOT/apps/meshd" && go build -o "$WORK/meshd" ./cmd/meshd && go build -o "$WORK/meshctl" ./cmd/meshctl)
 
 cat > "$WORK/cp.yaml" <<YAML
 server:
@@ -139,6 +148,14 @@ for _ in $(seq 20); do ok=$(ping_ok $A_API "$B_IP"); [ "$ok" = True ] && break; 
 [ "$ok" = True ] || fail "ping geçmedi"
 curl -s "http://$A_API/ping?ip=$B_IP"; echo
 
+echo "== meshctl ve /metrics"
+"$WORK/meshctl" -addr "$A_API" status | tee "$WORK/meshctl-status.txt"
+grep -q "$B_IP" "$WORK/meshctl-status.txt" || fail "meshctl status B'yi göstermedi"
+"$WORK/meshctl" -addr "$A_API" ping "$B_IP" || fail "meshctl ping geçmedi"
+curl -fsS "http://$A_API/metrics" > "$WORK/metrics.txt"
+grep -q '^uzakmesh_peers 1$' "$WORK/metrics.txt" || fail "/metrics eş sayısını vermedi"
+grep -q '^uzakmesh_control_connected 1$' "$WORK/metrics.txt" || fail "/metrics control bağlantısını vermedi"
+
 echo "== ACL: yalnız tcp/22 -> ping düşmeli"
 TOKEN=$(curl -fsS -X POST "http://127.0.0.1:${CP_PORT}/api/v1/auth/login" -H 'Content-Type: application/json' \
   -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" | jqf "d['access_token']")
@@ -225,10 +242,62 @@ JSON
   ok=False
   for _ in $(seq 20); do ok=$(ping_ok $B_API "$C_IP"); [ "$ok" = True ] && break; sleep 0.5; done
   [ "$ok" = True ] || fail "B -> C ping geçmedi (çekirdek yanıt vermedi)"
+  "$WORK/meshctl" -addr "$C_API" ping "$B_IP" >/dev/null || fail "meshctl ping TUN kipinde sistem ping'ine geçmedi"
   sudo -n kill "$(cat "$WORK/c.pid")"; rm -f "$WORK/c.pid" 2>/dev/null || sudo -n rm -f "$WORK/c.pid"
   for _ in $(seq 30); do ip link show "$TUN_NAME" >/dev/null 2>&1 || break; sleep 0.2; done
   ip link show "$TUN_NAME" >/dev/null 2>&1 && fail "meshd kapanınca $TUN_NAME kaldırılmadı"
   echo "TUN kipi: adres, yalnız eş rotaları, iki yönde ping, kapanışta temizlik tamam"
+fi
+
+if [ "${E2E_SYSTEMD:-0}" = 1 ]; then
+  echo "== D: paketlenmiş meshd, systemd servisi (kur.sh + uzakmesh.service)"
+  [ -d /run/systemd/system ] && tun_possible || fail "systemd adımı için systemd, /dev/net/tun, ip ve parolasız sudo gerekir"
+  [ -n "${E2E_PAKET:-}" ] && [ -f "$E2E_PAKET" ] || fail "E2E_PAKET: uzakmesh-*-linux-amd64.tar.gz yolu verilmeli"
+  if [ -e /etc/uzakmesh ] || [ -e /etc/systemd/system/uzakmesh.service ]; then
+    fail "bu makinede uzakmesh zaten kurulu; systemd adımı ona dokunmaz"
+  fi
+  mkdir "$WORK/paket"
+  tar -C "$WORK/paket" -xzf "$E2E_PAKET"
+  pdir=$(echo "$WORK"/paket/uzakmesh-*)
+  echo "$pdir" > "$WORK/systemd-kuruldu"
+  sudo -n "$pdir/kur.sh" >"$WORK/kur.log" 2>&1 || fail "kur.sh başarısız: $(cat "$WORK/kur.log")"
+  [ "$(sudo -n stat -c %a /etc/uzakmesh/meshd.json)" = 600 ] || fail "meshd.json 0600 değil"
+  D_API=127.0.0.1:18184
+  sudo -n tee /etc/uzakmesh/meshd.json >/dev/null <<JSON
+{
+  "control_url": "http://127.0.0.1:${CP_PORT}",
+  "enrollment_key": "${ENROLL_KEY}",
+  "state_dir": "/var/lib/uzakmesh",
+  "tun": "uzakmesh0",
+  "status_addr": "${D_API}",
+  "hostname": "e2e-d"
+}
+JSON
+  sudo -n systemctl start uzakmesh
+  pc=0
+  for _ in $(seq 100); do
+    pc=$(status $D_API | jqf "len(d.get('peers') or [])" 2>/dev/null || echo 0)
+    [ "$pc" -ge 2 ] && break
+    sleep 0.2
+  done
+  if [ "$pc" -lt 2 ]; then
+    sudo -n journalctl -u uzakmesh --no-pager -n 40 >"$WORK/journal-d.log" 2>&1 || true
+    fail "systemd servisindeki meshd eşlerini görmedi ($pc)"
+  fi
+  D_IP=$(status $D_API | jqf "d['addresses'][0].split('/')[0]")
+  ip -4 addr show dev uzakmesh0 | grep -q "inet $D_IP/32" || fail "uzakmesh0 üzerinde $D_IP/32 yok"
+  ping -c 3 -W 2 "$B_IP" >"$WORK/ping-d-b.txt" 2>&1 || fail "systemd: çekirdek ping'i D -> B geçmedi: $(cat "$WORK/ping-d-b.txt")"
+  tail -1 "$WORK/ping-d-b.txt"
+  /usr/local/bin/meshctl -addr "$D_API" status | grep -q "$B_IP" || fail "meshctl status B'yi göstermedi"
+  [ "$(sudo -n stat -c %a /var/lib/uzakmesh)" = 700 ] || fail "/var/lib/uzakmesh 0700 değil"
+  [ "$(systemctl show -p NoNewPrivileges --value uzakmesh)" = yes ] || fail "servis kısıtlamaları uygulanmamış"
+  sudo -n "$pdir/kur.sh" kaldir >>"$WORK/kur.log" 2>&1 || fail "kur.sh kaldir başarısız"
+  systemctl cat uzakmesh >/dev/null 2>&1 && fail "uzakmesh servisi kaldırılmadı"
+  for _ in $(seq 30); do ip link show uzakmesh0 >/dev/null 2>&1 || break; sleep 0.2; done
+  ip link show uzakmesh0 >/dev/null 2>&1 && fail "servis durunca uzakmesh0 kaldırılmadı"
+  sudo -n rm -rf /etc/uzakmesh /var/lib/uzakmesh
+  rm -f "$WORK/systemd-kuruldu"
+  echo "systemd servisi: kurulum, kısıtlamalarla çalışma, ping, kaldırma tamam"
 fi
 
 echo "TAMAM: mesh uçtan uca testi geçti"

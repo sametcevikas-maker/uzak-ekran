@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -88,14 +89,15 @@ func run(configPath string, verbose bool) error {
 
 	lv := &live{tun: cfg.TUN}
 	if cfg.StatusAddr != "" {
-		srv := &http.Server{Addr: cfg.StatusAddr, Handler: statusMux(lv), ReadHeaderTimeout: 5 * time.Second}
-		ln, err := net.Listen("tcp", cfg.StatusAddr)
-		if err != nil {
-			return fmt.Errorf("status API: %w", err)
+		srv := &http.Server{Addr: cfg.StatusAddr, Handler: hostCheck(cfg.StatusAddr, statusMux(lv)), ReadHeaderTimeout: 5 * time.Second}
+		if ln, err := net.Listen("tcp", cfg.StatusAddr); err != nil {
+			// The mesh works without it; meshctl and the agent's diagnostics do not.
+			log.Printf("status API: %v (running without it)", err)
+		} else {
+			log.Printf("status API on http://%s/status", ln.Addr())
+			go srv.Serve(ln)
+			defer srv.Close()
 		}
-		log.Printf("status API on http://%s/status", ln.Addr())
-		go srv.Serve(ln)
-		defer srv.Close()
 	}
 
 	if cfg.ControlURL != "" {
@@ -278,6 +280,29 @@ type statusResponse struct {
 	Filter  *filterStats   `json:"filter,omitempty"`
 }
 
+// hostCheck answers only requests whose Host is a loopback name or the
+// configured status address, so a web page cannot read the API through DNS
+// rebinding.
+func hostCheck(statusAddr string, h http.Handler) http.Handler {
+	ownHost, _, _ := net.SplitHostPort(statusAddr)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if hh, _, err := net.SplitHostPort(host); err == nil {
+			host = hh
+		}
+		host = strings.Trim(host, "[]")
+		ok := strings.EqualFold(host, "localhost") || (ownHost != "" && host == strings.Trim(ownHost, "[]"))
+		if ip, err := netip.ParseAddr(host); err == nil && ip.IsLoopback() {
+			ok = true
+		}
+		if !ok {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
 type filterStats struct {
 	Accepted uint64 `json:"accepted"`
 	Dropped  uint64 `json:"dropped"`
@@ -286,7 +311,8 @@ type filterStats struct {
 // statusMux serves the local API:
 //
 //	GET /status           engine (and control plane) status as JSON
-//	GET /ping?ip=<addr>   ICMP echo to a mesh address through the tunnel
+//	GET /metrics          the same in the Prometheus text format
+//	GET /ping?ip=<addr>   ICMP echo to a mesh address through the tunnel (userspace)
 func statusMux(lv *live) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
@@ -309,6 +335,24 @@ func statusMux(lv *live) http.Handler {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		enc.Encode(res)
+	})
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		e, _, n := lv.get()
+		var st *engine.Status
+		if e != nil {
+			s := e.Status()
+			st = &s
+		}
+		var cs *control.State
+		var fs *filterStats
+		if n != nil {
+			c := n.State()
+			cs = &c
+			f := n.Filter()
+			fs = &filterStats{Accepted: f.Accepted.Load(), Dropped: f.Dropped.Load()}
+		}
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		writeMetrics(w, lv.tun, st, cs, fs)
 	})
 	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, r *http.Request) {
 		ip, err := netip.ParseAddr(r.URL.Query().Get("ip"))

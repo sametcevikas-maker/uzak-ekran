@@ -64,6 +64,10 @@ type State struct {
 	LastError  string    `json:"last_error,omitempty"`
 }
 
+// MeshDisabledRetry is how long a node waits after the control plane says
+// the mesh is off.
+var MeshDisabledRetry = 10 * time.Minute
+
 // Node keeps a mesh node in step with the control plane.
 type Node struct {
 	opts   Options
@@ -130,11 +134,18 @@ func (n *Node) Run(ctx context.Context) error {
 			backoff = time.Second
 			continue
 		}
+		wait := backoff
+		if IsCode(err, "mesh_disabled") {
+			// The administrator turned the mesh off (or never set an
+			// enrollment key): leave the mesh and check back rarely.
+			n.stopEngine()
+			wait = MeshDisabledRetry
+		}
 		n.setState(func(s *State) { s.Connected, s.LastError = false, err.Error() })
-		n.logf("control: %v (retrying in %v)", err, backoff)
+		n.logf("control: %v (retrying in %v)", err, wait)
 		select {
 		case <-ctx.Done():
-		case <-time.After(backoff):
+		case <-time.After(wait):
 		}
 		backoff = min(backoff*2, time.Minute)
 	}

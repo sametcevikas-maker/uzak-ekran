@@ -16,7 +16,8 @@ devam eder. Tasarım ve gerekçeler: [ADR-004](../../docs/adr/004-mesh-vpn-wireg
 | `ostun` | Sistem TUN aygıtı (Windows Wintun, Linux tun, macOS utun), adres ve rota ayarı |
 | `filter` | Control plane ACL'ini alıcı düğümde uygulayan durum takipli paket filtresi |
 | `internal/config` | JSON yapılandırma ve anahtar dosyaları |
-| `cmd/meshd` | Komut satırı ve yerel durum API'si |
+| `cmd/meshd` | Komut satırı ve yerel durum API'si (`/status`, `/metrics`, `/ping`) |
+| `cmd/meshctl` | Durum aracı: `status`, `ping`, `metrics`, `version` |
 
 Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içinde
 `replace uzek.local/derp => ../derp`).
@@ -26,7 +27,10 @@ Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içind
 - macOS (utun) kodu yazıldı ama bir Mac'te denenmedi.
 - Linux'ta Tailscale de çalışıyorsa onun 100.64.0.0/10 politika yönlendirmesi bizim eş
   rotalarımızın önüne geçebilir; o durumda control plane'de başka bir mesh aralığı seçin.
-- Paketleme (zip, deb, rpm), `meshctl` ve `/metrics` sonraki PR'da.
+- deb/rpm paketi ve macOS launchd servisi yok; Linux için tar.gz + systemd servisi var.
+- Kayıt anahtarı tek kullanımlık değil ve süresi dolmaz; Linux düğümünün yapılandırmasında kalır.
+- Varsayılan mesh ACL'i herkesten herkese izin verir (kural listesi boşsa da izin):
+  gerçek kurulumda `policy` ile daraltın.
 
 ## Derleme ve test
 
@@ -59,7 +63,7 @@ gerekir):
 
 | Sistem | Aygıt | Adres ve rota | Not |
 |--------|-------|---------------|-----|
-| Windows | Wintun (`wintun.dll` meshd.exe'nin yanında) | winipcfg (IP Helper API) | Ada bağlı sabit GUID: yeniden başlatmada aynı bağdaştırıcı ve ağ profili. Güvenlik duvarına iki kural eklenir: bağdaştırıcıya gelen trafik ve meshd.exe'ye gelen UDP (`windows_firewall: false` ile kapatılır) |
+| Windows | Wintun (`wintun.dll` meshd.exe'nin yanında) | winipcfg (IP Helper API) | Ada bağlı sabit GUID: yeniden başlatmada aynı bağdaştırıcı ve ağ profili. Güvenlik duvarı: meshd.exe'ye gelen UDP ve bağdaştırıcıda ping her zaman açılır; bağdaştırıcıya gelen her bağlantıyı açan kural yalnız `windows_firewall: true` ile eklenir |
 | Linux | `/dev/net/tun` | iproute2 (`ip`) | |
 | macOS | utun (ad çekirdekçe seçilir) | `ifconfig`, `route` | Mac'te denenmedi |
 
@@ -67,19 +71,68 @@ Adresler /32 ve /128 olarak verilir ve yalnız eşlerin adresleri aygıta yönle
 tamamı yönlendirilmez, çünkü bu aralığı operatör NAT'ı (CGNAT) ve Tailscale de kullanır.
 IPv6 kapalı bir sistemde meshd IPv4 ile devam eder.
 
-`state_dir` açılışta meshd'yi çalıştıran kullanıcıya (Windows'ta ayrıca SYSTEM ve
-Administrators) kısıtlanır; içinde özel anahtarlar ve düğüm token'ı var.
+Windows'ta `windows_firewall` kapalıyken (varsayılan) bağdaştırıcı "tanımlanmamış ağ"
+(genel profil) sayılır: mesh'ten yalnız ping ve güvenlik duvarının genel ağlarda izin
+verdiği servisler erişilebilir. Mesh ACL'i her durumda meshd'nin paket filtresinde uygulanır.
 
-Windows ajanı meshd'yi kendisi başlatır (`Agent:Mesh:Enabled`); ayrıntı için
-`apps/agent-windows/src/UzakEkran.Agent.Mesh`. `scripts/windows-hazirla.ps1` meshd.exe'yi
-derler ve imzası doğrulanmış `wintun.dll`'i indirir.
+`state_dir` açılışta kısıtlanır; içinde özel anahtarlar ve düğüm token'ı var. Linux/macOS'ta
+0700. Windows'ta yalnız SYSTEM ve Administrators erişir ve meshd yönetici olarak çalışıyorsa
+sahibi Administrators yapılır; yönetici olmayan (userspace) meshd kendi kullanıcısını ekler.
+
+Windows ajanı meshd'yi kendisi başlatır (`Agent:Mesh:Enabled`, varsayılan açık); meshd.exe,
+meshctl.exe ve wintun.dll ajanın içinde gelir. Ayrıntı:
+`apps/agent-windows/src/UzakEkran.Agent.Mesh`. `scripts/windows-hazirla.ps1` meshd.exe ve
+meshctl.exe'yi derler, `wintun.dll`'i indirir (zip SHA-256'sı sabit, imza "WireGuard LLC").
 
 Testler:
 - `scripts/e2e-control.sh`: Linux'ta parolasız sudo varsa üçüncü bir düğüm çekirdek TUN
-  aygıtıyla çalışır; çekirdeğin ping'i tünelden geçer (CI'da zorunlu).
+  aygıtıyla çalışır; çekirdeğin ping'i tünelden geçer (CI'da zorunlu). `E2E_SYSTEMD=1` ve
+  `E2E_PAKET=<linux-amd64 arşivi>` ile paketlenmiş meshd systemd servisi olarak kurulup
+  denenir (CI'da; makinedeki `/etc/uzakmesh`'i siler, yalnız atılacak makinelerde açın).
 - `scripts/e2e-windows.ps1` (yönetici): Wintun bağdaştırıcısı, /32 rotalar, güvenlik duvarı
   kuralı, Windows ping'i iki yönde, yeniden başlatmada aynı adres ve GUID. CI'da
   "Mesh Windows E2E" işi çalıştırır.
+
+## Durum, meshctl ve ölçümler
+
+`status_addr` (ajan ve paketlerde `127.0.0.1:41112`) yerel bir HTTP API'dir. Yalnız loopback
+Host adlarına yanıt verir; kimlik doğrulaması yoktur, bu yüzden loopback dışına açmayın.
+
+| Uç | Ne verir |
+|----|----------|
+| `GET /status` | Motor, eşler, DERP ve control plane durumu (JSON) |
+| `GET /metrics` | Aynısı Prometheus metin biçiminde |
+| `GET /ping?ip=` | userspace kipinde tünel üzerinden ICMP; TUN kipinde 503 (sistem ping'ini kullanın) |
+
+```text
+$ meshctl status
+Bu düğüm:  pc1 100.64.0.1/32  TUN UzakMesh
+Control:   bağlı (harita 12, anahtar 2027-03-12 tarihinde bitiyor)
+DERP:      wss://derp.example.com/derp (ev) bağlı
+
+EŞ    ADRES        YOL                       GECİKME  SON EL SIKIŞMA  ALINAN   GÖNDERİLEN
+pc2   100.64.0.2   doğrudan 203.0.113.7:41641  12.3 ms  8 sn önce       1.2 MB   340.0 KB
+```
+
+`meshctl ping <ip>`, `meshctl metrics`, `meshctl status -json`. Adres `-addr` ya da
+`UZEK_MESHD_STATUS` ile değişir. Başlıca ölçümler: `uzakmesh_peers`,
+`uzakmesh_peer_path{peer,path}`, `uzakmesh_peer_latency_seconds`,
+`uzakmesh_peer_{receive,transmit}_bytes_total`, `uzakmesh_peer_last_handshake_timestamp_seconds`,
+`uzakmesh_derp_connected`, `uzakmesh_control_connected`, `uzakmesh_filter_packets_total{verdict}`,
+`uzakmesh_node_key_expiry_timestamp_seconds`.
+
+## Paketler ve kurulum
+
+- **Windows**: `apps/agent-windows/paketle.ps1` tek dosya ajan zip'i üretir; meshd ajanın
+  içindedir ve `%ProgramFiles%\UzakEkran\mesh`'e çıkarılır. Ayrı kurulum yok.
+- **Linux / macOS**: `scripts/paketle.sh [sürüm]` → `dist/uzakmesh-<sürüm>-<os>-<mimari>.tar.gz`
+  ve `SHA256SUMS`. Linux arşivinde `kur.sh` (`/usr/local/bin`, `/etc/uzakmesh/meshd.json`
+  0600, `uzakmesh.service`) var. Servis yalnız `CAP_NET_ADMIN` ile, dosya sistemi salt okunur,
+  sistem çağrısı ve aygıt kısıtlamalarıyla çalışır; durum `/var/lib/uzakmesh`'te. Ayrıntı:
+  `packaging/BENIOKU.md`. CI her PR'da arşivleri artifact olarak yükler.
+
+Control plane mesh'i kapatırsa (kayıt anahtarı yok, `mesh_disabled`) meshd mesh'ten çıkar,
+bağdaştırıcıyı kapatır ve 10 dakikada bir yeniden dener.
 
 ## Control plane ile çalıştırma
 
@@ -164,10 +217,10 @@ olur. DERP yolunu görmek için B'nin UDP portunu güvenlik duvarında kapatın.
 | `addresses` | Yalnız control plane olmadan: bu düğümün mesh adresleri (`100.64.0.0/10`, `fd7a:7a6b:6d73::/48`) |
 | `mtu` | Varsayılan 1280 |
 | `tun` | `userspace` (varsayılan) ya da sistem TUN aygıtının adı (`UzakMesh`, `uzakmesh0`) |
-| `windows_firewall` | Windows'ta bağdaştırıcı için güvenlik duvarı kuralları (varsayılan `true`) |
+| `windows_firewall` | Windows'ta bağdaştırıcıya gelen her bağlantıyı açan kural (varsayılan `false`; ping ve meshd'nin UDP'si her zaman açık) |
 | `derp_url`, `derp_insecure` | Ev DERP sunucusu (control plane ile isteğe bağlı: haritadakini geçersiz kılar); `insecure` yalnız test için TLS doğrulamasını kapatır |
 | `stun_servers` | Dış adresi öğrenmek için STUN sunucuları |
-| `status_addr` | Yerel API (`/status`, `/ping?ip=`); boşsa kapalı |
+| `status_addr` | Yerel API (`/status`, `/metrics`, `/ping?ip=`); boşsa kapalı, port doluysa meshd onsuz çalışır |
 | `control_url` | Control plane adresi; verilirse `addresses` ve `peers` yazılmaz |
 | `enrollment_key` | Kendi kaydı için anahtar (`UZEK_ENROLLMENT_KEY` ortam değişkeni de olur) |
 | `token_file` | Windows ajanının yazdığı düğüm token'ı; verilirse meshd kendini kaydetmez |
