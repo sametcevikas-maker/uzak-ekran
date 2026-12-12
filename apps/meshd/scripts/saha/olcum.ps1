@@ -4,7 +4,7 @@
 #   Fazlar: dogal -> (istege bagli) ek engel -> tum UDP engelli (DERP) -> geri (dogrudan)
 #   -EkEngel   1. fazda karsi PC'de engellenecek uzak adresler (orn. Tailscale fd7a:115c:a1e0::/48)
 #   -SshHost   karsi PC'nin ssh adi (~/.ssh/config); o PC'de oturum yonetici olmali
-#   -Hiz       her fazin sonunda scp ile 16 MB gonderip hiz olcer (karsi PC'nin mesh adresine, port 22;
+#   -Hiz       her fazin sonunda scp ile -HizMB (16) MB gonderip hiz olcer (karsi PC'nin mesh adresine, port 22;
 #              -SshHostKeyAlias: known_hosts'taki adi, mesh adresi icin ayni host anahtari kullanilir)
 param(
     [Parameter(Mandatory = $true)][string]$Root,
@@ -14,7 +14,8 @@ param(
     [string]$EkEngelAdi = 'tailscale',
     [int]$FazSaniye = 45,
     [int]$DerpSaniye = 60,
-    [switch]$Hiz
+    [switch]$Hiz,
+    [int]$HizMB = 16
 )
 $ErrorActionPreference = 'Continue'
 $out = Join-Path $Root 'sonuc'
@@ -90,13 +91,13 @@ function RunPhase([string]$faz, [int]$seconds) {
 
 function SpeedTest([string]$faz) {
     if (-not $Hiz) { return }
-    $f = Join-Path $Root 'hiz-16mb.bin'
-    if (-not (Test-Path $f)) { $b = New-Object byte[] (16MB); (New-Object Random).NextBytes($b); [IO.File]::WriteAllBytes($f, $b) }
+    $f = Join-Path $Root "hiz-${HizMB}mb.bin"
+    if (-not (Test-Path $f)) { $b = New-Object byte[] ($HizMB * 1MB); (New-Object Random).NextBytes($b); [IO.File]::WriteAllBytes($f, $b) }
     $st = Status; $p = @($st.peers) | Select-Object -First 1
     $opts = @('-q', '-o', 'BatchMode=yes', '-o', "HostName=$peerIp")
     if ($SshHostKeyAlias) { $opts += @('-o', "HostKeyAlias=$SshHostKeyAlias") }
     $t = Measure-Command { $res = scp @opts $f "${SshHost}:hiz-mesh-saha.bin" 2>&1 }
-    if ($LASTEXITCODE -eq 0) { Note ("hiz ($faz, yol $($p.path) $($p.addr)): 16 MB {0:N1} sn = {1:N1} Mbit/s" -f $t.TotalSeconds, (16 * 8 * 1.048576 / $t.TotalSeconds)) }
+    if ($LASTEXITCODE -eq 0) { Note ("hiz ($faz, yol $($p.path) $($p.addr)): $HizMB MB {0:N1} sn = {1:N1} Mbit/s" -f $t.TotalSeconds, ($HizMB * 8 * 1.048576 / $t.TotalSeconds)) }
     else { Note ("hiz ($faz) HATA: " + ($res -join ' ')) }
 }
 
