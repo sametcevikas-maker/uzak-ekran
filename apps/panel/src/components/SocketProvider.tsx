@@ -1,9 +1,10 @@
 'use client';
 
-import { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { useAppStore } from '@/store';
-import type { Computer, Notification } from '@/types';
+import { closeSocket } from '@/lib/signaling';
+import type { Computer } from '@/types';
 
 interface SocketContextValue {
   socket: Socket | null;
@@ -17,30 +18,67 @@ interface SocketContextValue {
 
 const SocketContext = createContext<SocketContextValue | null>(null);
 
+export function socketServerUrl() {
+  return process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:8080';
+}
+
+/**
+ * Keeps one Socket.IO connection to the control plane while signed in.
+ *
+ * The socket reconnects on its own (for example after a control plane
+ * restart), so connect() never opens a second one while the first is
+ * connected or still retrying; a token change only updates the token the
+ * next (re)connect sends.
+ */
 export function SocketProvider({ children }: { children: ReactNode }) {
   const socketRef = useRef<Socket | null>(null);
+  const urlRef = useRef<string | null>(null);
+  const tokenRef = useRef<string | null>(null);
   const [connected, setConnected] = useState(false);
-  const { setComputers, updateComputer, addNotification, auth } = useAppStore();
+  const authenticated = useAppStore((s) => s.auth.authenticated);
+  const token = useAppStore((s) => s.auth.token);
 
-  const connect = (url: string, token: string) => {
-    if (socketRef.current?.connected) {
+  const disconnect = useCallback(() => {
+    const socket = socketRef.current;
+    socketRef.current = null;
+    urlRef.current = null;
+    if (socket) closeSocket(socket);
+    setConnected(false);
+  }, []);
+
+  const connect = useCallback((url: string, token: string) => {
+    tokenRef.current = token;
+
+    const existing = socketRef.current;
+    if (existing && urlRef.current === url && (existing.connected || existing.active)) {
       return;
     }
+    // A socket for another server, or one that stopped retrying (the server
+    // closed it), is replaced; never left running next to the new one.
+    if (existing) closeSocket(existing);
 
     // Connect to the signaling namespace; the token goes in the v4 auth payload.
+    // auth is a function so every reconnect sends the latest token.
     const signalingUrl = url.replace(/\/$/, '') + '/signaling';
     const socket = io(signalingUrl, {
-      auth: { token },
+      auth: (cb) => cb({ token: tokenRef.current }),
       transports: ['websocket', 'polling'],
       reconnection: true,
-      reconnectionAttempts: 10,
+      // Keep retrying until the control plane is back; one socket, 5 s apart at most.
+      reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000,
       timeout: 10000,
     });
+    socketRef.current = socket;
+    urlRef.current = url;
+
+    // One notification per outage, not one per reconnection attempt.
+    let errorShown = false;
 
     socket.on('connect', () => {
       console.log('Socket connected');
+      errorShown = false;
       setConnected(true);
     });
 
@@ -51,7 +89,9 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
     socket.on('connect_error', (error: Error) => {
       console.error('Socket connection error:', error);
-      addNotification({
+      if (errorShown) return;
+      errorShown = true;
+      useAppStore.getState().addNotification({
         type: 'error',
         title: 'Bağlantı Hatası',
         message: 'Sunucuya bağlanılamadı. Yeniden deneniyor...',
@@ -60,28 +100,28 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
     // Computer events
     socket.on('computers:list', (computers: Computer[]) => {
-      setComputers(computers);
+      useAppStore.getState().setComputers(computers);
     });
 
     socket.on('computer:added', (computer: Computer) => {
-      updateComputer(computer.id, computer);
+      useAppStore.getState().updateComputer(computer.id, computer);
     });
 
     socket.on('computer:updated', (update: { id: string; data: Partial<Computer> }) => {
-      updateComputer(update.id, update.data);
+      useAppStore.getState().updateComputer(update.id, update.data);
     });
 
-    socket.on('computer:removed', (id: string) => {
+    socket.on('computer:removed', (_id: string) => {
       // Computer removed - could show notification
     });
 
     socket.on('computer:status', (update: { id: string; online: boolean; stats?: any }) => {
-      updateComputer(update.id, { online: update.online, stats: update.stats });
+      useAppStore.getState().updateComputer(update.id, { online: update.online, stats: update.stats });
     });
 
     // Invite code events
     socket.on('invite:created', (data: { code: string; expiresAt: string }) => {
-      addNotification({
+      useAppStore.getState().addNotification({
         type: 'success',
         title: 'Davet Kodu Oluşturuldu',
         message: `Kod: ${data.code} (${new Date(data.expiresAt).toLocaleTimeString()} kadar geçerli)`,
@@ -90,57 +130,43 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
     // Error events
     socket.on('error', (error: { code: string; message: string }) => {
-      addNotification({
+      useAppStore.getState().addNotification({
         type: 'error',
         title: 'Hata',
         message: error.message,
       });
     });
+  }, []);
 
-    socketRef.current = socket;
-  };
-
-  const disconnect = () => {
-    if (socketRef.current) {
-      socketRef.current.disconnect();
-      socketRef.current = null;
-      setConnected(false);
-    }
-  };
-
-  const emit = (event: string, data: any) => {
+  const emit = useCallback((event: string, data: any) => {
     socketRef.current?.emit(event, data);
-  };
+  }, []);
 
-  const on = (event: string, handler: (data: any) => void) => {
+  const on = useCallback((event: string, handler: (data: any) => void) => {
     socketRef.current?.on(event, handler);
-  };
+  }, []);
 
-  const off = (event: string, handler?: (data: any) => void) => {
+  const off = useCallback((event: string, handler?: (data: any) => void) => {
     socketRef.current?.off(event, handler);
-  };
+  }, []);
 
-  // Auto-connect when auth changes
+  // Connect while signed in; a refreshed token reuses the open socket.
   useEffect(() => {
-    if (auth.authenticated && auth.token) {
-      const url = process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:8080';
-      connect(url, auth.token);
+    if (authenticated && token) {
+      connect(socketServerUrl(), token);
     } else {
       disconnect();
     }
+  }, [authenticated, token, connect, disconnect]);
 
-    return () => disconnect();
-  }, [auth.authenticated, auth.token]);
+  // Close the socket when the provider goes away.
+  useEffect(() => disconnect, [disconnect]);
 
-  const value = {
-    socket: socketRef.current,
-    connected,
-    connect,
-    disconnect,
-    emit,
-    on,
-    off,
-  };
+  const socket = socketRef.current;
+  const value = useMemo(
+    () => ({ socket, connected, connect, disconnect, emit, on, off }),
+    [socket, connected, connect, disconnect, emit, on, off]
+  );
 
   return (
     <SocketContext.Provider value={value}>

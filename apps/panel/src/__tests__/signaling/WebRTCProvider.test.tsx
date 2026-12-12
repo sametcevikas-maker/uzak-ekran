@@ -1,0 +1,369 @@
+import './textEncoding';
+import { act, render } from '@testing-library/react';
+import { io } from 'socket.io-client';
+import { WebRTCProvider, useWebRTC } from '@/components/WebRTCProvider';
+import { offerActionOnSignalingConnect } from '@/lib/signaling';
+import { useAppStore } from '@/store';
+import { FakeSocket } from './fakeSocket';
+
+jest.mock('socket.io-client', () => ({ io: jest.fn() }));
+
+const ioMock = io as unknown as jest.Mock;
+let sockets: FakeSocket[] = [];
+
+class FakeDataChannel {
+  binaryType = 'blob';
+  readyState = 'open';
+  onopen: (() => void) | null = null;
+  onmessage: ((e: any) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: ((e: any) => void) | null = null;
+  constructor(readonly label: string) {}
+  send = jest.fn();
+  close = jest.fn(() => {
+    this.readyState = 'closed';
+  });
+}
+
+let offerCount = 0;
+
+class FakePeerConnection {
+  static instances: FakePeerConnection[] = [];
+  connectionState: RTCPeerConnectionState = 'new';
+  signalingState: RTCSignalingState = 'stable';
+  localDescription: RTCSessionDescriptionInit | null = null;
+  remoteDescription: RTCSessionDescriptionInit | null = null;
+  onconnectionstatechange: (() => void) | null = null;
+  oniceconnectionstatechange: (() => void) | null = null;
+  onicecandidate: ((e: any) => void) | null = null;
+  ondatachannel: ((e: any) => void) | null = null;
+  ontrack: ((e: any) => void) | null = null;
+
+  constructor() {
+    FakePeerConnection.instances.push(this);
+  }
+
+  createOffer = jest.fn(async () => ({ type: 'offer' as const, sdp: `offer-${++offerCount}` }));
+  createAnswer = jest.fn(async () => ({ type: 'answer' as const, sdp: 'panel-answer' }));
+  setLocalDescription = jest.fn(async (d: RTCSessionDescriptionInit) => {
+    this.localDescription = d;
+    this.signalingState = d.type === 'offer' ? 'have-local-offer' : 'stable';
+  });
+  setRemoteDescription = jest.fn(async (d: RTCSessionDescriptionInit) => {
+    if (d.type === 'answer' && this.signalingState !== 'have-local-offer') {
+      throw new Error('InvalidStateError: no offer to answer');
+    }
+    this.remoteDescription = d;
+    this.signalingState = d.type === 'offer' ? 'have-remote-offer' : 'stable';
+  });
+  addIceCandidate = jest.fn(async () => {});
+  addTransceiver = jest.fn();
+  createDataChannel = jest.fn((label: string) => new FakeDataChannel(label));
+  getSenders = () => [];
+  getReceivers = () => [];
+  addEventListener = jest.fn();
+  removeEventListener = jest.fn();
+  close = jest.fn(() => {
+    this.connectionState = 'closed';
+    this.signalingState = 'closed';
+  });
+
+  /** The ICE/DTLS layer changes state. */
+  setConnectionState(state: RTCPeerConnectionState) {
+    this.connectionState = state;
+    this.onconnectionstatechange?.();
+  }
+
+  /** The agent opens a data channel. */
+  remoteChannel(label: string) {
+    const channel = new FakeDataChannel(label);
+    this.ondatachannel?.({ channel });
+    return channel;
+  }
+}
+
+const g = globalThis as any;
+g.RTCPeerConnection = FakePeerConnection;
+g.RTCSessionDescription = class {
+  constructor(init: RTCSessionDescriptionInit) {
+    Object.assign(this, init);
+  }
+};
+g.RTCIceCandidate = class {
+  constructor(init: RTCIceCandidateInit) {
+    Object.assign(this, init);
+  }
+};
+
+let ctx: ReturnType<typeof useWebRTC>;
+function Capture() {
+  ctx = useWebRTC();
+  return null;
+}
+
+const renderProvider = () =>
+  render(
+    <WebRTCProvider>
+      <Capture />
+    </WebRTCProvider>
+  );
+
+/** Lets the offer/answer promises settle. */
+const flush = () => act(async () => {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+});
+
+const COMPUTER = 'node-1';
+const offersSent = (socket: FakeSocket) => socket.emitted.filter((e) => e.event === 'offer');
+const status = () => ctx.connections.get(COMPUTER)?.status;
+const pcs = () => FakePeerConnection.instances;
+const liveSockets = () => sockets.filter((s) => !s.closed);
+
+const connect = async () => {
+  await act(() => ctx.connect(COMPUTER, 'ws://cp:8080', 'token-1'));
+  return { socket: sockets[sockets.length - 1], pc: pcs()[pcs().length - 1] };
+};
+
+/** Signaling connects, the offer goes out and the agent answers. */
+const negotiate = async (socket: FakeSocket) => {
+  act(() => socket.serverUp());
+  await flush();
+  act(() => socket.fire('answer', { type: 'answer', peerId: COMPUTER, payload: { type: 'answer', sdp: 'agent-answer' } }));
+  await flush();
+};
+
+beforeEach(() => {
+  sockets = [];
+  offerCount = 0;
+  FakePeerConnection.instances = [];
+  ioMock.mockReset();
+  ioMock.mockImplementation((url: string, opts: any) => {
+    const socket = new FakeSocket(url, opts);
+    sockets.push(socket);
+    return socket;
+  });
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  useAppStore.setState({
+    auth: { user: null, token: 'token-1', refreshToken: 'refresh', authenticated: true },
+    notifications: [],
+  });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('offerActionOnSignalingConnect', () => {
+  const desc = { type: 'offer', sdp: 'x' } as RTCSessionDescription;
+  it.each([
+    ['stable', null, 'create'],
+    ['have-local-offer', desc, 'resend'],
+    ['stable', desc, 'none'],
+    ['closed', null, 'none'],
+  ] as const)('%s with %p description: %s', (signalingState, localDescription, expected) => {
+    expect(offerActionOnSignalingConnect({ signalingState, localDescription })).toBe(expected);
+  });
+});
+
+describe('WebRTCProvider signaling', () => {
+  it('sends one offer when signaling first connects', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    expect(socket.url).toBe('ws://cp:8080/signaling');
+
+    act(() => socket.serverUp());
+    await flush();
+
+    expect(pc.createOffer).toHaveBeenCalledTimes(1);
+    expect(offersSent(socket)).toEqual([
+      { event: 'offer', data: { target: COMPUTER, payload: { type: 'offer', sdp: 'offer-1' } } },
+    ]);
+    expect(status()).toBe('connecting');
+  });
+
+  it('does not offer again, or drop the session, when the control plane restarts', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+    act(() => pc.setConnectionState('connected'));
+    expect(status()).toBe('connected');
+
+    act(() => socket.serverDown());
+    act(() => socket.connectError());
+    act(() => socket.connectError());
+    expect(status()).toBe('connected');
+
+    act(() => socket.serverUp());
+    await flush();
+
+    expect(pc.createOffer).toHaveBeenCalledTimes(1);
+    expect(offersSent(socket)).toHaveLength(1);
+    expect(status()).toBe('connected');
+    expect(sockets).toHaveLength(1);
+    expect(pc.close).not.toHaveBeenCalled();
+  });
+
+  it('sends the same offer again when signaling reconnects before the answer', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    act(() => socket.serverUp());
+    await flush();
+
+    act(() => socket.serverDown());
+    expect(status()).toBe('connecting');
+    act(() => socket.serverUp());
+    await flush();
+
+    expect(pc.createOffer).toHaveBeenCalledTimes(1);
+    const offers = offersSent(socket);
+    expect(offers).toHaveLength(2);
+    expect(offers[1].data).toEqual(offers[0].data);
+
+    // The answer to either copy completes the negotiation; a second is ignored.
+    const answer = { type: 'answer', peerId: COMPUTER, payload: { type: 'answer', sdp: 'agent-answer' } };
+    act(() => socket.fire('answer', answer));
+    await flush();
+    act(() => socket.fire('answer', answer));
+    await flush();
+    expect(pc.setRemoteDescription).toHaveBeenCalledTimes(1);
+    expect(pc.signalingState).toBe('stable');
+  });
+
+  it('makes one offer when connect fires twice in a row', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    act(() => {
+      socket.serverUp();
+      socket.serverUp();
+    });
+    await flush();
+
+    expect(pc.createOffer).toHaveBeenCalledTimes(1);
+    expect(offersSent(socket)).toHaveLength(1);
+  });
+
+  it('sends the current token when signaling reconnects', async () => {
+    renderProvider();
+    const { socket } = await connect();
+    expect(socket.authToken()).toBe('token-1');
+
+    act(() =>
+      useAppStore.setState({ auth: { user: null, token: 'token-2', refreshToken: 'r', authenticated: true } })
+    );
+    expect(socket.authToken()).toBe('token-2');
+  });
+
+  it('closes the signaling socket on disconnect', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+    act(() => pc.setConnectionState('connected'));
+
+    act(() => ctx.disconnect(COMPUTER));
+
+    expect(socket.removeAllListeners).toHaveBeenCalled();
+    expect(socket.closed).toBe(true);
+    expect(pc.close).toHaveBeenCalled();
+    expect(status()).toBe('disconnected');
+    expect(ctx.peerConnections.has(COMPUTER)).toBe(false);
+  });
+
+  it('replaces an unfinished attempt instead of leaving it running', async () => {
+    renderProvider();
+    const first = await connect();
+    act(() => first.socket.serverUp());
+    await flush();
+
+    const second = await connect();
+
+    expect(sockets).toHaveLength(2);
+    expect(first.socket.closed).toBe(true);
+    expect(first.pc.close).toHaveBeenCalled();
+    expect(liveSockets()).toEqual([second.socket]);
+    expect(ctx.peerConnections.get(COMPUTER)).toBe(second.pc);
+  });
+
+  it('does not reconnect a session that is already connected', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+    act(() => pc.setConnectionState('connected'));
+
+    await connect();
+    expect(sockets).toHaveLength(1);
+    expect(pcs()).toHaveLength(1);
+  });
+
+  it('closes the signaling socket when the peer connection fails', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+    act(() => pc.setConnectionState('connected'));
+
+    act(() => pc.setConnectionState('failed'));
+
+    expect(status()).toBe('disconnected');
+    expect(socket.closed).toBe(true);
+    expect(liveSockets()).toHaveLength(0);
+  });
+
+  it('fails the attempt and closes the socket when signaling never connects', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+
+    act(() => socket.connectError());
+
+    expect(status()).toBe('failed');
+    expect(ctx.connections.get(COMPUTER)?.error).toBe('Signaling connection failed');
+    expect(socket.closed).toBe(true);
+    expect(pc.close).toHaveBeenCalled();
+  });
+
+  it('closes the session when the server closes signaling before the media is up', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    act(() => socket.serverUp());
+    await flush();
+
+    act(() => socket.serverClose());
+
+    expect(status()).toBe('disconnected');
+    expect(socket.closed).toBe(true);
+    expect(pc.close).toHaveBeenCalled();
+  });
+
+  it('keeps the new session when an old one closes late', async () => {
+    renderProvider();
+    const first = await connect();
+    act(() => first.socket.serverUp());
+    await flush();
+    const oldInput = first.pc.remoteChannel('input');
+
+    const second = await connect();
+    act(() => second.socket.serverUp());
+    await flush();
+    const newInput = second.pc.remoteChannel('input');
+
+    // The old session's channel reports its close after the new one opened.
+    act(() => oldInput.onclose?.());
+    expect(ctx.dataChannels.get(COMPUTER)?.get('input')).toBe(newInput);
+
+    // A late state change of the old peer connection does not close the new session.
+    act(() => first.pc.setConnectionState('failed'));
+    expect(second.socket.closed).toBe(false);
+    expect(ctx.peerConnections.get(COMPUTER)).toBe(second.pc);
+  });
+
+  it('closes every session when unmounted', async () => {
+    const { unmount } = renderProvider();
+    const { socket, pc } = await connect();
+    act(() => socket.serverUp());
+    await flush();
+
+    unmount();
+    expect(socket.closed).toBe(true);
+    expect(pc.close).toHaveBeenCalled();
+  });
+});

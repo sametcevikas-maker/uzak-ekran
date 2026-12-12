@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { login, AuthError } from '@/lib/auth';
 import { useAppStore } from '@/store';
 import { useSocket } from '@/components/SocketProvider';
@@ -28,15 +28,9 @@ export default function Dashboard() {
     selectedComputerId,
     setSelectedComputerId,
   } = useAppStore();
-  const { connected: socketConnected, connect } = useSocket();
+  // SocketProvider opens (and keeps) the control plane socket while signed in.
+  const { connected: socketConnected } = useSocket();
   useComputerList();
-
-  useEffect(() => {
-    if (auth.authenticated && auth.token) {
-      const url = process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:8080';
-      connect(url, auth.token);
-    }
-  }, [auth.authenticated, auth.token, connect]);
 
   if (!auth.authenticated) {
     return <AuthScreen />;
