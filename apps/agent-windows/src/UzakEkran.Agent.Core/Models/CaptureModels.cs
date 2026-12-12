@@ -82,6 +82,18 @@ public class CapturedFrame : IDisposable
     public string? MonitorId { get; set; }
 
     /// <summary>
+    /// Left edge of the captured monitor on the Windows virtual desktop, in pixels
+    /// (the primary monitor's top-left is 0,0). Remote mouse input in frame pixels is
+    /// offset by this to reach the same point on the desktop.
+    /// </summary>
+    public int DesktopLeft { get; set; }
+
+    /// <summary>
+    /// Top edge of the captured monitor on the virtual desktop, in pixels.
+    /// </summary>
+    public int DesktopTop { get; set; }
+
+    /// <summary>
     /// Disposes the frame resources.
     /// </summary>
     public void Dispose()

@@ -41,6 +41,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private readonly NetworkConfig _config;
     private readonly ICapturer _capturer;
     private readonly IInputInjection _inputInjector;
+    private volatile FrameGeometry? _inputGeometry;
     private readonly HttpClient _httpClient;
     private static readonly JsonSerializerOptions SessionDescriptionJsonOptions = new()
     {
@@ -600,7 +601,9 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             var msgType = (DataChannelMessageType)data[0];
             var payload = data.Length > 1 ? data[1..] : Array.Empty<byte>();
 
-            _logger.LogDebug("HandleBinaryMessage: label={Label}, msgType={MsgType}, payload.Length={Length}", label, msgType, payload.Length);
+            // Input arrives with every mouse move; logging each one at Debug fills the log.
+            _logger.Log(label == "input" ? LogLevel.Trace : LogLevel.Debug,
+                "HandleBinaryMessage: label={Label}, msgType={MsgType}, payload.Length={Length}", label, msgType, payload.Length);
 
             switch (label)
             {
@@ -642,8 +645,14 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             case DataChannelMessageType.MouseMove:
                 if (payload.Length >= 8)
                 {
+                    // Pixels of the video the panel shows; the injector wants desktop pixels.
                     int x = BitConverter.ToInt32(payload, 0);
                     int y = BitConverter.ToInt32(payload, 4);
+                    var geometry = _inputGeometry;
+                    if (geometry != null)
+                    {
+                        (x, y) = RemoteInput.FrameToDesktop(x, y, geometry.Left, geometry.Top, geometry.Width, geometry.Height);
+                    }
                     _inputInjector.InjectMouseMove(x, y);
                 }
                 break;
@@ -662,10 +671,19 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                 }
                 break;
             case DataChannelMessageType.MouseWheel:
-                if (payload.Length >= 4)
+                if (payload.Length >= 8)
                 {
-                    int delta = BitConverter.ToInt32(payload, 0);
-                    _inputInjector.InjectMouseWheel(delta);
+                    // Panel: browser deltaX, deltaY in pixels. Vertical scrolling only.
+                    int delta = RemoteInput.BrowserWheelToWindows(BitConverter.ToInt32(payload, 4));
+                    if (delta != 0)
+                    {
+                        _inputInjector.InjectMouseWheel(delta);
+                    }
+                }
+                else if (payload.Length >= 4)
+                {
+                    // Older senders: a Windows wheel delta.
+                    _inputInjector.InjectMouseWheel(BitConverter.ToInt32(payload, 0));
                 }
                 break;
             case DataChannelMessageType.KeyDown:
@@ -1142,11 +1160,13 @@ private void HandleFileEnd(byte[] payload)
 
             var answer = _peerConnection.createAnswer(new RTCAnswerOptions());
             _peerConnection.setLocalDescription(answer);
+            // The browser only asks for keyframes (PLI/FIR) if our SDP says we take them.
+            var sentAnswer = new RTCSessionDescriptionInit { type = answer.type, sdp = SdpFeedback.AddKeyframeRequests(answer.sdp) };
             await SendSignalingMessage(new SignalingMessage
             {
                 Type = "answer",
                 PeerId = _nodeId,
-                Payload = JsonSerializer.SerializeToElement(answer, SessionDescriptionJsonOptions),
+                Payload = JsonSerializer.SerializeToElement(sentAnswer, SessionDescriptionJsonOptions),
                 Target = _peerId
             });
 
@@ -1174,12 +1194,13 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         var offer = _peerConnection.createOffer(new RTCOfferOptions());
         await _peerConnection.setLocalDescription(offer);
 
-        // Send offer to target peer via signaling
+        // Send offer to target peer via signaling; with keyframe-request feedback (see SdpFeedback).
+        var sentOffer = new RTCSessionDescriptionInit { type = offer.type, sdp = SdpFeedback.AddKeyframeRequests(offer.sdp) };
         await SendSignalingMessage(new SignalingMessage
         {
             Type = "offer",
             PeerId = _nodeId,
-            Payload = JsonSerializer.SerializeToElement(_peerConnection.localDescription, SessionDescriptionJsonOptions),
+            Payload = JsonSerializer.SerializeToElement(sentOffer, SessionDescriptionJsonOptions),
             Target = targetPeerId
         });
 
@@ -1413,8 +1434,17 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
 
     private void OnFrameCaptured(CapturedFrame frame)
     {
-        // Frame is automatically sent via VideoTrackSource
+        // Frames are sent by CapturerVideoSource. Remember where the captured monitor is,
+        // so remote mouse positions (frame pixels) can be put on the desktop.
+        var current = _inputGeometry;
+        if (current == null || current.Left != frame.DesktopLeft || current.Top != frame.DesktopTop ||
+            current.Width != frame.Width || current.Height != frame.Height)
+        {
+            _inputGeometry = new FrameGeometry(frame.DesktopLeft, frame.DesktopTop, frame.Width, frame.Height);
+        }
     }
+
+    private sealed record FrameGeometry(int Left, int Top, int Width, int Height);
 
     // HandleSignalingText is no longer needed with Socket.IO (events are handled via On callbacks)
     // Kept for compatibility with data channel messages
