@@ -13,7 +13,7 @@ tahminleri için: **[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-1
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
 | 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Veri düzlemi çalışıyor (userspace) | 1-2 hafta |
-| 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 | 🟡 Windows, video kodlayıcı taslak | 1-2 hafta |
+| 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 | 🟡 Windows, VP8 çalışıyor; H.264 donanım yok | ~1-1,5 hafta |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | 5 Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan kodu) | 🟡 Kısmi | 4-6 hafta |
@@ -23,9 +23,8 @@ tahminleri için: **[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-1
 ✅ tamam · 🟡 kısmi · 🧱 iskelet/taslak · ⬜ başlanmadı. Windows için v1.0'a (Faz 0-5)
 kalan iş yaklaşık **10-14 hafta** olarak tahmin ediliyor.
 
-> ⚠️ **Bilinen sorun:** master'daki video kodlayıcılar (`MediaFoundationH264Encoder`,
-> `SoftwareVp8Encoder`) şu an taslak ve gerçek görüntü üretmiyor. 7 Aralık sürümündeki
-> libvpx VP8 yolu geri bağlanana kadar uzak ekran görüntüsü çalışmaz. Ayrıntı:
+> ℹ️ **Video:** ajan görüntüyü libvpx ile VP8 olarak kodluyor (12 Aralık'ta geri
+> bağlandı). MediaFoundation H.264 donanım kodlayıcısı henüz yok. Ayrıntı:
 > [Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
 
 ## 🎯 Proje Vizyonu
@@ -69,7 +68,7 @@ uzak-ekran/
 │   ├── agent-windows/      # C# Windows ajanı (.NET 8) — asıl ajan
 │   │   ├── src/            # Capture, Encode, Input, Network, Synergy, FileTransfer,
 │   │   │                   # MeshVpn, Recording, WakeOnLan, Print, Updater, Core, Agent
-│   │   ├── tests/          # FileTransfer, Input, Synergy testleri (xUnit)
+│   │   ├── tests/          # Encode, FileTransfer, Input, Synergy testleri (xUnit)
 │   │   └── taslak/         # Kenara alınmış taslak kod (derlenmez)
 │   ├── agent-macos/        # Swift macOS ajanı (iskelet)
 │   ├── control-plane/      # Go REST + gRPC + Socket.IO sinyal sunucusu
@@ -182,7 +181,8 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [x] Capture Pipeline Abstraction
 - [x] Windows: WGC Capture + dirty region tracking
 - [ ] macOS: ScreenCaptureKit (Swift iskeleti var)
-- [ ] Encoder Pipeline: H.264 (MediaFoundation) + VP8 — **şu an taslak, gerçek kodlama yok**
+- [x] Encoder Pipeline: VP8 (libvpx, yazılım)
+- [ ] Encoder Pipeline: H.264 donanım (MediaFoundation) ve ABR bağlantısı
 - [x] WebRTC Integration (SIPSorcery + tarayıcı WebRTC, DataChannel'lar)
 - [x] Input Injection: Windows SendInput (Unicode dahil)
 - [x] Web Client Panel (giriş, bilgisayar listesi, bağlantı penceresi)
@@ -208,7 +208,7 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [ ] Dinlenme halinde şifreleme (age/rage)
 
 ### 🟡 Faz 5: Gelişmiş Özellikler (plan: Hafta 17-22 · gerçek: 11 Ara 2026, ajan kodu)
-- [ ] Session Recording (ajanda ffmpeg kaydı var; kodlayıcı taslak, panel kontrolü yok)
+- [ ] Session Recording (ajanda ffmpeg kaydı var; panel kontrolü yok)
 - [ ] Wake-on-LAN (ajanda magic packet var; panelden tetikleme yok)
 - [ ] Multi-Monitor (yakalayıcı var; akışa ve panele bağlı değil)
 - [ ] Audio Forwarding (WASAPI + Opus var; WebRTC ses izi yok)

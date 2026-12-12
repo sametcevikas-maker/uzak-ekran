@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Net.Http;
 using System.Net.WebSockets;
 using System.Text;
@@ -70,6 +71,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private SynergyManager? _synergyManager;
     private readonly ISessionRecorder? _sessionRecorder;
     private uint _rtpTimestamp = 0;
+    private CapturerVideoSource? _videoSource;
 
     public event Action<string>? Connected;
     public event Action<string>? Disconnected;
@@ -374,6 +376,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         _peerConnection.onconnectionstatechange += state =>
         {
             _logger.LogInformation("WebRTC connection state: {State}", state);
+            _videoSource?.SetPeerConnected(state == RTCPeerConnectionState.connected);
             if (state == RTCPeerConnectionState.connected)
             {
                 Connected?.Invoke(_peerId);
@@ -414,31 +417,59 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         var meshVpnChannel = await _peerConnection.createDataChannel("meshvpn", new RTCDataChannelInit { ordered = true });
         SetupDataChannel(meshVpnChannel);
 
-        // Add video track from capturer with hardware encoder
+        // Video: screen capture -> VP8 (libvpx) -> RTP. The track offers only the encoder's codec, so
+        // SIPSorcery always packetizes the encoder output as what it really is.
+        _videoSource?.Dispose();
         var videoSource = new CapturerVideoSource(_capturer, _logger, _videoEncoder);
-        var formats = videoSource.GetVideoSourceFormats();
-        var videoTrack = new MediaStreamTrack(formats, MediaStreamStatusEnum.SendOnly);
+        _videoSource = videoSource;
+        videoSource.SetFrameRate(_config.TargetFrameRate, _config.TargetBitrateKbps);
+        var videoTrack = new MediaStreamTrack(videoSource.GetVideoSourceFormats(), MediaStreamStatusEnum.SendOnly);
 
         await videoSource.InitialiseVideoSourceDevice();
         await videoSource.StartVideo();
-
-        // Configure video encoding parameters from config
-        videoSource.SetFrameRate(_config.TargetFrameRate, _config.TargetBitrateKbps);
 
         long sentVideoFrames = 0;
         int loggedVideoSendError = 0;
 
         _peerConnection.addTrack(videoTrack);
 
-        videoSource.OnVideoSourceEncodedSample += (durationRtpUnits, sample) =>
+        _peerConnection.OnVideoFormatsNegotiated += formats =>
+        {
+            if (formats.Count > 0)
+            {
+                videoSource.SetVideoSourceFormat(formats[0]);
+            }
+        };
+
+        // The browser asks for a keyframe (PLI/FIR) when it joins late or loses packets.
+        _peerConnection.OnReceiveReport += (_, _, report) =>
+        {
+            if (IsKeyframeRequest(report))
+            {
+                videoSource.ForceKeyFrame();
+            }
+        };
+
+        videoSource.OnVideoSourceEncodedSample += (elapsedRtpUnits, sample) =>
         {
             var peerConnection = _peerConnection;
             if (peerConnection == null) return;
 
             try
             {
-                peerConnection.SendVideo(durationRtpUnits, sample);
-                if (Interlocked.Increment(ref sentVideoFrames) == 1)
+                // SIPSorcery stamps a frame with the track's RTP clock and advances that clock by the
+                // duration passed with it. Advance it first by the real time since the previous frame
+                // (an empty sample sends nothing), so timestamps match the capture times even when the
+                // screen is still for a while.
+                if (elapsedRtpUnits > 0)
+                {
+                    peerConnection.SendVideo(elapsedRtpUnits, Array.Empty<byte>());
+                }
+                peerConnection.SendVideo(0, sample);
+                _rtpTimestamp += elapsedRtpUnits;
+
+                var sent = Interlocked.Increment(ref sentVideoFrames);
+                if (sent == 1)
                 {
                     _logger.LogInformation("First encoded video frame sent to peer ({Bytes} bytes)", sample.Length);
                 }
@@ -449,11 +480,12 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     var encodedFrame = new CoreEncodedFrame
                     {
                         Data = sample,
-                        IsKeyFrame = false,
+                        // VP8 frame tag: bit 0 of the first byte is 0 for a keyframe.
+                        IsKeyFrame = sample.Length > 0 && (sample[0] & 0x01) == 0,
                         Timestamp = DateTime.UtcNow,
-                        FrameNumber = sentVideoFrames,
+                        FrameNumber = sent,
                         RtpTimestamp = _rtpTimestamp,
-                        RtpDuration = durationRtpUnits
+                        RtpDuration = elapsedRtpUnits
                     };
                     _sessionRecorder.EnqueueFrame(encodedFrame);
                 }
@@ -1440,6 +1472,9 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
             await _signalingSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Client disconnect", CancellationToken.None);
         }
 
+        _videoSource?.Dispose();
+        _videoSource = null;
+
         _peerConnection?.close();
         _peerConnection?.Dispose();
         _peerConnection = null;
@@ -1486,6 +1521,18 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
             "relay" => RTCIceTransportPolicy.relay,
             _ => RTCIceTransportPolicy.all
         };
+    }
+
+    /// <summary>
+    /// True for RTCP payload-specific feedback that asks for a new keyframe (PLI or FIR).
+    /// </summary>
+    public static bool IsKeyframeRequest(RTCPCompoundPacket? report)
+    {
+        var header = report?.Feedback?.Header;
+        return header != null &&
+               header.PacketType == RTCPReportTypesEnum.PSFB &&
+               (header.PayloadFeedbackMessageType == PSFBFeedbackTypesEnum.PLI ||
+                header.PayloadFeedbackMessageType == PSFBFeedbackTypesEnum.FIR);
     }
 
     /// <summary>
@@ -1613,27 +1660,62 @@ internal class FileTransferState
 }
 
 /// <summary>
-/// Video source that wraps the screen capturer and encodes frames using hardware or software encoder.
-/// Supports H.264 (hardware via MediaFoundation) and VP8/VP9 (software fallback).
+/// SIPSorcery video source: screen capturer frames -> video encoder (VP8 on libvpx) -> encoded samples.
 /// </summary>
-public class CapturerVideoSource : IVideoSource
+/// <remarks>
+/// <para>
+/// Only the encoder's own codec is offered in SDP, so SIPSorcery can never packetize the encoder's
+/// output as a different codec. Encoding runs only while a peer is connected.
+/// </para>
+/// <para>
+/// Desktop Duplication delivers a frame only when something on screen changes. The source keeps the
+/// latest captured frame and a timer encodes it again when a frame was held back by the frame-rate
+/// limit, when a keyframe was requested (new viewer, RTCP PLI/FIR), or when nothing was sent for a
+/// second, so a viewer always ends up with the current picture and loss on a still screen gets noticed
+/// and repaired.
+/// </para>
+/// <para>
+/// <see cref="OnVideoSourceEncodedSample"/> passes, as its duration, the time since the previous sample
+/// in 90 kHz units (0 for the first one), so RTP timestamps follow the wall clock.
+/// </para>
+/// </remarks>
+public sealed class CapturerVideoSource : IVideoSource, IDisposable
 {
+    private const int RefreshTimerMs = 50;
+    private const int IdleRefreshMs = 1000;
+
     private readonly ICapturer _capturer;
     private readonly ILogger _logger;
     private readonly EncodeIVideoEncoder? _videoEncoder;
-    private readonly object _lock = new();
+    private readonly VideoFormat _encoderFormat;
+    private readonly bool _encoderSupported;
+    private readonly object _encodeLock = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly System.Threading.Timer _refreshTimer;
 
-    private bool _isVideoSourcePaused = true;
-    private VideoFormat _currentFormat = new(VideoCodecsEnum.H264, 97); // Default to H.264 for hardware encoding
-    private int _targetFrameRate = 60;
-    private int _targetBitrateKbps = 8000;
-    private DateTime _lastFrameTime = DateTime.UtcNow;
-    private uint _rtpTimestamp = 0;
+    private VideoFormat _currentFormat;
+    private volatile bool _started;
+    private volatile bool _paused;
+    private volatile bool _peerConnected;
+    private volatile bool _keyframeRequested = true;
+    private volatile bool _disposed;
+    private CapturedFrame? _latestFrame;
+    private int _latestFrameDirty;
+    private long _lastEncodeAtMs = -IdleRefreshMs;
+    private long _lastSentAtMs = -1;
+    private long _framesSent;
+    private int _encodeErrorLogged;
+    private volatile int _targetFrameRate = 30;
+    private int _targetBitrateKbps = 2000;
 
     public event EncodedSampleDelegate? OnVideoSourceEncodedSample;
+#pragma warning disable CS0067 // Required by IVideoSource; this source only produces encoded samples.
     public event RawVideoSampleDelegate? OnVideoSourceRawSample;
     public event RawVideoSampleFasterDelegate? OnVideoSourceRawSampleFaster;
+#pragma warning restore CS0067
     public event SourceErrorDelegate? OnVideoSourceError;
+
+    /// <summary>Raised when SDP negotiation picks the format to send.</summary>
     public event Action<VideoFormat>? OnVideoSourceFormatChanged;
 
     public CapturerVideoSource(ICapturer capturer, ILogger logger, EncodeIVideoEncoder? videoEncoder = null)
@@ -1641,189 +1723,266 @@ public class CapturerVideoSource : IVideoSource
         _capturer = capturer;
         _logger = logger;
         _videoEncoder = videoEncoder;
+
+        // VP8 is the codec the browser can always decode and SIPSorcery packetizes.
+        _encoderFormat = new VideoFormat(VideoCodecsEnum.VP8, 96);
+        _currentFormat = _encoderFormat;
+        _encoderSupported = videoEncoder != null &&
+            string.Equals(videoEncoder.CodecName, "vp8", StringComparison.OrdinalIgnoreCase);
+
+        if (videoEncoder == null)
+        {
+            _logger.LogError("No video encoder is registered; the peer will receive no video");
+        }
+        else if (!_encoderSupported)
+        {
+            _logger.LogError("Video encoder {Codec} is not supported by the video source; the peer will receive no video",
+                videoEncoder.CodecName);
+        }
+
+        _refreshTimer = new System.Threading.Timer(_ => TryEncode(fromTimer: true), null, Timeout.Infinite, Timeout.Infinite);
         _capturer.FrameCaptured += OnCapturerFrameCaptured;
     }
 
+    /// <summary>Number of encoded frames handed to the peer connection.</summary>
+    public long FramesSent => Interlocked.Read(ref _framesSent);
+
+    private bool IsSending => _started && !_paused && _peerConnected && !_disposed;
+
     public Task<VideoFormat?> InitialiseVideoSourceDevice()
     {
-        _isVideoSourcePaused = false;
-
-        // Initialize hardware encoder if available
-        if (_videoEncoder != null)
+        if (_videoEncoder != null && _encoderSupported)
         {
-            var initialized = _videoEncoder.Initialize(1920, 1080, _targetFrameRate, _targetBitrateKbps, 60);
+            // The size is a first guess; the encoder follows the size of the captured frames.
+            var initialized = _videoEncoder.Initialize(1920, 1080, _targetFrameRate, _targetBitrateKbps, _targetFrameRate * 10);
             if (initialized)
             {
-                _logger.LogInformation("Hardware encoder initialized: {Codec} (Hardware: {Hardware})",
+                _logger.LogInformation("Video encoder ready: {Codec} (hardware: {Hardware})",
                     _videoEncoder.CodecName, _videoEncoder.IsHardwareAccelerated);
             }
             else
             {
-                _logger.LogWarning("Hardware encoder initialization failed, will use software fallback");
+                _logger.LogError("Video encoder {Codec} could not be initialized; the peer will receive no video",
+                    _videoEncoder.CodecName);
+                OnVideoSourceError?.Invoke($"Video encoder {_videoEncoder.CodecName} could not be initialized");
             }
         }
 
-        _logger.LogInformation("Initializing video source device with format: {Codec}", _currentFormat.Codec);
         return Task.FromResult<VideoFormat?>(_currentFormat);
     }
 
     public void SetVideoSourceFormat(VideoFormat format)
     {
-        lock (_lock)
+        _currentFormat = format;
+        if (format.Codec != _encoderFormat.Codec)
         {
-            _currentFormat = format;
-            _logger.LogInformation("Video format changed to: {Codec}", format.Codec);
-
-            // Reinitialize encoder with new format
-            if (_videoEncoder != null)
-            {
-                _videoEncoder.Reset();
-            }
-
-            OnVideoSourceFormatChanged?.Invoke(format);
+            _logger.LogError("Negotiated video codec {Codec} does not match the encoder ({EncoderCodec})",
+                format.Codec, _encoderFormat.Codec);
         }
+        else
+        {
+            _logger.LogInformation("Video format negotiated: {Codec} (payload type {PayloadType})", format.Codec, format.FormatID);
+        }
+
+        _keyframeRequested = true;
+        OnVideoSourceFormatChanged?.Invoke(format);
     }
 
-    public List<VideoFormat> GetVideoSourceFormats()
-    {
-        return new List<VideoFormat>
-        {
-            new VideoFormat(VideoCodecsEnum.H264, 97),
-            new VideoFormat(VideoCodecsEnum.VP8, 96),
-            new VideoFormat(VideoCodecsEnum.VP9, 98)
-        };
-    }
+    public List<VideoFormat> GetVideoSourceFormats() => new() { _encoderFormat };
 
     public void SetFrameRate(double frameRate, int? bitrateKbps = null)
     {
         _targetFrameRate = Math.Clamp((int)Math.Round(frameRate), 1, 60);
-        if (bitrateKbps.HasValue)
+        if (bitrateKbps is > 0)
+        {
             _targetBitrateKbps = bitrateKbps.Value;
+        }
 
-        _logger.LogInformation("Frame rate set to {FrameRate} fps, bitrate {Bitrate} kbps", _targetFrameRate, _targetBitrateKbps);
+        _logger.LogInformation("Video target: {FrameRate} fps, {Bitrate} kbps", _targetFrameRate, _targetBitrateKbps);
 
-        // Update encoder if available
         _videoEncoder?.UpdateFrameRate(_targetFrameRate);
         _videoEncoder?.UpdateBitrate(_targetBitrateKbps);
     }
 
     public void SetMaxFrameRate(bool maxFrameRate)
     {
-        // Max frame rate mode - could be used to disable frame rate limiting
+        // The frame rate comes from configuration (SetFrameRate).
+    }
+
+    /// <summary>
+    /// Tells the source whether a peer is connected. Encoding (and the refresh timer) only run while
+    /// one is; a new peer starts with a keyframe.
+    /// </summary>
+    public void SetPeerConnected(bool connected)
+    {
+        if (_disposed) return;
+
+        _peerConnected = connected;
+        if (connected)
+        {
+            _keyframeRequested = true;
+            _refreshTimer.Change(RefreshTimerMs, RefreshTimerMs);
+            _logger.LogInformation("Video: peer connected, sending screen");
+        }
+        else
+        {
+            _refreshTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            _logger.LogInformation("Video: peer gone, stopped encoding after {Frames} frames", FramesSent);
+        }
     }
 
     public Task StartVideo()
     {
-        _isVideoSourcePaused = false;
-        _logger.LogInformation("Video started");
+        _started = true;
+        _paused = false;
+        _keyframeRequested = true;
         return Task.CompletedTask;
     }
 
     public Task CloseVideo()
     {
-        _isVideoSourcePaused = true;
-        _videoEncoder?.Reset();
-        _logger.LogInformation("Video closed");
+        _started = false;
         return Task.CompletedTask;
     }
 
     public Task PauseVideo()
     {
-        _isVideoSourcePaused = true;
-        _logger.LogInformation("Video paused");
+        _paused = true;
         return Task.CompletedTask;
     }
 
     public Task ResumeVideo()
     {
-        _isVideoSourcePaused = false;
-        _logger.LogInformation("Video resumed");
+        _paused = false;
+        _keyframeRequested = true;
         return Task.CompletedTask;
     }
 
     public void RestrictFormats(Func<VideoFormat, bool> filter)
     {
-        // Filter formats
+        // Only one format is offered.
     }
 
     public void ExternalVideoSourceRawSample(uint timestamp, int width, int height, byte[] sample, VideoPixelFormatsEnum pixelFormat)
     {
-        // External raw sample input - not used for screen capture
+        // Frames come from the screen capturer, not from outside.
     }
 
     public void ExternalVideoSourceRawSampleFaster(uint durationMilliseconds, RawImage rawImage)
     {
-        // External raw sample input (faster) - not used for screen capture
+        // Frames come from the screen capturer, not from outside.
     }
 
+    /// <summary>Makes the next encoded frame a keyframe (e.g. after RTCP PLI/FIR from the browser).</summary>
     public void ForceKeyFrame()
     {
-        // Force keyframe on next frame
+        _keyframeRequested = true;
     }
 
-    public bool HasEncodedVideoSubscribers()
-    {
-        return OnVideoSourceEncodedSample != null;
-    }
+    public bool HasEncodedVideoSubscribers() => OnVideoSourceEncodedSample != null;
 
-    public bool IsVideoSourcePaused()
-    {
-        return _isVideoSourcePaused;
-    }
+    public bool IsVideoSourcePaused() => !_started || _paused;
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+        _started = false;
         _capturer.FrameCaptured -= OnCapturerFrameCaptured;
-        _videoEncoder?.Dispose();
-        CloseVideo();
+        _refreshTimer.Dispose();
+        lock (_encodeLock)
+        {
+            // Wait for an encode in progress; the encoder itself is owned by the DI container.
+            _latestFrame = null;
+        }
     }
 
     private void OnCapturerFrameCaptured(CapturedFrame frame)
     {
+        if (frame.PixelData == null || frame.Width < 2 || frame.Height < 2)
+        {
+            return;
+        }
+
+        Volatile.Write(ref _latestFrame, frame);
+        Interlocked.Exchange(ref _latestFrameDirty, 1);
+        TryEncode(fromTimer: false);
+    }
+
+    private void TryEncode(bool fromTimer)
+    {
         var encoder = _videoEncoder;
-        var pixelData = frame.PixelData;
-        if (_isVideoSourcePaused || encoder == null || pixelData == null ||
-            frame.Width < 2 || frame.Height < 2 ||
-            (frame.Width & 1) != 0 || (frame.Height & 1) != 0)
+        if (!IsSending || encoder == null || !_encoderSupported)
         {
             return;
         }
 
-        var requiredBytes = (long)frame.Width * frame.Height * 4;
-        if (pixelData.LongLength < requiredBytes)
+        // A frame arriving while another thread encodes stays marked dirty; the timer sends it.
+        if (!Monitor.TryEnter(_encodeLock))
         {
-            _logger.LogWarning("Captured frame buffer is too small: {ActualBytes} < {RequiredBytes}", pixelData.LongLength, requiredBytes);
             return;
         }
-
-        // Rate limiting
-        var now = DateTime.UtcNow;
-        var elapsed = (now - _lastFrameTime).TotalMilliseconds;
-        var targetInterval = 1000.0 / _targetFrameRate;
-
-        if (elapsed < targetInterval * 0.9)
-            return;
-
-        _lastFrameTime = now;
 
         try
         {
-            // Force keyframe at intervals
-            bool forceKeyframe = frame.IsKeyFrame;
-
-            var encodedFrame = encoder.EncodeFrame(frame, forceKeyframe);
-
-            if (encodedFrame?.Data != null && encodedFrame.Data.Length > 0)
+            var frame = Volatile.Read(ref _latestFrame);
+            if (frame == null || !IsSending)
             {
-                // SIPSorcery expects the frame duration in 90 kHz RTP units
-                var frameDurationRtpUnits = (uint)Math.Max(1, Math.Round(90000.0 / _targetFrameRate));
-                _rtpTimestamp += frameDurationRtpUnits;
-                OnVideoSourceEncodedSample?.Invoke(frameDurationRtpUnits, encodedFrame.Data);
+                return;
+            }
+
+            var now = _clock.ElapsedMilliseconds;
+            var sinceLastEncode = now - _lastEncodeAtMs;
+            var dirty = Volatile.Read(ref _latestFrameDirty) != 0;
+            var keyframe = _keyframeRequested;
+            var minIntervalMs = 1000.0 / _targetFrameRate * 0.9;
+
+            var due = dirty || keyframe
+                ? sinceLastEncode >= minIntervalMs
+                : fromTimer && sinceLastEncode >= IdleRefreshMs;
+            if (!due)
+            {
+                return;
+            }
+
+            Interlocked.Exchange(ref _latestFrameDirty, 0);
+            _keyframeRequested = false;
+            _lastEncodeAtMs = now;
+
+            var encoded = encoder.EncodeFrame(frame, keyframe);
+            var data = encoded?.Data;
+            if (data == null || data.Length == 0)
+            {
+                if (keyframe) _keyframeRequested = true;
+                return;
+            }
+
+            var elapsedRtpUnits = _lastSentAtMs < 0 ? 0u : (uint)Math.Min(uint.MaxValue / 2, (now - _lastSentAtMs) * 90L);
+            _lastSentAtMs = now;
+
+            OnVideoSourceEncodedSample?.Invoke(elapsedRtpUnits, data);
+
+            var sent = Interlocked.Increment(ref _framesSent);
+            if (sent == 1)
+            {
+                _logger.LogInformation("First video frame sent: {Width}x{Height}, {Bytes} bytes, keyframe {KeyFrame}",
+                    frame.Width, frame.Height, data.Length, encoded!.IsKeyFrame);
+            }
+            else if (keyframe)
+            {
+                _logger.LogDebug("Keyframe {Count} sent on request: {Bytes} bytes", sent, data.Length);
             }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error encoding frame {FrameNumber}", frame.FrameNumber);
+            if (Interlocked.Exchange(ref _encodeErrorLogged, 1) == 0)
+            {
+                _logger.LogError(ex, "Video encoding failed");
+            }
+        }
+        finally
+        {
+            Monitor.Exit(_encodeLock);
         }
     }
 }

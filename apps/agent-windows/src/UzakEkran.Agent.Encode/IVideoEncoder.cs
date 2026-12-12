@@ -19,7 +19,8 @@ public interface IVideoEncoder : UzakEkran.Agent.Core.Abstractions.IVideoEncoder
 public static class VideoEncoderFactory
 {
     /// <summary>
-    /// Creates a hardware-accelerated H.264 encoder using MediaFoundation.
+    /// Creates the MediaFoundation H.264 encoder. It is not implemented yet and produces no frames;
+    /// use <see cref="CreateBestEncoder"/> to get a working encoder.
     /// </summary>
     public static IVideoEncoder CreateH264HardwareEncoder(ILogger logger)
     {
@@ -27,7 +28,7 @@ public static class VideoEncoderFactory
     }
 
     /// <summary>
-    /// Creates a software VP8 encoder (fallback).
+    /// Creates the libvpx VP8 encoder.
     /// </summary>
     public static IVideoEncoder CreateVp8SoftwareEncoder(ILogger logger)
     {
@@ -35,22 +36,24 @@ public static class VideoEncoderFactory
     }
 
     /// <summary>
-    /// Creates the best available encoder for the given codec preference.
+    /// Creates the best working encoder for the given preference. Today that is always VP8:
+    /// H.264 is only chosen once <see cref="MediaFoundationH264Encoder.IsAvailable"/> is true.
     /// </summary>
     public static IVideoEncoder CreateBestEncoder(string preferredCodec, bool preferHardware, ILogger logger)
     {
-        if (preferHardware && (preferredCodec.Equals("h264", StringComparison.OrdinalIgnoreCase) ||
-                               preferredCodec.Equals("h.264", StringComparison.OrdinalIgnoreCase)))
+        var wantsH264 = preferredCodec.Equals("h264", StringComparison.OrdinalIgnoreCase) ||
+                        preferredCodec.Equals("h.264", StringComparison.OrdinalIgnoreCase);
+
+        if (wantsH264 && preferHardware && MediaFoundationH264Encoder.IsAvailable)
         {
-            var encoder = new MediaFoundationH264Encoder(logger);
-            if (encoder.IsHardwareAccelerated)
-            {
-                return encoder;
-            }
-            logger.LogWarning("Hardware H.264 encoder not available, falling back to software");
+            return new MediaFoundationH264Encoder(logger);
         }
 
-        // Fallback to software VP8
+        if (!preferredCodec.Equals("vp8", StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogInformation("Video codec {Codec} is not available; using VP8 (libvpx)", preferredCodec);
+        }
+
         return new SoftwareVp8Encoder(logger);
     }
 }

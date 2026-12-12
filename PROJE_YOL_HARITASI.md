@@ -23,8 +23,10 @@
 - **Mesh VPN (Faz 1):** 12 Aralık'ta veri düzlemi Go `meshd` + resmi wireguard-go olarak yeniden
   yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)); NAT delme ve DERP yedeği testlerde
   çalışıyor. Windows ağ bağdaştırıcısı, control plane bağlantısı ve C# ajan entegrasyonu sırada.
-- ⚠️ **Kritik:** master'daki video kodlayıcılar taslak (stub) halinde; ayrıntı için
-  [Bilinen sorunlar](#bilinen-sorunlar) bölümüne bakın.
+- **Video:** 10 Aralık'ta taslak sınıflarla bozulan görüntü kodlama 12 Aralık'ta (PR #12)
+  düzeltildi; ajan yeniden libvpx ile gerçek VP8 kodluyor. MediaFoundation H.264 donanım
+  kodlayıcısı henüz yazılmadı, iki PC arasında tarayıcıda uçtan uca görüntü testi
+  bekliyor ([Bilinen sorunlar](#bilinen-sorunlar)).
 
 ### Durum işaretleri
 
@@ -41,7 +43,7 @@
 |-----|----------|-------------|-------|-------------------|
 | **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
 | **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd) | 🟡 Veri düzlemi çalışıyor (userspace) | 1-2 hafta |
-| **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+10 Ara kodlayıcı değişikliği) | 🟡 Windows, kodlayıcı taslak | 1-2 hafta (Windows) |
+| **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 düzeltmesi) | 🟡 Windows, VP8 çalışıyor; H.264 donanım yok | ~1-1,5 hafta (Windows) |
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod) | 🟡 Kısmi | 4-6 hafta |
@@ -64,6 +66,7 @@ macOS ajanları ayrıca 4-6 hafta sürer.
 | Windows ajanı: dosya transferi | 76 | ✅ |
 | Windows ajanı: girdi ve pano | 53 | ✅ |
 | Windows ajanı: Synergy / KVM | 119 | ✅ |
+| Windows ajanı: video kodlama (VP8/libvpx, BGRA→I420, video kaynağı) | 31 | ✅ (PR #12) |
 | Panel: Jest (Synergy bileşenleri) | 89 | ✅ |
 | Panel: Node testleri (dosya 17, pano 7, düzen 12) | 36 | ✅ |
 | Control plane (Go): `auth`, `node` paketleri | `go test ./...` | ✅ |
@@ -77,14 +80,17 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ### Bilinen sorunlar
 
-1. **Video kodlayıcılar taslak.** 10 Aralık'taki `a0a31f6` commit'iyle `WebRtcClient`,
-   7 Aralık sürümündeki gerçek VP8 kodlayıcı (SIPSorceryMedia.Encoders `VpxVideoEncoder`,
-   libvpx) yerine `MediaFoundationH264Encoder` ve `SoftwareVp8Encoder` sınıflarını
-   kullanmaya başladı. Bu iki sınıf gerçek kodlama yapmıyor, örüntüyle doldurulmuş sahte
-   bayt üretiyor. Bu yüzden master'daki ajanın gönderdiği görüntü tarayıcıda
-   çözülemez; oturum kaydı da aynı kareleri kullandığı için etkilenir. Gerçek donanımda
-   doğrulanmalı. Çözüm: önce VP8 (libvpx) yolunu geri bağlamak, sonra MediaFoundation
-   H.264 donanım kodlayıcısını gerçekten yazmak.
+1. **Video: H.264 donanım kodlayıcısı yok, ABR bağlı değil.** 10 Aralık'taki `a0a31f6`
+   ile gelen sahte kodlayıcılar 12 Aralık'ta (PR #12) düzeltildi: `SoftwareVp8Encoder`
+   libvpx ile gerçek VP8 kodluyor (ekran içeriği modu, CBR, panelden PLI/FIR gelince
+   anahtar kare). `MediaFoundationH264Encoder` hâlâ yazılmadı; `IsAvailable` false döner
+   ve fabrika VP8'e düşer, ajan yalnızca VP8 sunar. `BitrateController` kodlayıcıya
+   bağlı değil, bit hızı ayardaki sabit değerde (varsayılan 8000 kbps) kalıyor. Ajan
+   ömrü boyunca tek bir `RTCPeerConnection` kullanıyor; panel bağlantısı kapanıp yeniden
+   açılınca ikinci oturum için ajanı yeniden başlatmak gerekebilir (doğrulanmalı).
+   Ekran kilitliyken ve UAC penceresi açıkken izleyici gerçek ekran yerine test desenini
+   görür; kilit açılınca ajan gerçek ekrana kendisi döner. Kilit ekranını göstermek için
+   ajanın SYSTEM servisi olarak çalışması gerekir.
 2. **Mesh VPN henüz ajana bağlı değil.** Yeni `apps/meshd` (wireguard-go) userspace modunda
    gerçek trafik taşıyor; ama Windows ağ bağdaştırıcısı (Wintun), control plane'den eş listesi
    ve C# ajan entegrasyonu henüz yok. C# ajanındaki eski `MeshVpnManager` hâlâ el sıkışmasını
@@ -102,8 +108,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ### 🎯 Sıradaki adımlar (öncelik sırasıyla)
 
-1. **Video kodlayıcıyı düzelt** (Faz 2.5): VP8/libvpx yolunu geri bağla, ardından
-   MediaFoundation H.264 (NVENC/QSV/AMF). Tahmin: 1 gün + 3-5 gün.
+1. **Video** (Faz 2.5): VP8/libvpx yolu geri bağlandı (PR #12). Sırada iki PC arasında
+   uçtan uca görüntü testi, ABR'yi bağlama ve yeniden bağlanmada yeni peer connection
+   (1-2 gün), ardından MediaFoundation H.264 (NVENC/QSV/AMF, 3-5 gün).
 2. **İki gerçek Windows PC ile saha testi:** video, girdi, pano, dosya transferi, KVM,
    "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi).
 3. **Faz 5 parçalarını bağla:** ses izi (2-3 gün), çoklu monitör akışı ve panelde monitör
@@ -173,7 +180,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 | WebRTC | `webrtc-rs` / `gstreamer-webrtc` | Ajanda **SIPSorcery**, panelde tarayıcının kendi WebRTC'si |
 | Sinyal | WebSocket + Noise | Panel **Socket.IO v4**, ajan `/api/v1/ws` (WebSocket) |
 | Kimlik doğrulama | Ed25519 + Noise_IK | Kullanıcı girişi (bcrypt) + **JWT**; ajan kaydı **ECDSA P-256** imzalı |
-| Video | VP9/AV1 donanım | Hedef H.264 (MediaFoundation) + VP8 yedek; şu an taslak (bkz. Bilinen sorunlar) |
+| Video | VP9/AV1 donanım | VP8 (libvpx, yazılım) çalışıyor; hedef H.264 (MediaFoundation) henüz yok |
 | Dosya bütünlüğü | BLAKE3 | **BLAKE3** (protokol v2, ajan ve panelde yönetilen kod) |
 | Synergy | Rust `synergy-proto` crate | C# `UzakEkran.Agent.Synergy` + TS `packages/synergy` |
 | Paketleme | `.msi`, `.deb`, `.rpm`, `.pkg` | Windows için tek dosya, self-contained EXE |
@@ -232,9 +239,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ---
 
-### FAZ 2: Remote Desktop Core — 🟡 Windows'ta var, video kodlayıcı taslak
+### FAZ 2: Remote Desktop Core — 🟡 Windows'ta var, VP8 çalışıyor, H.264 donanım yok
 
-**İlk plan:** Hafta 6-10 · **Gerçekleşen:** 1-7 Aralık 2026 (yakalama, WebRTC, girdi, panel); 10 Aralık'ta kodlayıcı taslak sınıflarla değiştirildi · **Kalan:** 1-2 hafta (Windows), Linux/macOS ajanları ayrıca 4-6 hafta
+**İlk plan:** Hafta 6-10 · **Gerçekleşen:** 1-7 Aralık 2026 (yakalama, WebRTC, girdi, panel); 10 Aralık'ta kodlayıcı taslak sınıflarla değiştirildi, 12 Aralık'ta gerçek VP8 geri bağlandı (PR #12) · **Kalan:** ~1-1,5 hafta (Windows), Linux/macOS ajanları ayrıca 4-6 hafta
 
 | Görev | Açıklama | Platform | Teslimat | Durum |
 |-------|----------|----------|----------|-------|
@@ -242,7 +249,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 | **2.2** | Windows: **WGC Capture** + Dirty region tracking | Windows | `capture-wgc` crate, cursor capture | ✅ `WgcCapturer` (SharpDX/D3D11) |
 | **2.3** | Linux: **PipeWire ScreenCast** + DMA-BUF zero-copy | Linux | `capture-pipewire` crate, portal permission flow | ⬜ |
 | **2.4** | macOS: **ScreenCaptureKit** + IOSurface zero-copy | macOS | `capture-sck` crate, permission helper app | 🧱 `apps/agent-macos` Swift iskeleti |
-| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🧱 H.264 ve VP8 sınıfları sahte veri üretiyor; ABR (`BitrateController`) var |
+| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🟡 VP8 (libvpx) gerçek kodluyor; H.264 (MediaFoundation) yazılmadı; `BitrateController` var ama kodlayıcıya bağlı değil |
 | **2.6** | **WebRTC Integration**: `webrtc-rs` / `gstreamer-webrtc` | All | DataChannel (input, file, clipboard), MediaStream (video) | ✅ SIPSorcery + tarayıcı WebRTC; girdi, dosya, pano, KVM kanalları |
 | **2.7** | **Input Injection Abstraction** | All | `InputInject` trait + platform impl | ✅ `IInputInjection` |
 | **2.8** | Windows: `SendInput` + Virtual Keyboard (Türkçe char support) | Windows | High-DPI aware, IME composition | ✅ `SendInput` + Unicode karakter girişi |
@@ -251,7 +258,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 | **2.11** | **Web Client Panel** (React + TypeScript) | Web | WebRTC viewer, toolbar, connection management | ✅ Next.js panel: giriş, bilgisayar listesi, bağlantı penceresi, araç çubuğu |
 | **2.12** | **Latency Optimization**: NACK/PLI, FEC, jitter buffer, congestion control | All | Sub-50ms LAN, <150ms WAN target | 🟡 ABR var; gecikme ölçümü ve FEC yok |
 
-**Performans Hedefleri:** (henüz ölçülmedi; kodlayıcı düzeltildikten sonra ölçülecek)
+**Performans Hedefleri:** (henüz ölçülmedi; VP8 ile iki PC arasında ölçülecek)
 | Metrik | LAN | WAN (Same Region) | WAN (Cross-Region) |
 |--------|-----|-------------------|---------------------|
 | **End-to-end latency** | < 30ms | < 80ms | < 180ms |
@@ -260,7 +267,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 | **CPU usage (host)** | < 5% | < 10% | < 15% |
 | **GPU encode latency** | < 5ms | < 8ms | < 12ms |
 
-**Kalan (Windows):** VP8 (libvpx) yolunu geri bağlama (~1 gün), MediaFoundation H.264 donanım kodlayıcı (3-5 gün), uçtan uca gecikme ölçümü ve ayar (2-3 gün).
+**Kalan (Windows):** ~~VP8 (libvpx) yolunu geri bağlama~~ (12 Ara, PR #12), ABR bağlama ve yeniden bağlanma (1-2 gün), MediaFoundation H.264 donanım kodlayıcı (3-5 gün), uçtan uca gecikme ölçümü ve ayar (2-3 gün).
 
 ---
 
@@ -307,7 +314,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 | Özellik | Açıklama | Öncelik | Durum |
 |---------|----------|---------|-------|
-| **5.1 Session Recording** | MP4/WebM kayıt, timestamped events, replay | Yüksek | 🟡 Ajanda ffmpeg ile kayıt + oynatıcı; kodlayıcı taslak olduğu için kayıt anlamsız, panelden kontrol yok |
+| **5.1 Session Recording** | MP4/WebM kayıt, timestamped events, replay | Yüksek | 🟡 Ajanda ffmpeg ile kayıt + oynatıcı (artık gerçek VP8 kareleri alıyor, denenmedi); panelden kontrol yok |
 | **5.2 Wake-on-LAN** | Magic packet via local peers, subnet router | Yüksek | 🟡 Ajanda magic packet servisi; panelden/control plane'den tetikleme yok |
 | **5.3 Multi-Monitor** | Per-monitor stream, unified layout, per-monitor quality | Yüksek | 🟡 Çoklu monitör yakalayıcı var; kareler akışa bağlı değil, panelde monitör seçimi yok |
 | **5.4 Audio Forwarding** | Opus low-latency, virtual audio device (VB-Cable/PipeWire) | Orta | 🟡 WASAPI yakalama + Opus (Concentus) kodlayıcı; WebRTC'ye ses izi eklenmiyor |

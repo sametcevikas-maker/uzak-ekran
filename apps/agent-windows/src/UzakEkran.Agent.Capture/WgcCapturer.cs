@@ -56,6 +56,19 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     private bool _captureCursor = true;
     private bool _useDirtyRegions = true;
 
+    // Desktop Duplication is refused while the session is locked, on the secure desktop
+    // (UAC, Ctrl+Alt+Del) or in a disconnected RDP session. We then publish the test pattern
+    // and keep trying to get the real desktop back, quietly, every few seconds.
+    private static readonly TimeSpan DuplicationRetryInterval = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan FirstDuplicationRetryDelay = TimeSpan.FromMilliseconds(500);
+
+    // Serialises the capture loop with Start/Stop, which create and release the same
+    // DXGI/D3D objects.
+    private readonly SemaphoreSlim _duplicationGate = new(1, 1);
+    private bool _testPatternMode;
+    private DateTime _nextDuplicationRetryUtc = DateTime.MinValue;
+    private int _duplicationRetryCount;
+
     // IScreenCapture properties
     public int DisplayIndex
     {
@@ -124,7 +137,18 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         {
             _logger.LogInformation("Initializing Desktop Duplication capture...");
 
-            if (!InitializeDuplication())
+            bool initialized;
+            await _duplicationGate.WaitAsync(cancellationToken);
+            try
+            {
+                initialized = InitializeDuplication();
+            }
+            finally
+            {
+                _duplicationGate.Release();
+            }
+
+            if (!initialized)
             {
                 _logger.LogError("Failed to initialize Desktop Duplication");
                 return false;
@@ -148,48 +172,77 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     {
         _logger.LogInformation("Stopping screen capture");
 
+        IsCapturing = false;
+
+        await _duplicationGate.WaitAsync();
         try
         {
-            _duplication?.Dispose();
-            _duplication = null;
-
-            _stagingTexture?.Dispose();
-            _stagingTexture = null;
-
-            _cursorTexture?.Dispose();
-            _cursorTexture = null;
-
-            _dxgiOutput?.Dispose();
-            _dxgiOutput = null;
-
-            _dxgiAdapter?.Dispose();
-            _dxgiAdapter = null;
-
-            _dxgiFactory?.Dispose();
-            _dxgiFactory = null;
-
-            _d3dContext?.Dispose();
-            _d3dContext = null;
-
-            _d3dDevice?.Dispose();
-            _d3dDevice = null;
+            ReleaseDuplicationResources();
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error during capture stop");
         }
-
-        IsCapturing = false;
-        await Task.CompletedTask;
+        finally
+        {
+            _testPatternMode = false;
+            _duplicationGate.Release();
+        }
     }
 
-    private bool InitializeDuplication()
+    /// <summary>
+    /// Disposes every DXGI/D3D object of the current duplication (or of a half-finished
+    /// attempt), so that a new attempt can start from a clean state without leaking.
+    /// </summary>
+    private void ReleaseDuplicationResources()
     {
+        ReleaseSelectedOutput();
+
+        _dxgiAdapter?.Dispose();
+        _dxgiAdapter = null;
+
+        _dxgiFactory?.Dispose();
+        _dxgiFactory = null;
+    }
+
+    /// <summary>
+    /// Disposes the objects created for the selected output. The adapter itself is owned
+    /// by the enumeration in <see cref="InitializeDuplication"/> and only forgotten here.
+    /// </summary>
+    private void ReleaseSelectedOutput()
+    {
+        _duplication?.Dispose();
+        _duplication = null;
+
+        _stagingTexture?.Dispose();
+        _stagingTexture = null;
+
+        _cursorTexture?.Dispose();
+        _cursorTexture = null;
+
+        _dxgiOutput?.Dispose();
+        _dxgiOutput = null;
+
+        _d3dContext?.Dispose();
+        _d3dContext = null;
+
+        _d3dDevice?.Dispose();
+        _d3dDevice = null;
+    }
+
+    private bool InitializeDuplication(bool fallBackToTestPattern = true)
+    {
+        // While retrying from test-pattern mode, keep the per-attempt logs out of the normal
+        // log: they would repeat every few seconds for as long as the PC is locked.
+        var discoveryLevel = _testPatternMode ? LogLevel.Debug : LogLevel.Information;
+        var failureLevel = _testPatternMode ? LogLevel.Debug : LogLevel.Error;
+        var adapters = new List<Adapter1>();
+        var selectedOutputFailed = false;
+
         try
         {
+            ReleaseDuplicationResources();
             _dxgiFactory = new Factory1();
-
-            var adapters = new List<Adapter1>();
 
             // Enumerate all adapters
             for (int adapterIndex = 0; ; adapterIndex++)
@@ -208,14 +261,15 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                     continue;
 
                 adapters.Add(adapter);
-                _logger.LogInformation("Found adapter {Index}: {Description}, VendorId={VendorId}, DeviceId={DeviceId}",
+                _logger.Log(discoveryLevel, "Found adapter {Index}: {Description}, VendorId={VendorId}, DeviceId={DeviceId}",
                     adapterIndex, adapter.Description.Description, adapter.Description.VendorId, adapter.Description.DeviceId);
             }
 
             if (adapters.Count == 0)
             {
-                _logger.LogError("No DXGI adapters found");
-                return false;
+                _logger.Log(failureLevel, "No DXGI adapters found");
+                ReleaseDuplicationResources();
+                return fallBackToTestPattern && CreateTestFrameGenerator();
             }
 
             // Find the best adapter for the specified monitor
@@ -242,103 +296,143 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                     if (output == null)
                         continue;
 
+                    Output1? output1 = null;
+                    var isSelectedOutput = false;
                     try
                     {
-                        var output1 = output.QueryInterface<Output1>();
+                        output1 = output.QueryInterface<Output1>();
                         var desc = output1.Description;
 
-                        _logger.LogInformation("Found output {OutputIndex} on adapter: Bounds={Bounds}, Attached={Attached}, Rotation={Rotation}",
+                        _logger.Log(discoveryLevel, "Found output {OutputIndex} on adapter: Bounds={Bounds}, Attached={Attached}, Rotation={Rotation}",
                             outputIndex, desc.DesktopBounds, desc.IsAttachedToDesktop, desc.Rotation);
 
-                        // Skip outputs not attached to desktop unless it's the only one
+                        // Skip outputs not attached to desktop
                         if (!desc.IsAttachedToDesktop)
                         {
-                            _logger.LogInformation("Output {OutputIndex} not attached to desktop, skipping", outputIndex);
+                            _logger.Log(discoveryLevel, "Output {OutputIndex} not attached to desktop, skipping", outputIndex);
                             output1.Dispose();
-                            output.Dispose();
+                            output1 = null;
                             continue;
                         }
 
-                        // Check if this is the monitor we want
-                        if (currentMonitorIndex == _monitorIndex)
+                        // Not the monitor we want: count it and move on
+                        if (currentMonitorIndex != _monitorIndex)
                         {
-                            _logger.LogInformation("Selected monitor {MonitorIndex}: {Bounds}", _monitorIndex, desc.DesktopBounds);
-
-                            _dxgiAdapter = adapter;
-                            _dxgiOutput = output1;
-                            _d3dDevice = new Device(_dxgiAdapter, DeviceCreationFlags.BgraSupport);
-                            _d3dContext = _d3dDevice.ImmediateContext;
-
-                            var width = desc.DesktopBounds.Right - desc.DesktopBounds.Left;
-                            var height = desc.DesktopBounds.Bottom - desc.DesktopBounds.Top;
-
-                            _logger.LogInformation("Attempting Desktop Duplication on output {OutputIndex} ({Width}x{Height})", outputIndex, width, height);
-
-                            // Create duplication using proper SharpDX API
-                            _duplication = _dxgiOutput.DuplicateOutput(_d3dDevice);
-
-                            if (_duplication != null)
-                            {
-                                _width = width;
-                                _height = height;
-
-                                var stagingDesc = new Texture2DDescription
-                                {
-                                    Width = _width,
-                                    Height = _height,
-                                    MipLevels = 1,
-                                    ArraySize = 1,
-                                    Format = Format.B8G8R8A8_UNorm,
-                                    SampleDescription = new SampleDescription(1, 0),
-                                    Usage = ResourceUsage.Staging,
-                                    BindFlags = BindFlags.None,
-                                    CpuAccessFlags = CpuAccessFlags.Read,
-                                    OptionFlags = ResourceOptionFlags.None
-                                };
-
-                                _stagingTexture = new Texture2D(_d3dDevice, stagingDesc);
-
-                                // Create cursor texture if cursor capture enabled
-                                if (_captureCursor)
-                                {
-                                    CreateCursorTexture();
-                                }
-
-                                _logger.LogInformation("Desktop Duplication initialized: {Width}x{Height} on monitor {MonitorIndex}", _width, _height, _monitorIndex);
-                                return true;
-                            }
-                            else
-                            {
-                                _logger.LogError("DuplicateOutput returned null");
-                            }
+                            currentMonitorIndex++;
+                            output1.Dispose();
+                            output1 = null;
+                            continue;
                         }
 
-                        currentMonitorIndex++;
-                        output1.Dispose();
+                        isSelectedOutput = true;
+                        _logger.Log(discoveryLevel, "Selected monitor {MonitorIndex}: {Bounds}", _monitorIndex, desc.DesktopBounds);
+
+                        _dxgiAdapter = adapter;
+                        _dxgiOutput = output1;
+                        output1 = null; // owned by _dxgiOutput from here on
+                        _d3dDevice = new Device(_dxgiAdapter, DeviceCreationFlags.BgraSupport);
+                        _d3dContext = _d3dDevice.ImmediateContext;
+
+                        var width = desc.DesktopBounds.Right - desc.DesktopBounds.Left;
+                        var height = desc.DesktopBounds.Bottom - desc.DesktopBounds.Top;
+
+                        _logger.Log(discoveryLevel, "Attempting Desktop Duplication on output {OutputIndex} ({Width}x{Height})", outputIndex, width, height);
+
+                        // Throws (E_ACCESSDENIED) on a locked or secure desktop and in a
+                        // disconnected RDP session.
+                        _duplication = _dxgiOutput.DuplicateOutput(_d3dDevice)
+                            ?? throw new InvalidOperationException("DuplicateOutput returned null");
+
+                        _width = width;
+                        _height = height;
+
+                        var stagingDesc = new Texture2DDescription
+                        {
+                            Width = _width,
+                            Height = _height,
+                            MipLevels = 1,
+                            ArraySize = 1,
+                            Format = Format.B8G8R8A8_UNorm,
+                            SampleDescription = new SampleDescription(1, 0),
+                            Usage = ResourceUsage.Staging,
+                            BindFlags = BindFlags.None,
+                            CpuAccessFlags = CpuAccessFlags.Read,
+                            OptionFlags = ResourceOptionFlags.None
+                        };
+
+                        _stagingTexture = new Texture2D(_d3dDevice, stagingDesc);
+
+                        // Create cursor texture if cursor capture enabled
+                        if (_captureCursor)
+                        {
+                            CreateCursorTexture();
+                        }
+
+                        _logger.LogInformation("Desktop Duplication initialized: {Width}x{Height} on monitor {MonitorIndex}", _width, _height, _monitorIndex);
+                        _testPatternMode = false;
+                        return true;
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogWarning(ex, "Error checking output {OutputIndex}", outputIndex);
+                        if (_testPatternMode)
+                            _logger.LogDebug("Error checking output {OutputIndex}: {Error}", outputIndex, ex.Message);
+                        else
+                            _logger.LogWarning(ex, "Error checking output {OutputIndex}", outputIndex);
+
+                        output1?.Dispose();
+
+                        if (isSelectedOutput)
+                        {
+                            // Drop the half-built objects. Do not fall through to the next
+                            // output: it would silently stream a different monitor.
+                            ReleaseSelectedOutput();
+                            _dxgiAdapter = null;
+                            selectedOutputFailed = true;
+                            break;
+                        }
                     }
                     finally
                     {
-                        output?.Dispose();
+                        output.Dispose();
                     }
                 }
 
+                if (selectedOutputFailed)
+                    break;
+
                 if (!adapterHasOutputs)
                 {
-                    _logger.LogInformation("Adapter has no outputs, skipping");
+                    _logger.Log(discoveryLevel, "Adapter has no outputs, skipping");
                 }
             }
 
-            _logger.LogError("Could not find monitor index {MonitorIndex}", _monitorIndex);
-            return CreateTestFrameGenerator();
+            if (selectedOutputFailed)
+                _logger.Log(failureLevel, "Desktop Duplication failed on monitor {MonitorIndex}", _monitorIndex);
+            else
+                _logger.Log(failureLevel, "Could not find monitor index {MonitorIndex}", _monitorIndex);
+
+            ReleaseDuplicationResources();
+            return fallBackToTestPattern && CreateTestFrameGenerator();
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to initialize Desktop Duplication");
-            return false;
+            if (_testPatternMode)
+                _logger.LogDebug("Failed to initialize Desktop Duplication: {Error}", ex.Message);
+            else
+                _logger.LogError(ex, "Failed to initialize Desktop Duplication");
+
+            ReleaseDuplicationResources();
+            return fallBackToTestPattern && CreateTestFrameGenerator();
+        }
+        finally
+        {
+            // Only the adapter of the selected output is kept; the rest were enumerated
+            // for this attempt alone.
+            foreach (var adapter in adapters)
+            {
+                if (!ReferenceEquals(adapter, _dxgiAdapter))
+                    adapter.Dispose();
+            }
         }
     }
 
@@ -375,30 +469,30 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     {
         try
         {
-            _width = 1920;
-            _height = 1080;
-
-            var stagingDesc = new Texture2DDescription
+            // The test pattern is generated on the CPU and needs no D3D objects. Keep the
+            // last real size, so that the stream does not change size twice around a lock.
+            if (_width <= 0 || _height <= 0)
             {
-                Width = _width,
-                Height = _height,
-                MipLevels = 1,
-                ArraySize = 1,
-                Format = Format.B8G8R8A8_UNorm,
-                SampleDescription = new SampleDescription(1, 0),
-                Usage = ResourceUsage.Staging,
-                BindFlags = BindFlags.None,
-                CpuAccessFlags = CpuAccessFlags.Read,
-                OptionFlags = ResourceOptionFlags.None
-            };
+                _width = 1920;
+                _height = 1080;
+            }
 
-            _dxgiFactory = new Factory1();
-            var adapter = _dxgiFactory.GetAdapter1(0);
-            _d3dDevice = new Device(adapter, DeviceCreationFlags.BgraSupport);
-            _d3dContext = _d3dDevice.ImmediateContext;
-            _stagingTexture = new Texture2D(_d3dDevice, stagingDesc);
+            if (!_testPatternMode)
+            {
+                _logger.LogWarning("Desktop Duplication not available, created test frame generator: {Width}x{Height}. " +
+                    "Retrying every {Seconds}s (the session may be locked, on the secure desktop or a disconnected RDP session)",
+                    _width, _height, DuplicationRetryInterval.TotalSeconds);
 
-            _logger.LogWarning("Desktop Duplication not available, created test frame generator: {Width}x{Height}", _width, _height);
+                // A UAC prompt or a mode change is usually over quickly: retry soon once.
+                _testPatternMode = true;
+                _duplicationRetryCount = 0;
+                _nextDuplicationRetryUtc = DateTime.UtcNow + FirstDuplicationRetryDelay;
+            }
+            else
+            {
+                _nextDuplicationRetryUtc = DateTime.UtcNow + DuplicationRetryInterval;
+            }
+
             return true;
         }
         catch (Exception ex)
@@ -413,8 +507,18 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         if (!IsCapturing)
             return;
 
+        await _duplicationGate.WaitAsync();
         try
         {
+            // Stop may have run while this loop waited for the gate.
+            if (!IsCapturing)
+                return;
+
+            if (_testPatternMode && DateTime.UtcNow >= _nextDuplicationRetryUtc)
+            {
+                TryRestoreDuplication();
+            }
+
             // If we have real desktop duplication, capture from it
             if (_duplication != null && _stagingTexture != null && _d3dContext != null)
             {
@@ -429,6 +533,10 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error capturing frame");
+        }
+        finally
+        {
+            _duplicationGate.Release();
         }
     }
 
@@ -451,8 +559,12 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                     return;
                 }
 
-                _logger.LogWarning("TryAcquireNextFrame failed: {Result}", acquireResult);
-                await GenerateTestFrameAsync();
+                // ACCESS_LOST (lock screen, UAC prompt, resolution or display-mode change),
+                // DEVICE_REMOVED/RESET or INVALID_CALL: this duplication cannot deliver frames
+                // any more and has to be created again. If the desktop is still unavailable,
+                // InitializeDuplication switches to the test pattern and keeps retrying.
+                _logger.LogWarning("TryAcquireNextFrame failed, recreating the duplication: {Result}", acquireResult);
+                await ReinitializeDuplicationAsync();
                 return;
             }
 
@@ -528,14 +640,15 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
             }
             finally
             {
-                // Release the frame
-                _duplication.ReleaseFrame();
+                // Drop our reference first, then hand the frame back. If ReleaseFrame throws
+                // ACCESS_LOST, the catch below recreates the duplication.
                 desktopResource?.Dispose();
+                _duplication?.ReleaseFrame();
             }
         }
         catch (SharpDXException ex)
         {
-            if (ex.ResultCode == ResultCode.AccessLost || ex.ResultCode == ResultCode.AccessDenied)
+            if (NeedsNewDuplication(ex.ResultCode.Code))
             {
                 _logger.LogWarning("Desktop duplication access lost, will retry: {Error}", ex.Message);
                 await ReinitializeDuplicationAsync();
@@ -796,25 +909,52 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         }
     }
 
+    private static bool NeedsNewDuplication(int code) =>
+        code == ResultCode.AccessLost.Code ||
+        code == ResultCode.AccessDenied.Code ||
+        code == ResultCode.DeviceRemoved.Code ||
+        code == ResultCode.DeviceReset.Code ||
+        code == ResultCode.InvalidCall.Code ||
+        code == GeneralAccessDenied;
+
+    // E_ACCESSDENIED, which DuplicateOutput and AcquireNextFrame return on the secure desktop;
+    // differs from DXGI_ERROR_ACCESS_DENIED.
+    private const int GeneralAccessDenied = unchecked((int)0x80070005);
+
+    private void TryRestoreDuplication()
+    {
+        _duplicationRetryCount++;
+
+        if (InitializeDuplication(fallBackToTestPattern: false))
+        {
+            _logger.LogInformation("Desktop Duplication available again after {Attempts} attempt(s); streaming the real screen",
+                _duplicationRetryCount);
+            _duplicationRetryCount = 0;
+            return;
+        }
+
+        // Still locked: go on with the test pattern and try again later.
+        CreateTestFrameGenerator();
+    }
+
     private async Task ReinitializeDuplicationAsync()
     {
         _logger.LogInformation("Reinitializing Desktop Duplication...");
 
         try
         {
-            // Dispose current duplication
-            _duplication?.Dispose();
-            _duplication = null;
-
-            // Try to reinitialize
-            if (InitializeDuplication())
+            // InitializeDuplication releases the old objects itself; if the desktop is
+            // still unavailable it switches to the test pattern and keeps retrying.
+            var ok = InitializeDuplication();
+            if (ok && _duplication != null)
             {
                 _logger.LogInformation("Desktop Duplication reinitialized successfully");
             }
-            else
+            else if (!_testPatternMode)
             {
                 _logger.LogError("Failed to reinitialize Desktop Duplication");
             }
+            // else: CreateTestFrameGenerator already logged the switch to the test pattern.
         }
         catch (Exception ex)
         {
@@ -975,14 +1115,16 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         var displays = new List<DisplayInfo>();
         try
         {
-            if (_dxgiFactory != null)
+            // A factory of its own: the capture loop releases and re-creates _dxgiFactory
+            // while it retries, and this can be called from any thread.
+            using (var factory = new Factory1())
             {
                 for (int adapterIndex = 0; ; adapterIndex++)
                 {
                     Adapter1? adapter = null;
                     try
                     {
-                        adapter = _dxgiFactory.GetAdapter1(adapterIndex);
+                        adapter = factory.GetAdapter1(adapterIndex);
                     }
                     catch (SharpDXException)
                     {
