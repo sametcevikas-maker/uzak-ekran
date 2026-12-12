@@ -40,7 +40,7 @@
 | 🔐 **Güvenli Bağlantı** | Panelde kullanıcı girişi; ajan kaydı **ECDSA P-256** imzalı; JWT erişim/yenileme token'ları |
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
 | 🔄 **Otomatik Güncelleme** | Ajanda imzalı paket indirme (güncelleme sunucusu henüz yok) |
-| 📊 **Mesh VPN** | Control plane üzerinden çoklu node yönetimi (WireGuard tüneli henüz taslak) |
+| 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta ajan başlatır; paketleme henüz yok |
 | ⚡ **Tek Dosya EXE** | ~205 MB, self-contained, .NET runtime dahil |
 
 ### 🏗️ Mimari
@@ -374,6 +374,29 @@ Korporat ağlarda/NAT arkasında doğrudan P2P bağlantı kurulamıyorsa:
 | `relay` | Sadece TURN relay | Sıkı NAT/Firewall arkası |
 | `nohost` | Host hariç (SRFLX + Relay) | VPN/Carrier-grade NAT |
 
+### 5. Mesh VPN (deneme aşamasında)
+
+Mesh, bilgisayarlara `100.64.x.y` adresleri verir; bilgisayarlar birbirine bu adreslerle
+doğrudan (NAT delerek) ya da DERP rölesi üzerinden ulaşır. Ayrıntı:
+[ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), [apps/meshd/README.md](apps/meshd/README.md).
+
+1. Control plane'de kayıt anahtarı (`UZEK_ENROLLMENT_KEY`) ve DERP doğrulama anahtarı
+   (`UZEK_DERP_VERIFY_KEY`, en az 16 karakter) tanımlı olmalı; kayıt anahtarı yoksa mesh kapalıdır.
+2. Ajan klasörüne `meshd.exe` ve `wintun.dll` koyun (yönetici PowerShell'de
+   `apps\meshd\scripts\windows-hazirla.ps1 -Cikti <ajan klasörü>`).
+3. `appsettings.json`:
+
+```json
+"Mesh": {
+  "Enabled": true,
+  "InterfaceName": "UzakMesh"
+}
+```
+
+Ajan servis olarak (SYSTEM) çalışırken meshd'yi kendisi başlatır, düğüm token'ını verir ve
+çökerse yeniden başlatır. Durum: `http://127.0.0.1:41112/status`. Erişim kuralları panel
+yöneticisinin ACL'idir (`POST /api/v1/policy`; etiketler `PUT /api/v1/nodes/<id>/tags`).
+
 ---
 
 ## 🐛 Sorun Giderme
@@ -497,6 +520,7 @@ Henüz sürüm etiketi yok; geliştirme master dalında sürüyor.
 
 | Tarih | Değişiklikler |
 |-------|---------------|
+| 12 Ara 2026 | Mesh VPN: Go `meshd` + wireguard-go, gerçek DERP, control plane mesh API'si ve ACL, Windows Wintun, ajan meshd'yi başlatıyor; video VP8 geri bağlandı |
 | 11 Ara 2026 | Faz 3 ve 4 master'a girdi; dosya transferi BLAKE3'e geçti; ses, çoklu monitör, kayıt, WOL, yazıcı için ajan kodu; CI ve dal koruması |
 | 10 Ara 2026 | Gerçek kimlik doğrulama, imzalı ajan kaydı, pano senkronu, KVM düzen editörü, dosya transferi, Mesh VPN iskeleti |
 | 7 Ara 2026 | Otomatik kurulum sihirbazı ve tek dosya EXE |

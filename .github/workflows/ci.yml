@@ -185,8 +185,11 @@ jobs:
 
       # Real binaries: control plane + DERP (client verification on) + two
       # meshd: enrollment, mesh addresses, ping through the tunnel, ACL
-      # packet filter, DERP refusing unknown keys.
+      # packet filter, DERP refusing unknown keys; then a third meshd on a
+      # kernel TUN device (sudo): the kernel's own ping goes through it.
       - name: Mesh end-to-end test
+        env:
+          E2E_TUN: '1'
         run: apps/meshd/scripts/e2e-control.sh
 
       - name: Cross-compile meshd (Windows, macOS, Linux arm64)
@@ -195,6 +198,32 @@ jobs:
           GOOS=windows GOARCH=amd64 go build -o /dev/null ./...
           GOOS=darwin GOARCH=arm64 go build -o /dev/null ./...
           GOOS=linux GOARCH=arm64 go build -o /dev/null ./...
+
+  # ==========================================
+  # Mesh VPN Windows'ta: Wintun bağdaştırıcısı, /32 rotalar, güvenlik
+  # duvarı kuralı, Windows ping'i, yeniden başlatma (zorunlu kontrol değil)
+  # ==========================================
+  mesh-windows:
+    name: Mesh Windows E2E
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/meshd/go.mod
+          cache-dependency-path: |
+            apps/meshd/go.sum
+            apps/control-plane/go.sum
+            apps/derp/go.sum
+
+      - name: Mesh end-to-end test (Wintun)
+        shell: powershell
+        run: apps/meshd/scripts/e2e-windows.ps1
 
   # ==========================================
   # Docker: sunucu tarafı imajları

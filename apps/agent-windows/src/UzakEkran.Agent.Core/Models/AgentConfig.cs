@@ -71,10 +71,7 @@ public class AgentConfig
     /// </summary>
     public LoggingConfig Logging { get; set; } = new();
 
-    /// <summary>
-    /// Mesh VPN configuration.
-    /// </summary>
-    public MeshVpnConfig MeshVpn { get; set; } = new();
+    // Mesh VPN settings are in "Agent:Mesh" (UzakEkran.Agent.Mesh.MeshConfig); meshd runs the mesh.
 }
 
 /// <summary>

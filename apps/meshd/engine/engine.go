@@ -52,9 +52,19 @@ type Config struct {
 	// peers (nil lets every packet from a configured peer in).
 	Filter *filter.Filter
 
+	// Router, for a system TUN device, puts Addresses and the peers'
+	// prefixes on it; the engine closes it. nil for netstack.
+	Router Router
+
 	Logf func(format string, args ...any)
 	// Verbose enables wireguard-go's verbose log.
 	Verbose bool
+}
+
+// Router configures a system TUN device (see package ostun).
+type Router interface {
+	Set(addrs, routes []netip.Prefix) error
+	Close() error
 }
 
 // Peer is a mesh peer.
@@ -75,8 +85,9 @@ type Engine struct {
 	bind *magicbind.Bind
 	dev  *device.Device
 
-	mu    sync.Mutex
-	peers map[key.Public]Peer
+	mu     sync.Mutex
+	peers  map[key.Public]Peer
+	routes []netip.Prefix
 }
 
 // Default mesh ranges: Carrier-grade NAT space (like Tailscale) and a ULA
@@ -102,18 +113,22 @@ func NewNetstack(cfg Config) (*Engine, *netstack.Net, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating netstack: %w", err)
 	}
-	e, err := New(cfg, tdev)
+	e, err := New(cfg, tdev) // closes tdev on failure
 	if err != nil {
-		tdev.Close()
 		return nil, nil, err
 	}
 	return e, tnet, nil
 }
 
-// New starts an Engine on tdev. The caller configures addresses and routes
-// on a system TUN device.
+// New starts an Engine on tdev and takes ownership of it (and of
+// cfg.Router): both are closed with the engine or when New fails. With a
+// system TUN device, cfg.Router configures its addresses and routes.
 func New(cfg Config, tdev tun.Device) (*Engine, error) {
 	if cfg.PrivateKey.IsZero() || cfg.DiscoKey.IsZero() {
+		tdev.Close()
+		if cfg.Router != nil {
+			cfg.Router.Close()
+		}
 		return nil, errors.New("engine: private and disco keys are required")
 	}
 	logf := cfg.Logf
@@ -169,6 +184,14 @@ func New(cfg Config, tdev tun.Device) (*Engine, error) {
 		dev.Close()
 		bind.Shutdown()
 		return nil, fmt.Errorf("engine: bringing device up: %w", err)
+	}
+	if cfg.Router != nil {
+		if err := cfg.Router.Set(slices.Clone(cfg.Addresses), nil); err != nil {
+			dev.Close()
+			bind.Shutdown()
+			cfg.Router.Close()
+			return nil, fmt.Errorf("engine: configuring the interface: %w", err)
+		}
 	}
 	return &Engine{
 		cfg:   cfg,
@@ -247,6 +270,28 @@ func (e *Engine) SetPeers(peers []Peer) error {
 		}
 	}
 	e.peers = next
+
+	if e.cfg.Router != nil {
+		var routes []netip.Prefix
+		for _, p := range next {
+			for _, ip := range p.AllowedIPs {
+				routes = append(routes, ip.Masked())
+			}
+		}
+		slices.SortFunc(routes, func(a, b netip.Prefix) int {
+			if c := a.Addr().Compare(b.Addr()); c != 0 {
+				return c
+			}
+			return a.Bits() - b.Bits()
+		})
+		routes = slices.Compact(routes)
+		if !slices.Equal(routes, e.routes) {
+			if err := e.cfg.Router.Set(slices.Clone(e.cfg.Addresses), routes); err != nil {
+				return fmt.Errorf("engine: routes: %w", err)
+			}
+			e.routes = routes
+		}
+	}
 	return nil
 }
 
@@ -355,5 +400,8 @@ func (e *Engine) wgPeerStats() map[key.Public]wgStats {
 func (e *Engine) Close() error {
 	e.dev.Close() // closes the TUN device and the bind's sockets
 	e.bind.Shutdown()
+	if e.cfg.Router != nil {
+		e.cfg.Router.Close()
+	}
 	return nil
 }

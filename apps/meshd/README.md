@@ -13,6 +13,7 @@ devam eder. Tasarım ve gerekçeler: [ADR-004](../../docs/adr/004-mesh-vpn-wireg
 | `magicbind` | WireGuard'ın `conn.Bind`'ı: tek UDP soketinde WireGuard + STUN + disco; yol seçimi, DERP yedeği, el sıkışma bekçisi |
 | `disco` | Düğümler arası şifreli keşif mesajları (Ping, Pong, CallMeMaybe) |
 | `control` | Control plane bağlantısı: kayıt, login, uzun yoklama, anahtar döndürme |
+| `ostun` | Sistem TUN aygıtı (Windows Wintun, Linux tun, macOS utun), adres ve rota ayarı |
 | `filter` | Control plane ACL'ini alıcı düğümde uygulayan durum takipli paket filtresi |
 | `internal/config` | JSON yapılandırma ve anahtar dosyaları |
 | `cmd/meshd` | Komut satırı ve yerel durum API'si |
@@ -22,10 +23,10 @@ Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içind
 
 ## Şu anki sınırlar
 
-- Ağ yığını yalnızca `"tun": "userspace"` (gVisor netstack). Mesh trafiği meshd'nin içinde
-  kalır; işletim sistemine ağ bağdaştırıcısı eklenmez, yönetici yetkisi gerekmez. Windows
-  Wintun desteği sonraki PR'da gelir.
-- Windows ajanıyla birlikte çalışma (`token_file`) ve paketleme sonraki PR'larda.
+- macOS (utun) kodu yazıldı ama bir Mac'te denenmedi.
+- Linux'ta Tailscale de çalışıyorsa onun 100.64.0.0/10 politika yönlendirmesi bizim eş
+  rotalarımızın önüne geçebilir; o durumda control plane'de başka bir mesh aralığı seçin.
+- Paketleme (zip, deb, rpm), `meshctl` ve `/metrics` sonraki PR'da.
 
 ## Derleme ve test
 
@@ -46,6 +47,39 @@ ve geri dönüş (2 sn altı kesinti), WireGuard'ı düşüren yoldan kaçış, 
 GOOS=windows GOARCH=amd64 go build -o meshd.exe ./cmd/meshd
 GOOS=darwin  GOARCH=arm64 go build ./cmd/meshd
 ```
+
+## Ağ yığını: userspace ya da sistem TUN aygıtı
+
+`"tun": "userspace"` (varsayılan) ağ yığınını meshd'nin içinde çalıştırır (gVisor netstack):
+yönetici yetkisi gerekmez, işletim sistemine bağdaştırıcı eklenmez; mesh'e yalnız meshd'nin
+`/ping` ucu ulaşır. Testler ve sunucular için.
+
+Başka bir değer sistem TUN aygıtının adıdır ve bütün makine mesh'i kullanır (yönetici/root
+gerekir):
+
+| Sistem | Aygıt | Adres ve rota | Not |
+|--------|-------|---------------|-----|
+| Windows | Wintun (`wintun.dll` meshd.exe'nin yanında) | winipcfg (IP Helper API) | Ada bağlı sabit GUID: yeniden başlatmada aynı bağdaştırıcı ve ağ profili. Güvenlik duvarına iki kural eklenir: bağdaştırıcıya gelen trafik ve meshd.exe'ye gelen UDP (`windows_firewall: false` ile kapatılır) |
+| Linux | `/dev/net/tun` | iproute2 (`ip`) | |
+| macOS | utun (ad çekirdekçe seçilir) | `ifconfig`, `route` | Mac'te denenmedi |
+
+Adresler /32 ve /128 olarak verilir ve yalnız eşlerin adresleri aygıta yönlendirilir; 100.64.0.0/10'un
+tamamı yönlendirilmez, çünkü bu aralığı operatör NAT'ı (CGNAT) ve Tailscale de kullanır.
+IPv6 kapalı bir sistemde meshd IPv4 ile devam eder.
+
+`state_dir` açılışta meshd'yi çalıştıran kullanıcıya (Windows'ta ayrıca SYSTEM ve
+Administrators) kısıtlanır; içinde özel anahtarlar ve düğüm token'ı var.
+
+Windows ajanı meshd'yi kendisi başlatır (`Agent:Mesh:Enabled`); ayrıntı için
+`apps/agent-windows/src/UzakEkran.Agent.Mesh`. `scripts/windows-hazirla.ps1` meshd.exe'yi
+derler ve imzası doğrulanmış `wintun.dll`'i indirir.
+
+Testler:
+- `scripts/e2e-control.sh`: Linux'ta parolasız sudo varsa üçüncü bir düğüm çekirdek TUN
+  aygıtıyla çalışır; çekirdeğin ping'i tünelden geçer (CI'da zorunlu).
+- `scripts/e2e-windows.ps1` (yönetici): Wintun bağdaştırıcısı, /32 rotalar, güvenlik duvarı
+  kuralı, Windows ping'i iki yönde, yeniden başlatmada aynı adres ve GUID. CI'da
+  "Mesh Windows E2E" işi çalıştırır.
 
 ## Control plane ile çalıştırma
 
@@ -129,7 +163,8 @@ olur. DERP yolunu görmek için B'nin UDP portunu güvenlik duvarında kapatın.
 | `listen_port` | WireGuard + disco UDP portu (0: rastgele) |
 | `addresses` | Yalnız control plane olmadan: bu düğümün mesh adresleri (`100.64.0.0/10`, `fd7a:7a6b:6d73::/48`) |
 | `mtu` | Varsayılan 1280 |
-| `tun` | Şimdilik yalnız `userspace` |
+| `tun` | `userspace` (varsayılan) ya da sistem TUN aygıtının adı (`UzakMesh`, `uzakmesh0`) |
+| `windows_firewall` | Windows'ta bağdaştırıcı için güvenlik duvarı kuralları (varsayılan `true`) |
 | `derp_url`, `derp_insecure` | Ev DERP sunucusu (control plane ile isteğe bağlı: haritadakini geçersiz kılar); `insecure` yalnız test için TLS doğrulamasını kapatır |
 | `stun_servers` | Dış adresi öğrenmek için STUN sunucuları |
 | `status_addr` | Yerel API (`/status`, `/ping?ip=`); boşsa kapalı |
