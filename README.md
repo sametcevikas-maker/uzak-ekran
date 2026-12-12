@@ -12,7 +12,7 @@ tahminleri için: **[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-1
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan (tahmin) |
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca; paketleme yok | 2-4 gün |
+| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; NAT saha testi kaldı | 1-2 gün |
 | 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 | 🟡 Windows, VP8 çalışıyor; H.264 donanım yok | ~1-1,5 hafta |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -84,7 +84,7 @@ uzak-ekran/
 └── .github/workflows/      # CI: ajan, panel, Go, Docker + ağ simülasyonu
 ```
 
-Yol haritasında planlanan `apps/cli` (meshctl), mobil uygulamalar, diğer paylaşımlı
+Yol haritasında planlanan mobil uygulamalar, diğer paylaşımlı
 paketler (`packages/wireguard`, `capture`, `encode`, `crypto` ...) ile `infra/k8s` ve
 `infra/terraform` henüz yok.
 
@@ -165,19 +165,21 @@ Ayrıntılı görev tablosu ve kalan süre tahminleri [PROJE_YOL_HARITASI.md](PR
 - [x] macOS Agent iskeleti (Swift)
 - [x] Web Panel (Next.js + React + Tailwind)
 - [x] Docker Compose + CI (4 zorunlu kontrol, dal koruması)
-- [ ] `meshctl` CLI
+- [x] `meshctl` CLI: `status`, `ping`, `metrics` (`apps/meshd/cmd/meshctl`; login/yönetim komutları yok)
 - [ ] Kalıcı depolama (node kaydı şu an bellekte)
 
 ### 🟡 Faz 1: Core Mesh VPN (plan: Hafta 3-5 · gerçek: 10-12 Ara 2026)
 Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wireguard-go.
 - [x] WireGuard tüneli (`apps/meshd`, wireguard-go; userspace/netstack modu)
 - [x] Virtual TUN adapter: Windows Wintun ve Linux tun, yalnız eş rotaları (macOS utun kodu denenmedi)
-- [x] Windows ajanı meshd.exe'yi başlatıyor ve düğüm token'ını veriyor (`Agent:Mesh`; paketleme yok, varsayılan kapalı)
+- [x] Windows ajanı meshd.exe'yi başlatıyor ve düğüm token'ını veriyor; meshd.exe + wintun.dll ajanın içinde, mesh varsayılan açık (ajan yönetici olarak çalışıyorsa)
 - [x] P2P bağlantı yöneticisi: STUN + imzalı ping ile NAT delme, DERP yedeği, yol değişiminde oturum kopmaz (doğrudan → DERP geçişi testte 1,2 sn)
 - [x] Control plane bağlantısı: kayıt, çakışmasız adres havuzu, eş listesi (uzun yoklama), DERP istemci doğrulaması
 - [x] Key rotation & session management (düğüm anahtarı 90 gün, meshd kendisi döndürür)
 - [x] ACL: etiket/düğüm/CIDR kuralları, meshd'de durum takipli paket filtresi (subnet router ve exit node yok)
-- [ ] Multi-platform build & packaging (yalnızca Windows EXE)
+- [x] Sağlık ölçümleri: meshd Prometheus `/metrics` (yol, gecikme, bayt, DERP/control durumu)
+- [x] Paketleme: Windows tek dosya ajan zip'i (`apps/agent-windows/paketle.ps1`), Linux/macOS tar.gz + systemd servisi (`apps/meshd/scripts/paketle.sh`); msi/deb/rpm ve imzalama yok
+- [ ] İki gerçek PC arası NAT arkasından saha testi; macOS cihazda deneme
 
 ### 🟡 Faz 2: Remote Desktop Core (plan: Hafta 6-10 · gerçek: 1-7 Ara 2026)
 - [x] Capture Pipeline Abstraction
@@ -278,6 +280,10 @@ cd apps/derp && go build ./... && go test ./...
 cd apps/meshd && go test ./...   # iki/üç düğümlü mesh testleri (netstack, yönetici izni gerekmez)
 apps/meshd/scripts/e2e-control.sh  # control plane + DERP + iki meshd, gerçek ikili dosyalarla (sudo varsa Linux TUN adımı da)
 # Windows, yönetici PowerShell: apps\meshd\scripts\e2e-windows.ps1  (Wintun)
+
+# Paketler
+apps/meshd/scripts/paketle.sh 1.0.0       # meshd + meshctl, Linux/macOS tar.gz (apps/meshd/dist)
+# Windows PowerShell: apps\agent-windows\paketle.ps1 -Surum 1.0.0  (tek dosya ajan, meshd gömülü; Go gerekir)
 ```
 
 ### Testler ve CI

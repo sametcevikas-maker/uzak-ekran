@@ -374,28 +374,32 @@ Korporat ağlarda/NAT arkasında doğrudan P2P bağlantı kurulamıyorsa:
 | `relay` | Sadece TURN relay | Sıkı NAT/Firewall arkası |
 | `nohost` | Host hariç (SRFLX + Relay) | VPN/Carrier-grade NAT |
 
-### 5. Mesh VPN (deneme aşamasında)
+### 5. Mesh VPN
 
 Mesh, bilgisayarlara `100.64.x.y` adresleri verir; bilgisayarlar birbirine bu adreslerle
 doğrudan (NAT delerek) ya da DERP rölesi üzerinden ulaşır. Ayrıntı:
 [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), [apps/meshd/README.md](apps/meshd/README.md).
 
 1. Control plane'de kayıt anahtarı (`UZEK_ENROLLMENT_KEY`) ve DERP doğrulama anahtarı
-   (`UZEK_DERP_VERIFY_KEY`, en az 16 karakter) tanımlı olmalı; kayıt anahtarı yoksa mesh kapalıdır.
-2. Ajan klasörüne `meshd.exe` ve `wintun.dll` koyun (yönetici PowerShell'de
-   `apps\meshd\scripts\windows-hazirla.ps1 -Cikti <ajan klasörü>`).
-3. `appsettings.json`:
+   (`UZEK_DERP_VERIFY_KEY`, en az 16 karakter) tanımlı olmalı; kayıt anahtarı yoksa mesh
+   kapalıdır (meshd 10 dakikada bir yeniden dener).
+2. **Windows:** ek kurulum yok. `paketle.ps1` ile üretilen ajan meshd.exe ve wintun.dll'i
+   içinde taşır ve mesh varsayılan açıktır. Ajan servis olarak (SYSTEM) ya da yönetici
+   olarak çalışmalıdır; değilse logda "Mesh VPN needs administrator rights" yazar ve mesh
+   kapalı kalır. Kapatmak için `appsettings.json`'da `"Mesh": { "Enabled": false }`.
+3. **Linux:** `uzakmesh-<sürüm>-linux-amd64.tar.gz` arşivini açın, `sudo ./kur.sh`,
+   `/etc/uzakmesh/meshd.json`'da `control_url` ve `enrollment_key`'i yazın,
+   `sudo systemctl enable --now uzakmesh`.
 
-```json
-"Mesh": {
-  "Enabled": true,
-  "InterfaceName": "UzakMesh"
-}
-```
+Durum: `meshctl status` (Windows'ta `%ProgramFiles%\UzakEkran\mesh\meshctl.exe`),
+`meshctl ping 100.64.0.2`, Prometheus için `http://127.0.0.1:41112/metrics`.
 
-Ajan servis olarak (SYSTEM) çalışırken meshd'yi kendisi başlatır, düğüm token'ını verir ve
-çökerse yeniden başlatır. Durum: `http://127.0.0.1:41112/status`. Erişim kuralları panel
-yöneticisinin ACL'idir (`POST /api/v1/policy`; etiketler `PUT /api/v1/nodes/<id>/tags`).
+Erişim kuralları panel yöneticisinin ACL'idir (`POST /api/v1/policy`; etiketler
+`PUT /api/v1/nodes/<id>/tags`). Varsayılan ACL herkesten herkese izin verir; gerçek
+kurulumda daraltın. Windows'ta mesh bağdaştırıcısı "genel ağ" sayılır: mesh'ten gelen
+bağlantılara yalnız ping açıktır, diğer servisler (SMB, RDP) Windows güvenlik duvarının
+genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
+`"Mesh": { "WindowsFirewall": true }` (ACL yine uygulanır).
 
 ---
 
@@ -412,6 +416,8 @@ yöneticisinin ACL'idir (`POST /api/v1/policy`; etiketler `PUT /api/v1/nodes/<id
 | `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |
 | `High latency` | Ağ/encoding | Kaliteyi düşürün (60→30), bitrate azaltın |
 | `appsettings.json not found` | EXE yanında config yok | `Environment.ProcessPath` fixli EXE kullanın, wizard çalıştırın |
+| `Mesh VPN is off: ...` / `needs administrator rights` | Ajan yönetici değil, `ControlPlaneUrl` boş ya da paket meshd içermiyor | Ajanı servis olarak kurun; `paketle.ps1` ile üretilen paketi kullanın |
+| `... belongs to ..., not to SYSTEM or Administrators` | Mesh durum klasörünü başka bir kullanıcı oluşturmuş | `%ProgramData%\UzakEkranMesh` klasörünü silip ajanı yeniden başlatın |
 | `Panel 500 error` | Next.js cache/node port conflict | `rm -rf .next`, `taskkill /f /im node.exe`, port 3001 temizle |
 
 ### Log Dosyaları
@@ -520,7 +526,7 @@ Henüz sürüm etiketi yok; geliştirme master dalında sürüyor.
 
 | Tarih | Değişiklikler |
 |-------|---------------|
-| 12 Ara 2026 | Mesh VPN: Go `meshd` + wireguard-go, gerçek DERP, control plane mesh API'si ve ACL, Windows Wintun, ajan meshd'yi başlatıyor; video VP8 geri bağlandı |
+| 12 Ara 2026 | Mesh VPN: Go `meshd` + wireguard-go, gerçek DERP, control plane mesh API'si ve ACL, Windows Wintun, meshd ajanın içinde ve varsayılan açık, `meshctl`, `/metrics`, Linux paketi; video VP8 geri bağlandı |
 | 11 Ara 2026 | Faz 3 ve 4 master'a girdi; dosya transferi BLAKE3'e geçti; ses, çoklu monitör, kayıt, WOL, yazıcı için ajan kodu; CI ve dal koruması |
 | 10 Ara 2026 | Gerçek kimlik doğrulama, imzalı ajan kaydı, pano senkronu, KVM düzen editörü, dosya transferi, Mesh VPN iskeleti |
 | 7 Ara 2026 | Otomatik kurulum sihirbazı ve tek dosya EXE |
