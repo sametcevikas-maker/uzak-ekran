@@ -145,6 +145,16 @@ func (b *Bind) updateLocalEndpoints() {
 	b.localEPs = eps
 }
 
+// usableRemote reports whether a peer's advertised address may become a
+// direct path candidate.
+func (b *Bind) usableRemote(ap netip.AddrPort) bool {
+	if !ap.IsValid() || ap.Port() == 0 {
+		return false
+	}
+	a := ap.Addr()
+	return (a.IsGlobalUnicast() || a.IsLoopback()) && !b.excluded(a)
+}
+
 func (b *Bind) excluded(a netip.Addr) bool {
 	for _, p := range b.opts.ExcludePrefixes {
 		if p.Contains(a) {

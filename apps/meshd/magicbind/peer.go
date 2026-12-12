@@ -470,7 +470,7 @@ func (b *Bind) handleDisco(pkt []byte, src discoSource) {
 		p.lastCMM = now
 		var targets []netip.AddrPort
 		for _, ap := range m.Endpoints {
-			if !ap.IsValid() || ap.Port() == 0 || !ap.Addr().IsGlobalUnicast() && !ap.Addr().IsLoopback() {
+			if !b.usableRemote(ap) {
 				continue
 			}
 			c := p.addCandidate(ap, now)

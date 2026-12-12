@@ -58,3 +58,30 @@ func TestCandidateLimit(t *testing.T) {
 		t.Fatal("configured endpoint was evicted")
 	}
 }
+
+func TestUsableRemoteSkipsExcludedRanges(t *testing.T) {
+	b := New(Options{
+		PrivateKey: key.NewPrivate(),
+		DiscoKey:   key.NewPrivate(),
+		ExcludePrefixes: []netip.Prefix{
+			netip.MustParsePrefix("100.64.0.0/10"),
+			netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
+		},
+	})
+	defer b.Shutdown()
+	for s, want := range map[string]bool{
+		"94.235.129.27:16830":               true,
+		"[2a02:ff0:1405:e408::9]:57590":     true,
+		"192.168.1.160:57590":               true,
+		"127.0.0.1:41641":                   true,
+		"[fd7a:115c:a1e0::e12c:cf3f]:57590": false, // Tailscale's tunnel
+		"100.79.207.62:41641":               false, // CGNAT / mesh range
+		"[fe80::1]:41641":                   false,
+		"224.0.0.1:41641":                   false,
+		"94.235.129.27:0":                   false,
+	} {
+		if got := b.usableRemote(netip.MustParseAddrPort(s)); got != want {
+			t.Errorf("usableRemote(%s) = %v, want %v", s, got, want)
+		}
+	}
+}

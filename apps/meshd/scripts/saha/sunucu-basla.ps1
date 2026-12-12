@@ -100,6 +100,7 @@ function RunCp([string]$h) {
         -e "UZEK_ADMIN_EMAIL=$($g.admin_email)" -e "UZEK_ADMIN_PASSWORD=$($g.admin_password)" `
         -e "UZEK_JWT_SECRET=$($g.jwt_secret)" -e "UZEK_ENROLLMENT_KEY=$($g.enrollment_key)" `
         -e "UZEK_DERP_VERIFY_KEY=$($g.derp_verify_key)" `
+        --health-cmd 'wget -q -O- http://127.0.0.1:8080/healthz' `
         --entrypoint /saha/control-plane $CpImage -config /app/config.yaml 2>&1
 }
 function RunDerp([string]$h) {
@@ -108,6 +109,7 @@ function RunDerp([string]$h) {
     docker run -d --name uzek-saha-derp --network uzek-mesh-saha `
         -p $p1 -p $p2 -v "${bin}:/saha:ro" -v "${derpCfg}:/app/config.yaml:ro" `
         -e CONFIG_PATH=/app/config.yaml -e "UZEK_DERP_VERIFY_KEY=$($g.derp_verify_key)" `
+        --health-cmd 'wget -q --spider --no-check-certificate https://127.0.0.1:8081/healthz' `
         --entrypoint /saha/derp $DerpImage -config /app/config.yaml 2>&1
 }
 

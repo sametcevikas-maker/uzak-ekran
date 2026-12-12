@@ -37,11 +37,11 @@ function Remote([string]$ps) {
 function Block([string]$name, [string[]]$addrs) {
     $list = if ($addrs) { "-RemoteAddress @('" + ($addrs -join "','") + "')" } else { '' }
     Remote ("`$p = (Get-Process meshd -ErrorAction Stop | Select-Object -First 1).Path; " +
-        "foreach (`$d in 'Inbound','Outbound') { New-NetFirewallRule -Name ('UzakEkranMeshSaha-$name-' + `$d) -DisplayName ('UzakEkranMeshSaha $name ' + `$d) " +
+        "foreach (`$d in 'Inbound','Outbound') { New-NetFirewallRule -Name ('UzakEkranMeshSaha-olcum-$name-' + `$d) -DisplayName ('UzakEkranMeshSaha olcum $name ' + `$d) " +
         "-Direction `$d -Program `$p -Protocol UDP -Action Block $list | Out-Null }; 'engel $name tamam'")
 }
 function Unblock([string]$name) {
-    Remote "Get-NetFirewallRule -Name 'UzakEkranMeshSaha-$name-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule; 'engel $name kalkti'"
+    Remote "Get-NetFirewallRule -Name 'UzakEkranMeshSaha-olcum-$name-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule; 'engel $name kalkti'"
 }
 
 # --- baslangic durumu
@@ -56,7 +56,16 @@ Note ("DERP: " + ((@($s.derp) | ForEach-Object { $_.url + ' bagli=' + $_.connect
 Note ("control: bagli=" + $s.control.connected + " harita=" + $s.control.map_version + " es=" + $s.control.peers)
 $r = Remote "(Invoke-RestMethod -TimeoutSec 3 'http://127.0.0.1:41112/status' | ConvertTo-Json -Depth 6 -Compress)"
 Note ("karsi dugum /status: " + ($r -join ''))
-Remote "Get-NetFirewallRule -Name 'UzakEkranMeshSaha-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule; 'eski engeller temizlendi'" | ForEach-Object { Note $_ }
+# Yalniz bu betigin kurallari (UzakEkranMeshSaha-olcum-*) silinir
+$clean = "Get-NetFirewallRule -Name 'UzakEkranMeshSaha-olcum-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule"
+Remote "$clean; 'eski engeller temizlendi'" | ForEach-Object { Note $_ }
+if ($Hiz) {
+    # scp icin karsi PC'de 22/TCP'yi yalniz mesh bagdastiricisinda ve yalniz bu dugumun mesh adresinden ac
+    $myIp = (($s.addresses | Where-Object { $_ -like '*.*' } | Select-Object -First 1) -split '/')[0]
+    $ifn = $s.tun
+    Remote ("New-NetFirewallRule -Name 'UzakEkranMeshSaha-olcum-ssh' -DisplayName 'UzakEkranMeshSaha olcum ssh' -Direction Inbound " +
+        "-Protocol TCP -LocalPort 22 -InterfaceAlias '$ifn' -RemoteAddress '$myIp' -Action Allow -Profile Any | Out-Null; 'ssh kurali ($myIp -> 22, $ifn)'") | ForEach-Object { Note $_ }
+}
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $pinger = New-Object System.Net.NetworkInformation.Ping
@@ -114,7 +123,7 @@ SpeedTest 'udp-engelli'
 Unblock 'udp' | ForEach-Object { Note $_ }
 RunPhase 'geri' $DerpSaniye
 SpeedTest 'geri'
-Remote "Get-NetFirewallRule -Name 'UzakEkranMeshSaha-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule; Remove-Item `$HOME\hiz-mesh-saha.bin -ErrorAction SilentlyContinue; 'tum engeller kalkti'" | ForEach-Object { Note $_ }
+Remote "$clean; Remove-Item `$HOME\hiz-mesh-saha.bin -ErrorAction SilentlyContinue; 'tum engeller kalkti'" | ForEach-Object { Note $_ }
 
 # --- ozet
 Note '=== OZET'
