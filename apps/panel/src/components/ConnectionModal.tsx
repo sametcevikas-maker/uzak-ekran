@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useWebRTC } from './WebRTCProvider';
 import { useAppStore } from '@/store';
-import { agentMouseButton, isExtendedKey } from '@/lib/remoteInput';
+import { agentKey, agentMouseButton, keyMessage, pointerToVideo, type AgentKey } from '@/lib/remoteInput';
 import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle } from 'lucide-react';
 
 interface ConnectionModalProps {
@@ -112,114 +112,114 @@ export function ConnectionModal() {
     }
   };
 
+  const sendToInputChannel = (data: ArrayBuffer): boolean => {
+    if (!selectedComputerId) return false;
+    const inputChannel = dataChannels.get(selectedComputerId)?.get('input');
+    if (inputChannel?.readyState !== 'open') return false;
+    inputChannel.send(data);
+    return true;
+  };
+
+  // Keys and buttons pressed on the remote computer, so that they can be released when
+  // the browser stops seeing them: otherwise a Windows key that opens the local Start
+  // menu, or Alt+Tab, leaves the key held down over there and every later key press
+  // becomes a shortcut.
+  const heldKeysRef = useRef(new Map<string, AgentKey>());
+  const heldButtonsRef = useRef(new Set<number>());
+
+  const releaseHeldInput = () => {
+    heldKeysRef.current.forEach((key) => sendToInputChannel(keyMessage(false, key)));
+    heldKeysRef.current.clear();
+    heldButtonsRef.current.forEach((button) => sendToInputChannel(new Uint8Array([0x03, button]).buffer));
+    heldButtonsRef.current.clear();
+  };
+  const releaseHeldInputRef = useRef(releaseHeldInput);
+  releaseHeldInputRef.current = releaseHeldInput;
+  const sendToInputChannelRef = useRef(sendToInputChannel);
+  sendToInputChannelRef.current = sendToInputChannel;
+
+  useEffect(() => {
+    // A button released outside the video (dragging out of it) still has to come up there.
+    const onWindowMouseUp = (e: MouseEvent) => {
+      if (e.target === videoRef.current) return;
+      const button = agentMouseButton(e.button);
+      if (button === null || !heldButtonsRef.current.has(button)) return;
+      heldButtonsRef.current.delete(button);
+      sendToInputChannelRef.current(new Uint8Array([0x03, button]).buffer);
+    };
+    const onWindowBlur = () => releaseHeldInputRef.current();
+    window.addEventListener('mouseup', onWindowMouseUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('mouseup', onWindowMouseUp);
+      window.removeEventListener('blur', onWindowBlur);
+      releaseHeldInputRef.current();
+    };
+  }, [selectedComputerId]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // Keys go to the remote computer, not to the browser (Tab, Backspace, Space, F5...).
     e.preventDefault();
-    // Send keyboard events to remote (matches agent protocol)
-    if (selectedComputerId && dataChannels.has(selectedComputerId)) {
-      const channels = dataChannels.get(selectedComputerId);
-      const inputChannel = channels?.get('input');
-      if (inputChannel?.readyState === 'open') {
-        // Send key event - KeyDown = 0x05
-        // Format: [type(1), virtualKey(2), scanCode(2), extended(1)]
-        const data = new ArrayBuffer(6);
-        const view = new DataView(data);
-        view.setUint8(0, 5); // KeyDown = 0x05
-        view.setUint16(1, e.keyCode || 0, true); // virtualKey
-        view.setUint16(3, 0, true); // scanCode (0 = use MapVirtualKey)
-        view.setUint8(5, isExtendedKey(e) ? 1 : 0); // extended
-        inputChannel.send(data);
-      }
+    const key = agentKey(e);
+    if (sendToInputChannel(keyMessage(true, key))) {
+      heldKeysRef.current.set(e.code || `vk${key.virtualKey}`, key);
     }
   };
 
   const handleKeyUp = (e: React.KeyboardEvent) => {
     e.preventDefault();
-    if (selectedComputerId && dataChannels.has(selectedComputerId)) {
-      const channels = dataChannels.get(selectedComputerId);
-      const inputChannel = channels?.get('input');
-      if (inputChannel?.readyState === 'open') {
-        // Send key event - KeyUp = 0x06
-        const data = new ArrayBuffer(6);
-        const view = new DataView(data);
-        view.setUint8(0, 6); // KeyUp = 0x06
-        view.setUint16(1, e.keyCode || 0, true);
-        view.setUint16(3, 0, true);
-        view.setUint8(5, isExtendedKey(e) ? 1 : 0);
-        inputChannel.send(data);
-      }
-    }
+    const id = e.code || `vk${e.keyCode}`;
+    // Release what was pressed, even if the layout changed in between.
+    const key = heldKeysRef.current.get(id) ?? agentKey(e);
+    heldKeysRef.current.delete(id);
+    sendToInputChannel(keyMessage(false, key));
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLVideoElement>) => {
-    if (!selectedComputerId || !videoRef.current) return;
-
     const video = videoRef.current;
-    const rect = video.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * video.videoWidth;
-    const y = ((e.clientY - rect.top) / rect.height) * video.videoHeight;
+    if (!selectedComputerId || !video) return;
 
-    const channels = dataChannels.get(selectedComputerId);
-    const inputChannel = channels?.get('input');
-    if (inputChannel?.readyState === 'open') {
-      const data = new ArrayBuffer(9);
-      const view = new DataView(data);
-      view.setUint8(0, 1); // MouseMove = 0x01
-      view.setInt32(1, Math.round(x), true);
-      view.setInt32(5, Math.round(y), true);
-      inputChannel.send(data);
-    }
+    // The video is letterboxed (object-fit: contain): map onto the picture, not the element.
+    const point = pointerToVideo(e.clientX, e.clientY, video.getBoundingClientRect(), video.videoWidth, video.videoHeight);
+    if (!point) return;
+
+    const data = new ArrayBuffer(9);
+    const view = new DataView(data);
+    view.setUint8(0, 1); // MouseMove = 0x01
+    view.setInt32(1, point.x, true);
+    view.setInt32(5, point.y, true);
+    sendToInputChannel(data);
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLVideoElement>) => {
     // Keyboard events only reach the video while it has focus.
     videoRef.current?.focus();
-    if (!selectedComputerId) return;
     const button = agentMouseButton(e.button);
     if (button === null) return;
-
-    const channels = dataChannels.get(selectedComputerId);
-    const inputChannel = channels?.get('input');
-    if (inputChannel?.readyState === 'open') {
-      const data = new ArrayBuffer(2);
-      const view = new DataView(data);
-      view.setUint8(0, 2); // MouseDown = 0x02
-      view.setUint8(1, button); // agent: 0=left, 1=right, 2=middle
-      inputChannel.send(data);
+    // Press where the pointer is, even if no move was sent since it entered the picture.
+    handleMouseMove(e);
+    // MouseDown = 0x02; agent buttons: 0=left, 1=right, 2=middle
+    if (sendToInputChannel(new Uint8Array([0x02, button]).buffer)) {
+      heldButtonsRef.current.add(button);
     }
   };
 
   const handleMouseUp = (e: React.MouseEvent<HTMLVideoElement>) => {
-    if (!selectedComputerId) return;
     const button = agentMouseButton(e.button);
     if (button === null) return;
-
-    const channels = dataChannels.get(selectedComputerId);
-    const inputChannel = channels?.get('input');
-    if (inputChannel?.readyState === 'open') {
-      const data = new ArrayBuffer(2);
-      const view = new DataView(data);
-      view.setUint8(0, 3); // MouseUp = 0x03
-      view.setUint8(1, button);
-      inputChannel.send(data);
-    }
+    heldButtonsRef.current.delete(button);
+    sendToInputChannel(new Uint8Array([0x03, button]).buffer); // MouseUp = 0x03
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLVideoElement>) => {
-    if (!selectedComputerId) return;
-
-    const channels = dataChannels.get(selectedComputerId);
-    const inputChannel = channels?.get('input');
-    if (inputChannel?.readyState === 'open') {
-      const data = new ArrayBuffer(9);
-      const view = new DataView(data);
-      view.setUint8(0, 4); // MouseWheel = 0x04
-      // Agent expects pixels (about 100 per wheel notch); Firefox may report lines or pages.
-      const scale = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1;
-      view.setInt32(1, Math.round(e.deltaX * scale), true);
-      view.setInt32(5, Math.round(e.deltaY * scale), true);
-      inputChannel.send(data);
-    }
+    const data = new ArrayBuffer(9);
+    const view = new DataView(data);
+    view.setUint8(0, 4); // MouseWheel = 0x04
+    // Agent expects pixels (about 100 per wheel notch); Firefox may report lines or pages.
+    const scale = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1;
+    view.setInt32(1, Math.round(e.deltaX * scale), true);
+    view.setInt32(5, Math.round(e.deltaY * scale), true);
+    sendToInputChannel(data);
   };
 
   const handleContextMenu = (e: React.MouseEvent) => {
@@ -349,6 +349,7 @@ export function ConnectionModal() {
           onWheel={handleWheel}
           onKeyDown={handleKeyDown}
           onKeyUp={handleKeyUp}
+          onBlur={releaseHeldInput}
           tabIndex={0}
           style={{ cursor: 'crosshair' }}
         />

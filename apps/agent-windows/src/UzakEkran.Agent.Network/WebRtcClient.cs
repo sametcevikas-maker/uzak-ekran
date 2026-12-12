@@ -41,6 +41,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private readonly NetworkConfig _config;
     private readonly ICapturer _capturer;
     private readonly IInputInjection _inputInjector;
+    private readonly HeldInput _heldInput = new();
     private volatile FrameGeometry? _inputGeometry;
     private readonly HttpClient _httpClient;
     private static readonly JsonSerializerOptions SessionDescriptionJsonOptions = new()
@@ -322,7 +323,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         return await _auth.GetAccessTokenAsync(cancellationToken);
     }
 
-    private async Task InitializePeerConnectionAsync()
+    private async Task InitializePeerConnectionAsync(bool clearPendingIceCandidates = true)
     {
         var iceServers = new List<RTCIceServer>();
 
@@ -371,12 +372,22 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         };
 
         _remoteDescriptionSet = false;
-        while (_pendingIceCandidates.TryDequeue(out _)) { }
-        _peerConnection = new RTCPeerConnection(config);
+        if (clearPendingIceCandidates)
+        {
+            while (_pendingIceCandidates.TryDequeue(out _)) { }
+        }
+        var peerConnection = new RTCPeerConnection(config);
+        _peerConnection = peerConnection;
 
         _peerConnection.onconnectionstatechange += state =>
         {
             _logger.LogInformation("WebRTC connection state: {State}", state);
+            if (!ReferenceEquals(peerConnection, _peerConnection))
+            {
+                // A connection replaced by a new panel session: its late events must not
+                // stop the new session's video or release its keys.
+                return;
+            }
             _videoSource?.SetPeerConnected(state == RTCPeerConnectionState.connected);
             if (state == RTCPeerConnectionState.connected)
             {
@@ -390,7 +401,12 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             }
             else if (state == RTCPeerConnectionState.disconnected || state == RTCPeerConnectionState.failed)
             {
+                ReleaseHeldInput($"connection {state}");
                 Disconnected?.Invoke(_peerId);
+            }
+            else if (state == RTCPeerConnectionState.closed)
+            {
+                ReleaseHeldInput("connection closed");
             }
         };
 
@@ -636,6 +652,26 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         }
     }
 
+    /// <summary>
+    /// Releases the keys and buttons the panel left pressed when its session ends.
+    /// </summary>
+    private void ReleaseHeldInput(string reason)
+    {
+        var (keys, buttons) = _heldInput.TakeAll();
+        if (_inputInjector == null || (keys.Count == 0 && buttons.Count == 0)) return;
+
+        _logger.LogInformation("Releasing {Keys} keys and {Buttons} mouse buttons left pressed ({Reason})",
+            keys.Count, buttons.Count, reason);
+        foreach (var key in keys)
+        {
+            _inputInjector.InjectKeyUp(key.VirtualKey, key.ScanCode, key.Extended);
+        }
+        foreach (var button in buttons)
+        {
+            _inputInjector.InjectMouseUp((CoreMouseButton)button);
+        }
+    }
+
     private void HandleInputMessage(DataChannelMessageType msgType, byte[] payload)
     {
         if (_inputInjector == null) return;
@@ -660,6 +696,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                 if (payload.Length >= 1)
                 {
                     var button = (CoreMouseButton)payload[0];
+                    _heldInput.ButtonDown(payload[0]);
                     _inputInjector.InjectMouseDown(button);
                 }
                 break;
@@ -667,6 +704,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                 if (payload.Length >= 1)
                 {
                     var button = (CoreMouseButton)payload[0];
+                    _heldInput.ButtonUp(payload[0]);
                     _inputInjector.InjectMouseUp(button);
                 }
                 break;
@@ -692,6 +730,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     ushort vk = BitConverter.ToUInt16(payload, 0);
                     ushort scanCode = payload.Length >= 4 ? BitConverter.ToUInt16(payload, 2) : (ushort)0;
                     bool extended = payload.Length >= 5 && payload[4] != 0;
+                    _heldInput.KeyDown(new HeldInput.HeldKey(vk, scanCode, extended));
                     _inputInjector.InjectKeyDown(vk, scanCode, extended);
                 }
                 break;
@@ -701,6 +740,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     ushort vk = BitConverter.ToUInt16(payload, 0);
                     ushort scanCode = payload.Length >= 4 ? BitConverter.ToUInt16(payload, 2) : (ushort)0;
                     bool extended = payload.Length >= 5 && payload[4] != 0;
+                    _heldInput.KeyUp(new HeldInput.HeldKey(vk, scanCode, extended));
                     _inputInjector.InjectKeyUp(vk, scanCode, extended);
                 }
                 break;
@@ -1153,6 +1193,23 @@ private void HandleFileEnd(byte[] payload)
                 return;
             }
 
+            // Every panel session (also a reloaded page) starts with a new offer. SIPSorcery
+            // cannot renegotiate ICE/DTLS on a connection that already had a session, so a
+            // second offer used to get an answer that never connected. Start a fresh
+            // connection; done before the first await, so the ICE candidates that follow the
+            // offer are queued for the new connection.
+            if (NeedsNewPeerConnection(_remoteDescriptionSet, _peerConnection.connectionState))
+            {
+                _logger.LogInformation("New session from {PeerId}: replacing the peer connection", _peerId);
+                _remoteDescriptionSet = false;
+                while (_pendingIceCandidates.TryDequeue(out _)) { }
+                ReleaseHeldInput("new panel session");
+                var previous = _peerConnection;
+                previous.close();
+                previous.Dispose();
+                await InitializePeerConnectionAsync(clearPendingIceCandidates: false);
+            }
+
             _logger.LogInformation("Applying WebRTC offer from {PeerId}", _peerId);
             _peerConnection.setRemoteDescription(offer);
             _remoteDescriptionSet = true;
@@ -1554,6 +1611,14 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
     }
 
     /// <summary>
+    /// True when an offer must get a new RTCPeerConnection: the current one already
+    /// carried a session or is no longer usable.
+    /// </summary>
+    public static bool NeedsNewPeerConnection(bool remoteDescriptionSet, RTCPeerConnectionState state) =>
+        remoteDescriptionSet ||
+        state is RTCPeerConnectionState.closed or RTCPeerConnectionState.failed or RTCPeerConnectionState.disconnected;
+
+    /// <summary>
     /// True for RTCP payload-specific feedback that asks for a new keyframe (PLI or FIR).
     /// </summary>
     public static bool IsKeyframeRequest(RTCPCompoundPacket? report)
@@ -1737,6 +1802,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     private int _encodeErrorLogged;
     private volatile int _targetFrameRate = 30;
     private int _targetBitrateKbps = 2000;
+    private readonly VideoSendStats _sendStats = new();
 
     public event EncodedSampleDelegate? OnVideoSourceEncodedSample;
 #pragma warning disable CS0067 // Required by IVideoSource; this source only produces encoded samples.
@@ -1851,6 +1917,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
         if (connected)
         {
             _keyframeRequested = true;
+            lock (_encodeLock) _sendStats.Reset();
             _refreshTimer.Change(RefreshTimerMs, RefreshTimerMs);
             _logger.LogInformation("Video: peer connected, sending screen");
         }
@@ -1979,7 +2046,9 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             _keyframeRequested = false;
             _lastEncodeAtMs = now;
 
+            var encodeStart = Stopwatch.GetTimestamp();
             var encoded = encoder.EncodeFrame(frame, keyframe);
+            var encodeMs = Stopwatch.GetElapsedTime(encodeStart).TotalMilliseconds;
             var data = encoded?.Data;
             if (data == null || data.Length == 0)
             {
@@ -1993,6 +2062,15 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             OnVideoSourceEncodedSample?.Invoke(elapsedRtpUnits, data);
 
             var sent = Interlocked.Increment(ref _framesSent);
+            var report = _sendStats.Record(now, data.Length, encodeMs, encoded!.IsKeyFrame);
+            if (report is { } r)
+            {
+                // Stutter diagnosis: low fps with a high encode time means the CPU, a long
+                // gap with a fast encoder means capture or the network.
+                _logger.LogInformation(
+                    "Video {Seconds:0}s: {Frames} frames ({Fps} fps), {Kbps} kbps, {Keyframes} keyframes, encode avg {EncodeAvg} ms max {EncodeMax} ms, longest gap {Gap} ms",
+                    r.Seconds, r.Frames, r.Fps, r.Kbps, r.Keyframes, r.EncodeMsAverage, r.EncodeMsMax, r.MaxGapMs);
+            }
             if (sent == 1)
             {
                 _logger.LogInformation("First video frame sent: {Width}x{Height}, {Bytes} bytes, keyframe {KeyFrame}",
