@@ -14,8 +14,10 @@
 
   <ItemGroup>
     <PackageReference Include="Concentus" Version="1.0.0" />
+    <!-- libvpx (vpxmd.dll) and its bindings for the VP8 encoder -->
+    <PackageReference Include="SIPSorceryMedia.Encoders" Version="10.0.4" />
     <ProjectReference Include="..\UzakEkran.Agent.Core\UzakEkran.Agent.Core.csproj" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.11" />
     <PackageReference Include="SharpDX" Version="4.2.0" />
     <PackageReference Include="SharpDX.Direct3D11" Version="4.2.0" />
     <PackageReference Include="SharpDX.MediaFoundation" Version="4.2.0" />

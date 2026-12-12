@@ -201,9 +201,9 @@ public class NetworkConfig
     public string IceTransportPolicy { get; set; } = "all";
 
     /// <summary>
-    /// Target frame rate for video encoding.
+    /// Target frame rate for video encoding. VP8 is encoded on the CPU, so the default is 30.
     /// </summary>
-    public int TargetFrameRate { get; set; } = 60;
+    public int TargetFrameRate { get; set; } = 30;
 
     /// <summary>
     /// Target bitrate in kbps for video encoding.
@@ -211,14 +211,15 @@ public class NetworkConfig
     public int TargetBitrateKbps { get; set; } = 8000;
 
     /// <summary>
-    /// Enable hardware encoding (H.264 via MediaFoundation).
+    /// Enable hardware encoding (H.264 via MediaFoundation). The MediaFoundation encoder is not
+    /// implemented yet, so this has no effect today.
     /// </summary>
     public bool EnableHardwareEncoding { get; set; } = true;
 
     /// <summary>
-    /// Preferred video codec (h264, vp8, vp9).
+    /// Preferred video codec. Only "vp8" is implemented; any other value falls back to VP8.
     /// </summary>
-    public string PreferredCodec { get; set; } = "h264";
+    public string PreferredCodec { get; set; } = "vp8";
 }
 
 /// <summary>

@@ -12,7 +12,7 @@ apps/
 │   ├── src/
 │   │   ├── UzakEkran.Agent/           # Ana entry point, FirstRunWizard, SendTo (Explorer "Gönder")
 │   │   ├── UzakEkran.Agent.Capture/   # WGC (Windows Graphics Capture), çoklu monitör, WASAPI ses
-│   │   ├── UzakEkran.Agent.Encode/    # H.264 (MediaFoundation) + VP8 — ŞU AN TASLAK, Opus ses, ABR
+│   │   ├── UzakEkran.Agent.Encode/    # VP8 (libvpx) + H.264 (MediaFoundation, yazılmadı), Opus ses, ABR
 │   │   ├── UzakEkran.Agent.Input/     # SendInput + Clipboard/ (pano senkronu)
 │   │   ├── UzakEkran.Agent.Network/   # WebRTC (SIPSorcery), ControlPlaneAuthClient
 │   │   ├── UzakEkran.Agent.Synergy/   # KVM: kenar geçişi, imleç aktarımı, düzen, kısayol
@@ -23,7 +23,7 @@ apps/
 │   │   ├── UzakEkran.Agent.Print/     # Uzak yazıcı (iskelet)
 │   │   ├── UzakEkran.Agent.Core/      # Shared models, config, abstractions
 │   │   └── UzakEkran.Agent.Updater/   # Auto-updater
-│   ├── tests/              # FileTransfer, Input, Synergy (xUnit)
+│   ├── tests/              # Encode, FileTransfer, Input, Synergy (xUnit)
 │   └── taslak/             # Kenara alınmış taslak kod (derlenmez)
 ├── agent-macos/            # Swift iskeleti
 ├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT
@@ -73,7 +73,7 @@ infra/
 
 ### Windows Agent
 - **Capture**: Windows.Graphics.Capture (WGC) + SharpDX/Direct3D11
-- **Encode**: MediaFoundation H.264 (HW) + VP8 (SW fallback) — ikisi de şu an taslak (sahte veri üretiyor); 7 Aralık sürümünde SIPSorceryMedia.Encoders `VpxVideoEncoder` kullanılıyordu
+- **Encode**: VP8 (libvpx, SIPSorceryMedia.Encoders'ın `vpxmd.dll`'i üzerinden kendi ayarlarımızla) çalışıyor; MediaFoundation H.264 (HW) henüz yazılmadı (`IsAvailable` false, fabrika VP8'e düşer)
 - **Network**: SIPSorcery (WebRTC: ICE/DTLS/SRTP/SCTP)
 - **Input**: SendInput / Interception driver
 - **Config**: JSON (appsettings.json) + Command line args

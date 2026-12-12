@@ -1,11 +1,10 @@
 # Uzak Ekran - Kullanım Kılavuzu
 
 > **Uzak Masaüstü Erişim ve Kontrol Çözümü**  
-> Geliştirme sürümü | Son güncelleme: 11 Aralık 2026
+> Geliştirme sürümü | Son güncelleme: 12 Aralık 2026
 
-> ⚠️ **Bilinen sorun (11 Aralık 2026):** master'daki video kodlayıcılar şu an taslak ve
-> gerçek görüntü üretmiyor; uzak ekran görüntüsü bu düzeltilene kadar çalışmaz. Girdi,
-> pano, dosya transferi ve KVM bundan etkilenmez. Ayrıntı ve diğer açık işler:
+> ℹ️ **Video (12 Aralık 2026):** ajan görüntüyü libvpx ile VP8 olarak kodluyor.
+> H.264 donanım kodlayıcısı henüz yok. Açık işler:
 > [Proje Yol Haritası](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
 
 ---
@@ -33,7 +32,7 @@
 
 | Özellik | Açıklama |
 |---------|----------|
-| 🎥 **Ekran Görüntüleme** | WebRTC video akışı (hedef H.264 donanım + VP8 yedek; kodlayıcı şu an taslak) |
+| 🎥 **Ekran Görüntüleme** | WebRTC video akışı (VP8/libvpx; H.264 donanım kodlayıcı henüz yok) |
 | ⌨️ **Klavye/Fare Kontrolü** | Tam fare, klavye ve metin girişi desteği |
 | 📁 **Dosya Aktarımı** | Kaldığı yerden devam eden, BLAKE3 doğrulamalı transfer; uzak dosya gezgini, Explorer "Gönder" menüsü |
 | 📋 **Ortak Pano** | Metin, HTML, RTF ve görsel; ajandan kopyalanan dosyalar panelde liste olarak |

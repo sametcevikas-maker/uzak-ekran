@@ -1,0 +1,219 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging.Abstractions;
+using SIPSorcery.Net;
+using SIPSorceryMedia.Abstractions;
+using UzakEkran.Agent.Core.Abstractions;
+using UzakEkran.Agent.Core.Models;
+using UzakEkran.Agent.Network;
+using Xunit;
+
+namespace UzakEkran.Agent.Encode.Tests;
+
+public class CapturerVideoSourceTests
+{
+    [Fact]
+    public void OffersOnlyTheEncodersCodec()
+    {
+        using var source = new CapturerVideoSource(new FakeCapturer(), NullLogger.Instance, new FakeEncoder());
+
+        var formats = source.GetVideoSourceFormats();
+
+        Assert.Single(formats);
+        Assert.Equal(VideoCodecsEnum.VP8, formats[0].Codec);
+    }
+
+    [Fact]
+    public async Task NothingIsEncoded_UntilAPeerIsConnected()
+    {
+        var capturer = new FakeCapturer();
+        var encoder = new FakeEncoder();
+        using var source = await StartedSource(capturer, encoder);
+        var samples = Collect(source);
+
+        capturer.Raise(Frame(1));
+        await Task.Delay(200);
+        Assert.Empty(encoder.Calls);
+        Assert.Empty(samples);
+
+        source.SetPeerConnected(true);
+        capturer.Raise(Frame(2));
+
+        await WaitUntil(() => samples.Count >= 1);
+        Assert.True(encoder.Calls.First().ForceKeyframe, "a new peer must start with a keyframe");
+        Assert.Equal(2, encoder.Calls.First().FrameNumber);
+    }
+
+    [Fact]
+    public async Task StillScreen_NewPeerGetsTheLastFrame()
+    {
+        var capturer = new FakeCapturer();
+        var encoder = new FakeEncoder();
+        using var source = await StartedSource(capturer, encoder);
+        var samples = Collect(source);
+
+        // The desktop changed once before anyone connected, then stayed still.
+        capturer.Raise(Frame(7));
+        source.SetPeerConnected(true);
+
+        await WaitUntil(() => samples.Count >= 1);
+        Assert.Equal(7, encoder.Calls.First().FrameNumber);
+        Assert.True(encoder.Calls.First().ForceKeyframe);
+    }
+
+    [Fact]
+    public async Task FrameHeldBackByTheRateLimit_IsSentLater()
+    {
+        var capturer = new FakeCapturer();
+        var encoder = new FakeEncoder();
+        using var source = await StartedSource(capturer, encoder, fps: 5); // 200 ms between frames
+        var samples = Collect(source);
+        source.SetPeerConnected(true);
+
+        capturer.Raise(Frame(1));
+        await WaitUntil(() => encoder.Calls.Count >= 1);
+        capturer.Raise(Frame(2)); // too soon, held back
+
+        await WaitUntil(() => encoder.Calls.Any(c => c.FrameNumber == 2));
+        Assert.Equal(2, encoder.Calls.Count);
+    }
+
+    [Fact]
+    public async Task KeyframeRequest_OnStillScreen_IsServedFromTheLastFrame()
+    {
+        var capturer = new FakeCapturer();
+        var encoder = new FakeEncoder();
+        using var source = await StartedSource(capturer, encoder);
+        var samples = Collect(source);
+        source.SetPeerConnected(true);
+        capturer.Raise(Frame(1));
+        await WaitUntil(() => encoder.Calls.Count >= 1);
+
+        source.ForceKeyFrame(); // e.g. RTCP PLI
+
+        await WaitUntil(() => encoder.Calls.Count >= 2);
+        Assert.True(encoder.Calls.ElementAt(1).ForceKeyframe);
+        Assert.Equal(1, encoder.Calls.ElementAt(1).FrameNumber);
+    }
+
+    [Fact]
+    public async Task SampleDuration_IsTimeSincePreviousSample()
+    {
+        var capturer = new FakeCapturer();
+        var encoder = new FakeEncoder();
+        using var source = await StartedSource(capturer, encoder);
+        var samples = Collect(source);
+        source.SetPeerConnected(true);
+
+        capturer.Raise(Frame(1));
+        await WaitUntil(() => samples.Count >= 1);
+        await Task.Delay(300);
+        capturer.Raise(Frame(2));
+        await WaitUntil(() => samples.Count >= 2);
+
+        var list = samples.ToList();
+        Assert.Equal(0u, list[0].Duration);
+        // ~300 ms in 90 kHz units; allow for timer and scheduling jitter.
+        Assert.InRange(list[1].Duration, 250u * 90, 1500u * 90);
+    }
+
+    [Fact]
+    public async Task PeerGone_StopsEncoding()
+    {
+        var capturer = new FakeCapturer();
+        var encoder = new FakeEncoder();
+        using var source = await StartedSource(capturer, encoder);
+        source.SetPeerConnected(true);
+        capturer.Raise(Frame(1));
+        await WaitUntil(() => encoder.Calls.Count >= 1);
+
+        source.SetPeerConnected(false);
+        var before = encoder.Calls.Count;
+        capturer.Raise(Frame(2));
+        await Task.Delay(1300);
+
+        Assert.Equal(before, encoder.Calls.Count);
+    }
+
+    [Fact]
+    public void KeyframeRequest_IsRecognizedFromRtcp()
+    {
+        var pli = new RTCPCompoundPacket(new RTCPFeedback(1, 2, PSFBFeedbackTypesEnum.PLI).GetBytes());
+        var fir = new RTCPCompoundPacket(new RTCPFeedback(1, 2, PSFBFeedbackTypesEnum.FIR).GetBytes());
+        var nack = new RTCPCompoundPacket(new RTCPFeedback(1, 2, RTCPFeedbackTypesEnum.NACK, 10, 0).GetBytes());
+
+        Assert.True(WebRtcClient.IsKeyframeRequest(pli));
+        Assert.True(WebRtcClient.IsKeyframeRequest(fir));
+        Assert.False(WebRtcClient.IsKeyframeRequest(nack));
+        Assert.False(WebRtcClient.IsKeyframeRequest(null));
+    }
+
+    private static async Task<CapturerVideoSource> StartedSource(FakeCapturer capturer, FakeEncoder encoder, int fps = 30)
+    {
+        var source = new CapturerVideoSource(capturer, NullLogger.Instance, encoder);
+        source.SetFrameRate(fps, 2000);
+        await source.InitialiseVideoSourceDevice();
+        await source.StartVideo();
+        return source;
+    }
+
+    private static ConcurrentQueue<(uint Duration, byte[] Sample)> Collect(CapturerVideoSource source)
+    {
+        var samples = new ConcurrentQueue<(uint, byte[])>();
+        source.OnVideoSourceEncodedSample += (duration, sample) => samples.Enqueue((duration, sample));
+        return samples;
+    }
+
+    private static CapturedFrame Frame(long number) => new()
+    {
+        Width = 64,
+        Height = 48,
+        FrameNumber = number,
+        Timestamp = DateTime.UtcNow,
+        PixelData = new byte[64 * 48 * 4]
+    };
+
+    private static async Task WaitUntil(Func<bool> condition, int timeoutMs = 3000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException("Condition was not met in time");
+            await Task.Delay(10);
+        }
+    }
+
+    private sealed class FakeCapturer : ICapturer
+    {
+        public event Action<CapturedFrame>? FrameCaptured;
+        public bool IsCapturing => true;
+        public void Raise(CapturedFrame frame) => FrameCaptured?.Invoke(frame);
+        public Task<bool> StartAsync(IntPtr windowHandle = default, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task StopAsync() => Task.CompletedTask;
+        public void Dispose() { }
+    }
+
+    private sealed class FakeEncoder : IVideoEncoder
+    {
+        public ConcurrentQueue<(long FrameNumber, bool ForceKeyframe)> Calls { get; } = new();
+        public string CodecName => "vp8";
+        public bool IsHardwareAccelerated => false;
+        public IReadOnlyList<VideoPixelFormat> SupportedInputFormats => new[] { VideoPixelFormat.BGRA };
+        public IReadOnlyList<string> SupportedCodecs => new[] { "vp8" };
+        public bool Initialize(int width, int height, int frameRate, int bitrateKbps, int keyframeInterval, VideoPixelFormat inputFormat = VideoPixelFormat.NV12) => true;
+        public EncodedFrame? EncodeFrame(ReadOnlySpan<byte> frameData, int width, int height, VideoPixelFormat inputFormat, bool forceKeyframe = false) => null;
+
+        public EncodedFrame? EncodeFrame(CapturedFrame frame, bool forceKeyframe = false)
+        {
+            Calls.Enqueue((frame.FrameNumber, forceKeyframe));
+            return new EncodedFrame { Data = new byte[] { (byte)(forceKeyframe ? 0 : 1), 1, 2, 3 }, IsKeyFrame = forceKeyframe, FrameNumber = frame.FrameNumber };
+        }
+
+        public void UpdateBitrate(int bitrateKbps) { }
+        public void UpdateFrameRate(int frameRate) { }
+        public void RequestKeyframe() { }
+        public void Reset() { }
+        public EncoderStatistics GetStatistics() => new();
+        public EncoderCapabilities GetCapabilities() => new();
+        public void Dispose() { }
+    }
+}
