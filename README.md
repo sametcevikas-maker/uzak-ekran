@@ -12,7 +12,7 @@ tahminleri için: **[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-1
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan (tahmin) |
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Userspace'te uçtan uca; Windows bağdaştırıcısı yok | ~1 hafta |
+| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca; paketleme yok | 2-4 gün |
 | 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 | 🟡 Windows, VP8 çalışıyor; H.264 donanım yok | ~1-1,5 hafta |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -67,8 +67,8 @@ uzak-ekran/
 ├── apps/
 │   ├── agent-windows/      # C# Windows ajanı (.NET 8) — asıl ajan
 │   │   ├── src/            # Capture, Encode, Input, Network, Synergy, FileTransfer,
-│   │   │                   # MeshVpn, Recording, WakeOnLan, Print, Updater, Core, Agent
-│   │   ├── tests/          # Encode, FileTransfer, Input, Synergy testleri (xUnit)
+│   │   │                   # Mesh (meshd.exe'yi başlatır), Recording, WakeOnLan, Print, Updater, Core, Agent
+│   │   ├── tests/          # Encode, FileTransfer, Input, Mesh, Synergy testleri (xUnit)
 │   │   └── taslak/         # Kenara alınmış taslak kod (derlenmez)
 │   ├── agent-macos/        # Swift macOS ajanı (iskelet)
 │   ├── control-plane/      # Go REST + gRPC + Socket.IO sinyal sunucusu
@@ -171,7 +171,8 @@ Ayrıntılı görev tablosu ve kalan süre tahminleri [PROJE_YOL_HARITASI.md](PR
 ### 🟡 Faz 1: Core Mesh VPN (plan: Hafta 3-5 · gerçek: 10-12 Ara 2026)
 Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wireguard-go.
 - [x] WireGuard tüneli (`apps/meshd`, wireguard-go; userspace/netstack modu)
-- [ ] Virtual TUN adapter (Wintun/tun/utun ve IP/rota ayarı; sıradaki PR)
+- [x] Virtual TUN adapter: Windows Wintun ve Linux tun, yalnız eş rotaları (macOS utun kodu denenmedi)
+- [x] Windows ajanı meshd.exe'yi başlatıyor ve düğüm token'ını veriyor (`Agent:Mesh`; paketleme yok, varsayılan kapalı)
 - [x] P2P bağlantı yöneticisi: STUN + imzalı ping ile NAT delme, DERP yedeği, yol değişiminde oturum kopmaz (doğrudan → DERP geçişi testte 1,2 sn)
 - [x] Control plane bağlantısı: kayıt, çakışmasız adres havuzu, eş listesi (uzun yoklama), DERP istemci doğrulaması
 - [x] Key rotation & session management (düğüm anahtarı 90 gün, meshd kendisi döndürür)
@@ -275,7 +276,8 @@ npm run build
 cd apps/control-plane && go build ./... && go test ./...
 cd apps/derp && go build ./... && go test ./...
 cd apps/meshd && go test ./...   # iki/üç düğümlü mesh testleri (netstack, yönetici izni gerekmez)
-apps/meshd/scripts/e2e-control.sh  # control plane + DERP + iki meshd, gerçek ikili dosyalarla
+apps/meshd/scripts/e2e-control.sh  # control plane + DERP + iki meshd, gerçek ikili dosyalarla (sudo varsa Linux TUN adımı da)
+# Windows, yönetici PowerShell: apps\meshd\scripts\e2e-windows.ps1  (Wintun)
 ```
 
 ### Testler ve CI

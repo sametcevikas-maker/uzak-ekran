@@ -17,13 +17,13 @@ apps/
 │   │   ├── UzakEkran.Agent.Network/   # WebRTC (SIPSorcery), ControlPlaneAuthClient
 │   │   ├── UzakEkran.Agent.Synergy/   # KVM: kenar geçişi, imleç aktarımı, düzen, kısayol
 │   │   ├── UzakEkran.Agent.FileTransfer/ # Dosya transferi protokol v2, BLAKE3
-│   │   ├── UzakEkran.Agent.MeshVpn*/  # WireGuard/DERP/NAT (iskelet; platform katmanları taslak)
+│   │   ├── UzakEkran.Agent.Mesh/      # meshd.exe'yi başlatır, düğüm token'ını verir (MeshdSupervisor); eski C# mesh kodu taslak/'ta
 │   │   ├── UzakEkran.Agent.Recording/ # Oturum kaydı (ffmpeg)
 │   │   ├── UzakEkran.Agent.WakeOnLan/ # Magic packet
 │   │   ├── UzakEkran.Agent.Print/     # Uzak yazıcı (iskelet)
 │   │   ├── UzakEkran.Agent.Core/      # Shared models, config, abstractions
 │   │   └── UzakEkran.Agent.Updater/   # Auto-updater
-│   ├── tests/              # Encode, FileTransfer, Input, Synergy (xUnit)
+│   ├── tests/              # Encode, FileTransfer, Input, Mesh, Synergy (xUnit)
 │   └── taslak/             # Kenara alınmış taslak kod (derlenmez)
 ├── agent-macos/            # Swift iskeleti
 ├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT
@@ -115,7 +115,8 @@ npm ci --legacy-peer-deps            # depo kökünde
 cd apps/panel && npm test && npm run test:filetransfer && npm run test:clipboard && npm run test:synergy
 cd apps/control-plane && go test ./...
 cd apps/derp && go test ./... && cd ../meshd && go test ./...
-apps/meshd/scripts/e2e-control.sh   # control plane + DERP + iki meshd uçtan uca
+apps/meshd/scripts/e2e-control.sh   # control plane + DERP + iki meshd uçtan uca (sudo varsa Linux TUN adımı da)
+# Windows, yönetici PowerShell: apps\meshd\scripts\e2e-windows.ps1  (Wintun)
 ```
 
 ## 📝 Mevcut Dosyalar (Referans)

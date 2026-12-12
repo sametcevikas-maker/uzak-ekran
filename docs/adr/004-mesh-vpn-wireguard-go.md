@@ -177,7 +177,9 @@ meshd iki biçimde çalışır: yapılandırma dosyasındaki sabit eşlerle (`pe
 | Yeniden başlatmada başkasının adresini, node ya da disco anahtarını üstlenmek | Adres tabanlı kurallar ve dış güven ilişkileri saldırgana geçer; disco anahtarı paylaşılırsa kurbanın doğrudan yolu kurulamaz. | `mesh.state_file` eşlemeleri saklar; anahtar ve disco anahtarı tekil (`key_in_use`, `disco_key_in_use`); meshd aynı disco anahtarını taşıyan eşlere yalnız DERP ile ulaşır. state_file yoksa yeniden başlatma sonrası istenen adres ilk gelene verilir (uyarı loglanır). |
 | Paket filtresini atlatmak | Port tabanlı deny kuralını geçen trafik. | Uzun IPv6 uzantı zinciri ve yürünemeyen başlık düşer; TCP'de yalnız SYN yeni bağlantı açar; testli. Kalan risk: ilk olmayan parçalar ve ICMP hataları koşulsuz geçer; örtüşen parçaları düşürmek hedef işletim sisteminin yığınına kalır (Linux ve Windows düşürür). |
 | Uzun yoklama yayılımıyla control plane'i yormak | Her endpoint değişikliği bütün bekleyen yoklamaları uyandırır. | ACL sürüm başına bir kez derlenir; bir düğümün endpoint değişiklikleri en çok 5 sn'de bir yayılır; düğüm başına login/poll hız sınırı (5/sn, 20 patlama); gövde 64 KiB, en çok 32 endpoint. |
-| Düğüm dosyalarının okunması | `machine.key` ile düğüm kimliği, `node.key` ile WireGuard kimliği çalınır. | Unix'te 0600. Windows'ta izin bitleri etkisiz: PR3'te `state_dir`'e yalnız SYSTEM ve Administrators DACL'i. |
+| Düğüm dosyalarının okunması | `machine.key` ile düğüm kimliği, `node.key` ile WireGuard kimliği, `node.token` ile control plane oturumu çalınır. | `state_dir` açılışta kısıtlanır: Unix'te 0700 (dosyalar 0600); Windows'ta korumalı DACL, yalnız SYSTEM, Administrators ve meshd'yi çalıştıran kullanıcı (meshd ve ajan ayrı ayrı uygular; ajan token'ı yazmadan önce). |
+| Mesh dışına sızan rota | Tüm 100.64.0.0/10'u TUN'a vermek CGNAT ya da Tailscale trafiğini mesh'e çeker. | Yalnız eşlerin /32-/128 adresleri yönlendirilir; arayüz adresi de /32. |
+| Gelen trafiğe Windows güvenlik duvarı | Bağdaştırıcıya gelen her şeye izin veren kural, mesh ACL'i yoksa açık kapı olur. | Kural yalnız mesh bağdaştırıcısında; ACL'i meshd'nin paket filtresi bağdaştırıcıya yazmadan önce uygular. `windows_firewall: false` ile kapatılabilir. |
 | Uç noktaları sahte bildirip eşleri üçüncü bir adrese UDP attırmak | Eşler bildirilen adreslere disco ping atar (yansıtma). | Loopback, link-local, multicast, belirsiz ve mesh adresleri atılır; en çok 32 endpoint; ping hız sınırı (yukarıda). Genel adreslerin STUN ile doğrulanması yok (kalan risk: düşük hacimli yansıtma). |
 | Düşük dereceli (low-order) X25519 anahtarı: kötü niyetli DERP sunucusu ya da eş, NaCl box'ı panik ettirip düğümü çökertebilirdi | Bütün box işlemleri önce `curve25519.X25519` ile anahtarı doğrular (`key.Shared`); geçersiz sunucu anahtarı bağlantıyı reddeder, geçersiz disco anahtarı olan eş yalnız DERP ile konuşur. | Uygulandı, testli. |
 | Yakalanmış bir Ping'i tekrar oynatıp düğümü saldırganın adresine Ping/Pong attırmak (yolu ele geçirme, yansıtma) | Ping'de gönderme zamanı var (±60 s) ve görülen txid'ler saklanır; Pong yalnız Ping'in gittiği adresten kabul edilir; eş başına Ping ve CallMeMaybe hız sınırı. | Uygulandı, testli. Kalan risk: taze bir Ping'i yakalayabilen biri (yol üzerinde, ya da eski bir LAN adayı adresinde) iki düğüm arasında aktarıcı olabilir. İçeriği okuyamaz; veriyi düşürürse WireGuard bekçisi yolu bırakır. |
@@ -201,7 +203,7 @@ meshd iki biçimde çalışır: yapılandırma dosyasındaki sabit eşlerle (`pe
 - Ayrı bir dil/araç zinciri (Go) Windows paketlemesine girer; imzalı kurulum Faz 6'ya kadar yok.
 - magicbind/disco/DERP protokolü bizim bakımımızda; Tailscale'in olgun NAT traversal'ının (port mapping, birthday paradox, IPv6 ayrıntıları) bir alt kümesi.
 - Gerçek NAT'lar (simetrik NAT, CGNAT, kurumsal firewall) henüz denenmedi; ölçümler loopback.
-- ADR-003'teki C# MeshVpn kodu çalışmayan ölü kod hâline geldi; PR3'te `taslak/`'a taşınana kadar yanıltıcı.
+- ADR-003'teki C# MeshVpn kodu PR3'te `apps/agent-windows/taslak/MeshVpn-CSharp/`'a taşındı (derlenmez).
 
 ## Takip işleri
 
@@ -209,10 +211,11 @@ meshd iki biçimde çalışır: yapılandırma dosyasındaki sabit eşlerle (`pe
 - Uçtan uca test: `apps/meshd/scripts/e2e-control.sh` (gerçek ikili dosyalar: control plane + doğrulamalı DERP + iki meshd; ping, ACL, etiket, DERP reddi). CI'da çalışır.
 - Bilinçli olarak sonraya kalanlar: yeni düğümlerin yönetici onayı, panelde mesh görünümü ve etiket düzenleme, control plane'in PostgreSQL'e taşınması (state_file yalnız mesh eşlemelerini tutar).
 
-**PR3 — Windows**
-- Wintun: wireguard-go `tun`; IP ve rotalar: `winipcfg` (`golang.zx2c4.com/wireguard/windows`).
-- C# ajan `meshd.exe`'yi başlatır, denetler, düğüm token'ını verir.
-- Eski C# WireGuard/Noise/DERP kodu `apps/agent-windows/taslak/`'a taşınır.
+**PR3 — Windows** (yapıldı)
+- `ostun`: Wintun (wireguard-go `tun`) + `winipcfg`; Linux'ta iproute2, macOS'ta ifconfig/route (Mac'te denenmedi). Yalnız eş rotaları.
+- C# ajan (`UzakEkran.Agent.Mesh.MeshdSupervisor`) `meshd.exe`'yi iş nesnesi (job object) içinde başlatır, çökerse geri çekilmeyle yeniden başlatır, düğüm token'ını `node.token` dosyasına yazıp 30 sn'de bir tazeler. `Agent:Mesh:Enabled` varsayılan kapalı (meshd.exe ve wintun.dll paketlenene kadar).
+- Eski C# WireGuard/Noise/DERP kodu `apps/agent-windows/taslak/MeshVpn-CSharp/`'a taşındı.
+- Testler: `e2e-control.sh` Linux çekirdek TUN adımı, `e2e-windows.ps1` (CI "Mesh Windows E2E").
 
 **PR4 — İşletim ve paketleme**
 - meshd `/metrics`, `meshctl` CLI.

@@ -43,7 +43,7 @@
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan iş (tahmin) |
 |-----|----------|-------------|-------|-------------------|
 | **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd + control plane) | 🟡 Userspace'te uçtan uca; Windows bağdaştırıcısı yok | ~1 hafta |
+| **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun) | 🟡 Windows ve Linux'ta uçtan uca; paketleme yok | 2-4 gün |
 | **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 düzeltmesi) | 🟡 Windows, VP8 çalışıyor; H.264 donanım yok | ~1-1,5 hafta (Windows) |
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -93,11 +93,11 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    Ekran kilitliyken ve UAC penceresi açıkken izleyici gerçek ekran yerine test desenini
    görür; kilit açılınca ajan gerçek ekrana kendisi döner. Kilit ekranını göstermek için
    ajanın SYSTEM servisi olarak çalışması gerekir.
-2. **Mesh VPN henüz ajana bağlı değil.** `apps/meshd` (wireguard-go) userspace modunda gerçek
-   trafik taşıyor, control plane'den eş listesini ve ACL'i alıyor; ama Windows ağ bağdaştırıcısı
-   (Wintun) ve C# ajan entegrasyonu henüz yok. C# ajanındaki eski `MeshVpnManager` hâlâ el
-   sıkışmasını simüle ediyor; Windows entegrasyon PR'ında kaldırılacak. Mesh, control plane'de
-   kayıt anahtarı (`UZEK_ENROLLMENT_KEY`) tanımlı değilse kapalıdır.
+2. **Mesh VPN ajanla birlikte kurulmuyor.** Ajan `meshd.exe`'yi başlatıp denetliyor ve meshd
+   Windows'ta Wintun bağdaştırıcısıyla çalışıyor; ama `meshd.exe` ile `wintun.dll` henüz ajan
+   paketine girmiyor, bu yüzden `Agent:Mesh:Enabled` varsayılan kapalı
+   (`apps/meshd/scripts/windows-hazirla.ps1` ikisini hazırlar). Mesh, control plane'de kayıt
+   anahtarı (`UZEK_ENROLLMENT_KEY`) tanımlı değilse kapalıdır. macOS kodu denenmedi.
 3. **Bağlanmamış Faz 5 parçaları.** Ses yakalama ve Opus kodlayıcı WebRTC'ye ses izi
    olarak eklenmiyor; çoklu monitör yakalayıcının kareleri akışa gitmiyor; Wake-on-LAN
    ve yazıcı servisini panelden ya da control plane'den tetikleyen bir yol yok.
@@ -119,7 +119,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 3. **Faz 5 parçalarını bağla:** ses izi (2-3 gün), çoklu monitör akışı ve panelde monitör
    seçimi (3-5 gün), Wake-on-LAN'ı panelden tetikleme (1-2 gün).
 4. **Güvenlik temizliği:** depodaki özel anahtarı yenile ve kaldır.
-5. **Mesh VPN'i tamamla** (Faz 1): Windows'ta Wintun + C# ajan entegrasyonu, `meshctl`, `/metrics` ve paketleme ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md) takip işleri).
+5. **Mesh VPN'i tamamla** (Faz 1): `meshd.exe` + `wintun.dll`'i ajan paketine koymak, `meshctl`, `/metrics`, iki gerçek PC arasında NAT arkasından saha testi ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md) takip işleri).
 6. **Kalıcı depolama:** control plane node kaydını PostgreSQL'e taşı.
 
 ---
@@ -227,7 +227,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 | Görev | Açıklama | Teslimat | Durum |
 |-------|----------|----------|-------|
 | **1.1** | **Agent daemon** (Rust) - system service / launchd / Windows service | Background süreç, auto-start, log rotation | ✅ Windows servisi + ilk çalıştırma sihirbazı (C#); Linux/macOS yok |
-| **1.2** | **Network stack**: Virtual TUN adapter (Windows: Wintun, Linux: `tun`, macOS: `NetworkExtension`) | `mesh0` interface, IPv6 ULA (fd7a:...), route management | 🟡 meshd userspace (gVisor netstack) modunda çalışıyor; Wintun/tun/utun + IP/rota ayarı sırada |
+| **1.2** | **Network stack**: Virtual TUN adapter (Windows: Wintun, Linux: `tun`, macOS: `NetworkExtension`) | `mesh0` interface, IPv6 ULA (fd7a:...), route management | ✅ Windows Wintun (winipcfg ile adres, /32 eş rotaları, güvenlik duvarı kuralı, sabit adaptör GUID'i) ve Linux tun (iproute2); C# ajan meshd.exe'yi başlatıp token veriyor. macOS utun kodu denenmedi |
 | **1.3** | **P2P bağlantı yöneticisi**: ICE/STUN, NAT traversal, DERP fallback | Direct → Relay → Failed state machine | ✅ meshd magicbind: STUN, imzalı disco ping + CallMeMaybe ile NAT delme, DERP yedeği, WireGuard bekçisi; DERP sunucusu gerçek röle. Gerçek NAT'larda saha testi bekliyor |
 | **1.4** | **Key rotation & session management** | Periodic rekey, seamless handover | ✅ WireGuard oturum yenileme (2 dk) wireguard-go'dan; yol değişiminde oturum kopmuyor. Düğüm anahtarları 90 günde sona erer, meshd süresi dolmadan kendisi döndürür; control plane anahtar ve adresleri yeniden başlatmada korur |
 | **1.5** | **ACL/Tailnet policy engine** | Tag-based ACL, subnet routers, exit nodes | 🟡 Etiket/düğüm/CIDR kurallı ACL control plane'de derlenir, meshd alıcı tarafta durum takipli paket filtresiyle uygular; etiketleri yalnız yönetici atar. Subnet router ve exit node yok |
@@ -385,9 +385,9 @@ uzak-ekran/
 ├── apps/
 │   ├── agent-windows/         ✅ C# .NET 8 Windows ajanı (asıl ajan)
 │   │   ├── src/               Capture, Encode, Input, Network, Synergy, FileTransfer,
-│   │   │                      MeshVpn(.Windows/.Linux/.MacOS/.Derp), Recording,
+│   │   │                      Mesh (meshd.exe'yi başlatır), Recording,
 │   │   │                      WakeOnLan, Print, Updater, Core, Agent (exe)
-│   │   ├── tests/             FileTransfer, Input, Synergy testleri
+│   │   ├── tests/             Encode, FileTransfer, Input, Mesh, Synergy testleri
 │   │   └── taslak/            Kenara alınmış taslak kod (derlenmez)
 │   ├── agent-macos/           🧱 Swift iskeleti
 │   ├── control-plane/         ✅ Go REST + gRPC + Socket.IO sinyal sunucusu

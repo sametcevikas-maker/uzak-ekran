@@ -16,7 +16,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\UzakEkran.Agent.Core\UzakEkran.Agent.Core.csproj" />
-    <ProjectReference Include="..\UzakEkran.Agent.MeshVpn\UzakEkran.Agent.MeshVpn.csproj" />
   </ItemGroup>
 
 </Project>

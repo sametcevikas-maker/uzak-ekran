@@ -11,19 +11,19 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
-using UzakEkran.Agent.MeshVpn;
 
 namespace UzakEkran.Agent.WakeOnLan;
 
 /// <summary>
 /// Wake-on-LAN service implementation.
-/// Sends magic packets locally and via mesh VPN relay.
+/// Sends magic packets as a local broadcast. Relaying through a mesh peer on
+/// the target's network is not implemented yet; such requests fall back to
+/// the local broadcast.
 /// </summary>
 public sealed class WakeOnLanService : IWakeOnLanService
 {
     private readonly ILogger<WakeOnLanService> _logger;
     private readonly WakeOnLanConfig _config;
-    private readonly IMeshVpnManager? _meshVpnManager;
 
     private readonly ConcurrentDictionary<string, string> _macAddresses = new();
     private readonly ConcurrentDictionary<string, WakeOnLanStatus> _statuses = new();
@@ -34,12 +34,10 @@ public sealed class WakeOnLanService : IWakeOnLanService
 
     public WakeOnLanService(
         ILogger<WakeOnLanService> logger,
-        IOptions<WakeOnLanConfig> config,
-        IMeshVpnManager? meshVpnManager = null)
+        IOptions<WakeOnLanConfig> config)
     {
         _logger = logger;
         _config = config.Value;
-        _meshVpnManager = meshVpnManager;
 
         // Load known MAC addresses from config
         foreach (var kvp in _config.KnownMacAddresses)
@@ -84,16 +82,12 @@ public sealed class WakeOnLanService : IWakeOnLanService
                 attempts++;
                 try
                 {
-                    if (request.UseMeshRelay && _config.EnableMeshRelay && _meshVpnManager != null)
+                    if (request.UseMeshRelay && _config.EnableMeshRelay && attempt == 0)
                     {
-                        success = await SendViaMeshRelayAsync(request, packetData, port, cancellationToken);
-                        response.MeshRelayUsed = true;
+                        _logger.LogWarning("Wake-on-LAN through a mesh peer is not implemented yet; sending a local broadcast for {NodeId}", request.TargetNodeId);
                     }
-                    else
-                    {
-                        success = await SendLocalBroadcastAsync(packetData, broadcastAddress, port, cancellationToken);
-                        response.MeshRelayUsed = false;
-                    }
+                    success = await SendLocalBroadcastAsync(packetData, broadcastAddress, port, cancellationToken);
+                    response.MeshRelayUsed = false;
 
                     if (success)
                     {
@@ -219,39 +213,6 @@ public sealed class WakeOnLanService : IWakeOnLanService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to send local broadcast to {Address}:{Port}", broadcastAddress, port);
-            return false;
-        }
-    }
-
-    private async Task<bool> SendViaMeshRelayAsync(WakeOnLanRequest request, byte[] packetData, int port, CancellationToken cancellationToken)
-    {
-        if (_meshVpnManager == null)
-        {
-            _logger.LogWarning("Mesh VPN manager not available for relay");
-            return false;
-        }
-
-        try
-        {
-            // Create magic packet from MAC address
-            var macAddress = request.MacAddress ?? _macAddresses.GetValueOrDefault(request.TargetNodeId);
-            if (string.IsNullOrEmpty(macAddress))
-            {
-                _logger.LogWarning("No MAC address for mesh relay wake");
-                return false;
-            }
-
-            var magicPacket = MagicPacket.FromMacString(macAddress);
-
-            // For now, mesh relay is not fully implemented
-            // In a full implementation, this would send the magic packet via mesh VPN data channel
-            // to a peer that is on the same local network as the target node
-            _logger.LogDebug("Mesh relay wake not fully implemented, falling back to local broadcast");
-            return false;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to send wake via mesh relay");
             return false;
         }
     }

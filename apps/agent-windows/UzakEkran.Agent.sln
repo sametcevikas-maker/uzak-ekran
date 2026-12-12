@@ -14,8 +14,6 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Network", "
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Updater", "src\UzakEkran.Agent.Updater\UzakEkran.Agent.Updater.csproj", "{66666666-6666-6666-6666-666666666666}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.MeshVpn", "src\UzakEkran.Agent.MeshVpn\UzakEkran.Agent.MeshVpn.csproj", "{88888888-8888-8888-8888-888888888888}"
-EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Tests", "tests\UzakEkran.Agent.Tests\UzakEkran.Agent.Tests.csproj", "{77777777-7777-7777-7777-777777777777}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{BE519916-2AB3-4BFB-8004-9E1C2A00A5AB}"
@@ -39,6 +37,10 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Synergy.Tests", "tests\UzakEkran.Agent.Synergy.Tests\UzakEkran.Agent.Synergy.Tests.csproj", "{3ABF3C14-1BC7-4A3A-A008-CABFF1948B02}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Encode.Tests", "tests\UzakEkran.Agent.Encode.Tests\UzakEkran.Agent.Encode.Tests.csproj", "{C47B947E-2E8C-4CC8-AC97-10DE7D42E95A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Mesh", "src\UzakEkran.Agent.Mesh\UzakEkran.Agent.Mesh.csproj", "{E2F55FEC-F091-4864-8D62-D8113703B43D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Mesh.Tests", "tests\UzakEkran.Agent.Mesh.Tests\UzakEkran.Agent.Mesh.Tests.csproj", "{ACF85DCD-D03D-49C3-ACAE-E8C698B7FDA6}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -78,10 +80,6 @@ Global
 		{66666666-6666-6666-6666-666666666666}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{66666666-6666-6666-6666-666666666666}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{66666666-6666-6666-6666-666666666666}.Release|Any CPU.Build.0 = Release|Any CPU
-		{88888888-8888-8888-8888-888888888888}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{88888888-8888-8888-8888-888888888888}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{88888888-8888-8888-8888-888888888888}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{88888888-8888-8888-8888-888888888888}.Release|Any CPU.Build.0 = Release|Any CPU
 		{77777777-7777-7777-7777-777777777777}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{77777777-7777-7777-7777-777777777777}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{77777777-7777-7777-7777-777777777777}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -118,11 +116,20 @@ Global
 		{C47B947E-2E8C-4CC8-AC97-10DE7D42E95A}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{C47B947E-2E8C-4CC8-AC97-10DE7D42E95A}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{C47B947E-2E8C-4CC8-AC97-10DE7D42E95A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E2F55FEC-F091-4864-8D62-D8113703B43D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E2F55FEC-F091-4864-8D62-D8113703B43D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E2F55FEC-F091-4864-8D62-D8113703B43D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E2F55FEC-F091-4864-8D62-D8113703B43D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{ACF85DCD-D03D-49C3-ACAE-E8C698B7FDA6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{ACF85DCD-D03D-49C3-ACAE-E8C698B7FDA6}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{ACF85DCD-D03D-49C3-ACAE-E8C698B7FDA6}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{ACF85DCD-D03D-49C3-ACAE-E8C698B7FDA6}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{304BDCF9-6BE7-4595-AB73-03FB67D45928} = {BE519916-2AB3-4BFB-8004-9E1C2A00A5AB}
+		{E2F55FEC-F091-4864-8D62-D8113703B43D} = {BE519916-2AB3-4BFB-8004-9E1C2A00A5AB}
 	EndGlobalSection
 EndGlobal

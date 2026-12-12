@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -155,19 +156,29 @@ func adapterGUID(name string) windows.GUID {
 	return g
 }
 
-// allowInbound adds (or replaces) a Windows firewall rule that lets
-// inbound traffic in on the mesh adapter. meshd's packet filter has already
-// applied the mesh ACL to everything that arrives there.
+// allowInbound adds (or replaces) two Windows firewall rules for this
+// adapter: inbound traffic on the mesh adapter (meshd's packet filter has
+// already applied the mesh ACL to everything that arrives there) and inbound
+// UDP to meshd.exe (direct WireGuard paths between peers).
 func allowInbound(ifname string) error {
 	if strings.ContainsAny(ifname, "'\"`$;") {
 		return fmt.Errorf("interface name %q not allowed in a firewall rule", ifname)
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if strings.ContainsAny(exe, "'`$;") {
+		return fmt.Errorf("meshd path %q not allowed in a firewall rule", exe)
+	}
 	script := fmt.Sprintf(
 		"$ErrorActionPreference='Stop';"+
-			"Get-NetFirewallRule -Name 'UzakEkran-Mesh-In' -ErrorAction SilentlyContinue | Remove-NetFirewallRule;"+
-			"New-NetFirewallRule -Name 'UzakEkran-Mesh-In' -DisplayName 'Uzak Ekran Mesh (gelen)' "+
+			"foreach ($n in @('UzakEkran-Mesh-In-%[1]s','UzakEkran-Mesh-UDP-%[1]s')) { Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue | Remove-NetFirewallRule };"+
+			"New-NetFirewallRule -Name 'UzakEkran-Mesh-In-%[1]s' -DisplayName 'Uzak Ekran Mesh %[1]s (gelen)' "+
 			"-Description 'meshd: mesh ACL meshd paket filtresinde uygulanir' "+
-			"-Direction Inbound -InterfaceAlias '%s' -Action Allow -Profile Any | Out-Null", ifname)
+			"-Direction Inbound -InterfaceAlias '%[1]s' -Action Allow -Profile Any | Out-Null;"+
+			"New-NetFirewallRule -Name 'UzakEkran-Mesh-UDP-%[1]s' -DisplayName 'Uzak Ekran Mesh %[1]s (WireGuard UDP)' "+
+			"-Direction Inbound -Program '%[2]s' -Protocol UDP -Action Allow -Profile Any | Out-Null", ifname, exe)
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

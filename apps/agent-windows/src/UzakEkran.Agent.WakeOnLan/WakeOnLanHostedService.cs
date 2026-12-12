@@ -6,7 +6,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
-using UzakEkran.Agent.MeshVpn;
 
 namespace UzakEkran.Agent.WakeOnLan;
 
@@ -18,7 +17,6 @@ public sealed class WakeOnLanHostedService : IHostedService, IDisposable
     private readonly ILogger<WakeOnLanHostedService> _logger;
     private readonly WakeOnLanConfig _config;
     private readonly IWakeOnLanService _wakeOnLanService;
-    private readonly IMeshVpnManager? _meshVpnManager;
     private readonly IHostApplicationLifetime _lifetime;
 
     private Timer? _periodicWakeCheckTimer;
@@ -27,13 +25,11 @@ public sealed class WakeOnLanHostedService : IHostedService, IDisposable
         ILogger<WakeOnLanHostedService> logger,
         IOptions<WakeOnLanConfig> config,
         IWakeOnLanService wakeOnLanService,
-        IMeshVpnManager? meshVpnManager,
         IHostApplicationLifetime lifetime)
     {
         _logger = logger;
         _config = config.Value;
         _wakeOnLanService = wakeOnLanService;
-        _meshVpnManager = meshVpnManager;
         _lifetime = lifetime;
     }
 
