@@ -20,7 +20,7 @@ RUN go mod tidy
 # Build the binary
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
     -ldflags="-w -s -X main.version=${VERSION:-dev} -X main.commit=${COMMIT:-none} -X main.buildTime=${BUILD_TIME:-unknown}" \
-    -o /app/control-plane ./main.go
+    -o /app/control-plane .
 
 # Final stage
 FROM alpine:3.19
