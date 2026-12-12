@@ -1,7 +1,7 @@
 # Mesh Remote Desktop - Proje Yol Haritası
 ## AnyDesk + Tailscale + Synergy Hibriti
 
-> **Son güncelleme:** 11 Aralık 2026 · master `64a51c5` (PR #9) · CI yeşil
+> **Son güncelleme:** 12 Aralık 2026 · Faz 1 mesh VPN veri düzlemi (meshd) eklendi
 >
 > Bu belge kodun gerçek durumuna göre güncellendi. Her fazda ilk plandaki süre,
 > gerçekleşen tarih ve kalan iş için tahmin yan yana verilir.
@@ -19,7 +19,10 @@
   (devam ettirilebilir, BLAKE3 doğrulamalı), Explorer "Gönder" menüsü, KVM (kenardan
   geçiş, imleç aktarımı, çoklu ekran düzeni).
 - **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:** ses (WASAPI + Opus),
-  çoklu monitör yakalama, oturum kaydı, Wake-on-LAN, uzak yazıcı, Mesh VPN.
+  çoklu monitör yakalama, oturum kaydı, Wake-on-LAN, uzak yazıcı.
+- **Mesh VPN (Faz 1):** 12 Aralık'ta veri düzlemi Go `meshd` + resmi wireguard-go olarak yeniden
+  yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)); NAT delme ve DERP yedeği testlerde
+  çalışıyor. Windows ağ bağdaştırıcısı, control plane bağlantısı ve C# ajan entegrasyonu sırada.
 - **Video:** 10 Aralık'ta taslak sınıflarla bozulan görüntü kodlama 12 Aralık'ta (PR #12)
   düzeltildi; ajan yeniden libvpx ile gerçek VP8 kodluyor. MediaFoundation H.264 donanım
   kodlayıcısı henüz yazılmadı, iki PC arasında tarayıcıda uçtan uca görüntü testi
@@ -39,7 +42,7 @@
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan iş (tahmin) |
 |-----|----------|-------------|-------|-------------------|
 | **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| **1** Core Mesh VPN | Hafta 3-5 | 10-11 Ara 2026 (iskelet) | 🧱 İskelet | 3-5 hafta |
+| **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd) | 🟡 Veri düzlemi çalışıyor (userspace) | 1-2 hafta |
 | **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 düzeltmesi) | 🟡 Windows, VP8 çalışıyor; H.264 donanım yok | ~1-1,5 hafta (Windows) |
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -67,7 +70,8 @@ macOS ajanları ayrıca 4-6 hafta sürer.
 | Panel: Jest (Synergy bileşenleri) | 89 | ✅ |
 | Panel: Node testleri (dosya 17, pano 7, düzen 12) | 36 | ✅ |
 | Control plane (Go): `auth`, `node` paketleri | `go test ./...` | ✅ |
-| DERP (Go) | Test yok | — |
+| DERP (Go): anahtar, STUN, röle sunucusu | `go test ./...` | ✅ |
+| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack) | `go test ./...` | ✅ |
 | Docker imajları (control-plane, derp, panel) + panel duman testi | Build | ✅ |
 | İki ajanlı entegrasyon (Synergy, süreç içi) | PR'larda çalışıyor | ✅ (master push'unda atlanıyor) |
 
@@ -87,8 +91,10 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    Ekran kilitliyken ve UAC penceresi açıkken izleyici gerçek ekran yerine test desenini
    görür; kilit açılınca ajan gerçek ekrana kendisi döner. Kilit ekranını göstermek için
    ajanın SYSTEM servisi olarak çalışması gerekir.
-2. **Mesh VPN el sıkışması simüle ediliyor.** `MeshVpnManager` WireGuard el sıkışmasını
-   ağa göndermeden "başarılı" sayıyor; Windows/Linux/macOS WireGuard katmanları taslak.
+2. **Mesh VPN henüz ajana bağlı değil.** Yeni `apps/meshd` (wireguard-go) userspace modunda
+   gerçek trafik taşıyor; ama Windows ağ bağdaştırıcısı (Wintun), control plane'den eş listesi
+   ve C# ajan entegrasyonu henüz yok. C# ajanındaki eski `MeshVpnManager` hâlâ el sıkışmasını
+   simüle ediyor; Windows entegrasyon PR'ında kaldırılacak.
 3. **Bağlanmamış Faz 5 parçaları.** Ses yakalama ve Opus kodlayıcı WebRTC'ye ses izi
    olarak eklenmiyor; çoklu monitör yakalayıcının kareleri akışa gitmiyor; Wake-on-LAN
    ve yazıcı servisini panelden ya da control plane'den tetikleyen bir yol yok.
@@ -110,7 +116,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 3. **Faz 5 parçalarını bağla:** ses izi (2-3 gün), çoklu monitör akışı ve panelde monitör
    seçimi (3-5 gün), Wake-on-LAN'ı panelden tetikleme (1-2 gün).
 4. **Güvenlik temizliği:** depodaki özel anahtarı yenile ve kaldır.
-5. **Mesh VPN gerçek tünel** (Faz 1): Windows'ta WireGuardNT ya da wireguard-go ile.
+5. **Mesh VPN'i tamamla** (Faz 1): control plane mesh API'si, Windows'ta Wintun + C# ajan entegrasyonu, `meshctl` ve paketleme ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md) takip işleri).
 6. **Kalıcı depolama:** control plane node kaydını PostgreSQL'e taşı.
 
 ---
@@ -211,16 +217,16 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ---
 
-### FAZ 1: Core Mesh VPN — 🧱 İskelet
+### FAZ 1: Core Mesh VPN — 🟡 Veri düzlemi çalışıyor
 
-**İlk plan:** Hafta 3-5 · **Gerçekleşen:** 10-11 Aralık 2026, kod iskeleti (`a0a31f6`, `cc8414b`, `037a9aa`) · **Kalan:** 3-5 hafta
+**İlk plan:** Hafta 3-5 · **Gerçekleşen:** 10-11 Aralık 2026 C# iskeleti (hiç paket taşımadı); 12 Aralık'ta Go `meshd` + resmi wireguard-go ile yeniden yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)) · **Kalan:** 1-2 hafta
 
 | Görev | Açıklama | Teslimat | Durum |
 |-------|----------|----------|-------|
 | **1.1** | **Agent daemon** (Rust) - system service / launchd / Windows service | Background süreç, auto-start, log rotation | ✅ Windows servisi + ilk çalıştırma sihirbazı (C#); Linux/macOS yok |
-| **1.2** | **Network stack**: Virtual TUN adapter (Windows: Wintun, Linux: `tun`, macOS: `NetworkExtension`) | `mesh0` interface, IPv6 ULA (fd7a:...), route management | 🧱 Wintun P/Invoke; rota yönetimi ve Linux/macOS taslak |
-| **1.3** | **P2P bağlantı yöneticisi**: ICE/STUN, NAT traversal, DERP fallback | Direct → Relay → Failed state machine | 🟡 Ekran paylaşımı için WebRTC ICE/STUN/TURN çalışıyor; mesh el sıkışması simüle |
-| **1.4** | **Key rotation & session management** | Periodic rekey, seamless handover | 🧱 `KeyRotation.cs` ve control plane ucu var; uçtan uca değil |
+| **1.2** | **Network stack**: Virtual TUN adapter (Windows: Wintun, Linux: `tun`, macOS: `NetworkExtension`) | `mesh0` interface, IPv6 ULA (fd7a:...), route management | 🟡 meshd userspace (gVisor netstack) modunda çalışıyor; Wintun/tun/utun + IP/rota ayarı sırada |
+| **1.3** | **P2P bağlantı yöneticisi**: ICE/STUN, NAT traversal, DERP fallback | Direct → Relay → Failed state machine | ✅ meshd magicbind: STUN, imzalı disco ping + CallMeMaybe ile NAT delme, DERP yedeği, WireGuard bekçisi; DERP sunucusu gerçek röle. Gerçek NAT'larda saha testi bekliyor |
+| **1.4** | **Key rotation & session management** | Periodic rekey, seamless handover | 🟡 WireGuard oturum yenileme (2 dk) wireguard-go'dan; yol değişiminde oturum kopmuyor. Düğüm anahtarı döndürme control plane PR'ında |
 | **1.5** | **ACL/Tailnet policy engine** | Tag-based ACL, subnet routers, exit nodes | 🟡 Control plane politika motoru + `/policy` uçları; ajan uygulamıyor |
 | **1.6** | **Health metrics & telemetry** (OpenTelemetry) | Latency, bandwidth, packet loss, connection type | 🟡 Control plane OpenTelemetry + Prometheus `/metrics`; ajan metrikleri yok |
 | **1.7** | **Multi-platform build & packaging** | `.msi`, `.deb`, `.rpm`, `.pkg`, `.tar.gz` | 🟡 Yalnızca Windows tek dosya EXE |
@@ -228,7 +234,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 **Kritik Başarı Kriterleri:** (henüz ölçülmedi)
 - ⬜ 3 platformda (Win/Linux/macOS) agent çalışıyor
 - ⬜ P2P bağlantı %95+ başarılı (local LAN, same NAT, different NAT)
-- ⬜ DERP fallback < 2 sn geçiş
+- 🟡 DERP fallback < 2 sn geçiş (netstack testinde 1,1-1,2 sn; gerçek ağda ölçülmedi)
 - ⬜ Reconnection < 500ms after network change
 
 ---
@@ -476,4 +482,4 @@ uzak-ekran/
 ---
 
 *İlk taslak: Claude (Anthropic) — 2025-11-25*
-*Son güncelleme: 11 Aralık 2026 (master `64a51c5`). Bu belge canlıdır; her aşamada güncellenecektir.*
+*Son güncelleme: 12 Aralık 2026 (Faz 1: meshd). Bu belge canlıdır; her aşamada güncellenecektir.*
