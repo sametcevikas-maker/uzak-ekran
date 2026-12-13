@@ -29,9 +29,9 @@
   systemd servisli arşiv var. 12 Aralık'ta paketli ajanla iki PC arasında saha testi yapıldı:
   ev ağı ile telefon hotspot'u arasında NAT delinerek doğrudan yol kuruldu (~115 ms), UDP
   engellenince 1,6 sn'de DERP'e geçti, açılınca 1 sn'de doğrudan yola döndü
-  ([sonuçlar](#saha-testi-sonuçları-12-aralık-2026)). Kalan güvenlik varsayılanları (yeni
-  düğüme yönetici onayı, boş ACL'in reddetmesi, tek kullanımlık kayıt anahtarı) üzerinde
-  çalışılıyor, henüz master'da değil.
+  ([sonuçlar](#saha-testi-sonuçları-12-aralık-2026)). Yeni düğüm mesh'e ancak panelde
+  ("Mesh Ağı") onaylanınca katılır ve boş ACL hiçbir şeye izin vermez; kayıt anahtarı hâlâ
+  tek kullanımlık değil.
 - **Video:** 10 Aralık'ta taslak sınıflarla bozulan görüntü kodlama 12 Aralık'ta (PR #12)
   düzeltildi; ajan yeniden libvpx ile gerçek VP8 kodluyor. Aynı gün panelden diğer PC'ye
   uçtan uca görüntü testi yapıldı: görüntü geliyor; testte çıkan control plane çökmesi,
@@ -54,7 +54,7 @@
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan iş (tahmin) |
 |-----|----------|-------------|-------|-------------------|
 | **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme PR #13-#16; saha testi PR #18) | 🟡 Windows ve Linux'ta uçtan uca ve paketli, iki PC arası NAT saha testi geçti; yönetici onayı, boş ACL=reddet ve tek kullanımlık kayıt anahtarı yapılıyor; macOS denenmedi | 1-2 gün (+ Mac'te deneme) |
+| **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme PR #13-#16; saha testi PR #18) | 🟡 Windows ve Linux'ta uçtan uca ve paketli, iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı ve boş ACL=reddet var; tek kullanımlık kayıt anahtarı yok, macOS denenmedi | 1-2 gün (+ Mac'te deneme) |
 | **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 ve panelden uçtan uca test düzeltmeleri, PR #12, #17, #19, #20) | 🟡 Windows, VP8 + fare/klavye panelden uçtan uca çalışıyor; H.264 donanım yok | ~1-1,5 hafta (Windows) |
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -81,11 +81,11 @@ macOS ajanları ayrıca 4-6 hafta sürer.
 | Windows ajanı: video kodlama (VP8/libvpx, BGRA→I420, video kaynağı) | 31 | ✅ |
 | Windows ajanı: mesh (meshd denetimi, token, gömülü paket) | 17 | ✅ |
 | Windows ajanı: genel (control plane token'ı, uzak girdi, SDP PLI/FIR) | 19 | ✅ |
-| Panel: Jest (Synergy bileşenleri, Socket.IO/WebRTC sağlayıcıları, uzak girdi) | 120 | ✅ |
+| Panel: Jest (Synergy bileşenleri, Socket.IO/WebRTC sağlayıcıları, uzak girdi, Mesh Ağı onay sayfası) | 135 | ✅ |
 | Panel: Node testleri (dosya 17, pano 7, düzen 12) | 36 | ✅ |
-| Control plane (Go): `auth`, `node`, `mesh` (adres havuzu, ACL, login/poll, DERP doğrulama), ajan WebSocket yazma kilidi | 30 test fonksiyonu | ✅ |
+| Control plane (Go): `auth`, `node`, `mesh` (adres havuzu, ACL, login/poll, düğüm onayı, DERP doğrulama), ajan WebSocket yazma kilidi | 35 test fonksiyonu | ✅ |
 | DERP (Go): anahtar, STUN, röle sunucusu | 16 test fonksiyonu | ✅ |
-| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi, `meshctl` | 37 test fonksiyonu | ✅ (biri ara sıra düşüyor, [Bilinen sorunlar](#bilinen-sorunlar) 6) |
+| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi, `meshctl` | 38 test fonksiyonu | ✅ (biri ara sıra düşüyor, [Bilinen sorunlar](#bilinen-sorunlar) 6) |
 | Mesh uçtan uca, Linux: control plane + DERP + iki meshd (gerçek ikili dosyalar, TUN, systemd paketi) | `apps/meshd/scripts/e2e-control.sh` | ✅ |
 | Mesh uçtan uca, Windows: Wintun bağdaştırıcısı (CI "Mesh Windows E2E") | `apps/meshd/scripts/e2e-windows.ps1` | ✅ |
 | Windows ajan paketi (meshd + wintun gömülü tek dosya, CI "Agent Package") | `paketle.ps1` + gömülü paket testi | ✅ |
@@ -120,11 +120,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 2. **Mesh VPN: güvenlik varsayılanları ve saha testinde kalan bulgular.** İki PC arası saha
    testi (12 Ara, [sonuçlar](#saha-testi-sonuçları-12-aralık-2026)) doğrudan yolu ve DERP
    yedeğini gerçek ağda doğruladı. Açık kalanlar:
-   - Control plane'in varsayılan ACL'i herkesten herkese (`*→*`) izin veriyor, boş ACL
-     reddetmiyor ve kayıt anahtarını bilen yeni düğüm yönetici onayı olmadan mesh'e
-     giriyor. Yönetici onayı ve "boş ACL = reddet" üzerinde çalışılıyor; henüz master'da değil.
-   - Kayıt anahtarı tek kullanımlık değil (süresi de yok). Üzerinde çalışılıyor; henüz
-     master'da değil.
+   - Kayıt anahtarı tek kullanımlık değil (süresi de yok). Yeni düğüm panelde onaylanmadan
+     mesh'e giremediği için anahtarın sızması artık yalnız onay bekleyen düğüm listesini
+     doldurabilir.
    - Docker'ın çalıştığı PC'de Docker köprüsünün `172.x` adresi de aday adres olarak ilan
      ediliyor (karşı uçtan ulaşılamayan yol; bağlantıyı bozmuyor, gereksiz deneme).
    - `UZEK_DERP_URL` ortam değişkeni DERP'in STUN adresini her zaman aynı sunucunun 3478
@@ -169,8 +167,8 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 3. **Faz 5 parçalarını bağla:** ses izi (2-3 gün), çoklu monitör akışı ve panelde monitör
    seçimi (3-5 gün), Wake-on-LAN'ı panelden tetikleme (1-2 gün).
 4. **Güvenlik temizliği:** depodaki özel anahtarı yenile ve kaldır.
-5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18). Üzerinde çalışılanlar: yeni düğüme
-   yönetici onayı, boş ACL'in reddetmesi ve tek kullanımlık kayıt anahtarı. Sonra: Docker
+5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18); yeni düğüme yönetici onayı ve "boş
+   ACL = reddet" eklendi. Sıradakiler: tek kullanımlık/süreli kayıt anahtarı, Docker
    köprü adresini aday dışı bırakmak ve `UZEK_DERP_URL` ile STUN portunu ayarlanabilir
    yapmak (yarım gün), mesh üzerinden hız
    ölçümü ve hotspot'taki ping kaybının sebebi, ağ değişimindeki ~6 sn kesintiyi kısaltmak,
@@ -277,7 +275,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ### FAZ 1: Core Mesh VPN — 🟡 Windows ve Linux'ta çalışıyor ve paketli, NAT saha testi geçti
 
-**İlk plan:** Hafta 3-5 · **Gerçekleşen:** 10-11 Aralık 2026 C# iskeleti (hiç paket taşımadı); 12 Aralık'ta Go `meshd` + resmi wireguard-go ile yeniden yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)), control plane'e bağlandı, Windows ajanına gömüldü (PR #13-#16), iki PC arası saha testi yapıldı ve bulunan iki hata düzeltildi (PR #18) · **Kalan:** 1-2 gün (yönetici onayı, boş ACL=reddet ve tek kullanımlık kayıt anahtarı yapılıyor; Docker köprü adresi, DERP STUN portu), macOS için bir Mac gerekiyor
+**İlk plan:** Hafta 3-5 · **Gerçekleşen:** 10-11 Aralık 2026 C# iskeleti (hiç paket taşımadı); 12 Aralık'ta Go `meshd` + resmi wireguard-go ile yeniden yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)), control plane'e bağlandı, Windows ajanına gömüldü (PR #13-#16), iki PC arası saha testi yapıldı ve bulunan iki hata düzeltildi (PR #18) · **Kalan:** 1-2 gün (tek kullanımlık kayıt anahtarı, Docker köprü adresi, DERP STUN portu), macOS için bir Mac gerekiyor
 
 | Görev | Açıklama | Teslimat | Durum |
 |-------|----------|----------|-------|
@@ -285,7 +283,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 | **1.2** | **Network stack**: Virtual TUN adapter (Windows: Wintun, Linux: `tun`, macOS: `NetworkExtension`) | `mesh0` interface, IPv6 ULA (fd7a:...), route management | ✅ Windows Wintun (winipcfg ile adres, /32 eş rotaları, güvenlik duvarı kuralı, sabit adaptör GUID'i) ve Linux tun (iproute2); C# ajan meshd.exe'yi başlatıp token veriyor. macOS utun kodu denenmedi |
 | **1.3** | **P2P bağlantı yöneticisi**: ICE/STUN, NAT traversal, DERP fallback | Direct → Relay → Failed state machine | ✅ meshd magicbind: STUN, imzalı disco ping + CallMeMaybe ile NAT delme, DERP yedeği, WireGuard bekçisi; DERP sunucusu gerçek röle. Saha testinde (ev ağı ↔ telefon hotspot'u) NAT delindi; Tailscale IPv6 aralığı aday dışı bırakıldı, ağ arayüzü değişince çalışan yol artık sıfırlanmıyor |
 | **1.4** | **Key rotation & session management** | Periodic rekey, seamless handover | ✅ WireGuard oturum yenileme (2 dk) wireguard-go'dan; yol değişiminde oturum kopmuyor. Düğüm anahtarları 90 günde sona erer, meshd süresi dolmadan kendisi döndürür; control plane anahtar ve adresleri yeniden başlatmada korur |
-| **1.5** | **ACL/Tailnet policy engine** | Tag-based ACL, subnet routers, exit nodes | 🟡 Etiket/düğüm/CIDR kurallı ACL control plane'de derlenir, meshd alıcı tarafta durum takipli paket filtresiyle uygular; etiketleri yalnız yönetici atar. Subnet router ve exit node yok |
+| **1.5** | **ACL/Tailnet policy engine** | Tag-based ACL, subnet routers, exit nodes | 🟡 Etiket/düğüm/CIDR kurallı ACL control plane'de derlenir, meshd alıcı tarafta durum takipli paket filtresiyle uygular; etiketleri yalnız yönetici atar. Kurallar yalnız panelde onaylanmış düğümlere uygulanır, boş ACL hiçbir şeye izin vermez. Subnet router ve exit node yok |
 | **1.6** | **Health metrics & telemetry** (OpenTelemetry) | Latency, bandwidth, packet loss, connection type | ✅ meshd Prometheus `/metrics` (eş başına yol doğrudan/DERP, gecikme, bayt, el sıkışma; DERP ve control bağlantısı, filtre sayaçları) ve `meshctl status`; control plane OpenTelemetry + `/metrics`. Paket kaybı ölçülmüyor |
 | **1.7** | **Multi-platform build & packaging** | `.msi`, `.deb`, `.rpm`, `.pkg`, `.tar.gz` | 🟡 Windows: tek dosya ajan zip'i, meshd + wintun gömülü (`paketle.ps1`, CI artifact). Linux/macOS: `.tar.gz` + systemd servisi + `kur.sh` (CI'da servis olarak kurulup deneniyor). msi/deb/rpm/pkg ve imzalama yok |
 
