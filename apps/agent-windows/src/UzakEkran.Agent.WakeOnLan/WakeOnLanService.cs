@@ -54,85 +54,71 @@ public sealed class WakeOnLanService : IWakeOnLanService
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         var response = new WakeOnLanResponse();
 
-        try
+        // Resolve MAC address
+        var macAddress = request.MacAddress ?? _macAddresses.GetValueOrDefault(request.TargetNodeId);
+        if (string.IsNullOrEmpty(macAddress))
         {
-            // Resolve MAC address
-            var macAddress = request.MacAddress ?? _macAddresses.GetValueOrDefault(request.TargetNodeId);
-            if (string.IsNullOrEmpty(macAddress))
-            {
-                response.Success = false;
-                response.ErrorMessage = $"No MAC address found for node {request.TargetNodeId}";
-                return response;
-            }
-
-            // Parse MAC address
-            var magicPacket = MagicPacket.FromMacString(macAddress);
-            var packetData = magicPacket.Data;
-
-            // Determine target endpoint
-            var port = request.Port > 0 ? request.Port : _config.DefaultPort;
-            var broadcastAddress = request.BroadcastAddress ?? _config.BroadcastAddress;
-
-            var attempts = 0;
-            var success = false;
-            var lastError = string.Empty;
-
-            for (int attempt = 0; attempt <= _config.RetryCount && !success; attempt++)
-            {
-                attempts++;
-                try
-                {
-                    if (request.UseMeshRelay && _config.EnableMeshRelay && attempt == 0)
-                    {
-                        _logger.LogWarning("Wake-on-LAN through a mesh peer is not implemented yet; sending a local broadcast for {NodeId}", request.TargetNodeId);
-                    }
-                    success = await SendLocalBroadcastAsync(packetData, broadcastAddress, port, cancellationToken);
-                    response.MeshRelayUsed = false;
-
-                    if (success)
-                    {
-                        break;
-                    }
-
-                    lastError = "Send returned false";
-                }
-                catch (Exception ex)
-                {
-                    lastError = ex.Message;
-                    _logger.LogWarning(ex, "Wake attempt {Attempt} failed for {NodeId}", attempt + 1, request.TargetNodeId);
-                }
-
-                if (!success && attempt < _config.RetryCount)
-                {
-                    await Task.Delay(_config.RetryDelayMs, cancellationToken);
-                }
-            }
-
-            response.Success = success;
-            response.Attempts = attempts;
-            response.ElapsedMs = stopwatch.ElapsedMilliseconds;
-            response.ErrorMessage = success ? null : $"Failed after {attempts} attempts: {lastError}";
-
-            // Update status
-            UpdateStatus(request.TargetNodeId, macAddress, success);
-
-            _logger.LogInformation("Wake request for {NodeId} ({Mac}): {Result} in {ElapsedMs}ms ({Attempts} attempts)",
-                request.TargetNodeId, macAddress, success ? "Success" : "Failed", stopwatch.ElapsedMilliseconds, attempts);
-
-            return response;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Wake request failed for {NodeId}", request.TargetNodeId);
             response.Success = false;
-            response.ErrorMessage = ex.Message;
-            response.ElapsedMs = stopwatch.ElapsedMilliseconds;
+            response.ErrorMessage = $"No MAC address found for node {request.TargetNodeId}";
             return response;
         }
-        finally
+
+        // Determine target endpoint
+        var port = request.Port > 0 ? request.Port : _config.DefaultPort;
+        var broadcastAddress = request.BroadcastAddress ?? _config.BroadcastAddress;
+
+        var attempts = 0;
+        var success = false;
+        var lastError = string.Empty;
+
+        for (int attempt = 0; attempt <= _config.RetryCount && !success; attempt++)
         {
-            WakeSent?.Invoke(request, response);
+            attempts++;
+            try
+            {
+                // Parse MAC address inside retry loop so invalid MAC also triggers retries
+                var magicPacket = MagicPacket.FromMacString(macAddress);
+                var packetData = magicPacket.Data;
+
+                if (request.UseMeshRelay && _config.EnableMeshRelay && attempt == 0)
+                {
+                    _logger.LogWarning("Wake-on-LAN through a mesh peer is not implemented yet; sending a local broadcast for {NodeId}", request.TargetNodeId);
+                }
+                success = await SendLocalBroadcastAsync(packetData, broadcastAddress, port, cancellationToken);
+                response.MeshRelayUsed = false;
+
+                if (success)
+                {
+                    break;
+                }
+
+                lastError = "Send returned false";
+            }
+            catch (Exception ex)
+            {
+                lastError = ex.Message;
+                _logger.LogWarning(ex, "Wake attempt {Attempt} failed for {NodeId}", attempt + 1, request.TargetNodeId);
+            }
+
+            if (!success && attempt < _config.RetryCount)
+            {
+                await Task.Delay(_config.RetryDelayMs, cancellationToken);
+            }
         }
+
+        response.Success = success;
+        response.Attempts = attempts;
+        response.ElapsedMs = stopwatch.ElapsedMilliseconds;
+        response.ErrorMessage = success ? null : $"Failed after {attempts} attempts: {lastError}";
+
+        // Update status
+        UpdateStatus(request.TargetNodeId, macAddress, success);
+
+        _logger.LogInformation("Wake request for {NodeId} ({Mac}): {Result} in {ElapsedMs}ms ({Attempts} attempts)",
+            request.TargetNodeId, macAddress, success ? "Success" : "Failed", stopwatch.ElapsedMilliseconds, attempts);
+
+        WakeSent?.Invoke(request, response);
+        return response;
     }
 
     /// <summary>
