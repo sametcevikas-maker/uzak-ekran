@@ -23,8 +23,11 @@ public sealed class WasapiAudioCapturer : IAudioCapture, IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly object _lock = new();
 
-    private WasapiLoopbackCapture? _capture;
+    private WasapiCapture? _capture;
     private WaveFormat? _waveFormat;
+    private string? _currentDeviceId;
+    private MMDeviceEnumerator? _deviceEnumerator;
+    private DefaultDeviceWatcher? _deviceWatcher;
     private long _frameNumber = 0;
     private DateTime _lastFrameTime = DateTime.UtcNow;
     private float _currentLevel = 0f;
@@ -106,71 +109,43 @@ public sealed class WasapiAudioCapturer : IAudioCapture, IDisposable
         _config = config.Value;
     }
 
-    public async Task<bool> StartAsync(CancellationToken cancellationToken = default)
+    public Task<bool> StartAsync(CancellationToken cancellationToken = default)
     {
         lock (_lock)
         {
             if (IsCapturing)
             {
-                _logger.LogWarning("Audio capture already started");
-                return true;
+                _logger.LogDebug("Audio capture already started");
+                return Task.FromResult(true);
             }
 
             try
             {
                 _logger.LogInformation("Starting WASAPI audio capture...");
 
-                // Determine capture device
-                MMDevice? device = null;
-                var enumerator = new MMDeviceEnumerator();
-
-                try
+                var device = GetCaptureDevice();
+                if (device == null)
                 {
-                    if (!string.IsNullOrEmpty(_config.DeviceId) || !string.IsNullOrEmpty(DeviceId))
-                    {
-                        var deviceId = DeviceId ?? _config.DeviceId;
-                        device = enumerator.GetDevice(deviceId);
-                    }
-                    else if (_config.InputMode == AudioInputMode.Microphone)
-                    {
-                        device = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
-                    }
-                    else
-                    {
-                        // Default to loopback capture of default render device
-                        device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-                    }
-
-                    if (device == null)
-                    {
-                        _logger.LogError("No audio device found for capture");
-                        return false;
-                    }
-
-                    _logger.LogInformation("Using audio device: {Name} ({Id})", device.FriendlyName, device.ID);
+                    _logger.LogError("No audio device found for capture");
+                    return Task.FromResult(false);
                 }
-                finally
+                _logger.LogInformation("Using audio device: {Name} ({Id})", device.FriendlyName, device.ID);
+
+                // Ask Windows for what the Opus encoder takes (48 kHz float, 1 or 2 channels):
+                // NAudio opens shared-mode streams with AUTOCONVERTPCM, so the audio engine
+                // resamples and mixes down. Where it refuses, take the device's mix format and
+                // let the sender convert.
+                var channels = _config.Channels == 1 ? 1 : 2;
+                if (!TryStartCapture(device, WaveFormat.CreateIeeeFloatWaveFormat(48000, channels), out var error) &&
+                    !TryStartCapture(device, null, out error))
                 {
-                    enumerator.Dispose();
+                    _logger.LogError(error, "Failed to start audio capture on {Name}", device.FriendlyName);
+                    return Task.FromResult(false);
                 }
 
-                // Create WASAPI loopback capture
-                _capture = new WasapiLoopbackCapture(device)
-                {
-                    ShareMode = AudioClientShareMode.Shared
-                    // Note: NAudio WASAPI loopback uses device's native format
-                    // Latency and SampleRate are not directly settable in this version
-                };
+                _currentDeviceId = device.ID;
+                WatchDefaultDevice();
 
-                _waveFormat = _capture.WaveFormat;
-                _logger.LogInformation("Audio format: {SampleRate}Hz, {Channels}ch, {Encoding}", _waveFormat.SampleRate, _waveFormat.Channels, _waveFormat.Encoding);
-
-                // Set up data available handler
-                _capture.DataAvailable += OnDataAvailable;
-                _capture.RecordingStopped += OnRecordingStopped;
-
-                // Start capture
-                _capture.StartRecording();
                 IsCapturing = true;
                 _frameNumber = 0;
                 _lastFrameTime = DateTime.UtcNow;
@@ -180,39 +155,164 @@ public sealed class WasapiAudioCapturer : IAudioCapture, IDisposable
                 _framesDropped = 0;
                 _bufferUnderruns = 0;
 
-                _logger.LogInformation("WASAPI audio capture started successfully");
-                return true;
+                _logger.LogInformation("WASAPI audio capture started: {SampleRate}Hz, {Channels}ch, {Encoding}",
+                    _waveFormat!.SampleRate, _waveFormat.Channels, _waveFormat.Encoding);
+                return Task.FromResult(true);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to start audio capture");
                 IsCapturing = false;
-                return false;
+                ReleaseCapture();
+                return Task.FromResult(false);
             }
         }
     }
 
-    public async Task StopAsync()
+    public Task StopAsync()
     {
         lock (_lock)
         {
-            if (!IsCapturing)
-                return;
+            if (!IsCapturing && _capture == null)
+                return Task.CompletedTask;
 
             _logger.LogInformation("Stopping WASAPI audio capture...");
-
-            try
-            {
-                _capture?.StopRecording();
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error stopping audio capture");
-            }
-
             IsCapturing = false;
+            ReleaseCapture();
             _logger.LogInformation("WASAPI audio capture stopped");
         }
+        return Task.CompletedTask;
+    }
+
+    private MMDevice? GetCaptureDevice()
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        var deviceId = !string.IsNullOrEmpty(DeviceId) ? DeviceId : _config.DeviceId;
+        if (!string.IsNullOrEmpty(deviceId))
+        {
+            return enumerator.GetDevice(deviceId);
+        }
+        return _config.InputMode == AudioInputMode.Microphone
+            ? enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia)
+            : enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+    }
+
+    /// <summary>Opens and starts a capture; <paramref name="format"/> null keeps the device's mix format.</summary>
+    private bool TryStartCapture(MMDevice device, WaveFormat? format, out Exception? error)
+    {
+        error = null;
+        // An output device is captured in loopback (what the PC plays), an input device directly.
+        WasapiCapture capture = device.DataFlow == DataFlow.Render ? new WasapiLoopbackCapture(device) : new WasapiCapture(device);
+        capture.ShareMode = AudioClientShareMode.Shared;
+        if (format != null)
+        {
+            capture.WaveFormat = format;
+        }
+
+        try
+        {
+            _capture = capture;
+            _waveFormat = capture.WaveFormat;
+            capture.DataAvailable += OnDataAvailable;
+            capture.RecordingStopped += OnRecordingStopped;
+            capture.StartRecording(); // initializes the audio client; throws for an unsupported format
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+            if (format != null)
+            {
+                _logger.LogInformation("Device refused {SampleRate}Hz {Channels}ch capture ({Message}); using its own format",
+                    format.SampleRate, format.Channels, ex.Message);
+            }
+            ReleaseCapture();
+            return false;
+        }
+    }
+
+    /// <summary>Stops and disposes the current NAudio capture. Called under _lock.</summary>
+    private void ReleaseCapture()
+    {
+        var capture = _capture;
+        _capture = null;
+        if (capture == null)
+        {
+            return;
+        }
+        capture.DataAvailable -= OnDataAvailable;
+        capture.RecordingStopped -= OnRecordingStopped;
+        try
+        {
+            capture.Dispose(); // stops recording and waits for the capture thread
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Error disposing audio capture");
+        }
+    }
+
+    /// <summary>
+    /// Follows the default output device (headphones plugged in, another device chosen):
+    /// a loopback capture stays on the device it opened, which then goes silent.
+    /// </summary>
+    private void WatchDefaultDevice()
+    {
+        if (_deviceWatcher != null || !string.IsNullOrEmpty(_config.DeviceId) || !string.IsNullOrEmpty(DeviceId))
+        {
+            return;
+        }
+        try
+        {
+            var enumerator = new MMDeviceEnumerator();
+            var watcher = new DefaultDeviceWatcher(this);
+            enumerator.RegisterEndpointNotificationCallback(watcher);
+            _deviceEnumerator = enumerator;
+            _deviceWatcher = watcher;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not watch for default audio device changes");
+        }
+    }
+
+    private void OnDefaultDeviceChanged(DataFlow flow, Role role, string? deviceId)
+    {
+        var wanted = _config.InputMode == AudioInputMode.Microphone ? DataFlow.Capture : DataFlow.Render;
+        if (flow != wanted || role != Role.Multimedia)
+        {
+            return;
+        }
+        lock (_lock)
+        {
+            if (!IsCapturing || string.Equals(deviceId, _currentDeviceId, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        // Not on the notification thread: COM does not allow audio client calls there.
+        _ = Task.Run(async () =>
+        {
+            _logger.LogInformation("Default audio device changed; restarting the capture");
+            await StopAsync().ConfigureAwait(false);
+            await StartAsync().ConfigureAwait(false);
+        });
+    }
+
+    private sealed class DefaultDeviceWatcher : NAudio.CoreAudioApi.Interfaces.IMMNotificationClient
+    {
+        private readonly WasapiAudioCapturer _owner;
+
+        public DefaultDeviceWatcher(WasapiAudioCapturer owner) => _owner = owner;
+
+        public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId) =>
+            _owner.OnDefaultDeviceChanged(flow, role, defaultDeviceId);
+
+        public void OnDeviceStateChanged(string deviceId, DeviceState newState) { }
+        public void OnDeviceAdded(string pwstrDeviceId) { }
+        public void OnDeviceRemoved(string deviceId) { }
+        public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) { }
     }
 
     private void OnDataAvailable(object? sender, WaveInEventArgs e)
@@ -264,6 +364,13 @@ public sealed class WasapiAudioCapturer : IAudioCapture, IDisposable
 
     private void OnRecordingStopped(object? sender, StoppedEventArgs e)
     {
+        // Only a capture that stops by itself gets here (device removed, format changed):
+        // ReleaseCapture unsubscribes before stopping. Not under _lock: StopAsync holds it
+        // while it waits for the capture thread that raises this.
+        if (!ReferenceEquals(sender, _capture))
+        {
+            return;
+        }
         if (e.Exception != null)
         {
             _logger.LogError(e.Exception, "Audio recording stopped with error");
@@ -359,13 +466,22 @@ public sealed class WasapiAudioCapturer : IAudioCapture, IDisposable
 
         lock (_lock)
         {
-            if (_capture != null)
+            IsCapturing = false;
+            ReleaseCapture();
+            if (_deviceEnumerator != null && _deviceWatcher != null)
             {
-                _capture.DataAvailable -= OnDataAvailable;
-                _capture.RecordingStopped -= OnRecordingStopped;
-                _capture.Dispose();
-                _capture = null;
+                try
+                {
+                    _deviceEnumerator.UnregisterEndpointNotificationCallback(_deviceWatcher);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Could not stop watching audio devices");
+                }
             }
+            _deviceEnumerator?.Dispose();
+            _deviceEnumerator = null;
+            _deviceWatcher = null;
         }
 
         _cts.Dispose();
