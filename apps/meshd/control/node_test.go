@@ -181,10 +181,13 @@ func TestNodeRotatesExpiredKeyAndAppliesMap(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- n.Run(ctx) }()
 
+	// The login already carries the map, so wait for the first poll too: cancelling as
+	// soon as the map is applied could beat the poll under load ("never polled" in CI).
+	polled := func() bool { fc.mu.Lock(); defer fc.mu.Unlock(); return fc.polls > 0 }
 	deadline := time.Now().Add(10 * time.Second)
-	for n.State().Peers != 1 || !n.State().Connected {
+	for n.State().Peers != 1 || !n.State().Connected || !polled() {
 		if time.Now().After(deadline) {
-			t.Fatalf("map not applied: %+v", n.State())
+			t.Fatalf("map not applied or never polled: %+v", n.State())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
