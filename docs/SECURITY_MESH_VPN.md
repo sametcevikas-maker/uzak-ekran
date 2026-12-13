@@ -258,6 +258,31 @@ IMPERSONATE NODE
    └─ Replay handshake → Fails (ephemeral keys)
 ```
 
+### Node Admission (control plane)
+
+Joining the mesh takes three steps, each checked by the control plane:
+
+1. **Enrollment** (`POST /api/v1/register`): the enrollment key, and an ECDSA
+   signature that proves the node holds its enrollment private key.
+2. **Approval**: a panel user approves the node (panel "Mesh Ağı" page,
+   `POST /api/v1/mesh/nodes/:id/approve`). Until then the node gets its mesh
+   address and nothing else: no peers, no packet filter entries on other
+   nodes, and the DERP servers refuse its key (`/mesh/derp/verify`). meshd
+   keeps its WireGuard engine stopped while it waits. `/revoke` takes an
+   approval back at once. `mesh.auto_approve` turns this step off (closed
+   networks only).
+3. **ACL**: only approved nodes match ACL patterns (`*` means every approved
+   node), and an empty ACL allows nothing.
+
+An approval is stored in the mesh state file together with the node's
+enrollment public key. The node registry is in memory, so after a control
+plane restart anyone with the enrollment key could enroll a known node ID
+with a key of their own; that node does not inherit the approval, it waits
+again and the panel marks it "identity changed". A leaked enrollment key
+therefore only lets an attacker add entries to the approval queue.
+
+Open: the enrollment key is reusable and does not expire.
+
 ### Goal: Denial of Service
 
 ```
@@ -345,6 +370,9 @@ DENIAL OF SERVICE
 - [ ] DERP server public keys pinned
 - [ ] Cookie rate limit configured
 - [ ] Handshake timeout ≤5s
+- [ ] `mesh.auto_approve` off; new nodes approved one by one in the panel
+- [ ] `mesh.state_file` set (approvals survive restarts)
+- [ ] ACL narrowed beyond `*→*` where nodes should not all reach each other
 
 ### Deployment
 

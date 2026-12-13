@@ -13,7 +13,7 @@ tarihler ve kalan süre tahminleri için:
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan (tahmin) |
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; iki PC arası NAT saha testi geçti; güvenlik varsayılanları yapılıyor | 1-2 gün (+ Mac'te deneme) |
+| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı var, tek kullanımlık kayıt anahtarı yok | 1-2 gün (+ Mac'te deneme) |
 | 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara düzeltmeler) | 🟡 Windows, VP8 + fare/klavye panelden uçtan uca çalışıyor; H.264 donanım yok | ~1-1,5 hafta |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -194,7 +194,8 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [x] Sağlık ölçümleri: meshd Prometheus `/metrics` (yol, gecikme, bayt, DERP/control durumu)
 - [x] Paketleme: Windows tek dosya ajan zip'i (`apps/agent-windows/paketle.ps1`), Linux/macOS tar.gz + systemd servisi (`apps/meshd/scripts/paketle.sh`); msi/deb/rpm ve imzalama yok
 - [x] İki gerçek PC arası NAT arkasından saha testi (12 Ara, PR #18; sonuçlar aşağıda)
-- [ ] Yeni düğüme yönetici onayı, boş ACL = reddet, tek kullanımlık kayıt anahtarı (üzerinde çalışılıyor)
+- [x] Yeni düğüme yönetici onayı (panelde "Mesh Ağı" sayfası), boş ACL = reddet
+- [ ] Tek kullanımlık / süreli kayıt anahtarı
 - [ ] Docker köprüsünün `172.x` adresini aday dışı bırakma; DERP STUN portunu ayarlanabilir yapma
 - [ ] Mesh üzerinden hız ölçümü; ağ değişiminde kesintiyi ~6 sn'den 500 ms'nin altına indirme
 - [ ] macOS cihazda deneme

@@ -29,8 +29,8 @@ Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içind
   rotalarımızın önüne geçebilir; o durumda control plane'de başka bir mesh aralığı seçin.
 - deb/rpm paketi ve macOS launchd servisi yok; Linux için tar.gz + systemd servisi var.
 - Kayıt anahtarı tek kullanımlık değil ve süresi dolmaz; Linux düğümünün yapılandırmasında kalır.
-- Varsayılan mesh ACL'i herkesten herkese izin verir (kural listesi boşsa da izin):
-  gerçek kurulumda `policy` ile daraltın.
+- Varsayılan ACL (`*→*`) onaylı düğümlerin hepsini birbirine açar; daraltmak için
+  `policy` kullanın. Boş kural listesi hiçbir şeye izin vermez.
 - Ağ değişiminde (ör. Wi-Fi'dan hotspot'a) kesinti saha testinde ~6 sn sürdü.
 - Docker köprüsü gibi yerel arayüzlerin STUN/aday adresleri de ilan edilir; `UZEK_DERP_URL`
   STUN portunu her zaman 3478 kabul eder.
@@ -162,9 +162,19 @@ meshd ilk açılışta `state_dir` içine düğüm kimliğini (`node_id`, `machi
 anahtarlarını yazar, kendini kaydeder, mesh adresini alır ve eşlerini uzun yoklamayla takip
 eder. Control plane'de kayıt anahtarı tanımlı değilse mesh kapalıdır.
 
+Yeni düğüm, bir panel kullanıcısı onu onaylayana kadar bekler: mesh adresini alır ama eş
+görmez, kimse onu görmez, DERP sunucuları onu reddeder. meshd bu sırada motoru başlatmaz;
+`meshctl status` "ONAY BEKLİYOR" yazar, `/metrics`'te `uzakmesh_pending_approval 1` olur.
+Onay panelin "Mesh Ağı" sayfasından ya da `POST /api/v1/mesh/nodes/<node_id>/approve` ile
+verilir (`/revoke` geri alır); meshd yeni haritayla kendiliğinden katılır. Onay control
+plane'in `state_file`'ında saklanır ve düğümün kayıt anahtarına bağlıdır: aynı kimlikle
+başka bir anahtarla yeniden kaydolan düğüm yeniden onay bekler. Kapalı bir ağda onayı
+kapatmak için control plane'de `mesh.auto_approve: true` (`UZEK_MESH_AUTO_APPROVE=true`).
+
 `apps/meshd/scripts/e2e-control.sh` bunu gerçek ikili dosyalarla dener (control plane,
-istemci doğrulamalı DERP, iki meshd): kayıt, ping, ACL ile ping'in düşmesi, etiket kuralı,
-DERP'in tanımadığı anahtarı reddetmesi. CI'da da çalışır.
+istemci doğrulamalı DERP, iki meshd): kayıt, onay bekleme ve onay, ping, ACL ile ping'in
+düşmesi, etiket kuralı, boş ACL, onayı geri alma, DERP'in tanımadığı anahtarı reddetmesi.
+CI'da da çalışır.
 
 ACL'i panelden ya da API'den değiştirin (`POST /api/v1/policy`); etiketler
 `PUT /api/v1/nodes/<id>/tags {"tags":["server"]}`. Kural biçimi için

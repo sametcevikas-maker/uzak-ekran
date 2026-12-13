@@ -23,6 +23,8 @@ func writeMetrics(w io.Writer, tun string, st *engine.Status, cs *control.State,
 	if cs != nil {
 		m.help("uzakmesh_control_connected", "gauge", "1 when the last control plane exchange succeeded.")
 		m.sample("uzakmesh_control_connected", nil, b2f(cs.Connected))
+		m.help("uzakmesh_pending_approval", "gauge", "1 while the node waits for a panel user to approve it.")
+		m.sample("uzakmesh_pending_approval", nil, b2f(cs.PendingApproval))
 		m.help("uzakmesh_netmap_version", "gauge", "Version of the last network map from the control plane.")
 		m.sample("uzakmesh_netmap_version", nil, float64(cs.MapVersion))
 		if !cs.KeyExpiry.IsZero() {

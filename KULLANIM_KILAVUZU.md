@@ -393,6 +393,13 @@ doğrudan (NAT delerek) ya da DERP rölesi üzerinden ulaşır. Ayrıntı:
 3. **Linux:** `uzakmesh-<sürüm>-linux-amd64.tar.gz` arşivini açın, `sudo ./kur.sh`,
    `/etc/uzakmesh/meshd.json`'da `control_url` ve `enrollment_key`'i yazın,
    `sudo systemctl enable --now uzakmesh`.
+4. **Onay:** yeni bilgisayar panelin **Mesh Ağı** sayfasında "Onay bekleyenler" altında
+   görünür (kenar çubuğunda kırmızı sayı). **Onayla**'ya basana kadar mesh adresi olur ama
+   hiçbir bilgisayara erişemez, ona da kimse erişemez; `meshctl status` "ONAY BEKLİYOR"
+   yazar. Onaylı bir bilgisayarı **Onayı kaldır** ile mesh'ten çıkarabilirsiniz. Daha önce
+   onaylanmış bir bilgisayar başka bir anahtarla yeniden kaydolursa yeniden onay bekler ve
+   panel bunu uyarıyla gösterir; bunu siz yapmadıysanız onaylamayın. Yalnız kapalı bir ağda
+   onayı kapatmak için control plane'de `mesh.auto_approve: true`.
 
 Durum: panelde **Mesh Ağı** sayfası her bilgisayar çiftinin birbirine doğrudan mı yoksa
 DERP rölesi üzerinden mi bağlandığını, doğrudan yolun gecikmesini, son el sıkışmayı ve her
@@ -401,8 +408,9 @@ kendisinde: `meshctl status` (Windows'ta `%ProgramFiles%\UzakEkran\mesh\meshctl.
 `meshctl ping 100.64.0.2`, Prometheus için `http://127.0.0.1:41112/metrics`.
 
 Erişim kuralları panel yöneticisinin ACL'idir (`POST /api/v1/policy`; etiketler
-`PUT /api/v1/nodes/<id>/tags`). Varsayılan ACL herkesten herkese izin verir; gerçek
-kurulumda daraltın. Windows'ta mesh bağdaştırıcısı "genel ağ" sayılır: mesh'ten gelen
+`PUT /api/v1/nodes/<id>/tags`); Mesh Ağı sayfası geçerli kuralları özetler. Varsayılan
+kural onaylı bilgisayarların hepsini birbirine açar; kural listesi boşsa hiçbir trafiğe
+izin verilmez. Windows'ta mesh bağdaştırıcısı "genel ağ" sayılır: mesh'ten gelen
 bağlantılara yalnız ping açıktır, diğer servisler (SMB, RDP) Windows güvenlik duvarının
 genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 `"Mesh": { "WindowsFirewall": true }` (ACL yine uygulanır).

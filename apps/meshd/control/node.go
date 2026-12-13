@@ -62,6 +62,9 @@ type State struct {
 	HomeDERP   string    `json:"home_derp,omitempty"`
 	Peers      int       `json:"peers"`
 	LastError  string    `json:"last_error,omitempty"`
+	// PendingApproval: logged in, but a panel user has not approved the
+	// node yet, so the engine is stopped.
+	PendingApproval bool `json:"pending_approval,omitempty"`
 }
 
 // MeshDisabledRetry is how long a node waits after the control plane says
@@ -416,6 +419,27 @@ func (n *Node) apply(nm *NetMap) error {
 	if !nm.Self.KeyExpiry.IsZero() {
 		n.keyExpiry = nm.Self.KeyExpiry
 	}
+	wasPending := n.State().PendingApproval
+	if nm.Self.PendingApproval {
+		// Not let into the mesh yet: no tunnel, keep polling until the
+		// approval arrives as a newer map.
+		n.stopEngine()
+		if !wasPending {
+			n.logf("control: %s (%v) is waiting for approval in the panel (Mesh Ağı)", nm.Self.Name, nm.Self.Addresses)
+		}
+		n.setState(func(s *State) {
+			s.Connected, s.LastError = true, ""
+			s.NodeID, s.Name = nm.Self.NodeID, nm.Self.Name
+			s.MapVersion = nm.Version
+			s.KeyExpiry = n.keyExpiry
+			s.HomeDERP, s.Peers = "", 0
+			s.PendingApproval = true
+		})
+		return nil
+	}
+	if wasPending {
+		n.logf("control: approved; joining the mesh")
+	}
 	dv := n.resolveDERP(nm.DERPMap)
 	if dv.home == "" {
 		return errors.New("control: the DERP map has no home relay")
@@ -464,6 +488,7 @@ func (n *Node) apply(nm *NetMap) error {
 		s.KeyExpiry = n.keyExpiry
 		s.HomeDERP = dv.home
 		s.Peers = len(peers)
+		s.PendingApproval = false
 	})
 	return nil
 }

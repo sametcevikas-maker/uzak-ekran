@@ -874,6 +874,17 @@ func main() {
 	registry.SetOnDelete(meshStore.Remove)
 	registry.SetOnTags(func(string) { meshStore.Changed() })
 	policyEngine.SetOnChange(meshStore.Changed)
+	if cfg.Mesh.AutoApprove {
+		log.Warnw("mesh.auto_approve is on: every enrolled node joins the mesh without a panel user approving it")
+	} else {
+		log.Infow("New mesh nodes wait for approval in the panel (Mesh Ağı) or POST /api/v1/mesh/nodes/:id/approve")
+		if cfg.Mesh.StateFile == "" {
+			log.Warnw("mesh.state_file is not set: mesh approvals are lost on a restart")
+		}
+	}
+	if len(cfg.Policy.DefaultACL) == 0 {
+		log.Warnw("policy.default_acl is empty: no mesh node may reach another until rules are added")
+	}
 	if cfg.Mesh.DERPVerifyKey == "" {
 		log.Infow("Mesh DERP verification is off (set UZEK_DERP_VERIFY_KEY on the control plane and the DERP servers to turn it on)")
 	} else if len(cfg.Mesh.DERPVerifyKey) < 16 {
@@ -1511,10 +1522,15 @@ func newMeshStore(cfg *config.Config, registry *node.Registry, policyEngine *pol
 		StateFile:     cfg.Mesh.StateFile,
 		Lookup: func(id string) (mesh.NodeMeta, bool) {
 			name, hostname, tags, ok := registry.Meta(id)
-			return mesh.NodeMeta{Name: name, Hostname: hostname, Tags: tags}, ok
+			if !ok {
+				return mesh.NodeMeta{}, false
+			}
+			identity, ok := registry.PublicKey(id)
+			return mesh.NodeMeta{Name: name, Hostname: hostname, Tags: tags, Identity: identity}, ok
 		},
-		Rules:   policyEngine.Rules,
-		DERPMap: func() *mesh.DERPMap { return derpMap },
-		Logf:    log.Warnf,
+		Rules:       policyEngine.Rules,
+		AutoApprove: cfg.Mesh.AutoApprove,
+		DERPMap:     func() *mesh.DERPMap { return derpMap },
+		Logf:        log.Warnf,
 	})
 }

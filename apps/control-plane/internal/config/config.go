@@ -156,6 +156,11 @@ type MeshConfig struct {
 	// Then anyone who reaches the control plane can enroll a node and join
 	// the mesh, so it is off by default.
 	AllowOpenEnrollment bool `yaml:"allow_open_enrollment"`
+	// AutoApprove lets every enrolled node into the mesh at once. Off (the
+	// default), a panel user approves each new node first (Mesh Ağı page,
+	// POST /api/v1/mesh/nodes/:id/approve). Overridden by
+	// UZEK_MESH_AUTO_APPROVE=true|false.
+	AutoApprove bool `yaml:"auto_approve"`
 }
 
 type PolicyConfig struct {
@@ -234,6 +239,9 @@ func (c *Config) applyEnv() {
 				}
 			}
 		}
+	}
+	if v := os.Getenv("UZEK_MESH_AUTO_APPROVE"); v != "" {
+		c.Mesh.AutoApprove = v == "1" || strings.EqualFold(v, "true")
 	}
 }
 

@@ -2,11 +2,14 @@
 # Mesh VPN uçtan uca testi, gerçek ikili dosyalarla (Docker veya yönetici
 # yetkisi gerekmez): control plane + DERP (istemci doğrulamalı) + iki meshd.
 #
-#   1. İki meshd kendini kaydeder, mesh adresi alır, birbirini eş olarak görür.
+#   1. İki meshd kendini kaydeder, mesh adresi alır ama onaylanana kadar eş
+#      görmez (motor kapalı); panel yöneticisi ikisini onaylayınca birbirini
+#      eş olarak görür.
 #   2. A'dan B'ye ping (WireGuard tüneli üzerinden).
 #   3. Panel yöneticisi ACL'yi "yalnız tcp/22" yapar: ping artık düşer
 #      (B'nin paket filtresi), politika geri alınınca yeniden geçer. Panel
 #      API'si (/mesh/paths) meshd raporundan A'nın B'ye giden yolunu gösterir.
+#      Boş ACL hiçbir şeye izin vermez; B'nin onayı geri alınınca A onu görmez.
 #   4. DERP, control plane'in tanımadığı bir anahtarı reddeder.
 #   5. (Linux, parolasız sudo varsa) Üçüncü meshd sistem TUN aygıtıyla çalışır:
 #      çekirdeğin kendi ping'i tünelden B'ye gider, B de C'nin adresine ulaşır.
@@ -127,8 +130,44 @@ done
 
 jqf() { python3 -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))" "$1"; }
 status() { curl -s "http://$1/status"; }
+CP="http://127.0.0.1:${CP_PORT}"
+TOKEN=$(curl -fsS -X POST "$CP/api/v1/auth/login" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" | jqf "d['access_token']")
+# Düğüm onay beklemeye geçince kimliğini yazar (status API'si, $1).
+pending_id() {
+  local id=""
+  for _ in $(seq 100); do
+    id=$(status "$1" | jqf "d['control']['node_id'] if (d.get('control') or {}).get('pending_approval') else ''" 2>/dev/null || true)
+    [ -n "$id" ] && break
+    sleep 0.2
+  done
+  [ -n "$id" ] || fail "$1 onay beklemeye geçmedi"
+  echo "$id"
+}
+mesh_approve() {
+  curl -fsS -X POST "$CP/api/v1/mesh/nodes/$1/$2" -H "Authorization: Bearer $TOKEN" >/dev/null || fail "$1: $2 başarısız"
+}
 
-echo "== iki düğüm birbirini görmeli"
+echo "== yeni düğümler onay beklemeli, eş görmemeli"
+A_ID=$(pending_id $A_API)
+B_ID=$(pending_id $B_API)
+sleep 1
+for api in $A_API $B_API; do
+  [ "$(status $api | jqf "len(d.get('peers') or [])")" = 0 ] || fail "$api onaylanmadan eş gördü"
+done
+pending=$(curl -fsS "$CP/api/v1/mesh/nodes" -H "Authorization: Bearer $TOKEN" | \
+  jqf "sorted(n['node_id'] for n in d['nodes'] if not n['approved']) if d['require_approval'] else 'onay kapalı'")
+[ "$pending" = "$(python3 -c "import sys; print(sorted(sys.argv[1:]))" "$A_ID" "$B_ID")" ] || fail "onay bekleyen listesi yanlış: $pending"
+grep -q "waiting for approval" "$WORK/meshd-a.log" || fail "meshd onay beklediğini yazmadı"
+"$WORK/meshctl" -addr "$A_API" status | grep -q "ONAY BEKLİYOR" || fail "meshctl onay beklediğini göstermedi"
+curl -fsS "http://$A_API/metrics" | grep -q '^uzakmesh_pending_approval 1$' || fail "/metrics onay beklediğini vermedi"
+# Düğüm token'ı kendini onaylayamaz (yalnız panel kullanıcısı)
+NOAUTH_CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$CP/api/v1/mesh/nodes/$A_ID/approve")
+[ "$NOAUTH_CODE" = 401 ] || fail "token'sız onay $NOAUTH_CODE döndü"
+mesh_approve "$A_ID" approve
+mesh_approve "$B_ID" approve
+
+echo "== onaylanan iki düğüm birbirini görmeli"
 for _ in $(seq 100); do
   pa=$(status $A_API | jqf "len(d.get('peers') or [])" 2>/dev/null || echo 0)
   pb=$(status $B_API | jqf "len(d.get('peers') or [])" 2>/dev/null || echo 0)
@@ -158,8 +197,6 @@ grep -q '^uzakmesh_peers 1$' "$WORK/metrics.txt" || fail "/metrics eş sayısın
 grep -q '^uzakmesh_control_connected 1$' "$WORK/metrics.txt" || fail "/metrics control bağlantısını vermedi"
 
 echo "== ACL: yalnız tcp/22 -> ping düşmeli"
-TOKEN=$(curl -fsS -X POST "http://127.0.0.1:${CP_PORT}/api/v1/auth/login" -H 'Content-Type: application/json' \
-  -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" | jqf "d['access_token']")
 policy() {
   curl -fsS -X POST "http://127.0.0.1:${CP_PORT}/api/v1/policy" -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' -d "$1" >/dev/null
@@ -172,7 +209,6 @@ dropped=$(status $B_API | jqf "d['filter']['dropped']")
 echo "B filtresi $dropped paket düşürdü"
 
 echo "== Etiket ACL'si: yalnız tag:ops -> tag:server; A ops değil, B'yi görmemeli"
-B_ID=$(status $B_API | jqf "d['control']['node_id']")
 curl -fsS -X PUT "http://127.0.0.1:${CP_PORT}/api/v1/nodes/${B_ID}/tags" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"tags":["server"]}' >/dev/null
 policy '{"rules":[{"action":"accept","src":["tag:ops"],"dst":["tag:server"]}]}'
@@ -183,6 +219,12 @@ for _ in $(seq 30); do pa=$(status $A_API | jqf "len(d.get('peers') or [])"); [ 
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:${CP_PORT}/api/v1/policy" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"rules":[{"action":"accept","src":["e2e-a"],"dst":["*"]}]}')
 [ "$code" = 400 ] || fail "düğüm adıyla kural kabul edildi ($code)"
+
+echo "== Boş ACL hiçbir şeye izin vermemeli"
+policy '{"rules":[]}'
+pa=1
+for _ in $(seq 30); do pa=$(status $A_API | jqf "len(d.get('peers') or [])"); [ "$pa" = 0 ] && break; sleep 0.2; done
+[ "$pa" = 0 ] || fail "boş ACL'de A hâlâ B'yi görüyor"
 
 echo "== ACL geri alındı -> ping yeniden geçmeli"
 policy '{"rules":[{"action":"accept","src":["*"],"dst":["*"]}]}'
@@ -203,6 +245,17 @@ done
 echo "A -> B yolu (control plane'e göre): $path"
 code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${CP_PORT}/api/v1/mesh/paths")
 [ "$code" = 401 ] || fail "/mesh/paths kimliksiz $code döndü"
+
+echo "== B'nin onayı geri alındı -> A B'yi görmemeli, yeniden onayla ping geçmeli"
+mesh_approve "$B_ID" revoke
+pa=1
+for _ in $(seq 30); do pa=$(status $A_API | jqf "len(d.get('peers') or [])"); [ "$pa" = 0 ] && break; sleep 0.2; done
+[ "$pa" = 0 ] || fail "onayı geri alınan B hâlâ A'nın eşi"
+pending_id $B_API >/dev/null
+mesh_approve "$B_ID" approve
+ok=False
+for _ in $(seq 30); do ok=$(ping_ok $A_API "$B_IP"); [ "$ok" = True ] && break; sleep 0.5; done
+[ "$ok" = True ] || fail "yeniden onaydan sonra ping geçmedi"
 
 echo "== DERP tanımadığı anahtarı reddetmeli"
 grep -q "Relaying only for nodes the control plane knows" "$WORK/derp.log" || fail "DERP doğrulaması açık değil"
@@ -238,6 +291,7 @@ JSON
   sudo -n sh -c 'echo $$ > "$1"; exec env UZEK_ENROLLMENT_KEY="$2" "$3" -config "$4" >"$5" 2>&1' sh \
     "$WORK/c.pid" "$ENROLL_KEY" "$WORK/meshd" "$WORK/c.json" "$WORK/meshd-c.log" &
   C_API=127.0.0.1:18183
+  mesh_approve "$(pending_id $C_API)" approve
   pc=0
   for _ in $(seq 100); do
     pc=$(status $C_API | jqf "len(d.get('peers') or [])" 2>/dev/null || echo 0)
@@ -289,6 +343,7 @@ if [ "${E2E_SYSTEMD:-0}" = 1 ]; then
 }
 JSON
   sudo -n systemctl start uzakmesh
+  mesh_approve "$(pending_id $D_API)" approve
   pc=0
   for _ in $(seq 100); do
     pc=$(status $D_API | jqf "len(d.get('peers') or [])" 2>/dev/null || echo 0)

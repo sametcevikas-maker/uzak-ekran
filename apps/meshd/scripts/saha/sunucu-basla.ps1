@@ -75,7 +75,7 @@ foreach ($m in 'control-plane', 'derp') {
     $ok = $false
     for ($try = 1; $try -le 3 -and -not $ok; $try++) {
         Push-Location (Join-Path $Repo "apps\$m")
-        $res = & go build -trimpath -ldflags '-s -w' -o (Join-Path $bin $m) ./main.go 2>&1
+        $res = & go build -trimpath -ldflags '-s -w' -o (Join-Path $bin $m) . 2>&1
         $ok = ($LASTEXITCODE -eq 0)
         Pop-Location
         if (-not $ok) { Note "derleme $m deneme $try basarisiz: $(($res | Select-Object -Last 5) -join ' | ')" }
@@ -92,6 +92,8 @@ foreach ($c in 'uzek-saha-control-plane', 'uzek-saha-derp') { docker rm -f $c 2>
 docker network inspect uzek-mesh-saha 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { docker network create uzek-mesh-saha 2>&1 | ForEach-Object { Note $_ } }
 
+# Saha testi kendi iki PC'mizle: dugumler panel onayi beklemeden katilir
+# (onay akisi e2e-control.sh'de sinaniyor).
 function RunCp([string]$h) {
     $p = if ($h) { "${h}:${HttpPort}:8080" } else { "${HttpPort}:8080" }
     docker run -d --name uzek-saha-control-plane --network uzek-mesh-saha --network-alias control-plane `
@@ -99,7 +101,7 @@ function RunCp([string]$h) {
         -e CONFIG_PATH=/app/config.yaml -e GIN_MODE=release `
         -e "UZEK_ADMIN_EMAIL=$($g.admin_email)" -e "UZEK_ADMIN_PASSWORD=$($g.admin_password)" `
         -e "UZEK_JWT_SECRET=$($g.jwt_secret)" -e "UZEK_ENROLLMENT_KEY=$($g.enrollment_key)" `
-        -e "UZEK_DERP_VERIFY_KEY=$($g.derp_verify_key)" `
+        -e "UZEK_DERP_VERIFY_KEY=$($g.derp_verify_key)" -e UZEK_MESH_AUTO_APPROVE=true `
         --health-cmd 'wget -q -O- http://127.0.0.1:8080/healthz' `
         --entrypoint /saha/control-plane $CpImage -config /app/config.yaml 2>&1
 }

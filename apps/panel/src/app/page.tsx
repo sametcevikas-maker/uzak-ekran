@@ -5,6 +5,7 @@ import { login, AuthError } from '@/lib/auth';
 import { useAppStore } from '@/store';
 import { useSocket } from '@/components/SocketProvider';
 import { useComputerList } from '@/hooks/useComputerList';
+import { useMeshAccess } from '@/hooks/useMeshAccess';
 import { Sidebar } from '@/components/Sidebar';
 import { ComputerGrid } from '@/components/ComputerGrid';
 import { ConnectionModal } from '@/components/ConnectionModal';
@@ -15,6 +16,7 @@ import { ScreenshotPanel } from '@/components/ScreenshotPanel';
 import { Toolbar } from '@/components/Toolbar';
 import { InviteModal } from '@/components/InviteModal';
 import { SynergyView } from '@/components/SynergyView';
+import { MeshAccessPanel } from '@/components/MeshAccessPanel';
 import { MeshView } from '@/components/MeshView';
 import { Loader2, LogOut } from 'lucide-react';
 
@@ -32,6 +34,7 @@ export default function Dashboard() {
   // SocketProvider opens (and keeps) the control plane socket while signed in.
   const { connected: socketConnected } = useSocket();
   useComputerList();
+  useMeshAccess();
 
   if (!auth.authenticated) {
     return <AuthScreen />;
@@ -96,7 +99,12 @@ export default function Dashboard() {
           {activeView === 'clipboard' && <ClipboardPanel />}
           {activeView === 'screenshots' && <ScreenshotPanel />}
           {activeView === 'synergy' && <SynergyView />}
-          {activeView === 'mesh' && <MeshView />}
+          {activeView === 'mesh' && (
+            <div className="space-y-6">
+              <MeshAccessPanel />
+              <MeshView />
+            </div>
+          )}
         </main>
       </div>
 

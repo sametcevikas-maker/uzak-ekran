@@ -165,3 +165,19 @@ func TestPathReportsMeshDisabled(t *testing.T) {
 		t.Fatalf("disabled paths: %d %+v", st, res)
 	}
 }
+
+func TestPathReportsNeedApproval(t *testing.T) {
+	env := newTestEnvOpts(t, envOpts{})
+	ta := env.addNode("a")
+	ka := newKey()
+	env.login(ta, ka, nil)
+	if st, code := env.post("/api/v1/mesh/status", ta, StatusReport{NodeKey: ka}, nil); st != 403 || code != "not_approved" {
+		t.Fatalf("pending node report: %d %s", st, code)
+	}
+	if st, _ := env.post("/api/v1/mesh/nodes/a/approve", env.userToken(), nil, nil); st != 200 {
+		t.Fatal(st)
+	}
+	if st, code := env.post("/api/v1/mesh/status", ta, StatusReport{NodeKey: ka}, nil); st != 200 {
+		t.Fatalf("approved node report: %d %s", st, code)
+	}
+}

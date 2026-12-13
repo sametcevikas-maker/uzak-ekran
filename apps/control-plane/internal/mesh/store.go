@@ -31,6 +31,8 @@ var (
 	ErrBadRequest   = errors.New("bad request")
 	ErrRateLimited  = errors.New("too many requests")
 	ErrMeshDisabled = errors.New("mesh VPN is disabled on this control plane")
+	ErrNotInMesh    = errors.New("node has not logged in to the mesh yet")
+	ErrNotApproved  = errors.New("node waits for approval in the panel")
 )
 
 // Limits on what a node may report and how often.
@@ -48,6 +50,11 @@ type NodeMeta struct {
 	Name     string
 	Hostname string
 	Tags     []string
+	// Identity is the public key the node enrolled with. An approval is
+	// tied to it: a node that enrolls again under the same ID with another
+	// key (for example after a control plane restart emptied the registry)
+	// waits for approval again.
+	Identity string
 }
 
 // Options configures a Store.
@@ -67,6 +74,11 @@ type Options struct {
 	Lookup func(nodeID string) (NodeMeta, bool)
 	// Rules returns the current ACL.
 	Rules func() []config.ACLRule
+	// AutoApprove lets every enrolled node into the mesh on its first
+	// login. Otherwise a panel user approves each node (Approve); until
+	// then it gets its address but no peers, no packet filter entries on
+	// other nodes and no DERP relay.
+	AutoApprove bool
 	// DERPMap returns the relay map.
 	DERPMap func() *DERPMap
 	// RequestRate limits each node's login and poll requests (per second;
@@ -94,6 +106,12 @@ type entry struct {
 	// loaded from the state file only reserve the address and keys).
 	loggedIn   bool
 	lastEPBump time.Time
+	// approved: a panel user (or AutoApprove) let the node into the mesh,
+	// while its registry identity was approvedIdentity.
+	approved         bool
+	approvedAt       time.Time
+	approvedBy       string
+	approvedIdentity string
 }
 
 // Store holds the mesh state of every node.
@@ -165,11 +183,15 @@ func NewStore(opts Options) (*Store, error) {
 
 // persisted is one node in the state file.
 type persisted struct {
-	NodeID    string    `json:"node_id"`
-	IPv4      string    `json:"ipv4"`
-	NodeKey   string    `json:"node_key"`
-	DiscoKey  string    `json:"disco_key"`
-	KeyExpiry time.Time `json:"key_expiry"`
+	NodeID           string     `json:"node_id"`
+	IPv4             string     `json:"ipv4"`
+	NodeKey          string     `json:"node_key"`
+	DiscoKey         string     `json:"disco_key"`
+	KeyExpiry        time.Time  `json:"key_expiry"`
+	Approved         bool       `json:"approved,omitempty"`
+	ApprovedAt       *time.Time `json:"approved_at,omitempty"`
+	ApprovedBy       string     `json:"approved_by,omitempty"`
+	ApprovedIdentity string     `json:"approved_identity,omitempty"`
 }
 
 func (s *Store) load() error {
@@ -196,7 +218,11 @@ func (s *Store) load() error {
 			continue
 		}
 		s.alloc.used[ip] = p.NodeID
-		e := &entry{nodeID: p.NodeID, v4: ip, v6: s.alloc.ipv6For(ip), nodeKey: p.NodeKey, discoKey: p.DiscoKey, keyExpiry: p.KeyExpiry}
+		e := &entry{nodeID: p.NodeID, v4: ip, v6: s.alloc.ipv6For(ip), nodeKey: p.NodeKey, discoKey: p.DiscoKey, keyExpiry: p.KeyExpiry,
+			approved: p.Approved, approvedBy: p.ApprovedBy, approvedIdentity: p.ApprovedIdentity}
+		if p.ApprovedAt != nil {
+			e.approvedAt = *p.ApprovedAt
+		}
 		s.nodes[p.NodeID] = e
 		if p.NodeKey != "" {
 			s.byKey[p.NodeKey] = p.NodeID
@@ -222,7 +248,12 @@ func (s *Store) writeState() error {
 	}
 	list := make([]persisted, 0, len(s.nodes))
 	for _, e := range s.nodes {
-		list = append(list, persisted{NodeID: e.nodeID, IPv4: e.v4.String(), NodeKey: e.nodeKey, DiscoKey: e.discoKey, KeyExpiry: e.keyExpiry})
+		p := persisted{NodeID: e.nodeID, IPv4: e.v4.String(), NodeKey: e.nodeKey, DiscoKey: e.discoKey, KeyExpiry: e.keyExpiry}
+		if e.approved {
+			at := e.approvedAt
+			p.Approved, p.ApprovedAt, p.ApprovedBy, p.ApprovedIdentity = true, &at, e.approvedBy, e.approvedIdentity
+		}
+		list = append(list, p)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].NodeID < list[j].NodeID })
 	data, err := json.MarshalIndent(list, "", "  ")
@@ -329,7 +360,8 @@ func (s *Store) expiredLocked(e *entry) bool {
 
 // Login records a node's keys and endpoints and returns its network map.
 func (s *Store) Login(nodeID string, req LoginRequest) (*NetMap, error) {
-	if _, ok := s.opts.Lookup(nodeID); !ok {
+	meta, ok := s.opts.Lookup(nodeID)
+	if !ok {
 		return nil, ErrNodeUnknown
 	}
 	if err := parseKey(req.NodeKey); err != nil {
@@ -404,6 +436,10 @@ func (s *Store) Login(nodeID string, req LoginRequest) (*NetMap, error) {
 	e.homeDERP = req.HomeDERP
 	e.lastSeen = now
 	e.loggedIn = true
+	if s.opts.AutoApprove && !approvedFor(e, meta) {
+		e.approved, e.approvedAt, e.approvedBy, e.approvedIdentity = true, now, "auto", meta.Identity
+		identityChanged = true
+	}
 	if identityChanged {
 		s.saveLocked()
 	}
@@ -500,10 +536,79 @@ func (s *Store) Verify(nodeKey string) VerifyResponse {
 	if expired {
 		return VerifyResponse{}
 	}
-	if _, ok := s.opts.Lookup(id); !ok {
+	meta, ok := s.opts.Lookup(id)
+	if !ok {
+		return VerifyResponse{}
+	}
+	s.mu.Lock()
+	approved := s.nodes[id] == e && approvedFor(e, meta)
+	s.mu.Unlock()
+	if !approved {
 		return VerifyResponse{}
 	}
 	return VerifyResponse{Allowed: true, NodeID: id}
+}
+
+// approvedFor reports whether e may use the mesh: it was approved while
+// the registry knew it under its current identity.
+func approvedFor(e *entry, meta NodeMeta) bool {
+	return e.approved && e.approvedIdentity == meta.Identity
+}
+
+// RequiresApproval reports whether new nodes wait for a panel user.
+func (s *Store) RequiresApproval() bool { return !s.opts.AutoApprove }
+
+// IsApproved reports whether a node may use the mesh now.
+func (s *Store) IsApproved(nodeID string) bool {
+	meta, ok := s.opts.Lookup(nodeID)
+	if !ok {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.nodes[nodeID]
+	return ok && approvedFor(e, meta)
+}
+
+// Approve lets a node into the mesh: from the next map on it gets peers
+// (as the ACL allows) and other nodes see it. by names the panel user.
+func (s *Store) Approve(nodeID, by string) error {
+	meta, ok := s.opts.Lookup(nodeID)
+	if !ok {
+		return ErrNodeUnknown
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.nodes[nodeID]
+	if !ok {
+		return ErrNotInMesh
+	}
+	if approvedFor(e, meta) {
+		return nil
+	}
+	e.approved, e.approvedAt, e.approvedBy, e.approvedIdentity = true, s.opts.Now(), by, meta.Identity
+	s.saveLocked()
+	s.bumpLocked()
+	return nil
+}
+
+// Revoke takes a node's approval back: it loses its peers and the other
+// nodes drop it with their next map. It keeps its address and keys, so
+// approving it again restores it.
+func (s *Store) Revoke(nodeID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.nodes[nodeID]
+	if !ok {
+		return ErrNotInMesh
+	}
+	if !e.approved {
+		return nil
+	}
+	e.approved, e.approvedAt, e.approvedBy, e.approvedIdentity = false, time.Time{}, "", ""
+	s.saveLocked()
+	s.bumpLocked()
+	return nil
 }
 
 // NodeStatus is a node's mesh state for the management API.
@@ -520,6 +625,14 @@ type NodeStatus struct {
 	LastSeen  time.Time `json:"last_seen"`
 	KeyExpiry time.Time `json:"key_expiry"`
 	Expired   bool      `json:"key_expired"`
+	// Approved: the node may use the mesh. A node that is not approved
+	// has an address but no peers.
+	Approved   bool       `json:"approved"`
+	ApprovedAt *time.Time `json:"approved_at,omitempty"`
+	ApprovedBy string     `json:"approved_by,omitempty"`
+	// IdentityChanged: the node was approved, but has since enrolled
+	// again with another key, so it waits for approval again.
+	IdentityChanged bool `json:"identity_changed,omitempty"`
 }
 
 // List returns every node's mesh state, sorted by address.
@@ -535,6 +648,12 @@ func (s *Store) List() []NodeStatus {
 	out := make([]NodeStatus, 0, len(entries))
 	for _, e := range entries {
 		meta, _ := s.opts.Lookup(e.nodeID)
+		approved := approvedFor(&e, meta)
+		var approvedAt *time.Time
+		if approved {
+			at := e.approvedAt
+			approvedAt = &at
+		}
 		out = append(out, NodeStatus{
 			NodeID:    e.nodeID,
 			Name:      meta.Name,
@@ -548,6 +667,11 @@ func (s *Store) List() []NodeStatus {
 			LastSeen:  e.lastSeen,
 			KeyExpiry: e.keyExpiry,
 			Expired:   !now.Before(e.keyExpiry),
+
+			Approved:        approved,
+			ApprovedAt:      approvedAt,
+			ApprovedBy:      map[bool]string{true: e.approvedBy}[approved],
+			IdentityChanged: e.approved && !approved,
 		})
 	}
 	return out
@@ -558,7 +682,7 @@ func (e *entry) prefixes() []string {
 }
 
 // peerEntries returns the entries that can be peers (logged in, known to
-// the registry) with their ACL view, sorted by address.
+// the registry, approved) with their ACL view, sorted by address.
 func (s *Store) peerEntries() ([]*entry, []*aclNode) {
 	es := make([]*entry, 0, len(s.nodes))
 	for _, e := range s.nodes {
@@ -571,7 +695,7 @@ func (s *Store) peerEntries() ([]*entry, []*aclNode) {
 	var nodes []*aclNode
 	for _, e := range es {
 		meta, ok := s.opts.Lookup(e.nodeID)
-		if !ok {
+		if !ok || !approvedFor(e, meta) {
 			continue
 		}
 		keep = append(keep, e)
@@ -611,6 +735,12 @@ func (s *Store) netmapLocked(self *entry) *NetMap {
 		Peers:        []PeerNode{},
 		DERPMap:      s.opts.DERPMap(),
 		PacketFilter: filter,
+	}
+	if !approvedFor(self, meta) {
+		// Waiting for a panel user: no peers, nothing let in.
+		nm.Self.PendingApproval = true
+		nm.PacketFilter = []FilterRule{}
+		return nm
 	}
 	entries, nodes := s.peerEntries()
 	for i, e := range entries {

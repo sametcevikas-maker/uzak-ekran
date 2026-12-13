@@ -170,6 +170,8 @@ func printStatus(w io.Writer, st *status, now time.Time) {
 			if cs.LastError != "" {
 				state += ": " + clean(cs.LastError)
 			}
+		} else if cs.PendingApproval {
+			state = "bağlı, ONAY BEKLİYOR"
 		}
 		fmt.Fprintf(w, "Control:   %s (harita %d", state, cs.MapVersion)
 		if !cs.KeyExpiry.IsZero() {
@@ -193,6 +195,10 @@ func printStatus(w io.Writer, st *status, now time.Time) {
 	}
 	if st.Filter != nil {
 		fmt.Fprintf(w, "Filtre:    %d kabul, %d düşürüldü\n", st.Filter.Accepted, st.Filter.Dropped)
+	}
+	if st.Control != nil && st.Control.PendingApproval {
+		fmt.Fprintln(w, "\nBu düğüm henüz onaylanmadı: panelde Mesh Ağı sayfasından onaylayın. Onaylanana kadar tünel kapalı.")
+		return
 	}
 	if len(st.Peers) == 0 {
 		fmt.Fprintln(w, "\nEş yok (ACL bu düğüme hiçbir eş göstermiyor olabilir).")

@@ -52,6 +52,9 @@ type SelfNode struct {
 	Addresses []string  `json:"addresses"`
 	NodeKey   string    `json:"node_key"`
 	KeyExpiry time.Time `json:"key_expiry"`
+	// PendingApproval: a panel user has not let this node into the mesh
+	// yet. The map then has no peers and meshd keeps its engine stopped.
+	PendingApproval bool `json:"pending_approval,omitempty"`
 }
 
 // PeerNode is a peer the node may talk to.

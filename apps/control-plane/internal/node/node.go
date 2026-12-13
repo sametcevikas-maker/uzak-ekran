@@ -131,6 +131,17 @@ func (r *Registry) Meta(nodeID string) (name, hostname string, tags []string, ok
 	return n.Name, n.Hostname, append([]string(nil), n.Tags...), true
 }
 
+// PublicKey returns the public key a node enrolled with.
+func (r *Registry) PublicKey(nodeID string) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	n, ok := r.nodes[nodeID]
+	if !ok {
+		return "", false
+	}
+	return n.PublicKey, true
+}
+
 func NewRegistry(log *zap.SugaredLogger) *Registry {
 	return &Registry{
 		nodes:    make(map[string]*Node),

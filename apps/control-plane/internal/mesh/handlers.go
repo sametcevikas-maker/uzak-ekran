@@ -40,6 +40,8 @@ const maxBody = 64 << 10
 //	POST /mesh/poll          node token: long poll for a newer map
 //	POST /mesh/derp/verify   DERP servers (verify key)
 //	GET  /mesh/nodes         panel users: every node's mesh state
+//	POST /mesh/nodes/:id/approve  panel users: let a node into the mesh
+//	POST /mesh/nodes/:id/revoke   panel users: take the approval back
 //	POST /mesh/status        node token: path report (report.go)
 //	GET  /mesh/paths         panel users: every node's paths (report.go)
 func RegisterRoutes(g *gin.RouterGroup, o HandlerOptions) {
@@ -56,10 +58,53 @@ func RegisterRoutes(g *gin.RouterGroup, o HandlerOptions) {
 
 	users := g.Group("/mesh", o.AuthMgr.GinMiddleware(), auth.RequireKind(auth.KindUser))
 	users.GET("/nodes", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"nodes": o.Store.List()})
+		c.JSON(http.StatusOK, gin.H{"nodes": o.Store.List(), "require_approval": o.Store.RequiresApproval()})
 	})
-
+	users.POST("/nodes/:id/approve", approvalHandler(o, true))
+	users.POST("/nodes/:id/revoke", approvalHandler(o, false))
 	registerReportRoutes(g, o)
+}
+
+func userEmail(c *gin.Context) string {
+	v, _ := c.Get(auth.CtxClaims)
+	if claims, ok := v.(*auth.Claims); ok {
+		return claims.Email
+	}
+	return ""
+}
+
+// approvalHandler approves a node (approve) or takes its approval back.
+func approvalHandler(o HandlerOptions, approve bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, by := c.Param("id"), userEmail(c)
+		var err error
+		if approve {
+			err = o.Store.Approve(id, by)
+		} else {
+			err = o.Store.Revoke(id)
+		}
+		if errors.Is(err, ErrNodeUnknown) {
+			// Not 401: the panel would take that for its own session.
+			c.JSON(http.StatusNotFound, gin.H{"error": "node is not registered", "code": "node_unknown"})
+			return
+		}
+		if err != nil {
+			writeError(c, err)
+			return
+		}
+		if approve {
+			o.Log.Infow("Mesh node approved", "node_id", id, "by", by)
+		} else {
+			o.Log.Infow("Mesh node approval revoked", "node_id", id, "by", by)
+		}
+		for _, n := range o.Store.List() {
+			if n.NodeID == id {
+				c.JSON(http.StatusOK, n)
+				return
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"node_id": id, "approved": approve})
+	}
 }
 
 func nodeID(c *gin.Context) string {
@@ -79,6 +124,10 @@ func writeError(c *gin.Context, err error) {
 		status, code = http.StatusBadRequest, "bad_request"
 	case errors.Is(err, ErrNodeUnknown):
 		status, code = http.StatusUnauthorized, "node_unknown"
+	case errors.Is(err, ErrNotInMesh):
+		status, code = http.StatusNotFound, "not_in_mesh"
+	case errors.Is(err, ErrNotApproved):
+		status, code = http.StatusForbidden, "not_approved"
 	case errors.Is(err, ErrNotLoggedIn):
 		status, code = http.StatusPreconditionFailed, "login_required"
 	case errors.Is(err, ErrKeyInUse):
@@ -138,7 +187,11 @@ func loginHandler(o HandlerOptions) gin.HandlerFunc {
 			writeError(c, err)
 			return
 		}
-		o.Log.Infow("Mesh login", "node_id", id, "addresses", nm.Self.Addresses, "peers", len(nm.Peers))
+		if nm.Self.PendingApproval {
+			o.Log.Infow("Mesh login, waiting for approval in the panel", "node_id", id, "addresses", nm.Self.Addresses)
+		} else {
+			o.Log.Infow("Mesh login", "node_id", id, "addresses", nm.Self.Addresses, "peers", len(nm.Peers))
+		}
 		c.JSON(http.StatusOK, nm)
 	}
 }

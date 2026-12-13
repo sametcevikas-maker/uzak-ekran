@@ -13,9 +13,20 @@ func aclN(id string, v4 string, tags ...string) *aclNode {
 	return &aclNode{ID: id, Name: id, Tags: tags, Addrs: []netip.Addr{a}}
 }
 
-func TestCompileFilterNoRulesAcceptsAll(t *testing.T) {
+func TestNoRulesAllowNothing(t *testing.T) {
+	a, b := aclN("a", "100.64.0.1"), aclN("b", "100.64.0.2")
+	nodes := []*aclNode{a, b}
+	if f := compileFilter(nil, nodes, a); f == nil || len(f) != 0 {
+		t.Fatalf("filter with no rules: %+v", f)
+	}
+	if v := compilePolicy([]config.ACLRule{}, nodes); v.related("a", "b") {
+		t.Fatal("nodes are peers without any rule")
+	}
+}
+
+func TestAllowAllRule(t *testing.T) {
 	n := aclN("a", "100.64.0.1")
-	f := compileFilter(nil, []*aclNode{n}, n)
+	f := compileFilter([]config.ACLRule{{Action: "accept", Src: []string{"*"}, Dst: []string{"*"}}}, []*aclNode{n}, n)
 	if len(f) != 1 || f[0].Action != "accept" || !slices.Equal(f[0].Src, []string{"0.0.0.0/0", "::/0"}) {
 		t.Fatalf("got %+v", f)
 	}

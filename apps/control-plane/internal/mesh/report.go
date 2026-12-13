@@ -138,7 +138,8 @@ func NewReports(s *Store) *Reports {
 // the given peer keys to node IDs; unknown keys and the node's own key are
 // left out.
 func (s *Store) resolvePeerKeys(nodeID, nodeKey string, keys []string) (map[string]string, error) {
-	if _, ok := s.opts.Lookup(nodeID); !ok {
+	meta, ok := s.opts.Lookup(nodeID)
+	if !ok {
 		return nil, ErrNodeUnknown
 	}
 	s.mu.Lock()
@@ -146,6 +147,10 @@ func (s *Store) resolvePeerKeys(nodeID, nodeKey string, keys []string) (map[stri
 	e, ok := s.nodes[nodeID]
 	if !ok || !e.loggedIn || e.nodeKey != nodeKey {
 		return nil, ErrNotLoggedIn
+	}
+	if !approvedFor(e, meta) {
+		// A node that is not in the mesh has no paths to report.
+		return nil, ErrNotApproved
 	}
 	out := make(map[string]string, len(keys))
 	for _, k := range keys {
