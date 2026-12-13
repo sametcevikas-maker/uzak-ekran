@@ -392,15 +392,6 @@ func TestMeshDisabledAndRateLimit(t *testing.T) {
 	}
 }
 
-func (e *testEnv) userToken() string {
-	e.t.Helper()
-	pair, err := e.auth.GenerateUserToken(&auth.User{ID: "u1", Email: "admin@test", Role: "admin"})
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	return pair.AccessToken
-}
-
 func (e *testEnv) meshNodes(token string) (map[string]NodeStatus, bool) {
 	e.t.Helper()
 	req, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/mesh/nodes", nil)
@@ -461,7 +452,7 @@ func TestNewNodesWaitForApproval(t *testing.T) {
 
 	// Approving A alone gives nobody a peer.
 	var ns NodeStatus
-	if st, _ := env.post("/api/v1/mesh/nodes/a/approve", user, nil, &ns); st != 200 || !ns.Approved || ns.ApprovedBy != "admin@test" || ns.ApprovedAt == nil {
+	if st, _ := env.post("/api/v1/mesh/nodes/a/approve", user, nil, &ns); st != 200 || !ns.Approved || ns.ApprovedBy != "u@x" || ns.ApprovedAt == nil {
 		t.Fatalf("approve a: %d %+v", st, ns)
 	}
 	if !env.store.Verify(ka).Allowed {

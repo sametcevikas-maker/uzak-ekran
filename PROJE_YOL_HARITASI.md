@@ -81,12 +81,12 @@ macOS ajanları ayrıca 4-6 hafta sürer.
 | Windows ajanı: video kodlama (VP8/libvpx, BGRA→I420, video kaynağı) | 31 | ✅ |
 | Windows ajanı: mesh (meshd denetimi, token, gömülü paket) | 17 | ✅ |
 | Windows ajanı: genel (control plane token'ı, uzak girdi, SDP PLI/FIR) | 19 | ✅ |
-| Panel: Jest (Synergy bileşenleri, Socket.IO/WebRTC sağlayıcıları, uzak girdi, Mesh Ağı onay sayfası) | 135 | ✅ |
+| Panel: Jest (Synergy bileşenleri, Socket.IO/WebRTC sağlayıcıları, uzak girdi, mesh yolları, Mesh Ağı onay sayfası) | 150 | ✅ |
 | Panel: Node testleri (dosya 17, pano 7, düzen 12) | 36 | ✅ |
-| Control plane (Go): `auth`, `node`, `mesh` (adres havuzu, ACL, login/poll, düğüm onayı, DERP doğrulama), ajan WebSocket yazma kilidi | 35 test fonksiyonu | ✅ |
+| Control plane (Go): `auth`, `node`, `mesh` (adres havuzu, ACL, login/poll, düğüm onayı, DERP doğrulama, yol raporları), ajan WebSocket yazma kilidi | 39 test fonksiyonu | ✅ |
 | DERP (Go): anahtar, STUN, röle sunucusu | 16 test fonksiyonu | ✅ |
-| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi, `meshctl` | 38 test fonksiyonu | ✅ (biri ara sıra düşüyor, [Bilinen sorunlar](#bilinen-sorunlar) 6) |
-| Mesh uçtan uca, Linux: control plane + DERP + iki meshd (gerçek ikili dosyalar, TUN, systemd paketi) | `apps/meshd/scripts/e2e-control.sh` | ✅ |
+| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi, yol raporu, `meshctl` | 41 test fonksiyonu | ✅ (biri ara sıra düşüyor, [Bilinen sorunlar](#bilinen-sorunlar) 6) |
+| Mesh uçtan uca, Linux: control plane + DERP + iki meshd (gerçek ikili dosyalar, TUN, systemd paketi, düğüm onayı, panel yol API'si) | `apps/meshd/scripts/e2e-control.sh` | ✅ |
 | Mesh uçtan uca, Windows: Wintun bağdaştırıcısı (CI "Mesh Windows E2E") | `apps/meshd/scripts/e2e-windows.ps1` | ✅ |
 | Windows ajan paketi (meshd + wintun gömülü tek dosya, CI "Agent Package") | `paketle.ps1` + gömülü paket testi | ✅ |
 | Docker imajları (control-plane, derp, panel) + panel duman testi | Build | ✅ |
@@ -284,7 +284,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 | **1.3** | **P2P bağlantı yöneticisi**: ICE/STUN, NAT traversal, DERP fallback | Direct → Relay → Failed state machine | ✅ meshd magicbind: STUN, imzalı disco ping + CallMeMaybe ile NAT delme, DERP yedeği, WireGuard bekçisi; DERP sunucusu gerçek röle. Saha testinde (ev ağı ↔ telefon hotspot'u) NAT delindi; Tailscale IPv6 aralığı aday dışı bırakıldı, ağ arayüzü değişince çalışan yol artık sıfırlanmıyor |
 | **1.4** | **Key rotation & session management** | Periodic rekey, seamless handover | ✅ WireGuard oturum yenileme (2 dk) wireguard-go'dan; yol değişiminde oturum kopmuyor. Düğüm anahtarları 90 günde sona erer, meshd süresi dolmadan kendisi döndürür; control plane anahtar ve adresleri yeniden başlatmada korur |
 | **1.5** | **ACL/Tailnet policy engine** | Tag-based ACL, subnet routers, exit nodes | 🟡 Etiket/düğüm/CIDR kurallı ACL control plane'de derlenir, meshd alıcı tarafta durum takipli paket filtresiyle uygular; etiketleri yalnız yönetici atar. Kurallar yalnız panelde onaylanmış düğümlere uygulanır, boş ACL hiçbir şeye izin vermez. Subnet router ve exit node yok |
-| **1.6** | **Health metrics & telemetry** (OpenTelemetry) | Latency, bandwidth, packet loss, connection type | ✅ meshd Prometheus `/metrics` (eş başına yol doğrudan/DERP, gecikme, bayt, el sıkışma; DERP ve control bağlantısı, filtre sayaçları) ve `meshctl status`; control plane OpenTelemetry + `/metrics`. Paket kaybı ölçülmüyor |
+| **1.6** | **Health metrics & telemetry** (OpenTelemetry) | Latency, bandwidth, packet loss, connection type | ✅ meshd Prometheus `/metrics` (eş başına yol doğrudan/DERP, gecikme, bayt, el sıkışma; DERP ve control bağlantısı, filtre sayaçları) ve `meshctl status`; control plane OpenTelemetry + `/metrics`. meshd yol raporunu control plane'e gönderir, panelin "Mesh Ağı" sayfası her bilgisayar çiftinin yolunu (doğrudan/DERP), gecikmeyi ve son el sıkışmayı gösterir. Paket kaybı ölçülmüyor |
 | **1.7** | **Multi-platform build & packaging** | `.msi`, `.deb`, `.rpm`, `.pkg`, `.tar.gz` | 🟡 Windows: tek dosya ajan zip'i, meshd + wintun gömülü (`paketle.ps1`, CI artifact). Linux/macOS: `.tar.gz` + systemd servisi + `kur.sh` (CI'da servis olarak kurulup deneniyor). msi/deb/rpm/pkg ve imzalama yok |
 
 **Kritik Başarı Kriterleri:** (12 Aralık saha testi, iki Windows PC)

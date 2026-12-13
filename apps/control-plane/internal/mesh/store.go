@@ -32,6 +32,7 @@ var (
 	ErrRateLimited  = errors.New("too many requests")
 	ErrMeshDisabled = errors.New("mesh VPN is disabled on this control plane")
 	ErrNotInMesh    = errors.New("node has not logged in to the mesh yet")
+	ErrNotApproved  = errors.New("node waits for approval in the panel")
 )
 
 // Limits on what a node may report and how often.

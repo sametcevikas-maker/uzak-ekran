@@ -119,6 +119,12 @@ EŞ    ADRES        YOL                       GECİKME  SON EL SIKIŞMA  ALINAN 
 pc2   100.64.0.2   doğrudan 203.0.113.7:41641  12.3 ms  8 sn önce       1.2 MB   340.0 KB
 ```
 
+Control plane'e bağlı meshd aynı yol bilgisini 15 saniyede bir ve bir yol değişince
+(en sık 3 sn'de bir) `POST /api/v1/mesh/status` ile bildirir: her eş için yol, doğrudan
+adres, gecikme, son el sıkışma, trafik ve DERP bağlantıları. Panel bunu
+`GET /api/v1/mesh/paths` üzerinden "Mesh Ağı" sayfasında gösterir. Rapor yalnız gösterim
+içindir; bu ucu bilmeyen eski bir control plane'e meshd 30 dakikada bir yeniden sorar.
+
 `meshctl ping <ip>`, `meshctl metrics`, `meshctl status -json`. Adres `-addr` ya da
 `UZEK_MESHD_STATUS` ile değişir. Başlıca ölçümler: `uzakmesh_peers`,
 `uzakmesh_peer_path{peer,path}`, `uzakmesh_peer_latency_seconds`,

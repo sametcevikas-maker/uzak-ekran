@@ -17,6 +17,7 @@ import { Toolbar } from '@/components/Toolbar';
 import { InviteModal } from '@/components/InviteModal';
 import { SynergyView } from '@/components/SynergyView';
 import { MeshAccessPanel } from '@/components/MeshAccessPanel';
+import { MeshView } from '@/components/MeshView';
 import { Loader2, LogOut } from 'lucide-react';
 
 export default function Dashboard() {
@@ -98,7 +99,12 @@ export default function Dashboard() {
           {activeView === 'clipboard' && <ClipboardPanel />}
           {activeView === 'screenshots' && <ScreenshotPanel />}
           {activeView === 'synergy' && <SynergyView />}
-          {activeView === 'mesh' && <MeshAccessPanel />}
+          {activeView === 'mesh' && (
+            <div className="space-y-6">
+              <MeshAccessPanel />
+              <MeshView />
+            </div>
+          )}
         </main>
       </div>
 

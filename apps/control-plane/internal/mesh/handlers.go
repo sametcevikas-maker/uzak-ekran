@@ -27,6 +27,8 @@ type HandlerOptions struct {
 	// Disabled, when set, refuses mesh logins and polls with this reason
 	// (for example: no enrollment key, so anyone could join the mesh).
 	Disabled string
+	// Reports keeps the nodes' path reports; nil creates one.
+	Reports *Reports
 }
 
 const maxBody = 64 << 10
@@ -40,6 +42,8 @@ const maxBody = 64 << 10
 //	GET  /mesh/nodes         panel users: every node's mesh state
 //	POST /mesh/nodes/:id/approve  panel users: let a node into the mesh
 //	POST /mesh/nodes/:id/revoke   panel users: take the approval back
+//	POST /mesh/status        node token: path report (report.go)
+//	GET  /mesh/paths         panel users: every node's paths (report.go)
 func RegisterRoutes(g *gin.RouterGroup, o HandlerOptions) {
 	if o.PollTimeout <= 0 {
 		o.PollTimeout = 20 * time.Second
@@ -58,6 +62,7 @@ func RegisterRoutes(g *gin.RouterGroup, o HandlerOptions) {
 	})
 	users.POST("/nodes/:id/approve", approvalHandler(o, true))
 	users.POST("/nodes/:id/revoke", approvalHandler(o, false))
+	registerReportRoutes(g, o)
 }
 
 func userEmail(c *gin.Context) string {
@@ -121,6 +126,8 @@ func writeError(c *gin.Context, err error) {
 		status, code = http.StatusUnauthorized, "node_unknown"
 	case errors.Is(err, ErrNotInMesh):
 		status, code = http.StatusNotFound, "not_in_mesh"
+	case errors.Is(err, ErrNotApproved):
+		status, code = http.StatusForbidden, "not_approved"
 	case errors.Is(err, ErrNotLoggedIn):
 		status, code = http.StatusPreconditionFailed, "login_required"
 	case errors.Is(err, ErrKeyInUse):

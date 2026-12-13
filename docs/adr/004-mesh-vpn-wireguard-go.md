@@ -148,6 +148,8 @@ meshd iki biçimde çalışır: yapılandırma dosyasındaki sabit eşlerle (`pe
 | `POST /mesh/poll` | düğüm token'ı | Endpoint bildirir; harita sürümü değişene ya da 20 sn dolana kadar bekler (uzun yoklama) |
 | `POST /mesh/derp/verify` | DERP doğrulama anahtarı | Bu node key röleyi kullanabilir mi? |
 | `GET /mesh/nodes` | panel kullanıcısı | Bütün düğümlerin mesh durumu |
+| `POST /mesh/status` | düğüm token'ı | Yol raporu: her eşe doğrudan mı DERP üzerinden mi gidildiği, gecikme, son el sıkışma, trafik, DERP bağlantısı (15 sn'de bir ve yol değişince; yalnız gösterim için, bellekte) |
+| `GET /mesh/paths` | panel kullanıcısı | Her düğümün son yol raporu (panelin "Mesh Ağı" sayfası) |
 | `PUT /nodes/:id/tags` | panel kullanıcısı | ACL etiketleri |
 
 **Netmap**: kendi adresleri (`100.64.x.y/32` + aynı sayıyı gömen `fd7a:7a6b:6d73::/48` adresi) ve anahtar süresi; ACL'in izin verdiği eşler (anahtarlar, adresler, endpoint'ler, ev DERP bölgesi); DERP haritası (URL, STUN, isteğe bağlı sabitlenmiş sunucu anahtarı); bu düğüme gelen trafik için paket filtresi. Sürüm sayacı rastgele başlar; her değişiklikte artar ve bekleyen yoklamaları uyandırır.

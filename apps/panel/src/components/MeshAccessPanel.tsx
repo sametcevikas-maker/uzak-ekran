@@ -70,7 +70,7 @@ export function MeshAccessPanel() {
   const approved = access ? access.nodes.filter((n) => n.approved) : [];
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="max-w-6xl mx-auto space-y-6">
       <div>
         <h2 className="text-2xl font-bold mb-2">Mesh Ağı</h2>
         <p className="text-muted-foreground">
