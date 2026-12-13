@@ -134,7 +134,10 @@ npm run dev
 .\UzakEkran.Agent.exe
 ```
 **İlk çalışmada otomatik:**
-- ✅ Kayıt anahtarı sorulur (sunucuda `UZEK_ENROLLMENT_KEY` ayarlıysa; yoksa Enter)
+- ✅ Kayıt anahtarı sorulur ve sunucuda denenir (sunucudaki `UZEK_ENROLLMENT_KEY`; zorunlu,
+  sunucu yöneticisinden alın). Sonradan eklemek/değiştirmek için:
+  `.\UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save`
+  ([ayrıntı](docs/KAYIT_ANAHTARI.md))
 - ✅ ECDSA P-256 anahtar çifti üretilir
 - ✅ `appsettings.json` oluşturulur (EXE'nin yanına)
 - ✅ Control Plane URL'si: `http://100.79.207.62:8080` (varsayılan)

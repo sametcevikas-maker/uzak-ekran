@@ -894,8 +894,19 @@ func main() {
 	if err != nil {
 		log.Fatalw("Failed to load panel users", "error", err)
 	}
-	if cfg.Auth.EnrollmentKey == "" {
-		log.Warnw("auth.enrollment_key is empty: anyone who can reach /api/v1/register can enroll a node")
+	if err := cfg.Auth.CheckEnrollmentKey(); err != nil {
+		log.Fatalw("Invalid enrollment key", "error", err)
+	}
+	switch cfg.Auth.EnrollmentMode() {
+	case config.EnrollmentKeyRequired:
+		log.Infow("Node registration requires the enrollment key (X-Enrollment-Key)")
+	case config.EnrollmentOpen:
+		log.Warnw("OPEN node registration (auth.allow_open_enrollment / UZEK_ALLOW_OPEN_ENROLLMENT): " +
+			"anyone who can reach /api/v1/register can enroll a node. Use only for development; set UZEK_ENROLLMENT_KEY instead.")
+	default:
+		log.Errorw("Node registration is CLOSED: no enrollment key, so every agent registration is refused (503 enrollment_closed). " +
+			"Set UZEK_ENROLLMENT_KEY (openssl rand -hex 24) and give agents the same key (Agent:EnrollmentKey); " +
+			"for development only, UZEK_ALLOW_OPEN_ENROLLMENT=true.")
 	}
 
 	// gRPC server
@@ -936,7 +947,7 @@ func main() {
 
 	// Health endpoint (no auth)
 	router.GET("/healthz", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok", "version": version})
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "version": version, "enrollment": cfg.Auth.EnrollmentMode()})
 	})
 
 	// Signaling bridge: maps nodeID to both Socket.IO socket and legacy WebSocket connection
@@ -1345,6 +1356,7 @@ func main() {
 	// Node registration endpoint (see internal/node/enroll.go).
 	router.POST("/api/v1/register", node.EnrollHandler(registry, authMgr, node.EnrollOptions{
 		EnrollmentKey:    cfg.Auth.EnrollmentKey,
+		AllowOpen:        cfg.Auth.AllowOpenEnrollment,
 		RequireSignature: cfg.Auth.RequireNodeSignature,
 		TokenTTL:         cfg.Auth.TokenExpiry,
 	}, log))

@@ -21,8 +21,18 @@ public enum RegistrationStatus
     Success,
     /// <summary>Server unreachable or 5xx. Retry later.</summary>
     Unreachable,
-    /// <summary>The server refused the enrollment key (401, code enrollment_key).</summary>
+    /// <summary>The server refused the enrollment key that was sent (401, code enrollment_key).</summary>
     EnrollmentKeyRejected,
+    /// <summary>
+    /// The server wants an enrollment key and this agent has none (401, code enrollment_key,
+    /// with Agent:EnrollmentKey empty).
+    /// </summary>
+    EnrollmentKeyMissing,
+    /// <summary>
+    /// The server takes no registrations because it has no enrollment key of its own
+    /// (503, code enrollment_closed). Its administrator has to set UZEK_ENROLLMENT_KEY.
+    /// </summary>
+    EnrollmentClosed,
     /// <summary>The server refused the signature (wrong key pair or clock skew).</summary>
     SignatureRejected,
     /// <summary>Local and server clocks differ by more than the allowed skew.</summary>
@@ -40,8 +50,37 @@ public enum RegistrationStatus
 /// </summary>
 public sealed record RegistrationResult(RegistrationStatus Status, string Message)
 {
-    /// <summary>True when retrying later can succeed without a config change.</summary>
-    public bool IsTransient => Status is RegistrationStatus.Unreachable or RegistrationStatus.ClockSkew;
+    /// <summary>
+    /// True when retrying later can succeed without changing this agent's configuration
+    /// (the server may come back, or get its enrollment key).
+    /// </summary>
+    public bool IsTransient => Status is RegistrationStatus.Unreachable
+        or RegistrationStatus.ClockSkew
+        or RegistrationStatus.EnrollmentClosed;
+
+    /// <summary>Turkish, user-facing explanation of the result.</summary>
+    public string Describe() => Status switch
+    {
+        RegistrationStatus.Success => "✓ Kayıt başarılı. Cihaz panelde görünecek.",
+        RegistrationStatus.Unreachable => $"✗ Sunucuya ulaşılamadı ({Message}). Adresi ve ağı kontrol edin.",
+        RegistrationStatus.EnrollmentKeyMissing =>
+            "✗ Kayıt anahtarı girilmemiş. Sunucu kayıt anahtarı istiyor: sunucudaki UZEK_ENROLLMENT_KEY değerini " +
+            "sunucu yöneticisinden alıp appsettings.json içinde Agent:EnrollmentKey olarak girin " +
+            "(veya `UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save`).",
+        RegistrationStatus.EnrollmentKeyRejected =>
+            "✗ Kayıt anahtarı yanlış: Agent:EnrollmentKey sunucudaki UZEK_ENROLLMENT_KEY ile aynı değil. " +
+            "Doğru anahtarı appsettings.json'a yazın (veya `UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save`).",
+        RegistrationStatus.EnrollmentClosed =>
+            "✗ Sunucu yeni cihaz kaydı almıyor: control plane'de kayıt anahtarı (UZEK_ENROLLMENT_KEY) tanımlı değil. " +
+            "Sunucu yöneticisi anahtarı tanımlayınca ajan kendiliğinden yeniden dener.",
+        RegistrationStatus.ClockSkew => "✗ Bilgisayar saati sunucudan 5 dakikadan fazla farklı. Saati eşitleyin.",
+        RegistrationStatus.SignatureRejected => $"✗ İmza reddedildi ({Message}).",
+        RegistrationStatus.Conflict =>
+            $"✗ Çakışma: {Message}. Bu Node ID başka bir anahtarla kayıtlı (ya da bu anahtar başka bir Node ID ile). " +
+            "Eski cihazı panelden silin veya appsettings.json'da farklı bir NodeId kullanın.",
+        RegistrationStatus.InvalidConfiguration => $"✗ Yapılandırma hatası: {Message}",
+        _ => $"✗ Kayıt reddedildi: {Message}",
+    };
 }
 
 /// <summary>
@@ -50,8 +89,9 @@ public sealed record RegistrationResult(RegistrationStatus Status, string Messag
 /// Registration (POST /api/v1/register) is signed with the agent's ECDSA P-256 private
 /// key, so the server can tell that the caller owns the node's public key. The signed
 /// message is "uzak-ekran-register\n{node_id}\n{public_key}\n{unix_seconds}" (SHA-256,
-/// DER signature), matching apps/control-plane/internal/node/enroll.go. When the server
-/// has an enrollment key, it is sent as the X-Enrollment-Key header.
+/// DER signature), matching apps/control-plane/internal/node/enroll.go. The enrollment key
+/// (Agent:EnrollmentKey, the server's UZEK_ENROLLMENT_KEY) is sent as the X-Enrollment-Key
+/// header; the server refuses registrations without it.
 ///
 /// Tokens are renewed with POST /api/v1/auth/refresh before they expire; if the refresh
 /// token is refused (for example the node was deleted, or the server restarted with a
@@ -80,6 +120,9 @@ public sealed class ControlPlaneAuthClient : IDisposable
     /// <summary>The public key (base64 SubjectPublicKeyInfo) derived from the private key.</summary>
     public string PublicKey => _publicKey;
 
+    /// <summary>True when an enrollment key is configured (Agent:EnrollmentKey).</summary>
+    public bool HasEnrollmentKey => _enrollmentKey.Length > 0;
+
     /// <summary>The last registration result, or null before the first attempt.</summary>
     public RegistrationResult? LastResult { get; private set; }
 
@@ -89,7 +132,7 @@ public sealed class ControlPlaneAuthClient : IDisposable
         _http = http;
         _logger = logger;
         _baseUrl = (config.ControlPlaneUrl ?? string.Empty).TrimEnd('/');
-        _enrollmentKey = config.EnrollmentKey ?? string.Empty;
+        _enrollmentKey = (config.EnrollmentKey ?? string.Empty).Trim();
         NodeId = config.NodeId ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(_baseUrl))
@@ -278,7 +321,10 @@ public sealed class ControlPlaneAuthClient : IDisposable
             var code = error?.Code ?? string.Empty;
             var status = (response.StatusCode, code) switch
             {
-                (HttpStatusCode.Unauthorized, "enrollment_key") => RegistrationStatus.EnrollmentKeyRejected,
+                (HttpStatusCode.ServiceUnavailable, "enrollment_closed") => RegistrationStatus.EnrollmentClosed,
+                (HttpStatusCode.Unauthorized, "enrollment_key") => HasEnrollmentKey
+                    ? RegistrationStatus.EnrollmentKeyRejected
+                    : RegistrationStatus.EnrollmentKeyMissing,
                 (HttpStatusCode.Unauthorized, "clock_skew") => RegistrationStatus.ClockSkew,
                 (HttpStatusCode.Unauthorized, _) => RegistrationStatus.SignatureRejected,
                 (HttpStatusCode.Conflict, _) => RegistrationStatus.Conflict,

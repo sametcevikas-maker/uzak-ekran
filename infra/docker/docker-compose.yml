@@ -16,6 +16,8 @@ services:
       - UZEK_ADMIN_PASSWORD=${UZEK_ADMIN_PASSWORD:-}
       - UZEK_JWT_SECRET=${UZEK_JWT_SECRET:-}
       - UZEK_ENROLLMENT_KEY=${UZEK_ENROLLMENT_KEY:-}
+      # Yalnız geliştirme: anahtar yokken anahtarsız kayda izin ver (true)
+      - UZEK_ALLOW_OPEN_ENROLLMENT=${UZEK_ALLOW_OPEN_ENROLLMENT:-}
       - UZEK_REQUIRE_NODE_SIGNATURE=${UZEK_REQUIRE_NODE_SIGNATURE:-}
       # Mesh VPN: DERP doğrulama anahtarı (derp servisiyle aynı) ve
       # meshd'nin DERP'e ulaştığı adres

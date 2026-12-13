@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -38,9 +39,16 @@ type AuthConfig struct {
 	TokenExpiry   time.Duration `yaml:"token_expiry"`
 	RefreshExpiry time.Duration `yaml:"refresh_expiry"`
 	Issuer        string        `yaml:"issuer"`
-	// EnrollmentKey, when set, must be sent by agents to /api/v1/register
-	// (X-Enrollment-Key header). Overridden by UZEK_ENROLLMENT_KEY.
+	// EnrollmentKey must be sent by agents to /api/v1/register
+	// (X-Enrollment-Key header). Overridden by UZEK_ENROLLMENT_KEY. At least
+	// MinEnrollmentKeyLength characters. Empty: registration is closed,
+	// unless AllowOpenEnrollment.
 	EnrollmentKey string `yaml:"enrollment_key"`
+	// AllowOpenEnrollment accepts registrations without a key while
+	// EnrollmentKey is empty. Development only: anyone who reaches
+	// /api/v1/register can then enroll a node. Ignored when a key is set.
+	// Overridden by UZEK_ALLOW_OPEN_ENROLLMENT=true|false.
+	AllowOpenEnrollment bool `yaml:"allow_open_enrollment"`
 	// RequireNodeSignature refuses /api/v1/register requests that are not
 	// signed with the node's private key. Overridden by
 	// UZEK_REQUIRE_NODE_SIGNATURE=true|false.
@@ -48,6 +56,48 @@ type AuthConfig struct {
 	// Users who can sign in to the panel. Generate a hash with
 	// `control-plane -hash-password`.
 	Users []UserConfig `yaml:"users"`
+}
+
+// MinEnrollmentKeyLength is the shortest enrollment key the control plane
+// accepts (openssl rand -hex 24 gives 48 characters).
+const MinEnrollmentKeyLength = 16
+
+// Enrollment modes, see AuthConfig.EnrollmentMode.
+const (
+	EnrollmentKeyRequired = "key"
+	EnrollmentOpen        = "open"
+	EnrollmentClosed      = "closed"
+)
+
+// EnrollmentMode says how /api/v1/register treats a request: "key" (the
+// enrollment key is required), "open" (no key, development mode) or
+// "closed" (no key configured: every registration is refused).
+func (a AuthConfig) EnrollmentMode() string {
+	switch {
+	case a.EnrollmentKey != "":
+		return EnrollmentKeyRequired
+	case a.AllowOpenEnrollment:
+		return EnrollmentOpen
+	default:
+		return EnrollmentClosed
+	}
+}
+
+// CheckEnrollmentKey reports a configured enrollment key that is too short
+// or has surrounding spaces (a copy and paste mistake that agents would not
+// repeat).
+func (a AuthConfig) CheckEnrollmentKey() error {
+	k := a.EnrollmentKey
+	if k == "" {
+		return nil
+	}
+	if strings.TrimSpace(k) != k {
+		return fmt.Errorf("auth.enrollment_key / UZEK_ENROLLMENT_KEY starts or ends with whitespace")
+	}
+	if len(k) < MinEnrollmentKeyLength {
+		return fmt.Errorf("auth.enrollment_key / UZEK_ENROLLMENT_KEY must be at least %d characters (openssl rand -hex 24)", MinEnrollmentKeyLength)
+	}
+	return nil
 }
 
 type UserConfig struct {
@@ -159,11 +209,14 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("UZEK_JWT_SECRET"); v != "" {
 		c.Auth.JWTSecret = v
 	}
-	if v := os.Getenv("UZEK_ENROLLMENT_KEY"); v != "" {
+	if v := strings.TrimSpace(os.Getenv("UZEK_ENROLLMENT_KEY")); v != "" {
 		c.Auth.EnrollmentKey = v
 	}
 	if v := os.Getenv("UZEK_REQUIRE_NODE_SIGNATURE"); v != "" {
 		c.Auth.RequireNodeSignature = v == "1" || strings.EqualFold(v, "true")
+	}
+	if v := os.Getenv("UZEK_ALLOW_OPEN_ENROLLMENT"); v != "" {
+		c.Auth.AllowOpenEnrollment = v == "1" || strings.EqualFold(v, "true")
 	}
 	if v := os.Getenv("UZEK_DERP_VERIFY_KEY"); v != "" {
 		c.Mesh.DERPVerifyKey = v

@@ -92,7 +92,7 @@ func post(r http.Handler, body any, headers map[string]string) (*httptest.Respon
 }
 
 func TestSignedRegistrationAndReRegistration(t *testing.T) {
-	r, _, m := setup(t, EnrollOptions{})
+	r, _, m := setup(t, EnrollOptions{AllowOpen: true})
 	k := newKey(t)
 	ts := testNow.Unix()
 
@@ -115,7 +115,7 @@ func TestSignedRegistrationAndReRegistration(t *testing.T) {
 }
 
 func TestExistingNodeNeedsSignature(t *testing.T) {
-	r, _, _ := setup(t, EnrollOptions{})
+	r, _, _ := setup(t, EnrollOptions{AllowOpen: true})
 	k := newKey(t)
 	if w, _ := post(r, k.body(t, "pc-1", testNow.Unix()), nil); w.Code != http.StatusOK {
 		t.Fatalf("register: %d", w.Code)
@@ -128,18 +128,18 @@ func TestExistingNodeNeedsSignature(t *testing.T) {
 }
 
 func TestUnsignedNewNode(t *testing.T) {
-	r, _, _ := setup(t, EnrollOptions{})
+	r, _, _ := setup(t, EnrollOptions{AllowOpen: true})
 	if w, _ := post(r, map[string]any{"node_id": "legacy", "public_key": "x"}, nil); w.Code != http.StatusOK {
 		t.Fatalf("legacy unsigned new node: %d", w.Code)
 	}
-	r, _, _ = setup(t, EnrollOptions{RequireSignature: true})
+	r, _, _ = setup(t, EnrollOptions{AllowOpen: true, RequireSignature: true})
 	if w, _ := post(r, map[string]any{"node_id": "legacy", "public_key": "x"}, nil); w.Code != http.StatusUnauthorized {
 		t.Fatalf("require signature: %d", w.Code)
 	}
 }
 
 func TestBadSignatures(t *testing.T) {
-	r, _, _ := setup(t, EnrollOptions{})
+	r, _, _ := setup(t, EnrollOptions{AllowOpen: true})
 	k, other := newKey(t), newKey(t)
 
 	// Signed by a different key.
@@ -161,7 +161,7 @@ func TestBadSignatures(t *testing.T) {
 }
 
 func TestConflicts(t *testing.T) {
-	r, _, _ := setup(t, EnrollOptions{})
+	r, _, _ := setup(t, EnrollOptions{AllowOpen: true})
 	k, other := newKey(t), newKey(t)
 	ts := testNow.Unix()
 	if w, _ := post(r, k.body(t, "pc-1", ts), nil); w.Code != http.StatusOK {
@@ -176,22 +176,81 @@ func TestConflicts(t *testing.T) {
 }
 
 func TestEnrollmentKey(t *testing.T) {
-	r, _, _ := setup(t, EnrollOptions{EnrollmentKey: "s3cret"})
+	const key = "s3cret-enrollment-key"
+	cases := []struct {
+		name     string
+		opts     EnrollOptions
+		header   string // X-Enrollment-Key
+		jsonKey  string // enrollment_key in the body
+		wantCode int
+		wantErr  string // "code" in the answer
+		wantMsg  string
+	}{
+		// No key on the server: closed, whatever the agent sends.
+		{name: "closed, no key", opts: EnrollOptions{}, wantCode: http.StatusServiceUnavailable, wantErr: "enrollment_closed", wantMsg: msgEnrollmentClosed},
+		{name: "closed, any key", opts: EnrollOptions{}, header: "guess", wantCode: http.StatusServiceUnavailable, wantErr: "enrollment_closed"},
+		{name: "closed, signature required too", opts: EnrollOptions{RequireSignature: true}, wantCode: http.StatusServiceUnavailable, wantErr: "enrollment_closed"},
+		// Development mode.
+		{name: "open, no key", opts: EnrollOptions{AllowOpen: true}, wantCode: http.StatusOK},
+		{name: "open, stray key ignored", opts: EnrollOptions{AllowOpen: true}, header: "anything", wantCode: http.StatusOK},
+		// A configured key always wins over open mode.
+		{name: "key, missing", opts: EnrollOptions{EnrollmentKey: key}, wantCode: http.StatusUnauthorized, wantErr: "enrollment_key", wantMsg: msgEnrollmentKeyRequired},
+		{name: "key, wrong", opts: EnrollOptions{EnrollmentKey: key}, header: "nope", wantCode: http.StatusUnauthorized, wantErr: "enrollment_key", wantMsg: msgEnrollmentKeyInvalid},
+		{name: "key, prefix only", opts: EnrollOptions{EnrollmentKey: key}, header: key[:6], wantCode: http.StatusUnauthorized, wantErr: "enrollment_key"},
+		{name: "key, open mode does not bypass", opts: EnrollOptions{EnrollmentKey: key, AllowOpen: true}, wantCode: http.StatusUnauthorized, wantErr: "enrollment_key"},
+		{name: "key, header", opts: EnrollOptions{EnrollmentKey: key}, header: key, wantCode: http.StatusOK},
+		{name: "key, JSON field", opts: EnrollOptions{EnrollmentKey: key}, jsonKey: key, wantCode: http.StatusOK},
+		{name: "key, header wins over JSON", opts: EnrollOptions{EnrollmentKey: key}, header: "nope", jsonKey: key, wantCode: http.StatusUnauthorized, wantErr: "enrollment_key"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, reg, _ := setup(t, tc.opts)
+			body := newKey(t).body(t, "pc-1", testNow.Unix())
+			if tc.jsonKey != "" {
+				body["enrollment_key"] = tc.jsonKey
+			}
+			var hdr map[string]string
+			if tc.header != "" {
+				hdr = map[string]string{"X-Enrollment-Key": tc.header}
+			}
+			w, out := post(r, body, hdr)
+			if w.Code != tc.wantCode {
+				t.Fatalf("status %d, want %d (%v)", w.Code, tc.wantCode, out)
+			}
+			if tc.wantErr != "" && out["code"] != tc.wantErr {
+				t.Fatalf("code %v, want %s", out["code"], tc.wantErr)
+			}
+			if tc.wantMsg != "" && out["error"] != tc.wantMsg {
+				t.Fatalf("error %q, want %q", out["error"], tc.wantMsg)
+			}
+			_, registered := reg.Get("pc-1")
+			if registered != (tc.wantCode == http.StatusOK) {
+				t.Fatalf("registered = %v after %d", registered, w.Code)
+			}
+		})
+	}
+}
+
+// A closed server must not let a known node re-register either (for
+// example after a restart that dropped the key from the environment).
+func TestClosedRegistrationRefusesKnownNode(t *testing.T) {
 	k := newKey(t)
-	ts := testNow.Unix()
-	if w, out := post(r, k.body(t, "pc-1", ts), nil); w.Code != http.StatusUnauthorized || out["code"] != "enrollment_key" {
-		t.Fatalf("missing key: %d %v", w.Code, out)
+	r, reg, _ := setup(t, EnrollOptions{AllowOpen: true})
+	if w, _ := post(r, k.body(t, "pc-1", testNow.Unix()), nil); w.Code != http.StatusOK {
+		t.Fatalf("first registration: %d", w.Code)
 	}
-	if w, _ := post(r, k.body(t, "pc-1", ts), map[string]string{"X-Enrollment-Key": "nope"}); w.Code != http.StatusUnauthorized {
-		t.Fatalf("wrong key: %d", w.Code)
-	}
-	if w, _ := post(r, k.body(t, "pc-1", ts), map[string]string{"X-Enrollment-Key": "s3cret"}); w.Code != http.StatusOK {
-		t.Fatalf("good key: %d", w.Code)
+	closed := gin.New()
+	closed.POST("/api/v1/register", EnrollHandler(reg, auth.NewManager(config.AuthConfig{
+		JWTSecret: "test-secret-that-is-long-enough-0123456789", Issuer: "test",
+		TokenExpiry: time.Minute, RefreshExpiry: time.Hour,
+	}, zap.NewNop().Sugar()), EnrollOptions{Now: func() time.Time { return testNow }}, zap.NewNop().Sugar()))
+	if w, out := post(closed, k.body(t, "pc-1", testNow.Unix()), nil); w.Code != http.StatusServiceUnavailable || out["code"] != "enrollment_closed" {
+		t.Fatalf("re-registration on a closed server: %d %v", w.Code, out)
 	}
 }
 
 func TestDeletedNodeCannotRefresh(t *testing.T) {
-	r, reg, m := setup(t, EnrollOptions{})
+	r, reg, m := setup(t, EnrollOptions{AllowOpen: true})
 	k := newKey(t)
 	_, out := post(r, k.body(t, "pc-1", testNow.Unix()), nil)
 	refresh := out["refresh_token"].(string)

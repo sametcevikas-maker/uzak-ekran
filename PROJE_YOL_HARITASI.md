@@ -157,6 +157,11 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    geldiği için yoklama bazen henüz gitmemiş oluyor. Büyük olasılıkla ürün hatası değil,
    testin beklemesi düzeltilmeli. (Eski "iki ajanlı entegrasyon master'da atlanıyor" sorunu PR #11 ile
    giderildi.)
+7. **Kayıt anahtarı artık zorunlu.** Control plane `UZEK_ENROLLMENT_KEY` olmadan hiçbir
+   ajanı kaydetmez (503 `enrollment_closed`; yalnız geliştirmede
+   `UZEK_ALLOW_OPEN_ENROLLMENT=true`). Anahtarsız çalışan bir kurulum bu sürüme
+   yükseltilmeden önce [docs/KAYIT_ANAHTARI.md](docs/KAYIT_ANAHTARI.md)'deki geçiş adımları
+   uygulanmalı.
 
 ### 🎯 Sıradaki adımlar (öncelik sırasıyla)
 

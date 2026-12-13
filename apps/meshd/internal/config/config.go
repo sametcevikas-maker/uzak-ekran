@@ -95,6 +95,7 @@ func Load(path string) (*Config, error) {
 	if v := os.Getenv("UZEK_ENROLLMENT_KEY"); v != "" {
 		c.EnrollmentKey = v
 	}
+	c.EnrollmentKey = strings.TrimSpace(c.EnrollmentKey)
 	if c.Hostname == "" {
 		c.Hostname, _ = os.Hostname()
 	}

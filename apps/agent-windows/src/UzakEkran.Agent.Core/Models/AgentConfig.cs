@@ -26,8 +26,11 @@ public class AgentConfig
     public string ControlPlaneUrl { get; set; } = string.Empty;
 
     /// <summary>
-    /// Enrollment key the control plane expects in X-Enrollment-Key when it has
-    /// UZEK_ENROLLMENT_KEY / auth.enrollment_key set. Empty when the server has none.
+    /// Enrollment key sent as X-Enrollment-Key when registering: the control plane's
+    /// UZEK_ENROLLMENT_KEY. The control plane refuses registrations without it (only a
+    /// development server with UZEK_ALLOW_OPEN_ENROLLMENT=true accepts an empty key).
+    /// The setup wizard asks for it; UZEK_ENROLLMENT_KEY in the environment fills it when
+    /// empty.
     /// </summary>
     public string EnrollmentKey { get; set; } = string.Empty;
 

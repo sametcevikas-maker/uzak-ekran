@@ -179,6 +179,10 @@ func runControlled(ctx context.Context, cfg *config.Config, nodeKey, discoKey ke
 		}
 		tokens = enr
 		log.Printf("control plane %s (node id %s)", cfg.ControlURL, id)
+		if cfg.EnrollmentKey == "" {
+			log.Printf("warning: enrollment_key is empty; the control plane refuses registration without " +
+				"its key unless it runs in development mode (set enrollment_key or UZEK_ENROLLMENT_KEY)")
+		}
 	}
 	n := control.New(control.Options{
 		Client:       &control.Client{BaseURL: cfg.ControlURL, Tokens: tokens},
