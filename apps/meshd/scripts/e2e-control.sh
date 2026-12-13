@@ -5,7 +5,8 @@
 #   1. İki meshd kendini kaydeder, mesh adresi alır, birbirini eş olarak görür.
 #   2. A'dan B'ye ping (WireGuard tüneli üzerinden).
 #   3. Panel yöneticisi ACL'yi "yalnız tcp/22" yapar: ping artık düşer
-#      (B'nin paket filtresi), politika geri alınınca yeniden geçer.
+#      (B'nin paket filtresi), politika geri alınınca yeniden geçer. Panel
+#      API'si (/mesh/paths) meshd raporundan A'nın B'ye giden yolunu gösterir.
 #   4. DERP, control plane'in tanımadığı bir anahtarı reddeder.
 #   5. (Linux, parolasız sudo varsa) Üçüncü meshd sistem TUN aygıtıyla çalışır:
 #      çekirdeğin kendi ping'i tünelden B'ye gider, B de C'nin adresine ulaşır.
@@ -188,6 +189,20 @@ policy '{"rules":[{"action":"accept","src":["*"],"dst":["*"]}]}'
 ok=False
 for _ in $(seq 20); do ok=$(ping_ok $A_API "$B_IP"); [ "$ok" = True ] && break; sleep 0.5; done
 [ "$ok" = True ] || fail "politika geri alınınca ping geçmedi"
+
+echo "== Panel API: /mesh/paths A'nın B'ye giden yolunu göstermeli"
+A_ID=$(status $A_API | jqf "d['control']['node_id']")
+path=none
+for _ in $(seq 40); do
+  path=$(curl -fsS "http://127.0.0.1:${CP_PORT}/api/v1/mesh/paths" -H "Authorization: Bearer $TOKEN" |
+    jqf "next((p['path'] for n in d['nodes'] if n['node_id']=='$A_ID' for p in n['peers'] if p['node_id']=='$B_ID'), 'none')")
+  [ "$path" != none ] && break
+  sleep 0.5
+done
+[ "$path" != none ] || fail "control plane A'nın B'ye yolunu bilmiyor (meshd rapor göndermedi)"
+echo "A -> B yolu (control plane'e göre): $path"
+code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${CP_PORT}/api/v1/mesh/paths")
+[ "$code" = 401 ] || fail "/mesh/paths kimliksiz $code döndü"
 
 echo "== DERP tanımadığı anahtarı reddetmeli"
 grep -q "Relaying only for nodes the control plane knows" "$WORK/derp.log" || fail "DERP doğrulaması açık değil"

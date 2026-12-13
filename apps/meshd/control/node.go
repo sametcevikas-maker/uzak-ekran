@@ -77,6 +77,8 @@ type Node struct {
 	mu    sync.Mutex
 	state State
 
+	rep reporter
+
 	// Owned by Run.
 	nodeKey    key.Private
 	discoKey   key.Private
@@ -164,6 +166,7 @@ func (n *Node) session(ctx context.Context) error {
 	version := nm.Version
 	lastEPs := n.endpoints()
 	for {
+		n.maybeReport(ctx)
 		if n.rotationDue() {
 			n.logf("control: node key expires %s; rotating", n.keyExpiry.Format(time.RFC3339))
 			if err := n.rotateKey(); err != nil {
@@ -221,6 +224,7 @@ func (n *Node) poll(ctx context.Context, version uint64, lastEPs *[]string) (*Ne
 			}
 			return r.nm, r.err
 		case <-tick.C:
+			n.maybeReport(ctx)
 			if cur := n.endpoints(); !slices.Equal(cur, eps) {
 				*lastEPs = cur
 				cancel()

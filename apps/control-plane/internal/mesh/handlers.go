@@ -27,6 +27,8 @@ type HandlerOptions struct {
 	// Disabled, when set, refuses mesh logins and polls with this reason
 	// (for example: no enrollment key, so anyone could join the mesh).
 	Disabled string
+	// Reports keeps the nodes' path reports; nil creates one.
+	Reports *Reports
 }
 
 const maxBody = 64 << 10
@@ -38,6 +40,8 @@ const maxBody = 64 << 10
 //	POST /mesh/poll          node token: long poll for a newer map
 //	POST /mesh/derp/verify   DERP servers (verify key)
 //	GET  /mesh/nodes         panel users: every node's mesh state
+//	POST /mesh/status        node token: path report (report.go)
+//	GET  /mesh/paths         panel users: every node's paths (report.go)
 func RegisterRoutes(g *gin.RouterGroup, o HandlerOptions) {
 	if o.PollTimeout <= 0 {
 		o.PollTimeout = 20 * time.Second
@@ -54,6 +58,8 @@ func RegisterRoutes(g *gin.RouterGroup, o HandlerOptions) {
 	users.GET("/nodes", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"nodes": o.Store.List()})
 	})
+
+	registerReportRoutes(g, o)
 }
 
 func nodeID(c *gin.Context) string {
