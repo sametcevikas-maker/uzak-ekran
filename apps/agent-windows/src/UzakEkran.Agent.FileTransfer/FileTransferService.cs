@@ -449,6 +449,11 @@ public sealed class FileTransferService : IDisposable
             foreach (var entry in dir.EnumerateFileSystemInfos("*", options))
             {
                 if (listing.Entries.Count >= _config.MaxListEntries) break;
+
+                // Skip junction/symlink directories (but allow file reparse points like OneDrive)
+                if (entry is DirectoryInfo dirInfo && IsReparsePointDirectory(dirInfo.FullName))
+                    continue;
+
                 var isDir = entry is DirectoryInfo;
                 long size = 0;
                 if (!isDir)
@@ -474,6 +479,20 @@ public sealed class FileTransferService : IDisposable
             .ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
         return listing;
+    }
+
+    /// <summary>Returns true if the directory is a junction or symlink (reparse point).</summary>
+    private static bool IsReparsePointDirectory(string path)
+    {
+        try
+        {
+            var attrs = File.GetAttributes(path);
+            return attrs.HasFlag(FileAttributes.ReparsePoint);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private string ParentOf(DirectoryInfo dir)

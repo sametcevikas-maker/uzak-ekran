@@ -48,7 +48,9 @@ public static class SendToRequest
         }
     }
 
-    /// <summary>Expands folders to the files under them (Explorer can send folders).</summary>
+    /// <summary>Expands folders to the files under them (Explorer can send folders).
+/// Junction/symlink directories are NOT recursed into (but their file reparse points are followed).
+/// </summary>
     public static List<string> ExpandFolders(IEnumerable<string> paths, int max = MaxPaths)
     {
         var files = new List<string>();
@@ -57,8 +59,8 @@ public static class SendToRequest
             if (files.Count >= max) break;
             if (Directory.Exists(p))
             {
-                var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
-                files.AddRange(Directory.EnumerateFiles(p, "*", options).Take(max - files.Count));
+                // Use custom recursion that skips junction/symlink directories
+                files.AddRange(EnumerateFilesSafe(p, max - files.Count));
             }
             else
             {
@@ -66,5 +68,54 @@ public static class SendToRequest
             }
         }
         return files;
+    }
+
+    /// <summary>
+    /// Enumerates files under a directory, skipping junction/symlink directories.
+    /// File reparse points (e.g., OneDrive placeholders) are followed.
+    /// </summary>
+    private static IEnumerable<string> EnumerateFilesSafe(string rootDir, int max)
+    {
+        var dirs = new Stack<string>();
+        dirs.Push(rootDir);
+
+        while (dirs.Count > 0 && max > 0)
+        {
+            var currentDir = dirs.Pop();
+            var options = new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = true };
+
+            // Files in current directory (follows file reparse points like OneDrive)
+            foreach (var file in Directory.EnumerateFiles(currentDir, "*", options))
+            {
+                if (max <= 0) yield break;
+                yield return file;
+                max--;
+            }
+
+            // Subdirectories - skip junction/symlink directories
+            foreach (var subDir in Directory.EnumerateDirectories(currentDir, "*", options))
+            {
+                if (IsReparsePointDirectory(subDir))
+                {
+                    // Skip junction/symlink directories entirely
+                    continue;
+                }
+                dirs.Push(subDir);
+            }
+        }
+    }
+
+    /// <summary>Returns true if the directory is a junction or symlink (reparse point).</summary>
+    private static bool IsReparsePointDirectory(string path)
+    {
+        try
+        {
+            var attrs = File.GetAttributes(path);
+            return attrs.HasFlag(FileAttributes.ReparsePoint);
+        }
+        catch
+        {
+            return false;
+        }
     }
 }
