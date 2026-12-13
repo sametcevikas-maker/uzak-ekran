@@ -107,13 +107,14 @@ npm run dev
 # Panel: http://100.79.207.62:3001  (Tailscale IP)
 ```
 
-### 2. PC2/PC3...'de Agent EXE'yi Çalıştırın
+### 2. PC2/PC3...'ye Ajanı Kurun
 ```powershell
-# UzakEkran-Agent-Deploy.zip içindeki UzakEkran.Agent.exe'yi kopyalayın
-# Yönetici olarak çalıştırın:
-.\UzakEkran.Agent.exe
+# Ajan paketini (UzakEkran-Agent-<sürüm>-win-x64.zip) açın ve klasöründe:
+.\kur.cmd -ControlPlaneUrl http://SUNUCU:8080 -KayitAnahtari ANAHTAR
 ```
-**Otomatik yapılır:** ECDSA P-256 anahtar üretilir → `appsettings.json` oluşturulur → Windows Defender hariç tutma eklenir → Control Plane'e bağlanır → Windows Servisi kurma teklifi verir.
+Ajan `%ProgramFiles%\UzakEkran` altına kurulur ve oturum açılışında kendiliğinden başlar
+([ayrıntı](#seçenek-a-kurulum-betiği-önerilen-günlük-kullanım)).
+**Otomatik yapılır:** ECDSA P-256 anahtar üretilir → `appsettings.json` yazılır → oturum açılışında başlatan görev kurulur → Control Plane'e kayıt denenir → ajan başlar.
 
 ### 3. Panel'den Bağlanın
 1. Tarayıcıda `http://100.79.207.62:3001` açın
@@ -127,9 +128,34 @@ npm run dev
 
 ### 1. Agent Kurulumu (Uzak Bilgisayarda)
 
-#### Seçenek A: Hazır EXE (En Kolayı - Önerilen)
+#### Seçenek A: Kurulum betiği (önerilen, günlük kullanım)
+
+Paket (`UzakEkran-Agent-<sürüm>-win-x64.zip`, CI'da "uzakekran-agent-win-x64" çıktısı ya da
+`paketle.ps1`) içinde `kur.cmd` ve `kur.ps1` gelir. Zip'i bir klasöre açın ve:
+
 ```powershell
-# 1. EXE'yi indirin/kopyalayın (UzakEkran-Agent-Deploy.zip'den)
+# Yönetici izni ister (kendini yükseltir)
+.\kur.cmd -ControlPlaneUrl http://SUNUCU:8080 -KayitAnahtari ANAHTAR
+# ya da anahtarı control plane'in .env dosyasından okuyun; zayıf işlemcide 720p:
+.\kur.cmd -ControlPlaneUrl http://SUNUCU:8080 -AnahtarDosyasi \\SUNUCU\paylasim\.env -MaxVideoHeight 720
+```
+
+- Ajan `%ProgramFiles%\UzakEkran` altına kopyalanır (yalnız yöneticiler yazabilir), kimlik
+  (NodeId) ve ECDSA P-256 anahtar çifti üretilir, `appsettings.json` yazılır.
+- **"UzakEkran Ajan"** zamanlanmış görevi kurulur: bu kullanıcı oturum açınca ajan en yüksek
+  yetkiyle (mesh için) kullanıcının masaüstünde başlar; kapanırsa yeniden açılır. Ekran
+  yakalama ve pano kullanıcı oturumu ister, bu yüzden Windows servisi (session 0) yerine
+  bu yol kullanılır. Uzaktan bağlanılacak bilgisayarda oturum açık olmalıdır.
+- Log: `%ProgramData%\UzakEkran\Logs\ajan.log` (bir önceki açılışınki `ajan-onceki.log`).
+- Güncelleme: yeni paketi açıp `.\kur.cmd` (ayarlar ve kimlik korunur).
+  Durdurma / başlatma / kaldırma: `.\kur.cmd -Durdur`, `-Baslat`, `-Kaldir`
+  (kurulu kopya `%ProgramFiles%\UzakEkran\kur.cmd`).
+- Bilgisayarda başka bir ajan çalışıyorsa betik durur (aynı anda tek ajan çalışır);
+  `-DigerAjanlariDurdur` onu kapatır, ama onu başlatan görev/kısayol varsa elle kaldırın.
+
+#### Seçenek A2: Hazır EXE (elle)
+```powershell
+# 1. EXE'yi paketten (appsettings.json ile birlikte) bir klasöre kopyalayın
 # 2. Yönetici PowerShell'de:
 .\UzakEkran.Agent.exe
 ```
