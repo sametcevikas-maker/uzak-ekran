@@ -125,7 +125,7 @@ export function MeshAccessPanel() {
                         {' · '}
                         {n.online ? 'çevrimiçi' : `son görülme ${formatTime(n.lastSeen)}`}
                       </p>
-                      <p className="text-xs text-muted-foreground">Kimlik: {n.nodeId}</p>
+                      {n.name !== n.nodeId && <p className="text-xs text-muted-foreground">Kimlik: {n.nodeId}</p>}
                       {n.identityChanged && (
                         <p className="flex items-center gap-1 text-sm text-yellow-800">
                           <AlertTriangle className="w-4 h-4" />
