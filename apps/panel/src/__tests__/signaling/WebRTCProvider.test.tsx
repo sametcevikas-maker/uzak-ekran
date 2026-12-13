@@ -367,3 +367,36 @@ describe('WebRTCProvider signaling', () => {
     expect(pc.close).toHaveBeenCalled();
   });
 });
+
+describe('WebRTCProvider audio', () => {
+  const OPUS_OFFER = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1\r\n';
+
+  it('asks for the remote sound, in stereo', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    pc.createOffer.mockImplementationOnce(async () => ({ type: 'offer' as const, sdp: OPUS_OFFER }));
+
+    act(() => socket.serverUp());
+    await flush();
+
+    expect(pc.addTransceiver).toHaveBeenCalledWith('video', { direction: 'recvonly' });
+    expect(pc.addTransceiver).toHaveBeenCalledWith('audio', { direction: 'recvonly' });
+    const sent = offersSent(socket)[0].data.payload.sdp as string;
+    expect(sent).toContain('a=fmtp:111 minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1');
+  });
+
+  it('falls back to the plain offer when the browser refuses the stereo one', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    pc.createOffer.mockImplementationOnce(async () => ({ type: 'offer' as const, sdp: OPUS_OFFER }));
+    pc.setLocalDescription.mockImplementationOnce(async () => {
+      throw new Error('InvalidModificationError');
+    });
+
+    act(() => socket.serverUp());
+    await flush();
+
+    expect(offersSent(socket)).toHaveLength(1);
+    expect(offersSent(socket)[0].data.payload.sdp).toBe(OPUS_OFFER);
+  });
+});

@@ -1,10 +1,19 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useWebRTC } from './WebRTCProvider';
 import { useAppStore } from '@/store';
 import { agentKey, agentMouseButton, keyMessage, pointerToVideo, type AgentKey } from '@/lib/remoteInput';
-import { inboundVideoCounters, summarizeReceive, type InboundVideoCounters, type ReceiveSummary } from '@/lib/receiveStats';
+import {
+  inboundAudioCounters,
+  inboundVideoCounters,
+  summarizeAudio,
+  summarizeReceive,
+  type AudioReceiveSummary,
+  type InboundAudioCounters,
+  type InboundVideoCounters,
+  type ReceiveSummary,
+} from '@/lib/receiveStats';
 import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity } from 'lucide-react';
 
 interface ConnectionModalProps {
@@ -17,7 +26,10 @@ export function ConnectionModal() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [quality, setQualityState] = useState<'low' | 'medium' | 'high'>('high');
   const [audioEnabled, setAudioEnabled] = useState(true);
+  // The browser may refuse to start sound before the user clicks or types on the page.
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const computer = selectedComputerId ? getComputer(selectedComputerId) : null;
@@ -25,48 +37,98 @@ export function ConnectionModal() {
   const connection = selectedComputerId ? connections.get(selectedComputerId) : null;
   const pc = selectedComputerId ? peerConnections.get(selectedComputerId) : null;
 
-  // Attach video stream when track is available
+  // Starts the remote computer's sound. Called again from a click or key press when the
+  // browser's autoplay policy refused it.
+  const playAudio = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio?.srcObject) return;
+    audio.play().then(
+      () => setAudioBlocked(false),
+      (error: unknown) => {
+        if (error instanceof DOMException && error.name === 'NotAllowedError') {
+          setAudioBlocked(true);
+        } else {
+          console.warn('Could not play the remote audio', error);
+        }
+      },
+    );
+  }, []);
+
+  // Attach the video and audio streams when their tracks are available. Sound plays in its
+  // own element: if the browser blocks it, the picture still plays.
   useEffect(() => {
     if (!pc || !videoRef.current) return;
 
-    const handleTrack = (event: RTCTrackEvent) => {
-      if (event.track.kind === 'video' && videoRef.current) {
-        videoRef.current.srcObject = new MediaStream([event.track]);
+    const attach = (track: MediaStreamTrack) => {
+      if (track.kind === 'video' && videoRef.current) {
+        videoRef.current.srcObject = new MediaStream([track]);
         videoRef.current.play().catch(console.error);
+      } else if (track.kind === 'audio' && audioRef.current) {
+        audioRef.current.srcObject = new MediaStream([track]);
+        playAudio();
       }
     };
+
+    const handleTrack = (event: RTCTrackEvent) => attach(event.track);
 
     pc.addEventListener('track', handleTrack);
 
     // Check for existing remote streams
     pc.getReceivers().forEach((receiver) => {
-      if (receiver.track?.kind === 'video' && videoRef.current) {
-        videoRef.current.srcObject = new MediaStream([receiver.track]);
-        videoRef.current.play().catch(console.error);
-      }
+      if (receiver.track) attach(receiver.track);
     });
 
+    const video = videoRef.current;
+    const audio = audioRef.current;
     return () => {
       pc.removeEventListener('track', handleTrack);
-      if (videoRef.current?.srcObject) {
-        (videoRef.current.srcObject as MediaStream).getTracks().forEach((t) => t.stop());
-        videoRef.current.srcObject = null;
+      for (const element of [video, audio]) {
+        if (element?.srcObject) {
+          (element.srcObject as MediaStream).getTracks().forEach((t) => t.stop());
+          element.srcObject = null;
+        }
       }
     };
-  }, [pc]);
+  }, [pc, playAudio]);
+
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.muted = !audioEnabled;
+  }, [audioEnabled]);
+
+  const audioOn = audioEnabled && !audioBlocked;
+  const toggleAudio = () => {
+    const audio = audioRef.current;
+    if (audioOn) {
+      setAudioEnabled(false);
+      if (audio) audio.muted = true;
+      return;
+    }
+    setAudioEnabled(true);
+    if (audio) audio.muted = false;
+    // This click lets the browser start the sound.
+    playAudio();
+  };
 
   // What the browser receives: shows whether a freeze is lost packets waiting for a
   // keyframe, or no packets at all.
   const [showStats, setShowStats] = useState(true);
   const [receive, setReceive] = useState<ReceiveSummary | null>(null);
+  const [audioReceive, setAudioReceive] = useState<AudioReceiveSummary | null>(null);
   useEffect(() => {
     if (!pc || !showStats) return;
     let prev: InboundVideoCounters | null = null;
+    let prevAudio: InboundAudioCounters | null = null;
     let stopped = false;
     const timer = setInterval(async () => {
       try {
         const report = await pc.getStats();
-        const counters = inboundVideoCounters(Array.from(report.values()) as Record<string, unknown>[]);
+        const stats = Array.from(report.values()) as Record<string, unknown>[];
+        const audioCounters = inboundAudioCounters(stats);
+        if (!stopped && audioCounters) {
+          setAudioReceive(summarizeAudio(prevAudio, audioCounters));
+          prevAudio = audioCounters;
+        }
+        const counters = inboundVideoCounters(stats);
         if (stopped || !counters) return;
         setReceive(summarizeReceive(prev, counters));
         prev = counters;
@@ -186,6 +248,7 @@ export function ConnectionModal() {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // Keys go to the remote computer, not to the browser (Tab, Backspace, Space, F5...).
     e.preventDefault();
+    if (audioBlocked && audioEnabled) playAudio();
     const key = agentKey(e);
     if (sendToInputChannel(keyMessage(true, key))) {
       heldKeysRef.current.set(e.code || `vk${key.virtualKey}`, key);
@@ -220,6 +283,8 @@ export function ConnectionModal() {
   const handleMouseDown = (e: React.MouseEvent<HTMLVideoElement>) => {
     // Keyboard events only reach the video while it has focus.
     videoRef.current?.focus();
+    // A click lets the browser start sound it refused to autoplay.
+    if (audioBlocked && audioEnabled) playAudio();
     const button = agentMouseButton(e.button);
     if (button === null) return;
     // Press where the pointer is, even if no move was sent since it entered the picture.
@@ -320,11 +385,11 @@ export function ConnectionModal() {
 
           {/* Audio Toggle */}
           <button
-            onClick={() => setAudioEnabled(!audioEnabled)}
+            onClick={toggleAudio}
             className="p-2 rounded-lg hover:bg-accent transition-colors"
-            aria-label={audioEnabled ? 'Sesi kapat' : 'Sesi aç'}
+            aria-label={audioOn ? 'Sesi kapat' : 'Sesi aç'}
           >
-            {audioEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+            {audioOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
           </button>
 
           {/* Receive statistics */}
@@ -393,7 +458,20 @@ export function ConnectionModal() {
           <div className="absolute bottom-2 left-2 z-10 rounded bg-black/60 px-2 py-1 font-mono text-xs text-white pointer-events-none">
             {receive.width}x{receive.height} · {receive.fps} fps · {receive.kbps} kbps · kayıp {receive.lostPackets} (%{receive.lostPercent}) ·
             kare isteği {receive.pli} · tam kare {receive.keyFrames} · donma {receive.freezes} ({receive.freezeSeconds} sn)
+            {audioReceive && <> · ses {audioReceive.kbps} kbps{audioReceive.lostPackets > 0 && ` (kayıp ${audioReceive.lostPackets})`}</>}
           </div>
+        )}
+
+        {/* The remote computer's sound; the browser may need a click before it plays. */}
+        <audio ref={audioRef} autoPlay className="hidden" />
+        {audioBlocked && audioEnabled && connection?.status === 'connected' && (
+          <button
+            onClick={playAudio}
+            className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm text-white hover:bg-black/80"
+          >
+            <VolumeX className="w-4 h-4" />
+            Uzak bilgisayarın sesini açmak için tıklayın
+          </button>
         )}
 
         {/* Connection Status Overlay */}
@@ -454,7 +532,7 @@ export function ConnectionModal() {
         </button>
 
         <button
-          onClick={() => setAudioEnabled(!audioEnabled)}
+          onClick={toggleAudio}
           className="p-2 rounded-lg hover:bg-accent transition-colors"
           title={audioEnabled ? 'Sesi kapat' : 'Sesi aç'}
         >

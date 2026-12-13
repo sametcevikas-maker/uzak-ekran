@@ -23,6 +23,7 @@ import {
 import { FileTransferEngine, fileSource, type TransferInfo } from '@/lib/filetransfer/engine';
 import { isFileProtocolMessage, type DirectoryListing } from '@/lib/filetransfer/protocol';
 import { parseUriList } from '@/lib/filetransfer/uriList';
+import { preferStereoOpus } from '@/lib/opusSdp';
 import { closeSocket, offerActionOnSignalingConnect } from '@/lib/signaling';
 
 /** Largest clipboard payload sent or accepted (matches the agent default). */
@@ -189,6 +190,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     // Ask for the agent's screen. Without a video m-line in our offer the
     // agent's answer cannot carry its send-only video track.
     pc.addTransceiver('video', { direction: 'recvonly' });
+    // And for its sound (Opus). An agent without sound answers this section as inactive.
+    pc.addTransceiver('audio', { direction: 'recvonly' });
 
     // Create data channels
     const inputChannel = pc.createDataChannel('input', { ordered: true });
@@ -235,7 +238,13 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         if (action === 'create') {
           offerInFlight = true;
           const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
+          try {
+            // Stereo Opus: Chrome decodes mono unless its own description asks for stereo.
+            await pc.setLocalDescription({ type: offer.type, sdp: preferStereoOpus(offer.sdp ?? '') });
+          } catch (error) {
+            console.warn('Stereo audio offer refused; offering the browser default', error);
+            await pc.setLocalDescription(offer);
+          }
         } else if (action === 'none') {
           return;
         }
