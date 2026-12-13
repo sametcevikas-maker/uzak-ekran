@@ -205,11 +205,26 @@ Set-KorumaliKlasor -Yol $logKlasoru
 
 # Kurulu klasördeki kur.ps1 ile çalıştırılınca yalnız ayarlar ve görev yenilenir.
 $ayniKlasor = [string]::Equals((Resolve-Path $Kaynak).Path.TrimEnd("\"), $Hedef.TrimEnd("\"), [StringComparison]::OrdinalIgnoreCase)
+# Kapanan ajanın exe'si bir süre daha kilitli kalabiliyor (sahada güncelleme "dosya kullanımda"
+# ile durdu; ör. virüs tarayıcısı ya da yeniden açan bir başlatıcı): kapatıp yeniden dene.
+function Copy-Kilitliyse {
+    param([string]$Dosya)
+    for ($deneme = 1; ; $deneme++) {
+        try { Copy-Item $Dosya $Hedef -Force -ErrorAction Stop; return }
+        catch {
+            if ($deneme -ge 30) { throw }
+            if ($deneme -eq 1) { Write-Host ("{0} kullanımda, ajanın kapanması bekleniyor..." -f (Split-Path -Leaf $Dosya)) }
+            Stop-Ajan
+            Start-Sleep -Seconds 1
+        }
+    }
+}
+
 if (-not $ayniKlasor) {
-    Copy-Item $kaynakExe $Hedef -Force
+    Copy-Kilitliyse $kaynakExe
     foreach ($ek in @("meshctl.exe", "kur.ps1", "kur.cmd")) {
         $f = Join-Path $Kaynak $ek
-        if (Test-Path $f) { Copy-Item $f $Hedef -Force }
+        if (Test-Path $f) { Copy-Kilitliyse $f }
     }
 }
 Get-ChildItem $Hedef -File | Unblock-File -ErrorAction SilentlyContinue
