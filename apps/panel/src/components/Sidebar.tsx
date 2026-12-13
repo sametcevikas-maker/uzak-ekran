@@ -1,19 +1,23 @@
 'use client';
 
 import { useAppStore } from '@/store';
-import { LayoutDashboard, Settings, Download, Clipboard, Camera, Monitor, ChevronLeft, ChevronRight } from 'lucide-react';
+import { pendingMeshNodes } from '@/lib/meshAccess';
+import { LayoutDashboard, Settings, Download, Clipboard, Camera, Monitor, Network, ChevronLeft, ChevronRight } from 'lucide-react';
 
 const NAV_ITEMS = [
   { id: 'computers', label: 'Bilgisayarlar', icon: LayoutDashboard },
   { id: 'transfers', label: 'Dosya Transferleri', icon: Download },
   { id: 'clipboard', label: 'Ortak Pano', icon: Clipboard },
   { id: 'synergy', label: 'Çoklu Ekran', icon: Monitor },
+  { id: 'mesh', label: 'Mesh Ağı', icon: Network },
   { id: 'screenshots', label: 'Ekran Görüntüleri', icon: Camera },
   { id: 'settings', label: 'Ayarlar', icon: Settings },
 ] as const;
 
 export function Sidebar() {
   const { sidebarOpen, setSidebarOpen, activeView, setActiveView } = useAppStore();
+  // Nodes waiting for approval, shown as a badge on "Mesh Ağı".
+  const meshPending = pendingMeshNodes(useAppStore((s) => s.meshAccess)).length;
 
   return (
     <aside
@@ -48,6 +52,7 @@ export function Sidebar() {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeView === item.id;
+            const badge = item.id === 'mesh' ? meshPending : 0;
             return (
               <button
                 key={item.id}
@@ -59,8 +64,21 @@ export function Sidebar() {
                 }`}
                 title={sidebarOpen ? undefined : item.label}
               >
-                <Icon className="w-5 h-5 flex-shrink-0" />
+                <span className="relative flex-shrink-0">
+                  <Icon className="w-5 h-5" />
+                  {badge > 0 && !sidebarOpen && (
+                    <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-red-500" aria-hidden="true" />
+                  )}
+                </span>
                 {sidebarOpen && <span className="font-medium">{item.label}</span>}
+                {badge > 0 && sidebarOpen && (
+                  <span
+                    className="ml-auto min-w-[1.25rem] px-1.5 rounded-full bg-red-500 text-white text-xs font-semibold text-center"
+                    title={`${badge} bilgisayar onay bekliyor`}
+                  >
+                    {badge}
+                  </span>
+                )}
               </button>
             );
           })}

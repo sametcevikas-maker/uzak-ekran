@@ -21,12 +21,16 @@ func (staticToken) Invalidate()                             {}
 // fakeControl refuses the first login with key_expired, then serves a map
 // with one peer; polls time out quickly.
 type fakeControl struct {
-	mu        sync.Mutex
-	disabled  bool // polls answer 403 mesh_disabled
-	logins    []LoginRequest
-	polls     int
-	peerNode  key.Public
-	peerDisco key.Public
+	mu       sync.Mutex
+	disabled bool // polls answer 403 mesh_disabled
+	// pending: logins and polls answer "waiting for approval"; once it is
+	// cleared a poll returns the full map as version 8.
+	pending    bool
+	hadPending bool
+	logins     []LoginRequest
+	polls      int
+	peerNode   key.Public
+	peerDisco  key.Public
 }
 
 func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -47,17 +51,10 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]string{"error": "expired", "code": "key_expired"})
 			return
 		}
-		json.NewEncoder(w).Encode(NetMap{
-			Version: 7,
-			Self:    &SelfNode{NodeID: "n1", Name: "n1", Addresses: []string{"100.64.0.1/32"}, NodeKey: req.NodeKey, KeyExpiry: time.Now().Add(time.Hour)},
-			Peers: []PeerNode{{
-				NodeID: "n2", Name: "n2", NodeKey: f.peerNode.String(), DiscoKey: f.peerDisco.String(),
-				Addresses: []string{"100.64.0.2/32"}, AllowedIPs: []string{"100.64.0.2/32"}, HomeDERP: 1,
-			}},
-			DERPMap:      &DERPMap{HomeRegion: 1, Regions: []DERPRegion{{RegionID: 1, Nodes: []DERPNode{{URL: "ws://127.0.0.1:1/derp"}}}}},
-			PacketFilter: []FilterRule{{Action: "accept", Src: []string{"100.64.0.2/32"}, Proto: "icmp"}},
-		})
+		json.NewEncoder(w).Encode(f.netmap(req.NodeKey, 7))
 	case "/api/v1/mesh/poll":
+		var req PollRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		f.polls++
 		if f.disabled {
 			w.WriteHeader(http.StatusForbidden)
@@ -65,9 +62,92 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
-		json.NewEncoder(w).Encode(NetMap{Version: 7, Unchanged: true})
+		if f.hadPending && !f.pending && req.Version == 7 {
+			json.NewEncoder(w).Encode(f.netmap(req.NodeKey, 8))
+			return
+		}
+		json.NewEncoder(w).Encode(NetMap{Version: req.Version, Unchanged: true})
 	default:
 		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func (f *fakeControl) netmap(nodeKey string, version uint64) NetMap {
+	self := &SelfNode{NodeID: "n1", Name: "n1", Addresses: []string{"100.64.0.1/32"}, NodeKey: nodeKey, KeyExpiry: time.Now().Add(time.Hour)}
+	derpMap := &DERPMap{HomeRegion: 1, Regions: []DERPRegion{{RegionID: 1, Nodes: []DERPNode{{URL: "ws://127.0.0.1:1/derp"}}}}}
+	if f.pending {
+		f.hadPending = true
+		self.PendingApproval = true
+		return NetMap{Version: version, Self: self, Peers: []PeerNode{}, DERPMap: derpMap, PacketFilter: []FilterRule{}}
+	}
+	return NetMap{
+		Version: version,
+		Self:    self,
+		Peers: []PeerNode{{
+			NodeID: "n2", Name: "n2", NodeKey: f.peerNode.String(), DiscoKey: f.peerDisco.String(),
+			Addresses: []string{"100.64.0.2/32"}, AllowedIPs: []string{"100.64.0.2/32"}, HomeDERP: 1,
+		}},
+		DERPMap:      derpMap,
+		PacketFilter: []FilterRule{{Action: "accept", Src: []string{"100.64.0.2/32"}, Proto: "icmp"}},
+	}
+}
+
+func TestNodeWaitsForApproval(t *testing.T) {
+	fc := &fakeControl{peerNode: key.NewPrivate().Public(), peerDisco: key.NewPrivate().Public(), pending: true}
+	srv := httptest.NewServer(fc)
+	defer srv.Close()
+
+	var mu sync.Mutex
+	started := 0
+	n := New(Options{
+		Client:      &Client{BaseURL: srv.URL, Tokens: staticToken("tok")},
+		NodeKey:     key.NewPrivate(),
+		DiscoKey:    key.NewPrivate(),
+		SaveNodeKey: func(key.Private) error { return nil },
+		StateDir:    t.TempDir(),
+		NewEngine: func(c engine.Config) (*engine.Engine, error) {
+			e, _, err := engine.NewNetstack(c)
+			mu.Lock()
+			started++
+			mu.Unlock()
+			return e, err
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- n.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for !n.State().PendingApproval {
+		if time.Now().After(deadline) {
+			t.Fatalf("never pending: %+v", n.State())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	mu.Lock()
+	if started != 0 {
+		t.Fatalf("engine started %d times while waiting for approval", started)
+	}
+	mu.Unlock()
+	if st := n.State(); !st.Connected || st.NodeID != "n1" || st.Peers != 0 {
+		t.Fatalf("pending state: %+v", st)
+	}
+
+	fc.mu.Lock()
+	fc.pending = false
+	fc.mu.Unlock()
+	for st := n.State(); st.PendingApproval || st.Peers != 1; st = n.State() {
+		if time.Now().After(deadline) {
+			t.Fatalf("approval not applied: %+v", st)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if started != 1 {
+		t.Fatalf("engine started %d times", started)
 	}
 }
 

@@ -121,6 +121,8 @@ policy:
       dst: ["*"]
 mesh:
   state_file: "$w/mesh-state.json"
+  # Onay akisi (yeni dugum panel onayini bekler) e2e-control.sh'de sinaniyor.
+  auto_approve: true
 telemetry:
   enabled: false
 "@ | Set-Content -Encoding ASCII (Join-Path $work "cp.yaml")

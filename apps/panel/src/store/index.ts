@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist, devtools } from 'zustand/middleware';
 import type { Computer, ConnectionState, FileTransfer, ClipboardItem, Screenshot, Notification, Settings, AuthState } from '@/types';
 import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
+import type { MeshAccess } from '@/lib/meshAccess';
 
 // Polyfill for crypto.randomUUID (Node.js < 14.17 / older browsers)
 if (typeof globalThis.crypto === 'undefined') {
@@ -69,10 +70,16 @@ interface AppState {
   synergyEnabled: boolean;
   setSynergyEnabled: (enabled: boolean) => void;
 
+  // Mesh access (node approval), from GET /mesh/nodes
+  meshAccess: MeshAccess | null;
+  meshAccessError: string | null;
+  setMeshAccess: (access: MeshAccess) => void;
+  setMeshAccessError: (error: string | null) => void;
+
   // UI State
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
-  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy';
+  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy' | 'mesh';
   setActiveView: (view: AppState['activeView']) => void;
   selectedComputerId: string | null;
   setSelectedComputerId: (id: string | null) => void;
@@ -121,7 +128,7 @@ export const useAppStore = create<AppState>()(
         // Auth
         auth: defaultAuth,
         setAuth: (auth) => set((state) => ({ auth: { ...state.auth, ...auth } })),
-        logout: () => set({ auth: defaultAuth }),
+        logout: () => set({ auth: defaultAuth, meshAccess: null, meshAccessError: null }),
 
         // Computers
         computers: [],
@@ -212,6 +219,12 @@ export const useAppStore = create<AppState>()(
           set((state) => ({ synergyPeers: typeof peers === 'function' ? peers(state.synergyPeers) : peers })),
         synergyEnabled: false,
         setSynergyEnabled: (enabled) => set({ synergyEnabled: enabled }),
+
+        // Mesh access
+        meshAccess: null,
+        meshAccessError: null,
+        setMeshAccess: (access) => set({ meshAccess: access, meshAccessError: null }),
+        setMeshAccessError: (error) => set({ meshAccessError: error }),
 
         // UI State
         sidebarOpen: true,

@@ -66,7 +66,10 @@ policy:
   # "*", "tag:NAME" (tags are set by panel users: PUT /api/v1/nodes/:id/tags),
   # "node:ID" or a mesh CIDR; node names are not accepted because nodes pick
   # them. ports "*", "22" or "8000-8100"; protocol tcp, udp, icmp or "*".
-  # Traffic no rule allows is dropped by meshd on the receiving node.
+  # Traffic no rule allows is dropped by meshd on the receiving node, and an
+  # empty list allows nothing. Patterns only match nodes a panel user has
+  # approved (see mesh.auto_approve), so the rule below lets approved nodes
+  # reach each other; a new node reaches nothing until it is approved.
   # Example: only tag:admin may reach port 22 of tag:server:
   #   - action: "accept"
   #     src: ["tag:admin"]
@@ -98,6 +101,12 @@ mesh:
   # UZEK_ENROLLMENT_KEY): otherwise anyone could enroll and join it. true
   # runs it anyway (only on a closed network).
   allow_open_enrollment: false
+  # false: each new node waits until a panel user approves it (panel page
+  # "Mesh Ağı", or POST /api/v1/mesh/nodes/<id>/approve); until then it has
+  # an address but no peers and the DERP servers refuse it. Approvals are
+  # kept in state_file and tied to the key the node enrolled with.
+  # true: every enrolled node joins at once (UZEK_MESH_AUTO_APPROVE).
+  auto_approve: false
 
 telemetry:
   enabled: true

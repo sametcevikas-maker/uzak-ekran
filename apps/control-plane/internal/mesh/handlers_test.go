@@ -32,11 +32,25 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv { return newTestEnvWith(t, "", "") }
 
+// newTestEnvWith starts a control plane whose nodes are approved on their
+// first login and whose ACL lets every node reach every other node.
 func newTestEnvWith(t *testing.T, stateFile, disabled string) *testEnv {
+	return newTestEnvOpts(t, envOpts{stateFile: stateFile, disabled: disabled, autoApprove: true})
+}
+
+type envOpts struct {
+	stateFile, disabled string
+	autoApprove         bool
+}
+
+var allowAllRules = []config.ACLRule{{Action: "accept", Src: []string{"*"}, Dst: []string{"*"}}}
+
+func newTestEnvOpts(t *testing.T, o envOpts) *testEnv {
 	t.Helper()
+	stateFile, disabled := o.stateFile, o.disabled
 	gin.SetMode(gin.TestMode)
 	log := zap.NewNop().Sugar()
-	env := &testEnv{t: t, nodes: map[string]NodeMeta{}, now: time.Now(), verify: "derp-verify-key-for-tests"}
+	env := &testEnv{t: t, nodes: map[string]NodeMeta{}, now: time.Now(), verify: "derp-verify-key-for-tests", rules: allowAllRules}
 	env.auth = auth.NewManager(config.AuthConfig{
 		JWTSecret: "0123456789abcdef0123456789abcdef-test", TokenExpiry: time.Hour, RefreshExpiry: time.Hour, Issuer: "test",
 	}, log)
@@ -44,6 +58,7 @@ func newTestEnvWith(t *testing.T, stateFile, disabled string) *testEnv {
 		NodeKeyExpiry: 24 * time.Hour,
 		StateFile:     stateFile,
 		RequestRate:   50,
+		AutoApprove:   o.autoApprove,
 		Lookup: func(id string) (NodeMeta, bool) {
 			env.mu.Lock()
 			defer env.mu.Unlock()
@@ -81,7 +96,7 @@ func newTestEnvWith(t *testing.T, stateFile, disabled string) *testEnv {
 
 func (e *testEnv) addNode(id string, tags ...string) string {
 	e.mu.Lock()
-	e.nodes[id] = NodeMeta{Name: id, Hostname: id + "-host", Tags: tags}
+	e.nodes[id] = NodeMeta{Name: id, Hostname: id + "-host", Tags: tags, Identity: "enroll-key-" + id}
 	e.mu.Unlock()
 	tok, _, err := e.auth.GenerateToken(id)
 	if err != nil {
@@ -374,5 +389,182 @@ func TestMeshDisabledAndRateLimit(t *testing.T) {
 	}
 	if !limited {
 		t.Fatal("polls were never rate limited")
+	}
+}
+
+func (e *testEnv) userToken() string {
+	e.t.Helper()
+	pair, err := e.auth.GenerateUserToken(&auth.User{ID: "u1", Email: "admin@test", Role: "admin"})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return pair.AccessToken
+}
+
+func (e *testEnv) meshNodes(token string) (map[string]NodeStatus, bool) {
+	e.t.Helper()
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/mesh/nodes", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Nodes           []NodeStatus `json:"nodes"`
+		RequireApproval bool         `json:"require_approval"`
+	}
+	if resp.StatusCode != 200 {
+		e.t.Fatalf("GET /mesh/nodes: %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		e.t.Fatal(err)
+	}
+	out := map[string]NodeStatus{}
+	for _, n := range body.Nodes {
+		out[n.NodeID] = n
+	}
+	return out, body.RequireApproval
+}
+
+func TestNewNodesWaitForApproval(t *testing.T) {
+	env := newTestEnvOpts(t, envOpts{})
+	ta, tb := env.addNode("a"), env.addNode("b")
+	ka, kb := newKey(), newKey()
+	nmA := env.login(ta, ka, nil)
+	nmB := env.login(tb, kb, nil)
+	for name, nm := range map[string]*NetMap{"a": nmA, "b": nmB} {
+		if !nm.Self.PendingApproval || len(nm.Peers) != 0 || len(nm.PacketFilter) != 0 || len(nm.Self.Addresses) != 2 {
+			t.Fatalf("%s before approval: %+v", name, nm)
+		}
+	}
+	if env.store.Verify(ka).Allowed || env.store.IsApproved("a") {
+		t.Fatal("DERP relays for a node that is not approved")
+	}
+
+	user := env.userToken()
+	nodes, require := env.meshNodes(user)
+	if !require || len(nodes) != 2 || nodes["a"].Approved || nodes["b"].Approved {
+		t.Fatalf("list before approval: %v %+v", require, nodes)
+	}
+	// Nodes cannot approve themselves.
+	if st, _ := env.post("/api/v1/mesh/nodes/a/approve", ta, nil, nil); st != 403 {
+		t.Fatalf("node approving itself: %d", st)
+	}
+	if st, code := env.post("/api/v1/mesh/nodes/nobody/approve", user, nil, nil); st != 404 || code != "node_unknown" {
+		t.Fatalf("unknown node: %d %s", st, code)
+	}
+	env.addNode("c")
+	if st, code := env.post("/api/v1/mesh/nodes/c/approve", user, nil, nil); st != 404 || code != "not_in_mesh" {
+		t.Fatalf("node not in the mesh: %d %s", st, code)
+	}
+
+	// Approving A alone gives nobody a peer.
+	var ns NodeStatus
+	if st, _ := env.post("/api/v1/mesh/nodes/a/approve", user, nil, &ns); st != 200 || !ns.Approved || ns.ApprovedBy != "admin@test" || ns.ApprovedAt == nil {
+		t.Fatalf("approve a: %d %+v", st, ns)
+	}
+	if !env.store.Verify(ka).Allowed {
+		t.Fatal("approved node refused by DERP verify")
+	}
+
+	// B is still pending; its waiting poll wakes up when B is approved
+	// and then lists A.
+	var nm NetMap
+	env.post("/api/v1/mesh/poll", tb, PollRequest{Version: 0, NodeKey: kb}, &nm)
+	if !nm.Self.PendingApproval || len(nm.Peers) != 0 {
+		t.Fatalf("b sees peers before its approval: %+v", nm)
+	}
+	done := make(chan NetMap, 1)
+	go func(version uint64) {
+		var nm NetMap
+		env.post("/api/v1/mesh/poll", tb, PollRequest{Version: version, NodeKey: kb}, &nm)
+		done <- nm
+	}(nm.Version)
+	time.Sleep(50 * time.Millisecond)
+	env.post("/api/v1/mesh/nodes/b/approve", user, nil, nil)
+	select {
+	case nm := <-done:
+		if nm.Unchanged || nm.Self.PendingApproval || len(nm.Peers) != 1 || nm.Peers[0].NodeID != "a" || len(nm.PacketFilter) != 1 {
+			t.Fatalf("b after approval: %+v", nm)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("poll did not wake up")
+	}
+
+	// Revoking B removes it from A's map and empties B's.
+	if st, _ := env.post("/api/v1/mesh/nodes/b/revoke", user, nil, &ns); st != 200 || ns.Approved {
+		t.Fatalf("revoke: %d %+v", st, ns)
+	}
+	var nmA2 NetMap
+	env.post("/api/v1/mesh/poll", ta, PollRequest{Version: 0, NodeKey: ka}, &nmA2)
+	if len(nmA2.Peers) != 0 || len(nmA2.PacketFilter) != 1 || nmA2.PacketFilter[0].Src[0] != "0.0.0.0/0" {
+		t.Fatalf("a after revoking b: %+v", nmA2)
+	}
+	var nmB2 NetMap
+	env.post("/api/v1/mesh/poll", tb, PollRequest{Version: 0, NodeKey: kb}, &nmB2)
+	if !nmB2.Self.PendingApproval || len(nmB2.Peers) != 0 || env.store.Verify(kb).Allowed {
+		t.Fatalf("b after revoke: %+v", nmB2)
+	}
+}
+
+func TestApprovalFollowsEnrollmentIdentity(t *testing.T) {
+	state := t.TempDir() + "/mesh.json"
+	env := newTestEnvOpts(t, envOpts{stateFile: state})
+	ta := env.addNode("a")
+	ka := newKey()
+	env.login(ta, ka, nil)
+	user := env.userToken()
+	if st, _ := env.post("/api/v1/mesh/nodes/a/approve", user, nil, nil); st != 200 {
+		t.Fatal(st)
+	}
+
+	// After a restart the approval is still there for the same identity.
+	env2 := newTestEnvOpts(t, envOpts{stateFile: state})
+	ta2 := env2.addNode("a")
+	if nm := env2.login(ta2, ka, nil); nm.Self.PendingApproval {
+		t.Fatal("approval lost across a restart")
+	}
+
+	// Someone enrolls the same node ID with another key (the registry
+	// forgets nodes on a restart): the approval does not carry over.
+	env3 := newTestEnvOpts(t, envOpts{stateFile: state})
+	tAtt := env3.addNode("a")
+	env3.mu.Lock()
+	m := env3.nodes["a"]
+	m.Identity = "attacker-key"
+	env3.nodes["a"] = m
+	env3.mu.Unlock()
+	nm := env3.login(tAtt, ka, nil)
+	if !nm.Self.PendingApproval || env3.store.Verify(ka).Allowed {
+		t.Fatalf("approval carried over to another identity: %+v", nm.Self)
+	}
+	nodes, _ := env3.meshNodes(env3.userToken())
+	if n := nodes["a"]; n.Approved || !n.IdentityChanged {
+		t.Fatalf("list: %+v", n)
+	}
+}
+
+func TestEmptyACLAllowsNothing(t *testing.T) {
+	env := newTestEnv(t)
+	env.rules = nil
+	ta, tb := env.addNode("a"), env.addNode("b")
+	env.login(ta, newKey(), nil)
+	nm := env.login(tb, newKey(), nil)
+	if nm.Self.PendingApproval || len(nm.Peers) != 0 || len(nm.PacketFilter) != 0 {
+		t.Fatalf("empty ACL: %+v", nm)
+	}
+}
+
+func TestAutoApprove(t *testing.T) {
+	env := newTestEnv(t)
+	ta := env.addNode("a")
+	ka := newKey()
+	if nm := env.login(ta, ka, nil); nm.Self.PendingApproval {
+		t.Fatal("auto approve left the node pending")
+	}
+	nodes, require := env.meshNodes(env.userToken())
+	if require || !nodes["a"].Approved || nodes["a"].ApprovedBy != "auto" || !env.store.Verify(ka).Allowed {
+		t.Fatalf("auto approve: %v %+v", require, nodes["a"])
 	}
 }

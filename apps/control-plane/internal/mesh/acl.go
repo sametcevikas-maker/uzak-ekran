@@ -21,7 +21,8 @@ import (
 // Names and hostnames are not accepted: nodes choose them themselves, so
 // a rule on them could be met by any newly enrolled node.
 //
-// With no rules at all every node may reach every other node.
+// With no rules at all nothing is allowed: nodes see no peers. Only
+// approved nodes (see Store.Approve) are matched by any pattern.
 
 var (
 	allV4 = netip.MustParsePrefix("0.0.0.0/0")
@@ -196,24 +197,15 @@ type compiledRule struct {
 // builds it once per map version, so a poll costs O(nodes), not
 // O(nodes^2 * rules).
 type policyView struct {
-	allowAll bool
-	rules    []compiledRule
-	filters  map[string][]FilterRule
+	rules   []compiledRule
+	filters map[string][]FilterRule
 }
 
-var acceptAll = []FilterRule{{Action: "accept", Src: []string{allV4.String(), allV6.String()}}}
-
 // compilePolicy evaluates rules against nodes. Invalid rules are skipped
-// (ValidateRules refuses them when a policy is stored).
+// (ValidateRules refuses them when a policy is stored); no rules allow
+// nothing.
 func compilePolicy(rules []config.ACLRule, nodes []*aclNode) *policyView {
 	v := &policyView{filters: make(map[string][]FilterRule, len(nodes))}
-	if len(rules) == 0 {
-		v.allowAll = true
-		for _, n := range nodes {
-			v.filters[n.ID] = acceptAll
-		}
-		return v
-	}
 	for _, r := range rules {
 		action := strings.ToLower(r.Action)
 		if action != "accept" && action != "deny" {
@@ -278,9 +270,6 @@ func compilePolicy(rules []config.ACLRule, nodes []*aclNode) *policyView {
 // reach the other. Deny rules and ports are left to the receiving node's
 // packet filter.
 func (v *policyView) related(a, b string) bool {
-	if v.allowAll {
-		return true
-	}
 	for _, r := range v.rules {
 		if !r.accept {
 			continue
