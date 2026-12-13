@@ -323,25 +323,28 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         return await _auth.GetAccessTokenAsync(cancellationToken);
     }
 
-    private async Task InitializePeerConnectionAsync(bool clearPendingIceCandidates = true)
+    /// <summary>
+    /// ICE servers and options for a panel session's RTCPeerConnection.
+    /// </summary>
+    public static RTCConfiguration BuildRtcConfiguration(NetworkConfig config, ILogger logger)
     {
         var iceServers = new List<RTCIceServer>();
 
         // Add STUN servers
-        if (!string.IsNullOrWhiteSpace(_config.StunServers))
+        if (!string.IsNullOrWhiteSpace(config.StunServers))
         {
-            foreach (var stunUrl in _config.StunServers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var stunUrl in config.StunServers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 iceServers.Add(new RTCIceServer { urls = stunUrl.Trim() });
             }
         }
 
         // Add TURN servers from JSON
-        if (!string.IsNullOrWhiteSpace(_config.TurnServersJson) && _config.TurnServersJson != "[]")
+        if (!string.IsNullOrWhiteSpace(config.TurnServersJson) && config.TurnServersJson != "[]")
         {
             try
             {
-                var turnServers = System.Text.Json.JsonSerializer.Deserialize<List<TurnServerConfig>>(_config.TurnServersJson);
+                var turnServers = System.Text.Json.JsonSerializer.Deserialize<List<TurnServerConfig>>(config.TurnServersJson);
                 if (turnServers != null)
                 {
                     foreach (var turn in turnServers)
@@ -360,16 +363,26 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to parse TURN servers JSON");
+                logger.LogWarning(ex, "Failed to parse TURN servers JSON");
             }
         }
 
-        var config = new RTCConfiguration
+        return new RTCConfiguration
         {
             iceServers = iceServers,
-            iceTransportPolicy = ParseIceTransportPolicy(_config.IceTransportPolicy),
-            iceCandidatePoolSize = 10
+            iceTransportPolicy = ParseIceTransportPolicy(config.IceTransportPolicy),
+            iceCandidatePoolSize = 10,
+            // SIPSorcery offers by default only the addresses of the interface with the
+            // default route (the home Wi-Fi). A panel that reaches this PC only over another
+            // network, such as Tailscale or a separate Wi-Fi with client isolation, then
+            // never connects: the agent stays online but the video fails after ~15 s.
+            X_ICEIncludeAllInterfaceAddresses = config.IceIncludeAllInterfaces
         };
+    }
+
+    private async Task InitializePeerConnectionAsync(bool clearPendingIceCandidates = true)
+    {
+        var config = BuildRtcConfiguration(_config, _logger);
 
         _remoteDescriptionSet = false;
         if (clearPendingIceCandidates)

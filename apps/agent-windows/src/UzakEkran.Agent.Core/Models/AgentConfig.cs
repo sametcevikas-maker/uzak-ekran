@@ -201,6 +201,14 @@ public class NetworkConfig
     public string IceTransportPolicy { get; set; } = "all";
 
     /// <summary>
+    /// Offer the panel host candidates on every network interface (Tailscale, a second Wi-Fi,
+    /// Ethernet), not only on the one with the default route. Without it a panel that reaches
+    /// this PC only over Tailscale or across isolated Wi-Fi networks gets no video. The panel
+    /// is the owner's own, behind login, so listing the PC's local addresses to it is accepted.
+    /// </summary>
+    public bool IceIncludeAllInterfaces { get; set; } = true;
+
+    /// <summary>
     /// Target frame rate for video encoding. VP8 is encoded on the CPU, so the default is 30.
     /// </summary>
     public int TargetFrameRate { get; set; } = 30;

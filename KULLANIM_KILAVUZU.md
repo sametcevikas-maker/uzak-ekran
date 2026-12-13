@@ -246,6 +246,7 @@ npx next start -p 3001
       "StunServers": "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302",
       "TurnServersJson": "[]",
       "IceTransportPolicy": "all",
+      "IceIncludeAllInterfaces": true,
       "IceTimeoutMs": 10000,
       "ReconnectIntervalMs": 5000,
       "MaxReconnectAttempts": 10,
@@ -278,6 +279,7 @@ npx next start -p 3001
 | `StunServers` | Virgülle ayrılmış STUN URL'leri | Google STUN |
 | `TurnServersJson` | TURN sunucuları JSON dizisi | `[]` (yok) |
 | `IceTransportPolicy` | `all`, `relay`, `nohost` | `all` |
+| `IceIncludeAllInterfaces` | Görüntü bağlantısı için tüm ağ arayüzlerinin (Tailscale, ikinci Wi-Fi, Ethernet) adreslerini sun. `false`: yalnız varsayılan yoldaki arayüz | `true` |
 | `FrameRate` | Video FPS (1-60) | 30 |
 | `Quality` | VP8 kalite (1-100) | 80 |
 
@@ -451,6 +453,7 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 |------|-------|-------|
 | `WebSocket connection failed` | Sunucuya ulaşılamıyor | Control plane URL/port (8080), firewall, Tailscale IP |
 | `ICE connection failed` | NAT traversal başarısız | TURN sunucusu ekleyin, `relay` modu deneyin |
+| Cihaz panelde çevrim içi ama ekran gelmiyor, ~15 sn sonra kopuyor (ajan logunda `WebRTC connection state: failed`) | Panelin açıldığı PC ajana yalnız Tailscale ya da başka bir ağ üzerinden ulaşabiliyor (ör. aynı modemde ama istemci yalıtımlı ayrı Wi-Fi ağları) ve ajan yalnız varsayılan ağ arayüzünün adresini sunuyor | `IceIncludeAllInterfaces` açık olmalı (varsayılan `true`); bu ayardan önceki ajanı güncelleyin. Geçici çözüm: iki PC'yi aynı Wi-Fi'a bağlayın |
 | `Authentication failed` | JWT/anahtar uyuşmazlığı | Private/Public key eşleşmesini, ECDSA P-256 formatını kontrol edin |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
 | `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |
