@@ -391,7 +391,10 @@ doğrudan (NAT delerek) ya da DERP rölesi üzerinden ulaşır. Ayrıntı:
    `/etc/uzakmesh/meshd.json`'da `control_url` ve `enrollment_key`'i yazın,
    `sudo systemctl enable --now uzakmesh`.
 
-Durum: `meshctl status` (Windows'ta `%ProgramFiles%\UzakEkran\mesh\meshctl.exe`),
+Durum: panelde **Mesh Ağı** sayfası her bilgisayar çiftinin birbirine doğrudan mı yoksa
+DERP rölesi üzerinden mi bağlandığını, doğrudan yolun gecikmesini, son el sıkışmayı ve her
+bilgisayarın röle bağlantısını gösterir (bilgisayarlar 15 saniyede bir bildirir). Bilgisayarın
+kendisinde: `meshctl status` (Windows'ta `%ProgramFiles%\UzakEkran\mesh\meshctl.exe`),
 `meshctl ping 100.64.0.2`, Prometheus için `http://127.0.0.1:41112/metrics`.
 
 Erişim kuralları panel yöneticisinin ACL'idir (`POST /api/v1/policy`; etiketler
