@@ -391,6 +391,16 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             _videoSource?.SetPeerConnected(state == RTCPeerConnectionState.connected);
             if (state == RTCPeerConnectionState.connected)
             {
+                // A modifier left down by an earlier session (or before an agent restart)
+                // would make every key of this session a shortcut.
+                if (_inputInjector is InputInjector injector)
+                {
+                    var released = injector.ReleaseStuckModifiers();
+                    if (released > 0)
+                    {
+                        _logger.LogInformation("Released {Count} modifier keys left down before this session", released);
+                    }
+                }
                 Connected?.Invoke(_peerId);
 
                 // Start adaptive bitrate controller when connected

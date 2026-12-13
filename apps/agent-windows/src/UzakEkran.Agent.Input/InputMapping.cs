@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace UzakEkran.Agent.Input;
 
@@ -49,5 +50,21 @@ public static class InputMapping
         0x90 => true,                         // Num Lock
         0xA3 or 0xA5 => true,                 // right Ctrl, right Alt
         _ => false,
+    };
+
+    /// <summary>
+    /// The left and right Shift, Ctrl, Alt and Windows keys with their scan codes, as
+    /// <see cref="InputInjector.ReleaseStuckModifiers"/> releases them.
+    /// </summary>
+    public static IReadOnlyList<(ushort VirtualKey, ushort ScanCode, bool Extended)> Modifiers { get; } = new[]
+    {
+        ((ushort)0xA0, (ushort)0x2A, false), // left Shift
+        ((ushort)0xA1, (ushort)0x36, false), // right Shift
+        ((ushort)0xA2, (ushort)0x1D, false), // left Ctrl
+        ((ushort)0xA3, (ushort)0x1D, true),  // right Ctrl
+        ((ushort)0xA4, (ushort)0x38, false), // left Alt
+        ((ushort)0xA5, (ushort)0x38, true),  // right Alt (AltGr)
+        ((ushort)0x5B, (ushort)0x5B, true),  // left Windows
+        ((ushort)0x5C, (ushort)0x5C, true),  // right Windows
     };
 }
