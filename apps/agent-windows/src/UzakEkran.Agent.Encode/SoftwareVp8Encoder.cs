@@ -69,6 +69,14 @@ public sealed class SoftwareVp8Encoder : IVideoEncoder
     /// <summary>Height the libvpx context is currently configured for (0 before the first frame).</summary>
     public int EncodeHeight { get { lock (_sync) return _encodeHeight; } }
 
+    /// <summary>
+    /// Frames taller than this are scaled down before encoding (0 = encode at the screen's
+    /// own size). See <see cref="VideoScaling"/>.
+    /// </summary>
+    public int MaxEncodeHeight { get; set; }
+
+    private byte[]? _scaled;
+
     public SoftwareVp8Encoder(ILogger logger)
     {
         _logger = logger;
@@ -93,7 +101,8 @@ public sealed class SoftwareVp8Encoder : IVideoEncoder
             _logger.LogInformation("VP8 (libvpx) encoder: {Width}x{Height} @ {Fps}fps, {Bitrate}kbps, keyframe every {Interval} frames",
                 width, height, _frameRate, _bitrateKbps, _keyframeInterval == 0 ? "auto" : _keyframeInterval);
 
-            return EnsureContext(width & ~1, height & ~1);
+            var (encodeWidth, encodeHeight) = VideoScaling.Fit(width, height, MaxEncodeHeight);
+            return EnsureContext(encodeWidth, encodeHeight);
         }
     }
 
@@ -116,15 +125,27 @@ public sealed class SoftwareVp8Encoder : IVideoEncoder
         {
             ThrowIfDisposed();
 
-            var width = frame.Width & ~1;
-            var height = frame.Height & ~1;
+            var (width, height) = VideoScaling.Fit(frame.Width, frame.Height, MaxEncodeHeight);
             if (!PrepareForSize(width, height))
             {
                 return null;
             }
 
-            // Odd sizes are cropped: convert width x height out of the original rows.
-            I420Converter.BgraToI420(pixels, width, height, frame.Width * 4, _i420);
+            if (width < (frame.Width & ~1) || height < (frame.Height & ~1))
+            {
+                var scaledSize = width * height * 4;
+                if (_scaled == null || _scaled.Length != scaledSize)
+                {
+                    _scaled = new byte[scaledSize];
+                }
+                VideoScaling.DownscaleBgra(pixels, frame.Width, frame.Height, frame.Width * 4, _scaled, width, height);
+                I420Converter.BgraToI420(_scaled, width, height, width * 4, _i420);
+            }
+            else
+            {
+                // Odd sizes are cropped: convert width x height out of the original rows.
+                I420Converter.BgraToI420(pixels, width, height, frame.Width * 4, _i420);
+            }
             return EncodeI420Locked(forceKeyframe, frame.Timestamp, frame.FrameNumber);
         }
     }

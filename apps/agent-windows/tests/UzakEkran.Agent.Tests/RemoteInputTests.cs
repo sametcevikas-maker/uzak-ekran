@@ -37,4 +37,19 @@ public class RemoteInputTests
     {
         Assert.Equal(expected, RemoteInput.BrowserWheelToWindows(deltaY));
     }
+
+    [Theory]
+    [InlineData(0, 0, 0, 0)]
+    [InlineData(640, 360, 960, 540)]
+    [InlineData(1279, 719, 1919, 1079)]
+    public void VideoToFrameScalesUp(int x, int y, int fx, int fy)
+    {
+        Assert.Equal((fx, fy), RemoteInput.VideoToFrame(x, y, 1280, 720, 1920, 1080));
+    }
+
+    [Fact]
+    public void VideoToFrameKeepsUnscaledPositions()
+    {
+        Assert.Equal((5, 7), RemoteInput.VideoToFrame(5, 7, 1920, 1080, 1920, 1080));
+    }
 }

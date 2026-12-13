@@ -687,6 +687,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     var geometry = _inputGeometry;
                     if (geometry != null)
                     {
+                        (x, y) = RemoteInput.VideoToFrame(x, y, geometry.VideoWidth, geometry.VideoHeight, geometry.Width, geometry.Height);
                         (x, y) = RemoteInput.FrameToDesktop(x, y, geometry.Left, geometry.Top, geometry.Width, geometry.Height);
                     }
                     _inputInjector.InjectMouseMove(x, y);
@@ -1497,11 +1498,13 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         if (current == null || current.Left != frame.DesktopLeft || current.Top != frame.DesktopTop ||
             current.Width != frame.Width || current.Height != frame.Height)
         {
-            _inputGeometry = new FrameGeometry(frame.DesktopLeft, frame.DesktopTop, frame.Width, frame.Height);
+            // The panel sees the video at the size the encoder scales the frame to.
+            var (videoWidth, videoHeight) = VideoScaling.Fit(frame.Width, frame.Height, _config.MaxVideoHeight);
+            _inputGeometry = new FrameGeometry(frame.DesktopLeft, frame.DesktopTop, frame.Width, frame.Height, videoWidth, videoHeight);
         }
     }
 
-    private sealed record FrameGeometry(int Left, int Top, int Width, int Height);
+    private sealed record FrameGeometry(int Left, int Top, int Width, int Height, int VideoWidth, int VideoHeight);
 
     // HandleSignalingText is no longer needed with Socket.IO (events are handled via On callbacks)
     // Kept for compatibility with data channel messages

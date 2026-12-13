@@ -106,6 +106,21 @@ public class SoftwareVp8EncoderTests
     }
 
     [Fact]
+    public void MaxEncodeHeight_ScalesTheScreenDown()
+    {
+        if (!CanRun) return;
+        using var encoder = new SoftwareVp8Encoder(NullLogger.Instance) { MaxEncodeHeight = 720 };
+
+        var encoded = encoder.EncodeFrame(Quadrants(1920, 1080, 1))!;
+
+        Assert.True(encoded.IsKeyFrame);
+        Assert.Equal(1280, BitConverter.ToUInt16(encoded.Data, 6) & 0x3FFF);
+        Assert.Equal(720, BitConverter.ToUInt16(encoded.Data, 8) & 0x3FFF);
+        Assert.Equal(1280, encoder.EncodeWidth);
+        Assert.False(encoder.EncodeFrame(Quadrants(1920, 1080, 2))!.IsKeyFrame);
+    }
+
+    [Fact]
     public void OddSize_IsCroppedToEven()
     {
         if (!CanRun) return;

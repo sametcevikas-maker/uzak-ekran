@@ -165,7 +165,13 @@ internal sealed class Program
             {
                 var logger = sp.GetRequiredService<ILogger<SoftwareVp8Encoder>>();
                 var netConfig = sp.GetRequiredService<IOptions<NetworkConfig>>().Value;
-                return VideoEncoderFactory.CreateBestEncoder(netConfig.PreferredCodec, netConfig.EnableHardwareEncoding, logger);
+                var encoder = VideoEncoderFactory.CreateBestEncoder(netConfig.PreferredCodec, netConfig.EnableHardwareEncoding, logger);
+                if (encoder is SoftwareVp8Encoder vp8)
+                {
+                    // Must match the size WebRtcClient maps remote mouse positions from.
+                    vp8.MaxEncodeHeight = netConfig.MaxVideoHeight;
+                }
+                return encoder;
             });
 
             builder.Services.AddSingleton<BitrateController>(sp =>
