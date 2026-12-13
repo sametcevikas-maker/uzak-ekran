@@ -1817,6 +1817,16 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     private int _targetBitrateKbps = 2000;
     private readonly VideoSendStats _sendStats = new();
 
+    /// <summary>
+    /// A keyframe at least this often. The browser recovers from a lost packet only with a
+    /// keyframe, and its requests (PLI) did not reach the agent in field tests, so without
+    /// this a loss froze the picture until libvpx's own keyframe (every ~20 s at 15 fps).
+    /// A 720p screen keyframe is ~35 KB: about 100 kbps at this interval.
+    /// </summary>
+    private const long KeyframeRefreshMs = 3000;
+    private long _lastKeyframeAtMs = long.MinValue / 2;
+    private int _keyframeRequests;
+
     public event EncodedSampleDelegate? OnVideoSourceEncodedSample;
 #pragma warning disable CS0067 // Required by IVideoSource; this source only produces encoded samples.
     public event RawVideoSampleDelegate? OnVideoSourceRawSample;
@@ -1986,6 +1996,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     /// <summary>Makes the next encoded frame a keyframe (e.g. after RTCP PLI/FIR from the browser).</summary>
     public void ForceKeyFrame()
     {
+        Interlocked.Increment(ref _keyframeRequests);
         _keyframeRequested = true;
     }
 
@@ -2044,7 +2055,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             var now = _clock.ElapsedMilliseconds;
             var sinceLastEncode = now - _lastEncodeAtMs;
             var dirty = Volatile.Read(ref _latestFrameDirty) != 0;
-            var keyframe = _keyframeRequested;
+            var keyframe = _keyframeRequested || now - _lastKeyframeAtMs >= KeyframeRefreshMs;
             var minIntervalMs = 1000.0 / _targetFrameRate * 0.9;
 
             var due = dirty || keyframe
@@ -2075,14 +2086,20 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             OnVideoSourceEncodedSample?.Invoke(elapsedRtpUnits, data);
 
             var sent = Interlocked.Increment(ref _framesSent);
-            var report = _sendStats.Record(now, data.Length, encodeMs, encoded!.IsKeyFrame);
+            if (encoded!.IsKeyFrame)
+            {
+                _lastKeyframeAtMs = now;
+            }
+            var report = _sendStats.Record(now, data.Length, encodeMs, encoded.IsKeyFrame);
             if (report is { } r)
             {
                 // Stutter diagnosis: low fps with a high encode time means the CPU, a long
-                // gap with a fast encoder means capture or the network.
+                // gap with a fast encoder means capture or the network; keyframe requests
+                // are the browser's PLI/FIR after a loss.
                 _logger.LogInformation(
-                    "Video {Seconds:0}s: {Frames} frames ({Fps} fps), {Kbps} kbps, {Keyframes} keyframes, encode avg {EncodeAvg} ms max {EncodeMax} ms, longest gap {Gap} ms",
-                    r.Seconds, r.Frames, r.Fps, r.Kbps, r.Keyframes, r.EncodeMsAverage, r.EncodeMsMax, r.MaxGapMs);
+                    "Video {Seconds:0}s: {Frames} frames ({Fps} fps), {Kbps} kbps, {Keyframes} keyframes, {Requests} keyframe requests, encode avg {EncodeAvg} ms max {EncodeMax} ms, longest gap {Gap} ms",
+                    r.Seconds, r.Frames, r.Fps, r.Kbps, r.Keyframes, Interlocked.Exchange(ref _keyframeRequests, 0),
+                    r.EncodeMsAverage, r.EncodeMsMax, r.MaxGapMs);
             }
             if (sent == 1)
             {
@@ -2091,7 +2108,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             }
             else if (keyframe)
             {
-                _logger.LogDebug("Keyframe {Count} sent on request: {Bytes} bytes", sent, data.Length);
+                _logger.LogDebug("Keyframe {Count} sent: {Bytes} bytes", sent, data.Length);
             }
         }
         catch (Exception ex)

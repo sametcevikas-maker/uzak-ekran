@@ -254,8 +254,20 @@ func (s *Server) unregister(c *client) {
 }
 
 func (s *Server) readLoop(c *client) {
+	// Stop reading as soon as the client is closed (refused on reverify, replaced by a
+	// newer connection). Otherwise the close handshake waits up to 5 s for a peer that
+	// does not answer, and the client stays registered (and counted) until then.
+	base, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() {
+		select {
+		case <-c.done:
+			stop()
+		case <-base.Done():
+		}
+	}()
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), idleTimeout)
+		ctx, cancel := context.WithTimeout(base, idleTimeout)
 		_, f, err := c.conn.Read(ctx)
 		cancel()
 		if err != nil {
