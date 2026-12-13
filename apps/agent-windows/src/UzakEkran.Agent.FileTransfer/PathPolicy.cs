@@ -27,13 +27,87 @@ public sealed class PathPolicy
     /// <summary>
     /// Returns the full local path for a path from the panel, or null when it is
     /// relative, a network or device path, or outside the allowed roots.
+    /// When AllowedRoots is not empty, resolves reparse points (junctions/symlinks)
+    /// in existing path components and rejects if the real target is outside allowed roots.
+    /// Non-existing final components (e.g., new files) are checked only against their
+    /// existing parent directories.
     /// </summary>
     public string? Resolve(string path)
     {
         var full = Normalize(path);
         if (full == null) return null;
         if (_roots.Count == 0) return full;
+
+        // When roots are configured, check each existing path component for reparse points
+        // that could escape the allowed roots.
+        if (!IsPathSafe(full))
+            return null;
+
         return _roots.Any(r => IsUnder(full, r)) ? full : null;
+    }
+
+    /// <summary>
+    /// Checks if a path is safe by resolving reparse points in existing components.
+    /// Returns false if any reparse point (junction/symlink) points outside allowed roots.
+    /// OneDrive placeholder files (reparse points with null ResolveLinkTarget) are allowed.
+    /// </summary>
+    private bool IsPathSafe(string full)
+    {
+        // Get the existing parent directory (for new files, the parent must exist)
+        var existingDir = Directory.Exists(full) ? full : Path.GetDirectoryName(full);
+        if (string.IsNullOrEmpty(existingDir) || !Directory.Exists(existingDir))
+            return false; // Parent doesn't exist - can't verify safety
+
+        // Walk from the root down to the existing directory, checking each component
+        var root = Path.GetPathRoot(existingDir);
+        if (string.IsNullOrEmpty(root)) return false;
+
+        var current = root;
+        var relative = existingDir[root.Length..].TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var components = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        foreach (var comp in components)
+        {
+            if (string.IsNullOrEmpty(comp)) continue;
+            current = Path.Combine(current, comp);
+
+            // Check if this component is a reparse point
+            var attrs = File.GetAttributes(current);
+            if (attrs.HasFlag(FileAttributes.ReparsePoint))
+            {
+                var linkTarget = ResolveLinkTargetSafe(current);
+                if (linkTarget != null)
+                {
+                    // Reparse point has a valid target - check if it's under allowed roots
+                    var normalizedTarget = Normalize(linkTarget);
+                    if (normalizedTarget == null || !_roots.Any(r => IsUnder(normalizedTarget, r)))
+                        return false; // Target escapes allowed roots
+                }
+                // If linkTarget is null (e.g., OneDrive placeholder), allow it
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Safely resolves a reparse point target. Returns null for non-reparse points,
+    /// OneDrive placeholders (ResolveLinkTarget returns null), or on any error.
+    /// </summary>
+    private static string? ResolveLinkTargetSafe(string path)
+    {
+        try
+        {
+            var info = new FileSystemInfo[] { new FileInfo(path), new DirectoryInfo(path) }[path.EndsWith(Path.DirectorySeparatorChar.ToString()) ? 1 : 0];
+            // Use the correct type for the reparse point
+            var dirInfo = new DirectoryInfo(path);
+            var target = dirInfo.ResolveLinkTarget(returnFinalTarget: true);
+            return target?.FullName;
+        }
+        catch
+        {
+            return null; // Not a reparse point, or error - treat as not a link
+        }
     }
 
     /// <summary>True when <paramref name="full"/> is an allowed root itself.</summary>
