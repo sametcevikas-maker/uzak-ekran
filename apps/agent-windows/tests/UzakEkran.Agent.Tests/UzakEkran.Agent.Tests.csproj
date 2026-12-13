@@ -14,9 +14,11 @@
     <ProjectReference Include="..\..\src\UzakEkran.Agent.Input\UzakEkran.Agent.Input.csproj" />
     <ProjectReference Include="..\..\src\UzakEkran.Agent.Network\UzakEkran.Agent.Network.csproj" />
     <ProjectReference Include="..\..\src\UzakEkran.Agent.Updater\UzakEkran.Agent.Updater.csproj" />
+    <ProjectReference Include="..\..\src\UzakEkran.Agent.WakeOnLan\UzakEkran.Agent.WakeOnLan.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.9.0" />
     <PackageReference Include="xunit" Version="2.7.0" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.5.6" />
+    <PackageReference Include="Moq" Version="4.20.72" />
       </ItemGroup>
 
 </Project>
