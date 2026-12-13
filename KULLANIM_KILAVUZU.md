@@ -378,6 +378,14 @@ Write-Host "Public:  $publicKey"
 - Fare ekran kenarına gelince kontrol komşu bilgisayara geçer; klavye de onu izler
 - Aç/kapat kısayolu: `Ctrl+Alt+Shift+M` (`Agent:Synergy:Hotkey`)
 
+### 2b. Ses
+
+- Uzak bilgisayarın çaldığı ses (varsayılan çıkış aygıtı, WASAPI loopback) Opus ile kodlanıp WebRTC ses izi olarak panele gelir; 48 kHz stereo, 64 kbps (`Agent:Audio`)
+- Ses yalnız bir panel bağlıyken yakalanır; bilgisayar sessizken paket gönderilmez. Varsayılan çıkış aygıtı değişirse (kulaklık takılınca) yakalama yeni aygıtta sürer
+- Paneldeki hoparlör düğmesi sesi kapatır/açar. Tarayıcı sesi kendiliğinden başlatmazsa görüntünün üstünde "Uzak bilgisayarın sesini açmak için tıklayın" düğmesi çıkar
+- Sesi tamamen kapatmak için ajanda `Agent:Audio:Enabled` = `false`; tek kanal (daha az bant) için `Agent:Audio:Channels` = `1`
+- Görüntünün sol altındaki bağlantı istatistiklerinde "ses N kbps" görünür; ses çalarken ajan logunda 10 sn'de bir `Audio 10s` satırı yazılır
+
 ### 3. Çoklu Monitör Desteği
 
 ```json
@@ -457,6 +465,7 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 | `Authentication failed` | JWT/anahtar uyuşmazlığı | Private/Public key eşleşmesini, ECDSA P-256 formatını kontrol edin |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
 | `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |
+| Ses gelmiyor | Tarayıcı otomatik oynatmayı engelledi, ajan RDP oturumunda ya da çıkış aygıtı yok | Görüntüye bir kez tıklayın; ajan logunda `Audio: capture` satırlarına bakın; RDP yerine konsol oturumu kullanın |
 | `High latency` | Ağ/encoding | Kaliteyi düşürün (60→30), bitrate azaltın |
 | `appsettings.json not found` | EXE yanında config yok | `Environment.ProcessPath` fixli EXE kullanın, wizard çalıştırın |
 | `Mesh VPN is off: ...` / `needs administrator rights` | Ajan yönetici değil, `ControlPlaneUrl` boş ya da paket meshd içermiyor | Ajanı servis olarak kurun; `paketle.ps1` ile üretilen paketi kullanın |

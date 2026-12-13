@@ -1,4 +1,10 @@
-import { inboundVideoCounters, summarizeReceive, type InboundVideoCounters } from '@/lib/receiveStats';
+import {
+  inboundAudioCounters,
+  inboundVideoCounters,
+  summarizeAudio,
+  summarizeReceive,
+  type InboundVideoCounters,
+} from '@/lib/receiveStats';
 
 const base: InboundVideoCounters = {
   timestamp: 1000, packetsReceived: 1000, packetsLost: 0, bytesReceived: 1_000_000,
@@ -41,5 +47,23 @@ describe('summarizeReceive', () => {
     expect(s.fps).toBe(0);
     expect(s.lostPackets).toBe(0);
     expect(s.pli).toBe(1);
+  });
+});
+
+describe('audio', () => {
+  it('picks the inbound audio stream and sums up an interval', () => {
+    const at = (timestamp: number, bytesReceived: number, packetsLost: number) =>
+      inboundAudioCounters([
+        { type: 'inbound-rtp', kind: 'video', bytesReceived: 5 },
+        { type: 'inbound-rtp', kind: 'audio', timestamp, bytesReceived, packetsLost },
+      ])!;
+    const first = at(1000, 0, 1);
+    expect(summarizeAudio(null, first)).toBeNull();
+    // 2 s, 16 kB, 3 more packets lost.
+    expect(summarizeAudio(first, at(3000, 16_000, 4))).toEqual({ kbps: 64, lostPackets: 3 });
+  });
+
+  it('is null without an audio stream', () => {
+    expect(inboundAudioCounters([{ type: 'inbound-rtp', kind: 'video' }])).toBeNull();
   });
 });

@@ -19,8 +19,12 @@
   bağlantısı, klavye/fare, ortak pano (metin, HTML, RTF, görsel), dosya transferi
   (devam ettirilebilir, BLAKE3 doğrulamalı), Explorer "Gönder" menüsü, KVM (kenardan
   geçiş, imleç aktarımı, çoklu ekran düzeni).
-- **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:** ses (WASAPI + Opus),
-  çoklu monitör yakalama, oturum kaydı, Wake-on-LAN, uzak yazıcı.
+- **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:** çoklu monitör yakalama,
+  oturum kaydı, Wake-on-LAN, uzak yazıcı.
+- **Ses (13 Aralık):** uzak PC'nin sesi (WASAPI loopback → Opus 48 kHz stereo) WebRTC ses izi
+  olarak panele geliyor; panel tarayıcıda çalıyor, otomatik oynatma engellenirse "sesi aç"
+  düğmesi çıkıyor. SIPSorcery → Chromium uçtan uca testinde stereo doğru çözüldü, gecikme
+  ~110 ms; gerçek Windows PC'de saha denemesi bekliyor.
 - **Mesh VPN (Faz 1):** 12 Aralık'ta veri düzlemi Go `meshd` + resmi wireguard-go olarak yeniden
   yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)); NAT delme ve DERP yedeği testlerde
   çalışıyor. Control plane'den kayıt, adres, eş listesi ve ACL alıyor; ACL düğümde paket
@@ -137,8 +141,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
      açık (`Agent:Mesh:WindowsFirewall`). Mesh, control plane'de kayıt anahtarı
      (`UZEK_ENROLLMENT_KEY`) tanımlı değilse kapalıdır.
    - macOS kodu bir Mac'te denenmedi; deb/rpm/msi paketi ve imzalama yok (Faz 6).
-3. **Bağlanmamış Faz 5 parçaları.** Ses yakalama ve Opus kodlayıcı WebRTC'ye ses izi
-   olarak eklenmiyor; çoklu monitör yakalayıcının kareleri akışa gitmiyor; Wake-on-LAN
+3. **Bağlanmamış Faz 5 parçaları.** Çoklu monitör yakalayıcının kareleri akışa gitmiyor; Wake-on-LAN
    ve yazıcı servisini panelden ya da control plane'den tetikleyen bir yol yok. Paketli
    ajanda ffmpeg yok, bu yüzden oturum kaydı hata veriyor (saha testinde görüldü).
 4. **Control plane durumu bellekte.** Node kaydı ve kullanıcılar bellekte tutuluyor;
@@ -169,8 +172,8 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    işlemcide yazılım VP8 yetmiyor).
 2. **İki gerçek Windows PC ile saha testi:** görüntü ve girdi denendi; sırada pano, dosya
    transferi, KVM, "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi).
-3. **Faz 5 parçalarını bağla:** ses izi (2-3 gün), çoklu monitör akışı ve panelde monitör
-   seçimi (3-5 gün), Wake-on-LAN'ı panelden tetikleme (1-2 gün).
+3. **Faz 5 parçalarını bağla:** ses izi bağlandı (gerçek PC'de saha denemesi kaldı), çoklu
+   monitör akışı ve panelde monitör seçimi (3-5 gün), Wake-on-LAN'ı panelden tetikleme (1-2 gün).
 4. **Güvenlik temizliği:** depodaki özel anahtarı yenile ve kaldır.
 5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18); yeni düğüme yönetici onayı ve "boş
    ACL = reddet" eklendi. Sıradakiler: tek kullanımlık/süreli kayıt anahtarı, Docker
@@ -402,7 +405,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **5.1 Session Recording** | MP4/WebM kayıt, timestamped events, replay | Yüksek | 🟡 Ajanda ffmpeg ile kayıt + oynatıcı (artık gerçek VP8 kareleri alıyor, denenmedi); panelden kontrol yok |
 | **5.2 Wake-on-LAN** | Magic packet via local peers, subnet router | Yüksek | 🟡 Ajanda magic packet servisi; panelden/control plane'den tetikleme yok |
 | **5.3 Multi-Monitor** | Per-monitor stream, unified layout, per-monitor quality | Yüksek | 🟡 Çoklu monitör yakalayıcı var; kareler akışa bağlı değil, panelde monitör seçimi yok |
-| **5.4 Audio Forwarding** | Opus low-latency, virtual audio device (VB-Cable/PipeWire) | Orta | 🟡 WASAPI yakalama + Opus (Concentus) kodlayıcı; WebRTC'ye ses izi eklenmiyor |
+| **5.4 Audio Forwarding** | Opus low-latency, virtual audio device (VB-Cable/PipeWire) | Orta | 🟡 WASAPI loopback → Opus (Concentus 2.x) → WebRTC ses izi, panelde oynatma (13 Ara); gerçek PC'de saha denemesi ve sanal ses aygıtı yok |
 | **5.5 Remote Print** | Virtual printer → local PDF/print | Orta | 🧱 Yazıcı servisi var, hiçbir yerden çağrılmıyor; XPS → PDF dönüşümü yok |
 | **5.6 VPN Subnet Router** | LAN access via any node (Tailscale subnet router) | Yüksek | ⬜ Faz 1'e bağlı |
 | **5.7 Exit Node** | Route all traffic via selected node | Orta | ⬜ Faz 1'e bağlı |
@@ -410,7 +413,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **5.9 Device Posture** | OS version, disk encryption, firewall status | Düşük | 🧱 Yalnızca modeller |
 | **5.10 Audit Log** | Tamper-proof (sigstore), SIEM export | Düşük | 🧱 Yalnızca modeller |
 
-**Kalan:** ses izi (2-3 gün), çoklu monitör akışı + panel seçimi (3-5 gün), Wake-on-LAN ve kayıt için panel kontrolleri (2-4 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
+**Kalan:** ses için saha denemesi (yarım gün), çoklu monitör akışı + panel seçimi (3-5 gün), Wake-on-LAN ve kayıt için panel kontrolleri (2-4 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
 
 ---
 

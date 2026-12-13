@@ -13,7 +13,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Concentus" Version="1.0.0" />
+    <!-- 2.x: the same version SIPSorcery brings in, so the app runs the API this project compiles against -->
+    <PackageReference Include="Concentus" Version="2.2.2" />
     <!-- libvpx (vpxmd.dll) and its bindings for the VP8 encoder -->
     <PackageReference Include="SIPSorceryMedia.Encoders" Version="10.0.4" />
     <ProjectReference Include="..\UzakEkran.Agent.Core\UzakEkran.Agent.Core.csproj" />
