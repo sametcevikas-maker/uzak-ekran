@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useWebRTC } from './WebRTCProvider';
 import { useAppStore } from '@/store';
 import { agentKey, agentMouseButton, keyMessage, pointerToVideo, type AgentKey } from '@/lib/remoteInput';
-import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle } from 'lucide-react';
+import { inboundVideoCounters, summarizeReceive, type InboundVideoCounters, type ReceiveSummary } from '@/lib/receiveStats';
+import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity } from 'lucide-react';
 
 interface ConnectionModalProps {
   // Controlled by store
@@ -53,6 +54,31 @@ export function ConnectionModal() {
       }
     };
   }, [pc]);
+
+  // What the browser receives: shows whether a freeze is lost packets waiting for a
+  // keyframe, or no packets at all.
+  const [showStats, setShowStats] = useState(true);
+  const [receive, setReceive] = useState<ReceiveSummary | null>(null);
+  useEffect(() => {
+    if (!pc || !showStats) return;
+    let prev: InboundVideoCounters | null = null;
+    let stopped = false;
+    const timer = setInterval(async () => {
+      try {
+        const report = await pc.getStats();
+        const counters = inboundVideoCounters(Array.from(report.values()) as Record<string, unknown>[]);
+        if (stopped || !counters) return;
+        setReceive(summarizeReceive(prev, counters));
+        prev = counters;
+      } catch {
+        // The connection closed between ticks.
+      }
+    }, 1000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [pc, showStats]);
 
   // Handle connection state changes
   useEffect(() => {
@@ -301,6 +327,15 @@ export function ConnectionModal() {
             {audioEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
           </button>
 
+          {/* Receive statistics */}
+          <button
+            onClick={() => setShowStats(!showStats)}
+            className={`p-2 rounded-lg hover:bg-accent transition-colors ${showStats ? 'text-primary' : ''}`}
+            aria-label={showStats ? 'Bağlantı istatistiklerini gizle' : 'Bağlantı istatistiklerini göster'}
+          >
+            <Activity className="w-5 h-5" />
+          </button>
+
           {/* Fullscreen Toggle */}
           <button
             onClick={() => {
@@ -353,6 +388,13 @@ export function ConnectionModal() {
           tabIndex={0}
           style={{ cursor: 'crosshair' }}
         />
+
+        {showStats && receive && (
+          <div className="absolute bottom-2 left-2 z-10 rounded bg-black/60 px-2 py-1 font-mono text-xs text-white pointer-events-none">
+            {receive.width}x{receive.height} · {receive.fps} fps · {receive.kbps} kbps · kayıp {receive.lostPackets} (%{receive.lostPercent}) ·
+            kare isteği {receive.pli} · tam kare {receive.keyFrames} · donma {receive.freezes} ({receive.freezeSeconds} sn)
+          </div>
+        )}
 
         {/* Connection Status Overlay */}
         {!connection || connection.status !== 'connected' ? (
