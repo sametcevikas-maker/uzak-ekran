@@ -227,16 +227,45 @@ func (c *Config) applyEnv() {
 		c.Mesh.DERPVerifyKey = v
 	}
 	// UZEK_DERP_URL sets the address clients use for the default region's
-	// first relay (for example wss://derp.example.com:8081/derp); its STUN
-	// address becomes the same host on port 3478.
-	if v := os.Getenv("UZEK_DERP_URL"); v != "" {
-		for i := range c.DERP.Regions {
-			if c.DERP.Regions[i].RegionCode == c.DERP.DefaultRegion && len(c.DERP.Regions[i].Nodes) > 0 {
-				n := &c.DERP.Regions[i].Nodes[0]
-				n.URL = v
-				if u, err := url.Parse(v); err == nil && u.Hostname() != "" {
-					n.STUN = net.JoinHostPort(u.Hostname(), "3478")
+	// first relay (for example wss://derp.example.com:8081/derp).
+	// UZEK_DERP_STUN (host:port) sets the STUN address for the default region's first node.
+	// Priority: valid UZEK_DERP_STUN > UZEK_DERP_URL (with config STUN port or 3478) > config STUN.
+	stunEnv := strings.TrimSpace(os.Getenv("UZEK_DERP_STUN"))
+	urlEnv := os.Getenv("UZEK_DERP_URL")
+
+	// Find default region's first node
+	var defaultNode *DERPNode
+	for i := range c.DERP.Regions {
+		if c.DERP.Regions[i].RegionCode == c.DERP.DefaultRegion && len(c.DERP.Regions[i].Nodes) > 0 {
+			defaultNode = &c.DERP.Regions[i].Nodes[0]
+			break
+		}
+	}
+
+	if defaultNode != nil {
+		stunFromEnv := false
+		// Check UZEK_DERP_STUN first
+		if stunEnv != "" {
+			if _, _, err := net.SplitHostPort(stunEnv); err == nil {
+				defaultNode.STUN = stunEnv
+				stunFromEnv = true
+			}
+			// Invalid UZEK_DERP_STUN: ignore and fall through to URL logic or keep config
+		}
+
+		// Apply UZEK_DERP_URL if set
+		if urlEnv != "" {
+			defaultNode.URL = urlEnv
+			if u, err := url.Parse(urlEnv); err == nil && u.Hostname() != "" {
+				if !stunFromEnv {
+					// No valid UZEK_DERP_STUN: use URL's host with config STUN port or default 3478
+					stunPort := "3478"
+					if _, _, err := net.SplitHostPort(defaultNode.STUN); err == nil {
+						_, stunPort, _ = net.SplitHostPort(defaultNode.STUN)
+					}
+					defaultNode.STUN = net.JoinHostPort(u.Hostname(), stunPort)
 				}
+				// If stunFromEnv is true, we keep the UZEK_DERP_STUN value (it overrides URL's host)
 			}
 		}
 	}
