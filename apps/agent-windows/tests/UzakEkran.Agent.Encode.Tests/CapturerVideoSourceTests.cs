@@ -96,6 +96,25 @@ public class CapturerVideoSourceTests
     }
 
     [Fact]
+    public async Task StillScreen_GetsAKeyframeEveryFewSeconds()
+    {
+        // A lost packet is only repaired by a keyframe; browsers' PLI did not reach the agent.
+        var capturer = new FakeCapturer();
+        var encoder = new FakeEncoder();
+        using var source = await StartedSource(capturer, encoder);
+        source.SetPeerConnected(true);
+        capturer.Raise(Frame(1));
+        await WaitUntil(() => encoder.Calls.Count >= 1);
+        Assert.True(encoder.Calls.First().ForceKeyframe);
+
+        // Idle refreshes (every second) are delta frames until the keyframe interval passes.
+        await WaitUntil(() => encoder.Calls.Skip(1).Any(c => c.ForceKeyframe), timeoutMs: 5000);
+        var calls = encoder.Calls.ToArray();
+        var refresh = Array.FindIndex(calls, 1, c => c.ForceKeyframe);
+        Assert.True(refresh >= 2, $"expected delta refreshes before the periodic keyframe, got it at call {refresh}");
+    }
+
+    [Fact]
     public async Task SampleDuration_IsTimeSincePreviousSample()
     {
         var capturer = new FakeCapturer();
