@@ -68,7 +68,7 @@ public class AudioConfig
     /// <summary>
     /// Opus complexity (0-10, higher = better quality but more CPU).
     /// </summary>
-    public int OpusComplexity { get; set; } = 10;
+    public int OpusComplexity { get; set; } = 5;
 
     /// <summary>
     /// Enable Opus forward error correction.

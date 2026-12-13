@@ -28,6 +28,7 @@ using UzakEkran.Agent.Synergy.Protocol;
 using EncodeIVideoEncoder = UzakEkran.Agent.Core.Abstractions.IVideoEncoder;
 using CoreEncodedFrame = UzakEkran.Agent.Core.Abstractions.EncodedFrame;
 using CoreMouseButton = UzakEkran.Agent.Core.Abstractions.MouseButton;
+using IAudioEncoder = UzakEkran.Agent.Core.Abstractions.IAudioEncoder;
 
 namespace UzakEkran.Agent.Network;
 
@@ -74,6 +75,10 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private readonly ISessionRecorder? _sessionRecorder;
     private uint _rtpTimestamp = 0;
     private CapturerVideoSource? _videoSource;
+
+    // Sound: sent only to a panel whose offer asks for audio (see AddAudioTrackIfOffered).
+    private readonly AudioSender? _audioSender;
+    private RTCPeerConnection? _audioPeerConnection;
 
     public event Action<string>? Connected;
     public event Action<string>? Disconnected;
@@ -175,7 +180,10 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         ControlPlaneAuthClient? authClient = null,
         ClipboardSyncService? clipboardSync = null,
         FileTransferService? fileTransfer = null,
-        ISessionRecorder? sessionRecorder = null)
+        ISessionRecorder? sessionRecorder = null,
+        IAudioCapture? audioCapture = null,
+        IAudioEncoder? audioEncoder = null,
+        AudioConfig? audioConfig = null)
     {
         _logger = logger;
         _config = config.Value;
@@ -196,6 +204,17 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         if (_fileTransfer != null)
         {
             _fileTransfer.MessageReady += SendFileMessage;
+        }
+        if (audioCapture != null && audioEncoder != null && audioConfig is { Enabled: true })
+        {
+            if (string.Equals(audioEncoder.CodecName, "opus", StringComparison.OrdinalIgnoreCase))
+            {
+                _audioSender = new AudioSender(audioCapture, audioEncoder, audioConfig, _logger);
+            }
+            else
+            {
+                _logger.LogWarning("Audio encoder {Codec} cannot be sent over WebRTC (only Opus); sound is off", audioEncoder.CodecName);
+            }
         }
     }
 
@@ -389,8 +408,16 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                 return;
             }
             _videoSource?.SetPeerConnected(state == RTCPeerConnectionState.connected);
+            if (state != RTCPeerConnectionState.connected)
+            {
+                _audioSender?.Stop();
+            }
             if (state == RTCPeerConnectionState.connected)
             {
+                if (_audioSender != null && ReferenceEquals(_audioPeerConnection, peerConnection))
+                {
+                    _audioSender.Start((duration, sample) => peerConnection.SendAudio(duration, sample));
+                }
                 // A modifier left down by an earlier session (or before an agent restart)
                 // would make every key of this session a shortcut.
                 if (_inputInjector is InputInjector injector)
@@ -1215,11 +1242,14 @@ private void HandleFileEnd(byte[] payload)
                 _remoteDescriptionSet = false;
                 while (_pendingIceCandidates.TryDequeue(out _)) { }
                 ReleaseHeldInput("new panel session");
+                _audioSender?.Stop();
                 var previous = _peerConnection;
                 previous.close();
                 previous.Dispose();
                 await InitializePeerConnectionAsync(clearPendingIceCandidates: false);
             }
+
+            AddAudioTrackIfOffered(_peerConnection, offer.sdp);
 
             _logger.LogInformation("Applying WebRTC offer from {PeerId}", _peerId);
             _peerConnection.setRemoteDescription(offer);
@@ -1245,6 +1275,34 @@ private void HandleFileEnd(byte[] payload)
             _logger.LogError(ex, "Failed to handle WebRTC offer from {PeerId}", msg.PeerId);
         }
     }
+
+    /// <summary>
+    /// Adds the send-only Opus track when the panel's offer asks for audio. Done per offer,
+    /// not with the video track: an older panel offers no audio, and an answer with an audio
+    /// m-line its offer lacks would be rejected by the browser, picture and all.
+    /// </summary>
+    private void AddAudioTrackIfOffered(RTCPeerConnection peerConnection, string? sdp)
+    {
+        if (_audioSender == null || ReferenceEquals(_audioPeerConnection, peerConnection))
+        {
+            return;
+        }
+        if (!AudioSender.OfferReceivesAudio(sdp))
+        {
+            _logger.LogInformation("The panel did not ask for audio (older panel?); sending picture only");
+            return;
+        }
+
+        peerConnection.addTrack(CreateAudioTrack());
+        _audioPeerConnection = peerConnection;
+    }
+
+    /// <summary>
+    /// The agent's audio track: Opus only. The rtpmap is always opus/48000/2 (RFC 7587); the
+    /// answer takes the panel's payload type and fmtp, so stereo=1 from the panel stays.
+    /// </summary>
+    public static MediaStreamTrack CreateAudioTrack() =>
+        new(new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2, "minptime=10;useinbandfec=1"), MediaStreamStatusEnum.SendOnly);
 
 public async Task<bool> InitiateConnectionAsync(string targetPeerId)
 {
@@ -1566,6 +1624,7 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
 
         _capturer.FrameCaptured -= OnFrameCaptured;
         await _capturer.StopAsync();
+        _audioSender?.Stop();
 
         if (_signalingSocket?.State == WebSocketState.Open)
         {

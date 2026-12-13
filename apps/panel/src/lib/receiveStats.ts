@@ -80,3 +80,43 @@ export function summarizeReceive(prev: InboundVideoCounters | null, cur: Inbound
     height: cur.frameHeight,
   };
 }
+
+/** The inbound-rtp audio counters (the remote computer's sound). */
+export interface InboundAudioCounters {
+  timestamp: number; // ms
+  packetsReceived: number;
+  packetsLost: number;
+  bytesReceived: number;
+}
+
+/** Sound over the last interval. The agent sends nothing while the computer is silent. */
+export interface AudioReceiveSummary {
+  kbps: number;
+  lostPackets: number; // in the interval
+}
+
+/** The inbound audio counters, or null when the connection has no audio stream. */
+export function inboundAudioCounters(stats: ReadonlyArray<Record<string, unknown>>): InboundAudioCounters | null {
+  for (const s of stats) {
+    if (s.type === 'inbound-rtp' && (s.kind === 'audio' || s.mediaType === 'audio')) {
+      return {
+        timestamp: num(s.timestamp),
+        packetsReceived: num(s.packetsReceived),
+        packetsLost: num(s.packetsLost),
+        bytesReceived: num(s.bytesReceived),
+      };
+    }
+  }
+  return null;
+}
+
+/** Summary of the interval between two audio samples; null for the first one. */
+export function summarizeAudio(prev: InboundAudioCounters | null, cur: InboundAudioCounters): AudioReceiveSummary | null {
+  if (!prev) return null;
+  const seconds = (cur.timestamp - prev.timestamp) / 1000;
+  if (seconds <= 0) return null;
+  return {
+    kbps: Math.round((Math.max(0, cur.bytesReceived - prev.bytesReceived) * 8) / 1000 / seconds),
+    lostPackets: Math.max(0, cur.packetsLost - prev.packetsLost),
+  };
+}

@@ -1,7 +1,7 @@
 using System;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
-using Concentus.Structs;
+using Concentus;
 using Concentus.Enums;
 using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
@@ -9,22 +9,32 @@ using UzakEkran.Agent.Core.Models;
 namespace UzakEkran.Agent.Encode;
 
 /// <summary>
-/// Opus audio encoder using Concentus (pure C# Opus implementation).
-/// Provides low-latency, high-quality audio encoding for real-time communication.
+/// Opus audio encoder using Concentus 2.x (managed Opus; a native libopus is used when the
+/// platform has one). Encodes the remote PC's sound for the WebRTC audio track.
+///
+/// Set up for what a remote desktop plays (music, video, notifications) rather than for
+/// speech: application AUDIO, signal type left to the encoder. One 20 ms stereo frame at
+/// 64 kbps costs about 0.2 ms of one core, so the complexity setting hardly matters for CPU.
 /// </summary>
 public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
 {
+    private static readonly int[] ValidFrameSizesMs = { 5, 10, 20, 40, 60 };
+
+    /// <summary>Largest Opus packet (RFC 6716, 3.4): 1275 bytes per frame.</summary>
+    private const int MaxPacketBytes = 1275;
+
     private readonly ILogger<OpusAudioEncoder> _logger;
     private readonly object _lock = new();
 
-    private OpusEncoder? _encoder;
+    private IOpusEncoder? _encoder;
     private bool _initialized = false;
     private int _sampleRate = 48000;
     private int _channels = 2;
     private int _bitrateKbps = 64;
     private int _frameSizeMs = 20;
     private int _frameSize; // samples per channel per frame
-    private int _complexity = 10;
+    private int _complexity = 5;
+    private readonly byte[] _packet = new byte[MaxPacketBytes];
 
     // Statistics
     private long _framesEncoded = 0;
@@ -37,20 +47,22 @@ public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
     public bool IsHardwareAccelerated => false;
     public IReadOnlyList<int> SupportedSampleRates => new[] { 8000, 12000, 16000, 24000, 48000 };
     public IReadOnlyList<int> SupportedChannels => new[] { 1, 2 };
-    public IReadOnlyList<AudioSampleFormat> SupportedInputFormats => new[] { AudioSampleFormat.Float32, AudioSampleFormat.Int16 };
+    public IReadOnlyList<AudioSampleFormat> SupportedInputFormats => new[] { AudioSampleFormat.Float32 };
+
+    /// <summary>Samples per channel in one frame, as <see cref="Initialize"/> set it.</summary>
+    public int FrameSize => _frameSize;
 
     public OpusAudioEncoder(ILogger<OpusAudioEncoder> logger)
     {
         _logger = logger;
     }
 
-    public bool Initialize(int sampleRate, int channels, int bitrateKbps, int frameSizeMs = 20, int complexity = 10)
+    public bool Initialize(int sampleRate, int channels, int bitrateKbps, int frameSizeMs = 20, int complexity = 5)
     {
         lock (_lock)
         {
             try
             {
-                // Validate parameters
                 if (!SupportedSampleRates.Contains(sampleRate))
                 {
                     _logger.LogError("Unsupported sample rate: {SampleRate}. Supported: {Rates}",
@@ -71,9 +83,9 @@ public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
                     return false;
                 }
 
-                if (frameSizeMs != 2_5 && frameSizeMs != 5 && frameSizeMs != 10 && frameSizeMs != 20 && frameSizeMs != 40 && frameSizeMs != 60)
+                if (Array.IndexOf(ValidFrameSizesMs, frameSizeMs) < 0)
                 {
-                    _logger.LogError("Invalid frame size: {FrameSize} ms. Must be 2.5, 5, 10, 20, 40, or 60 ms", frameSizeMs);
+                    _logger.LogError("Invalid frame size: {FrameSize} ms. Must be 5, 10, 20, 40 or 60 ms", frameSizeMs);
                     return false;
                 }
 
@@ -83,40 +95,21 @@ public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
                     return false;
                 }
 
-                // Create new encoder using static Create method
-                _encoder = OpusEncoder.Create(sampleRate, channels, OpusApplication.OPUS_APPLICATION_VOIP);
-
-                if (_encoder == null)
-                {
-                    _logger.LogError("Failed to create Opus encoder");
-                    return false;
-                }
-
-                // Configure encoder via properties
+                (_encoder as IDisposable)?.Dispose();
+                _encoder = OpusCodecFactory.CreateEncoder(sampleRate, channels, OpusApplication.OPUS_APPLICATION_AUDIO);
                 _encoder.Bitrate = bitrateKbps * 1000;
                 _encoder.Complexity = complexity;
-                _encoder.ForceChannels = channels == 1 ? 1 : 2; // 1 = mono, 2 = stereo
+                _encoder.UseVBR = true;
                 _encoder.UseInbandFEC = true;
                 _encoder.UseDTX = false;
-                _encoder.UseVBR = true;
-                _encoder.SignalType = OpusSignal.OPUS_SIGNAL_VOICE;
-                _encoder.LSBDepth = 16;
                 _encoder.MaxBandwidth = OpusBandwidth.OPUS_BANDWIDTH_FULLBAND;
 
-                // Configure encoder fields
                 _sampleRate = sampleRate;
                 _channels = channels;
                 _bitrateKbps = bitrateKbps;
                 _frameSizeMs = frameSizeMs;
                 _frameSize = sampleRate * frameSizeMs / 1000;
                 _complexity = complexity;
-
-                // Verify frame size
-                if (_frameSize != sampleRate * frameSizeMs / 1000)
-                {
-                    _logger.LogWarning("Frame size mismatch: expected {Expected}, got {Actual}", _frameSize, sampleRate * frameSizeMs / 1000);
-                    _frameSize = sampleRate * frameSizeMs / 1000;
-                }
 
                 _initialized = true;
                 _framesEncoded = 0;
@@ -132,6 +125,7 @@ public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Exception during Opus encoder initialization");
+                _initialized = false;
                 return false;
             }
         }
@@ -139,7 +133,7 @@ public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
 
     public EncodedAudioFrame? EncodeFrame(AudioFrame frame)
     {
-        if (!_initialized || _encoder == null || frame.Samples == null)
+        if (frame.Samples == null)
             return null;
 
         if (frame.SampleCount != _frameSize || frame.Channels != _channels || frame.SampleRate != _sampleRate)
@@ -149,79 +143,36 @@ public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
             return null;
         }
 
-        lock (_lock)
+        var encoded = Encode(frame.Samples);
+        if (encoded != null)
         {
-            if (!_initialized || _encoder == null)
-                return null;
-
-            try
-            {
-                _encodeTimer.Restart();
-
-                // Allocate output buffer (max Opus packet size is ~1275 bytes per channel)
-                int maxPacketSize = 4000;
-                var outputBuffer = new byte[maxPacketSize];
-
-                // Convert float samples to short (PCM 16-bit) for Concentus
-                // Concentus expects 16-bit PCM input
-                var pcmBuffer = new short[frame.Samples.Length];
-                for (int i = 0; i < frame.Samples.Length; i++)
-                {
-                    float sample = frame.Samples[i];
-                    sample = Math.Clamp(sample, -1.0f, 1.0f);
-                    pcmBuffer[i] = (short)(sample * 32767f);
-                }
-
-                int encodedBytes = _encoder.Encode(pcmBuffer, 0, _frameSize, outputBuffer, 0, maxPacketSize);
-
-                _encodeTimer.Stop();
-
-                if (encodedBytes < 0)
-                {
-                    _encodeErrors++;
-                    _logger.LogError("Opus encoding failed with code: {Error}", encodedBytes);
-                    return null;
-                }
-
-                // Copy encoded data
-                var encodedData = new byte[encodedBytes];
-                Array.Copy(outputBuffer, encodedData, encodedBytes);
-
-                _framesEncoded++;
-                _totalBytesEncoded += encodedBytes;
-                _totalEncodingTimeMs += _encodeTimer.Elapsed.TotalMilliseconds;
-
-                return new EncodedAudioFrame
-                {
-                    Data = encodedData,
-                    IsKeyFrame = false, // Opus doesn't really have keyframes in the same way
-                    Timestamp = frame.Timestamp,
-                    FrameNumber = frame.FrameNumber,
-                    DurationMs = frame.DurationMs,
-                    RtpTimestamp = 0, // Set by caller
-                    RtpDuration = (uint)(_frameSize * 48000 / _sampleRate) // 48000 Hz RTP clock for Opus
-                };
-            }
-            catch (Exception ex)
-            {
-                _encodeErrors++;
-                _logger.LogError(ex, "Exception during Opus encoding");
-                return null;
-            }
+            encoded.Timestamp = frame.Timestamp;
+            encoded.FrameNumber = frame.FrameNumber;
+            encoded.DurationMs = frame.DurationMs;
         }
+        return encoded;
     }
 
+    /// <summary>
+    /// Encodes one frame of interleaved samples. <paramref name="sampleCount"/> counts all
+    /// channels: <see cref="FrameSize"/> × channels.
+    /// </summary>
     public EncodedAudioFrame? EncodeSamples(float[] samples, int sampleCount)
     {
-        if (!_initialized || _encoder == null || samples == null)
+        if (samples == null)
             return null;
 
-        if (sampleCount != _frameSize * _channels)
+        if (sampleCount != _frameSize * _channels || samples.Length < sampleCount)
         {
             _logger.LogWarning("Sample count mismatch: expected {Expected}, got {Actual}", _frameSize * _channels, sampleCount);
             return null;
         }
 
+        return Encode(samples);
+    }
+
+    private EncodedAudioFrame? Encode(float[] samples)
+    {
         lock (_lock)
         {
             if (!_initialized || _encoder == null)
@@ -230,21 +181,7 @@ public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
             try
             {
                 _encodeTimer.Restart();
-
-                int maxPacketSize = 4000;
-                var outputBuffer = new byte[maxPacketSize];
-
-                // Convert float samples to short (PCM 16-bit) for Concentus
-                var pcmBuffer = new short[_frameSize * _channels];
-                for (int i = 0; i < _frameSize * _channels; i++)
-                {
-                    float sample = samples[i];
-                    sample = Math.Clamp(sample, -1.0f, 1.0f);
-                    pcmBuffer[i] = (short)(sample * 32767f);
-                }
-
-                int encodedBytes = _encoder.Encode(pcmBuffer, 0, _frameSize, outputBuffer, 0, maxPacketSize);
-
+                int encodedBytes = _encoder.Encode(samples.AsSpan(0, _frameSize * _channels), _frameSize, _packet, _packet.Length);
                 _encodeTimer.Stop();
 
                 if (encodedBytes < 0)
@@ -254,22 +191,19 @@ public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
                     return null;
                 }
 
-                var encodedData = new byte[encodedBytes];
-                Array.Copy(outputBuffer, encodedData, encodedBytes);
-
                 _framesEncoded++;
                 _totalBytesEncoded += encodedBytes;
                 _totalEncodingTimeMs += _encodeTimer.Elapsed.TotalMilliseconds;
 
                 return new EncodedAudioFrame
                 {
-                    Data = encodedData,
-                    IsKeyFrame = false,
+                    Data = _packet.AsSpan(0, encodedBytes).ToArray(),
+                    IsKeyFrame = false, // Opus has no keyframes
                     Timestamp = DateTime.UtcNow,
                     FrameNumber = _framesEncoded,
                     DurationMs = _frameSizeMs,
-                    RtpTimestamp = 0,
-                    RtpDuration = (uint)(_frameSize * 48000 / _sampleRate)
+                    RtpTimestamp = 0, // set by the sender
+                    RtpDuration = (uint)(_frameSize * 48000 / _sampleRate) // Opus RTP clock is always 48 kHz
                 };
             }
             catch (Exception ex)
@@ -314,7 +248,7 @@ public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
 
     public void UpdateFrameSize(int frameSizeMs)
     {
-        if (frameSizeMs != 2_5 && frameSizeMs != 5 && frameSizeMs != 10 && frameSizeMs != 20 && frameSizeMs != 40 && frameSizeMs != 60)
+        if (Array.IndexOf(ValidFrameSizesMs, frameSizeMs) < 0)
         {
             _logger.LogWarning("Invalid frame size: {FrameSize} ms", frameSizeMs);
             return;
@@ -350,7 +284,7 @@ public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
             SupportsDtx = true,
             SupportsInbandFec = true,
             MaxFrameSizeMs = 60,
-            MinFrameSizeMs = 2_5
+            MinFrameSizeMs = 5
         };
     }
 
@@ -378,6 +312,7 @@ public sealed class OpusAudioEncoder : IAudioEncoder, IDisposable
     {
         lock (_lock)
         {
+            (_encoder as IDisposable)?.Dispose();
             _encoder = null;
             _initialized = false;
             _logger.LogInformation("Opus encoder disposed");

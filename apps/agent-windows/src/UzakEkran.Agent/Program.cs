@@ -212,12 +212,8 @@ internal sealed class Program
             // Audio services
             builder.Services.AddSingleton<WasapiAudioCapturer>();
             builder.Services.AddSingleton<IAudioCapture>(sp => sp.GetRequiredService<WasapiAudioCapturer>());
-            builder.Services.AddSingleton<IAudioEncoder>(sp =>
-            {
-                var logger = sp.GetRequiredService<ILogger<OpusAudioEncoder>>();
-                var audioConfig = sp.GetRequiredService<IOptions<AudioConfig>>().Value;
-                return AudioEncoderFactory.CreateBestEncoder(audioConfig.PreferredCodec, audioConfig.EnableHardwareEncoding, logger);
-            });
+            // WebRTC sound is Opus only (the panel's browser decodes it), whatever PreferredCodec says.
+            builder.Services.AddSingleton<IAudioEncoder>(sp => new OpusAudioEncoder(sp.GetRequiredService<ILogger<OpusAudioEncoder>>()));
 
             // Mesh VPN: meshd.exe (Go + wireguard-go, ADR-004) runs as a child process with
             // this node's token, so the agent and its mesh node are one control plane node.
@@ -264,7 +260,10 @@ internal sealed class Program
                 authClient: sp.GetRequiredService<ControlPlaneAuthClient>(),
                 clipboardSync: sp.GetRequiredService<ClipboardSyncService>(),
                 fileTransfer: sp.GetRequiredService<FileTransferService>(),
-                sessionRecorder: sp.GetRequiredService<SessionRecorder>()));
+                sessionRecorder: sp.GetRequiredService<SessionRecorder>(),
+                audioCapture: sp.GetRequiredService<IAudioCapture>(),
+                audioEncoder: sp.GetRequiredService<IAudioEncoder>(),
+                audioConfig: sp.GetRequiredService<IOptions<AudioConfig>>().Value));
             // Register WebRtcClient as ISynergyTransport for SynergyManager
             builder.Services.AddSingleton<ISynergyTransport>(sp => sp.GetRequiredService<WebRtcClient>());
             builder.Services.AddSingleton<AutoUpdater>();
