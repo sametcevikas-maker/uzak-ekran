@@ -3,6 +3,7 @@ package magicbind
 import (
 	"net"
 	"net/netip"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -11,10 +12,81 @@ import (
 	"uzek.local/meshd/disco"
 )
 
+// compileExcludePatterns compiles the interface name patterns for exclusion.
+// nil patterns -> use defaults; empty slice -> no exclusion.
+func compileExcludePatterns(patterns []string) []string {
+	if patterns == nil {
+		// Use defaults based on OS
+		if runtime.GOOS == "windows" {
+			return []string{
+				"vEthernet (WSL*",
+				"vEthernet (Default Switch)",
+				"vEthernet (DockerNAT)",
+			}
+		}
+		return []string{
+			"docker*",
+			"br-*",
+			"veth*",
+			"virbr*",
+			"cni*",
+			"flannel*",
+		}
+	}
+	if len(patterns) == 0 {
+		return nil // No exclusion
+	}
+	return patterns
+}
+
+// excludedInterface reports whether the interface name matches any exclusion pattern.
+// Patterns are case-insensitive; * is a wildcard.
+func excludedInterface(name string, patterns []string) bool {
+	if patterns == nil {
+		return false // No patterns = no exclusion
+	}
+	lower := strings.ToLower(name)
+	for _, pat := range patterns {
+		if matchPattern(lower, strings.ToLower(pat)) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchPattern matches a string against a pattern with * wildcard (case-insensitive already).
+func matchPattern(s, pat string) bool {
+	if pat == "*" {
+		return true
+	}
+	parts := strings.Split(pat, "*")
+	if len(parts) == 1 {
+		return s == pat
+	}
+	// Check prefix
+	if !strings.HasPrefix(s, parts[0]) {
+		return false
+	}
+	// Check suffix
+	if !strings.HasSuffix(s, parts[len(parts)-1]) {
+		return false
+	}
+	// Check middle parts in order
+	idx := len(parts[0])
+	for i := 1; i < len(parts)-1; i++ {
+		nextIdx := strings.Index(s[idx:], parts[i])
+		if nextIdx == -1 {
+			return false
+		}
+		idx += nextIdx + len(parts[i])
+	}
+	return true
+}
+
 // maybeRefreshEndpoints re-runs STUN and re-reads interface addresses
 // periodically, and at once when the interfaces change.
 func (b *Bind) maybeRefreshEndpoints(now time.Time) {
-	sig := interfaceSignature()
+	sig := interfaceSignature(b.excludeIfaces)
 	b.mu.Lock()
 	open := b.closeCh != nil
 	changed := sig != b.ifaceSig
@@ -129,7 +201,7 @@ func (b *Bind) announceEndpoints() {
 // addresses and STUN results. (Addresses in Pongs are not used: a relaying
 // attacker could otherwise get its own address advertised to every peer.)
 func (b *Bind) updateLocalEndpoints() {
-	addrs := interfaceAddrs(b.opts.IncludeLoopback)
+	addrs := interfaceAddrs(b.opts.IncludeLoopback, b.excludeIfaces)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	port := b.port
@@ -179,7 +251,7 @@ func (b *Bind) LocalEndpoints() []netip.AddrPort {
 	return append([]netip.AddrPort(nil), b.localEPs...)
 }
 
-func interfaceAddrs(includeLoopback bool) []netip.Addr {
+func interfaceAddrs(includeLoopback bool, excludePatterns []string) []netip.Addr {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
@@ -190,6 +262,10 @@ func interfaceAddrs(includeLoopback bool) []netip.Addr {
 			continue
 		}
 		if ifc.Flags&net.FlagLoopback != 0 && !includeLoopback {
+			continue
+		}
+		// Exclude virtual/synthetic interfaces by name
+		if excludedInterface(ifc.Name, excludePatterns) {
 			continue
 		}
 		addrs, err := ifc.Addrs()
@@ -219,8 +295,8 @@ func interfaceAddrs(includeLoopback bool) []netip.Addr {
 }
 
 // interfaceSignature changes when interfaces or their addresses change.
-func interfaceSignature() string {
-	addrs := interfaceAddrs(true)
+func interfaceSignature(excludePatterns []string) string {
+	addrs := interfaceAddrs(true, excludePatterns)
 	s := make([]string, len(addrs))
 	for i, a := range addrs {
 		s[i] = a.String()

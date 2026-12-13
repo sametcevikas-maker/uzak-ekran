@@ -79,6 +79,12 @@ type Options struct {
 	// from a peer's CallMeMaybe (the mesh's own address ranges, and other
 	// overlay networks, so that a peer is never reached through a tunnel).
 	ExcludePrefixes []netip.Prefix
+	// ExcludeInterfaces are interface name patterns (case-insensitive, *
+	// wildcard) whose addresses should not be advertised as candidates.
+	// Default patterns (when nil): docker*, br-*, veth*, virbr*, cni*, flannel*
+	// on Linux; vEthernet (WSL*, vEthernet (Default Switch), vEthernet (DockerNAT)
+	// on Windows. Empty slice [] disables exclusion; nil uses defaults.
+	ExcludeInterfaces []string
 	// Logf logs; nil discards.
 	Logf func(format string, args ...any)
 }
@@ -129,6 +135,10 @@ type Bind struct {
 	shutdownOnce sync.Once
 	shutdown     chan struct{}
 	wg           sync.WaitGroup
+
+	// excludeIfaces are compiled interface name patterns for exclusion.
+	// nil means use defaults; empty slice means no exclusion.
+	excludeIfaces []string
 }
 
 type derpPacket struct {
@@ -158,6 +168,7 @@ func New(opts Options) *Bind {
 		reflexive: make(map[string]netip.AddrPort),
 		derpRecv:  make(chan derpPacket, 1024),
 		shutdown:  make(chan struct{}),
+		excludeIfaces: compileExcludePatterns(opts.ExcludeInterfaces),
 	}
 	if opts.HomeDERP != "" {
 		b.mu.Lock()
