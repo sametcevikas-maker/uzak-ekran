@@ -246,4 +246,5 @@ olur. DERP yolunu görmek için B'nin UDP portunu güvenlik duvarında kapatın.
 | `enrollment_key` | Kendi kaydı için anahtar (`UZEK_ENROLLMENT_KEY` ortam değişkeni de olur) |
 | `token_file` | Windows ajanının yazdığı düğüm token'ı; verilirse meshd kendini kaydetmez |
 | `hostname` | Control plane'e bildirilen ad (varsayılan: işletim sisteminin adı) |
+| `exclude_interfaces` | Arayüz adı desenlerinin listesi (büyük/küçük harf duyarsız, `*` joker). Bu arayüzlerin adresleri aday olarak ilan edilmez. `nil` (yoksa): işletim sistemine göre varsayılanlar (Linux: `docker*`, `br-*`, `veth*`, `virbr*`, `cni*`, `flannel*`; Windows: `vEthernet (WSL*`, `vEthernet (Default Switch)`, `vEthernet (DockerNAT)`). Boş liste `[]`: dışlama kapalı. Dolu liste: varsayılanların yerine geçer. |
 | `peers[]` | Yalnız control plane olmadan: `name`, `public_key`, `disco_key`, `allowed_ips`, isteğe bağlı `derp_url` ve `endpoints` |
