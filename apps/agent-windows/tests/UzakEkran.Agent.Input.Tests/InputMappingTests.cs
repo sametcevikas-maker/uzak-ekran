@@ -1,3 +1,4 @@
+using System.Linq;
 using UzakEkran.Agent.Input;
 using Xunit;
 
@@ -76,4 +77,17 @@ public class InputMappingTests
     [InlineData(0x11)] // Ctrl (left unless the panel says right)
     [InlineData(0x60)] // keypad 0
     public void IsExtendedKey_False(ushort vk) => Assert.False(InputMapping.IsExtendedKey(vk));
+
+    [Fact]
+    public void Modifiers_CoverBothSidesWithMatchingExtendedFlag()
+    {
+        Assert.Equal(8, InputMapping.Modifiers.Count);
+        Assert.Equal(8, InputMapping.Modifiers.Select(m => m.VirtualKey).Distinct().Count());
+        foreach (var (vk, scan, extended) in InputMapping.Modifiers)
+        {
+            Assert.NotEqual(0, scan);
+            // The injector adds the extended flag by virtual key too; both must agree.
+            Assert.Equal(extended, InputMapping.IsExtendedKey(vk));
+        }
+    }
 }

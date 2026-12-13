@@ -244,6 +244,28 @@ public sealed class InputInjector : IDisposable, IInputInjection
     }
 
     /// <summary>
+    /// Releases the Shift, Ctrl, Alt and Windows keys that Windows still counts as held.
+    /// An injected key-down without its key-up (a panel that lost focus, an agent that
+    /// stopped mid-press) stays down until a key-up comes, even across agent restarts, and
+    /// turns every later key into a shortcut. Returns how many keys were released.
+    /// </summary>
+    public int ReleaseStuckModifiers()
+    {
+        if (!_config.EnableInjection) return 0;
+
+        var released = 0;
+        foreach (var (virtualKey, scanCode, extended) in InputMapping.Modifiers)
+        {
+            if ((GetAsyncKeyState(virtualKey) & 0x8000) != 0)
+            {
+                InjectKeyUp(virtualKey, scanCode, extended);
+                released++;
+            }
+        }
+        return released;
+    }
+
+    /// <summary>
     /// Injects text using Unicode input.
     /// </summary>
     /// <param name="text">Text to inject.</param>
@@ -633,6 +655,9 @@ public sealed class InputInjector : IDisposable, IInputInjection
 
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;

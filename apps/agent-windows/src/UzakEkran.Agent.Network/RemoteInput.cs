@@ -26,6 +26,24 @@ public static class RemoteInput
     }
 
     /// <summary>
+    /// A position in the video the panel shows to the captured frame's pixels, when the
+    /// video is the frame scaled down. Each video pixel maps to the centre of the frame
+    /// pixels it covers.
+    /// </summary>
+    public static (int X, int Y) VideoToFrame(int x, int y, int videoWidth, int videoHeight, int frameWidth, int frameHeight)
+    {
+        if (videoWidth > 0 && frameWidth > 0 && videoWidth != frameWidth)
+        {
+            x = (int)Math.Floor((x + 0.5) * frameWidth / videoWidth);
+        }
+        if (videoHeight > 0 && frameHeight > 0 && videoHeight != frameHeight)
+        {
+            y = (int)Math.Floor((y + 0.5) * frameHeight / videoHeight);
+        }
+        return (x, y);
+    }
+
+    /// <summary>
     /// Browser wheel deltaY (pixels, about 100 per notch, positive scrolls down) to a
     /// Windows wheel delta (120 per notch, positive scrolls up). A small trackpad delta
     /// still scrolls a little; one message is capped at ten notches.

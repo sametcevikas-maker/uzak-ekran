@@ -211,6 +211,12 @@ public class NetworkConfig
     public int TargetBitrateKbps { get; set; } = 8000;
 
     /// <summary>
+    /// Screens taller than this many rows are scaled down before encoding (0 = never).
+    /// VP8 is encoded on the CPU: 720 halves the work on a slow PC, at the cost of sharpness.
+    /// </summary>
+    public int MaxVideoHeight { get; set; } = 1080;
+
+    /// <summary>
     /// Enable hardware encoding (H.264 via MediaFoundation). The MediaFoundation encoder is not
     /// implemented yet, so this has no effect today.
     /// </summary>
