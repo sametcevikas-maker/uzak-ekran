@@ -256,7 +256,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] Session Recording (ajanda ffmpeg kaydı var; panel kontrolü yok)
 - [ ] Wake-on-LAN (ajanda magic packet var; panelden tetikleme yok)
 - [ ] Multi-Monitor (yakalayıcı var; akışa ve panele bağlı değil)
-- [ ] Audio Forwarding (WASAPI + Opus var; WebRTC ses izi yok)
+- [ ] Audio Forwarding (WASAPI + Opus WebRTC ses izi olarak panele bağlandı, 13 Ara; gerçek PC'de saha denemesi kaldı)
 - [ ] Remote Print (servis iskeleti)
 - [ ] VPN Subnet Router / Exit Node
 - [ ] SSH/K8s Integration
