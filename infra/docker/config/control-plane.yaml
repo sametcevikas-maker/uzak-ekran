@@ -11,6 +11,11 @@ auth:
   token_expiry: "15m"
   refresh_expiry: "168h"
   issuer: "uzek-control-plane"
+  # Kayıt anahtarı .env'deki UZEK_ENROLLMENT_KEY'den gelir. Anahtar yoksa ajan
+  # kaydı KAPALIDIR (503 enrollment_closed); yalnız geliştirmede
+  # UZEK_ALLOW_OPEN_ENROLLMENT=true anahtarsız kayda izin verir.
+  enrollment_key: ""
+  allow_open_enrollment: false
 
 derp:
   default_region: "fra"

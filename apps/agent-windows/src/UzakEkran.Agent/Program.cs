@@ -17,6 +17,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Win32;
 using UzakEkran.Agent.Core.Abstractions;
+using UzakEkran.Agent.Core.Configuration;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Capture;
 using UzakEkran.Agent.Encode;
@@ -49,10 +50,14 @@ internal sealed class Program
     public static async Task<int> Main(string[] args)
     {
         // Explorer commands run beside the agent, so they come before the single-instance check.
+        // So does `register`: it only talks to the control plane (and with --save edits
+        // appsettings.json), so a key can be checked while the agent keeps running.
         if (args.Length > 0)
         {
             switch (args[0].ToLowerInvariant())
             {
+                case "register":
+                    return await RegisterNodeAsync(args.Skip(1).ToArray());
                 case "send-to":
                     return await SendToShell.SendAsync(args.Skip(1).ToArray());
                 case "shell-install":
@@ -136,6 +141,16 @@ internal sealed class Program
 
             // Services
             builder.Services.Configure<AgentConfig>(builder.Configuration.GetSection("Agent"));
+            // UZEK_ENROLLMENT_KEY (the server's variable name) fills an empty Agent:EnrollmentKey,
+            // as it does for `register`, the setup wizard and meshd.
+            builder.Services.PostConfigure<AgentConfig>(c =>
+            {
+                if (string.IsNullOrWhiteSpace(c.EnrollmentKey) &&
+                    Environment.GetEnvironmentVariable("UZEK_ENROLLMENT_KEY") is { Length: > 0 } envKey)
+                {
+                    c.EnrollmentKey = envKey.Trim();
+                }
+            });
             builder.Services.Configure<CaptureConfig>(builder.Configuration.GetSection("Agent:Capture"));
             builder.Services.Configure<InputConfig>(builder.Configuration.GetSection("Agent:Input"));
             builder.Services.Configure<NetworkConfig>(builder.Configuration.GetSection("Agent:Network"));
@@ -309,7 +324,6 @@ internal sealed class Program
             "uninstall" => await UninstallServiceAsync(),
             "start" => await StartServiceAsync(),
             "stop" => await StopServiceAsync(),
-            "register" => await RegisterNodeAsync(args.Skip(1).ToArray()),
             "unregister" => await UnregisterNodeAsync(args.Skip(1).ToArray()),
             "update" => await RunUpdateAsync(args.Skip(1).ToArray()),
             "version" => ShowVersion(),
@@ -455,12 +469,20 @@ internal sealed class Program
     /// <summary>
     /// `register`: registers this node with the control plane using appsettings.json
     /// (and UZEK_ environment variables) and reports the result. Useful to check the
-    /// enrollment key and connectivity before installing the service.
+    /// enrollment key and connectivity before installing the service. With
+    /// `--enrollment-key KEY --save`, a key that the server accepted is written to
+    /// appsettings.json as Agent:EnrollmentKey.
     /// </summary>
     private static async Task<int> RegisterNodeAsync(string[] args)
     {
+        // `--save` has no value: the command line provider would take the next argument
+        // as its value, so it is taken out first.
+        var save = args.Any(a => string.Equals(a, "--save", StringComparison.OrdinalIgnoreCase));
+        args = args.Where(a => !string.Equals(a, "--save", StringComparison.OrdinalIgnoreCase)).ToArray();
+
         var exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "UzakEkran.Agent.exe");
         var appDirectory = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
+        var settingsPath = Path.Combine(appDirectory, "appsettings.json");
         var configuration = new ConfigurationBuilder()
             .SetBasePath(appDirectory)
             .AddJsonFile("appsettings.json", optional: true)
@@ -471,10 +493,15 @@ internal sealed class Program
         var config = new AgentConfig();
         configuration.GetSection("Agent").Bind(config);
         // `register --enrollment-key KEY` or UZEK_ENROLLMENT_KEY override the file.
-        var keyFromArgs = configuration["enrollment-key"] ?? Environment.GetEnvironmentVariable("UZEK_ENROLLMENT_KEY");
+        var keyFromArgs = (configuration["enrollment-key"] ?? Environment.GetEnvironmentVariable("UZEK_ENROLLMENT_KEY"))?.Trim();
         if (!string.IsNullOrEmpty(keyFromArgs))
         {
             config.EnrollmentKey = keyFromArgs;
+        }
+        if (save && string.IsNullOrEmpty(keyFromArgs))
+        {
+            Console.WriteLine("✗ --save için anahtarı da verin: register --enrollment-key ANAHTAR --save");
+            return 2;
         }
 
         using var loggerFactory = LoggerFactory.Create(b => b.AddConsole().SetMinimumLevel(LogLevel.Warning));
@@ -483,27 +510,25 @@ internal sealed class Program
 
         Console.WriteLine($"Control plane: {config.ControlPlaneUrl}");
         Console.WriteLine($"Node ID:       {config.NodeId}");
+        Console.WriteLine($"Kayıt anahtarı: {(client.HasEnrollmentKey ? "var" : "YOK")}");
         var result = await client.RegisterAsync();
-        Console.WriteLine(DescribeRegistration(result));
-        return result.Status == RegistrationStatus.Success ? 0 : 2;
-    }
+        Console.WriteLine(result.Describe());
+        if (result.Status != RegistrationStatus.Success)
+        {
+            if (save)
+            {
+                Console.WriteLine("Anahtar appsettings.json'a yazılmadı (sunucu kabul etmedi).");
+            }
+            return 2;
+        }
 
-    /// <summary>Turkish, user-facing explanation of a registration result.</summary>
-    internal static string DescribeRegistration(RegistrationResult result) => result.Status switch
-    {
-        RegistrationStatus.Success => "✓ Kayıt başarılı. Cihaz panelde görünecek.",
-        RegistrationStatus.Unreachable => $"✗ Sunucuya ulaşılamadı ({result.Message}). Adresi ve ağı kontrol edin.",
-        RegistrationStatus.EnrollmentKeyRejected =>
-            "✗ Kayıt anahtarı reddedildi. Sunucudaki UZEK_ENROLLMENT_KEY değerini appsettings.json içinde " +
-            "Agent:EnrollmentKey olarak girin (veya `register --enrollment-key ANAHTAR`).",
-        RegistrationStatus.ClockSkew => "✗ Bilgisayar saati sunucudan 5 dakikadan fazla farklı. Saati eşitleyin.",
-        RegistrationStatus.SignatureRejected => $"✗ İmza reddedildi ({result.Message}).",
-        RegistrationStatus.Conflict =>
-            $"✗ Çakışma: {result.Message}. Bu Node ID başka bir anahtarla kayıtlı (ya da bu anahtar başka bir Node ID ile). " +
-            "Eski cihazı panelden silin veya appsettings.json'da farklı bir NodeId kullanın.",
-        RegistrationStatus.InvalidConfiguration => $"✗ Yapılandırma hatası: {result.Message}",
-        _ => $"✗ Kayıt reddedildi: {result.Message}",
-    };
+        if (save)
+        {
+            AgentSettingsFile.SetEnrollmentKey(settingsPath, keyFromArgs!);
+            Console.WriteLine($"✓ Kayıt anahtarı kaydedildi: {settingsPath} (Agent:EnrollmentKey). Ajanı yeniden başlatın.");
+        }
+        return 0;
+    }
 
     private static Task<int> UnregisterNodeAsync(string[] args)
     {
@@ -542,7 +567,8 @@ Commands:
   start        Start the Windows Service
   stop         Stop the Windows Service
   register     Register this node with the control plane and report the result
-               (--enrollment-key KEY overrides Agent:EnrollmentKey)
+               (--enrollment-key KEY overrides Agent:EnrollmentKey;
+                add --save to write an accepted key to appsettings.json)
   unregister   Explains how to remove this node (done from the panel)
   update       Check for and apply updates
   send-to FILE...   Offer files to the connected panel (used by Explorer)
@@ -645,6 +671,13 @@ internal sealed class AgentHostedService : IHostedService
     {
         var delay = TimeSpan.FromSeconds(5);
         var maxDelay = TimeSpan.FromMinutes(2);
+        if (!_auth.HasEnrollmentKey)
+        {
+            _logger.LogWarning(
+                "Agent:EnrollmentKey boş. Control plane kayıt anahtarı olmadan kayıt kabul etmez " +
+                "(yalnız geliştirme sunucusu, UZEK_ALLOW_OPEN_ENROLLMENT=true). Anahtarı eklemek için: " +
+                "UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save");
+        }
         try
         {
             while (!ct.IsCancellationRequested)
@@ -654,7 +687,7 @@ internal sealed class AgentHostedService : IHostedService
                 {
                     break;
                 }
-                _logger.LogError("Registration failed: {Description}", Program.DescribeRegistration(result));
+                _logger.LogError("Registration failed: {Description}", result.Describe());
                 if (!result.IsTransient)
                 {
                     // Needs a config or server change; retrying would only spam the server.

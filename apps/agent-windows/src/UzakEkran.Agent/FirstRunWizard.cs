@@ -4,7 +4,10 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using UzakEkran.Agent.Core.Configuration;
 using UzakEkran.Agent.Core.Models;
+using UzakEkran.Agent.Network;
 
 namespace UzakEkran.Agent;
 
@@ -13,6 +16,9 @@ namespace UzakEkran.Agent;
 /// </summary>
 internal sealed class FirstRunWizard
 {
+    /// <summary>How many times the wizard asks again for an empty or refused key.</summary>
+    private const int EnrollmentKeyAttempts = 3;
+
     private readonly string _appDirectory;
     private readonly string _configPath;
     private readonly ILogger _logger;
@@ -83,6 +89,9 @@ internal sealed class FirstRunWizard
             await SaveConfigAsync(config);
             _logger.LogInformation("Configuration saved to {Path}", _configPath);
 
+            // Check the enrollment key with the server while someone is at the console.
+            await VerifyEnrollmentAsync(config);
+
             // Add Windows Defender exclusion (requires admin)
             await AddDefenderExclusionAsync();
 
@@ -125,15 +134,23 @@ internal sealed class FirstRunWizard
             : "http://100.79.207.62:8080";
         Console.WriteLine($"🌐 Control Plane URL: {controlPlaneUrl}");
 
-        // Enrollment key - needed when the server sets UZEK_ENROLLMENT_KEY.
-        // Taken from the environment, else asked once when a console is attached.
-        string enrollmentKey = Environment.GetEnvironmentVariable("UZEK_ENROLLMENT_KEY") ?? string.Empty;
-        if (string.IsNullOrEmpty(enrollmentKey) && Environment.UserInteractive && !Console.IsInputRedirected)
+        // Enrollment key - the control plane refuses registrations without it.
+        // Taken from UZEK_ENROLLMENT_KEY, else asked when a console is attached.
+        string enrollmentKey = (Environment.GetEnvironmentVariable("UZEK_ENROLLMENT_KEY") ?? string.Empty).Trim();
+        if (enrollmentKey.Length == 0 && CanPrompt)
         {
-            Console.Write("🔑 Kayıt anahtarı (sunucuda UZEK_ENROLLMENT_KEY ayarlıysa girin, yoksa Enter): ");
-            enrollmentKey = (Console.ReadLine() ?? string.Empty).Trim();
+            Console.WriteLine("🔑 Kayıt anahtarı gerekli: sunucu yöneticisinden alın (sunucudaki UZEK_ENROLLMENT_KEY).");
+            enrollmentKey = AskEnrollmentKey("🔑 Kayıt anahtarı: ");
         }
-        Console.WriteLine(string.IsNullOrEmpty(enrollmentKey) ? "🔑 Kayıt anahtarı: yok" : "🔑 Kayıt anahtarı: ayarlandı");
+        if (enrollmentKey.Length == 0)
+        {
+            Console.WriteLine("⚠ Kayıt anahtarı yok: sunucu bu cihazın kaydını reddedecek (geliştirme sunucusu değilse).");
+            Console.WriteLine("  Sonra eklemek için: UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save");
+        }
+        else
+        {
+            Console.WriteLine("🔑 Kayıt anahtarı: ayarlandı");
+        }
 
         // Keys - auto-generate ECDSA P-256
         Console.WriteLine();
@@ -163,6 +180,76 @@ internal sealed class FirstRunWizard
             Updater = new UpdaterConfig(),
             Logging = new LoggingConfig()
         };
+    }
+
+    private static bool CanPrompt => Environment.UserInteractive && !Console.IsInputRedirected;
+
+    /// <summary>
+    /// Asks for the enrollment key until a non-empty one is typed, at most
+    /// <see cref="EnrollmentKeyAttempts"/> times. Returns "" when none was given.
+    /// </summary>
+    private static string AskEnrollmentKey(string prompt)
+    {
+        for (var attempt = 1; attempt <= EnrollmentKeyAttempts; attempt++)
+        {
+            Console.Write(prompt);
+            var key = (Console.ReadLine() ?? string.Empty).Trim();
+            if (key.Length > 0)
+            {
+                return key;
+            }
+            if (attempt < EnrollmentKeyAttempts)
+            {
+                Console.WriteLine("  Anahtar boş olamaz: sunucu anahtarsız kayıt kabul etmez.");
+            }
+        }
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// Registers once with the new configuration, so a missing or mistyped key is noticed
+    /// now instead of in the service log. A refused key is asked for again and saved.
+    /// Only when someone is at the console; otherwise the agent registers when it starts.
+    /// </summary>
+    private async Task VerifyEnrollmentAsync(AgentConfig config)
+    {
+        if (!CanPrompt)
+        {
+            return;
+        }
+
+        Console.WriteLine();
+        Console.WriteLine($"🔎 Sunucuya kayıt deneniyor ({config.ControlPlaneUrl})...");
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        for (var attempt = 1; ; attempt++)
+        {
+            using var client = new ControlPlaneAuthClient(config, http, NullLogger.Instance);
+            var result = await client.RegisterAsync();
+            Console.WriteLine(result.Describe());
+
+            var keyProblem = result.Status is RegistrationStatus.EnrollmentKeyMissing or RegistrationStatus.EnrollmentKeyRejected;
+            if (!keyProblem)
+            {
+                if (result.Status is RegistrationStatus.Unreachable or RegistrationStatus.EnrollmentClosed)
+                {
+                    Console.WriteLine("  Kurulum sürüyor; ajan başlayınca kaydı yeniden dener.");
+                }
+                return;
+            }
+            if (attempt >= EnrollmentKeyAttempts)
+            {
+                Console.WriteLine("  Anahtarı sonra eklemek için: UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save");
+                return;
+            }
+
+            var key = AskEnrollmentKey("🔑 Kayıt anahtarını yeniden girin: ");
+            if (key.Length == 0)
+            {
+                return;
+            }
+            config.EnrollmentKey = key;
+            AgentSettingsFile.SetEnrollmentKey(_configPath, key);
+        }
     }
 
     private async Task SaveConfigAsync(AgentConfig config)

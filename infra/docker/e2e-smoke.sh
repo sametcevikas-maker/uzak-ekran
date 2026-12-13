@@ -51,6 +51,14 @@ wait_for "$CP_URL/healthz" || exit 1
 wait_for "$PANEL_URL/api/healthz" || exit 1
 
 check "control-plane /healthz" 200 "$(http "$CP_URL/healthz")"
+# Kayıt anahtarı verildiyse control plane kaydı anahtarla açmış olmalı
+# ("closed" ise anahtar container'a ulaşmamış demektir).
+if grep -q '"enrollment":"key"' "$body"; then
+  echo "ok    kayıt modu: key"
+else
+  echo "HATA  /healthz kayıt modu \"key\" değil: $(cat "$body")"
+  failures=$((failures + 1))
+fi
 check "control-plane /metrics" 200 "$(http "$CP_URL/metrics")"
 check "derp /healthz" 200 "$(http "$DERP_URL/healthz")"
 check "panel /api/healthz" 200 "$(http "$PANEL_URL/api/healthz")"
@@ -82,6 +90,7 @@ register() {
     "$CP_URL/api/v1/register"
 }
 check "ajan kaydı, anahtarsız" 401 "$(register)"
+check "ajan kaydı, yanlış anahtar" 401 "$(register -H "X-Enrollment-Key: yanlis-anahtar-$RANDOM")"
 check "ajan kaydı, kayıt anahtarıyla" 200 "$(register -H "X-Enrollment-Key: $UZEK_ENROLLMENT_KEY")"
 
 check "düğüm listesi, panel üzerinden" 200 "$(http -H "Authorization: Bearer $token" "$PANEL_URL/api/control-plane/nodes")"

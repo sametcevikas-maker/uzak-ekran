@@ -86,13 +86,85 @@ public class ControlPlaneAuthClientTests
         Assert.Equal(1, server.Refreshes);
     }
 
-    private static ControlPlaneAuthClient CreateClient(FakeControlPlane server)
+    private const string ServerKey = "0123456789abcdef0123456789abcdef";
+
+    [Fact]
+    public async Task EnrollmentKey_IsSentTrimmed_AndAccepted()
+    {
+        var server = new FakeControlPlane { RequiredKey = ServerKey };
+        using var client = CreateClient(server, enrollmentKey: $"  {ServerKey}\r\n");
+
+        var result = await client.RegisterAsync();
+
+        Assert.Equal(RegistrationStatus.Success, result.Status);
+        Assert.Equal(ServerKey, server.LastEnrollmentKey);
+        Assert.True(client.HasEnrollmentKey);
+    }
+
+    [Fact]
+    public async Task NoEnrollmentKey_SendsNoHeader_AndIsReportedAsMissing()
+    {
+        var server = new FakeControlPlane { RequiredKey = ServerKey };
+        using var client = CreateClient(server, enrollmentKey: "   ");
+
+        var result = await client.RegisterAsync();
+
+        Assert.Null(server.LastEnrollmentKey);
+        Assert.False(client.HasEnrollmentKey);
+        Assert.Equal(RegistrationStatus.EnrollmentKeyMissing, result.Status);
+        Assert.False(result.IsTransient);
+        Assert.Contains("Agent:EnrollmentKey", result.Describe());
+        Assert.Contains("--save", result.Describe());
+    }
+
+    [Fact]
+    public async Task WrongEnrollmentKey_IsReportedAsRejected()
+    {
+        var server = new FakeControlPlane { RequiredKey = ServerKey };
+        using var client = CreateClient(server, enrollmentKey: "yanlis-anahtar-0000");
+
+        var result = await client.RegisterAsync();
+
+        Assert.Equal(RegistrationStatus.EnrollmentKeyRejected, result.Status);
+        Assert.False(result.IsTransient);
+        Assert.Contains("yanlış", result.Describe());
+        Assert.Null(await client.GetAccessTokenAsync());
+    }
+
+    [Fact]
+    public async Task ServerWithoutKey_IsClosed_AndRetried()
+    {
+        // The control plane has no UZEK_ENROLLMENT_KEY: every registration gets 503.
+        var server = new FakeControlPlane { Closed = true };
+        using var client = CreateClient(server, enrollmentKey: ServerKey);
+
+        var result = await client.RegisterAsync();
+
+        Assert.Equal(RegistrationStatus.EnrollmentClosed, result.Status);
+        Assert.True(result.IsTransient); // the agent keeps retrying until the server has a key
+        Assert.Contains("UZEK_ENROLLMENT_KEY", result.Describe());
+    }
+
+    [Fact]
+    public async Task Plain503_IsStillUnreachable()
+    {
+        var server = new FakeControlPlane { Fail = HttpStatusCode.ServiceUnavailable };
+        using var client = CreateClient(server, enrollmentKey: ServerKey);
+
+        var result = await client.RegisterAsync();
+
+        Assert.Equal(RegistrationStatus.Unreachable, result.Status);
+        Assert.True(result.IsTransient);
+    }
+
+    private static ControlPlaneAuthClient CreateClient(FakeControlPlane server, string enrollmentKey = "")
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var config = new AgentConfig
         {
             NodeId = NodeId,
             ControlPlaneUrl = "http://control-plane.test",
+            EnrollmentKey = enrollmentKey,
             PrivateKey = Convert.ToBase64String(key.ExportECPrivateKey()),
         };
         return new ControlPlaneAuthClient(config, new HttpClient(server), NullLogger.Instance);
@@ -108,12 +180,44 @@ public class ControlPlaneAuthClientTests
         public bool RefuseRefresh { get; init; }
         public TimeSpan Lifetime { get; init; } = TimeSpan.FromHours(1);
 
+        /// <summary>Key that /register requires (UZEK_ENROLLMENT_KEY); null: no check.</summary>
+        public string? RequiredKey { get; init; }
+
+        /// <summary>No enrollment key on the server: /register answers 503 enrollment_closed.</summary>
+        public bool Closed { get; init; }
+
+        /// <summary>Answer /register with this status and no error code.</summary>
+        public HttpStatusCode? Fail { get; init; }
+
+        /// <summary>X-Enrollment-Key of the last /register request (null: not sent).</summary>
+        public string? LastEnrollmentKey { get; private set; }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
             if (request.Method == HttpMethod.Post && path == "/api/v1/register")
             {
                 Registers++;
+                LastEnrollmentKey = request.Headers.TryGetValues("X-Enrollment-Key", out var values)
+                    ? values.Single()
+                    : null;
+                if (Fail is { } status)
+                {
+                    return Task.FromResult(Json(status, new { error = "upstream unavailable" }));
+                }
+                if (Closed)
+                {
+                    return Task.FromResult(Json(HttpStatusCode.ServiceUnavailable,
+                        new { error = "node registration is closed", code = "enrollment_closed" }));
+                }
+                if (RequiredKey != null && LastEnrollmentKey != RequiredKey)
+                {
+                    return Task.FromResult(Json(HttpStatusCode.Unauthorized, new
+                    {
+                        error = LastEnrollmentKey == null ? "enrollment key required" : "invalid enrollment key",
+                        code = "enrollment_key",
+                    }));
+                }
                 return Task.FromResult(Tokens());
             }
             if (request.Method == HttpMethod.Post && path == "/api/v1/auth/refresh")

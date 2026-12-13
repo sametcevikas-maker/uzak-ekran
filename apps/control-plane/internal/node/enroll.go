@@ -30,8 +30,10 @@ import (
 // Windows agent's setup wizard writes to appsettings.json.
 //
 // Rules:
-//   - With an enrollment key configured, X-Enrollment-Key (or the JSON
-//     field enrollment_key) must match it.
+//   - X-Enrollment-Key (or the JSON field enrollment_key) must match the
+//     configured enrollment key. Without a configured key registration is
+//     closed (503, code enrollment_closed), unless AllowOpen is set for
+//     development.
 //   - A signature, when sent, must be valid.
 //   - A node ID that is already registered can only be registered again with
 //     a valid signature, so knowing a node's ID and public key is not enough
@@ -89,10 +91,45 @@ func VerifyRegisterSignature(nodeID, publicKey string, timestamp int64, sig stri
 
 // EnrollOptions configures EnrollHandler.
 type EnrollOptions struct {
-	EnrollmentKey    string
+	// EnrollmentKey is the key every registration must carry. Empty:
+	// registration is closed, unless AllowOpen.
+	EnrollmentKey string
+	// AllowOpen accepts registrations without a key when EnrollmentKey is
+	// empty. Development only: anyone who reaches /register can enroll.
+	AllowOpen        bool
 	RequireSignature bool
 	TokenTTL         time.Duration
 	Now              func() time.Time // for tests; defaults to time.Now
+}
+
+// Enrollment key errors. Both a missing and a wrong key answer 401 with
+// code enrollment_key (agents before this change know that code); the
+// message tells them apart.
+const (
+	msgEnrollmentClosed      = "node registration is closed: the control plane has no enrollment key (set UZEK_ENROLLMENT_KEY on the server)"
+	msgEnrollmentKeyRequired = "enrollment key required: send the control plane's UZEK_ENROLLMENT_KEY as X-Enrollment-Key"
+	msgEnrollmentKeyInvalid  = "invalid enrollment key"
+)
+
+// checkEnrollmentKey returns 0 when got is acceptable, else the HTTP status
+// and JSON body to answer with.
+//
+// Without a configured key, registration is closed: 503 tells clients that
+// the server needs a change, and agents keep retrying with backoff until it
+// has a key, instead of giving up.
+func checkEnrollmentKey(opts EnrollOptions, got string) (int, gin.H) {
+	want := opts.EnrollmentKey
+	switch {
+	case want == "" && opts.AllowOpen:
+		return 0, nil
+	case want == "":
+		return http.StatusServiceUnavailable, gin.H{"error": msgEnrollmentClosed, "code": "enrollment_closed"}
+	case got == "":
+		return http.StatusUnauthorized, gin.H{"error": msgEnrollmentKeyRequired, "code": "enrollment_key"}
+	case subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1:
+		return http.StatusUnauthorized, gin.H{"error": msgEnrollmentKeyInvalid, "code": "enrollment_key"}
+	}
+	return 0, nil
 }
 
 // EnrollHandler serves POST /api/v1/register.
@@ -119,16 +156,14 @@ func EnrollHandler(registry *Registry, authMgr *auth.Manager, opts EnrollOptions
 			return
 		}
 
-		if want := opts.EnrollmentKey; want != "" {
-			got := c.GetHeader("X-Enrollment-Key")
-			if got == "" {
-				got = req.EnrollmentKey
-			}
-			if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-				log.Warnw("Node registration rejected: bad enrollment key", "nodeID", req.NodeID, "ip", c.ClientIP())
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid enrollment key", "code": "enrollment_key"})
-				return
-			}
+		got := c.GetHeader("X-Enrollment-Key")
+		if got == "" {
+			got = req.EnrollmentKey
+		}
+		if status, body := checkEnrollmentKey(opts, got); status != 0 {
+			log.Warnw("Node registration rejected", "code", body["code"], "reason", body["error"], "nodeID", req.NodeID, "ip", c.ClientIP())
+			c.JSON(status, body)
+			return
 		}
 
 		signed := false

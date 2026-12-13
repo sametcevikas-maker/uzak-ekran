@@ -14,9 +14,15 @@ auth:
   token_expiry: "15m"
   refresh_expiry: "168h"
   issuer: "uzek-control-plane"
-  # When set (or UZEK_ENROLLMENT_KEY), agents must send it as the
-  # X-Enrollment-Key header to /api/v1/register. Empty = open registration.
+  # Agents must send this key as the X-Enrollment-Key header to
+  # /api/v1/register. Leave it empty here and set UZEK_ENROLLMENT_KEY instead
+  # (openssl rand -hex 24; at least 16 characters). With no key, registration
+  # is CLOSED: every agent is refused (503 enrollment_closed).
   enrollment_key: ""
+  # Development only: with no enrollment key, accept agents without one
+  # (or UZEK_ALLOW_OPEN_ENROLLMENT=true). Anyone who can reach the control
+  # plane can then enroll a node. Ignored when a key is set.
+  allow_open_enrollment: false
   # When true (or UZEK_REQUIRE_NODE_SIGNATURE=true), every registration must
   # be signed with the node's private key. The Windows agent always signs;
   # false still lets unsigned legacy clients register a NEW node ID.

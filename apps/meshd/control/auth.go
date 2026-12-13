@@ -225,10 +225,24 @@ func (e *Enroller) enrollLocked(ctx context.Context) error {
 	}
 	var out tokenResponse
 	if err := e.postLocked(ctx, "/api/v1/register", body, hdr, &out); err != nil {
-		return fmt.Errorf("enrolling as %s: %w", id, err)
+		return fmt.Errorf("enrolling as %s: %w%s", id, err, enrollHint(err, e.EnrollmentKey != ""))
 	}
 	e.setLocked(out)
 	return nil
+}
+
+// enrollHint says what to change when the control plane refuses the
+// enrollment key, or has none and so takes no registrations.
+func enrollHint(err error, sentKey bool) string {
+	switch {
+	case IsCode(err, "enrollment_closed"):
+		return " (the control plane has no enrollment key: its administrator must set UZEK_ENROLLMENT_KEY)"
+	case IsCode(err, "enrollment_key") && !sentKey:
+		return " (set enrollment_key in meshd.json, or UZEK_ENROLLMENT_KEY, to the control plane's key)"
+	case IsCode(err, "enrollment_key"):
+		return " (enrollment_key / UZEK_ENROLLMENT_KEY does not match the control plane's key)"
+	}
+	return ""
 }
 
 func (e *Enroller) postLocked(ctx context.Context, path string, body any, hdr map[string]string, out any) error {

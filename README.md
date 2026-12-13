@@ -161,6 +161,11 @@ oluşturur ve control plane'e kaydolur. Ayrıntılar: [Kullanım Kılavuzu](KULL
 Önemli ortam değişkenleri: `UZEK_ADMIN_EMAIL`, `UZEK_ADMIN_PASSWORD`, `UZEK_JWT_SECRET`,
 `UZEK_ENROLLMENT_KEY`, `UZEK_REQUIRE_NODE_SIGNATURE`, `UZEK_CONTROL_PLANE_URL` (ajan).
 
+Ajan kaydı kayıt anahtarı ister: `UZEK_ENROLLMENT_KEY` boşsa control plane hiçbir ajanı
+kaydetmez (yalnız geliştirmede `UZEK_ALLOW_OPEN_ENROLLMENT=true`). Aynı anahtar ajanda
+`Agent:EnrollmentKey` olur. Ayrıntı ve anahtarsız kurulumdan geçiş:
+[docs/KAYIT_ANAHTARI.md](docs/KAYIT_ANAHTARI.md).
+
 ## 📋 Geliştirme Aşamaları
 
 Ayrıntılı görev tablosu ve kalan süre tahminleri [PROJE_YOL_HARITASI.md](PROJE_YOL_HARITASI.md) içinde.
