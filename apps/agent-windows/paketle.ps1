@@ -11,7 +11,7 @@
      dosyaları gömülü kaynak olarak alır; ajan ilk açılışta onları
      %ProgramFiles%\UzakEkran\mesh\ altına çıkarır.
   3. Çıktı (varsayılan apps\agent-windows\dist): <Cikti>\UzakEkran-Agent-<sürüm>-win-x64.zip (UzakEkran.Agent.exe,
-     appsettings.json, meshctl.exe) ve yanında .sha256 dosyası.
+     appsettings.json, meshctl.exe, kurulum betiği kur.cmd + kur.ps1) ve yanında .sha256 dosyası.
 
   -MeshsizPaket ile meshd gömülmez (Go gerekmez); o pakette mesh kapalı kalır.
 
@@ -60,6 +60,20 @@ if (-not $MeshsizPaket) {
     if ($boyut -lt $gomulu) { throw "UzakEkran.Agent.exe ($boyut bayt) meshd paketini içermiyor ($gomulu bayt)" }
     Copy-Item (Join-Path $bundle "meshctl.exe") $publish
 }
+
+# Paketteki appsettings.json kaynaktaki geliştirme yer tutucularını taşımasın
+# ("test-node-001", "test-private-key"): onlarla ajan ilk kurulum sihirbazını atlayıp
+# geçersiz anahtarla açılırdı. Boş alanları sihirbaz ya da kur.ps1 doldurur.
+$paketAyar = Join-Path $publish "appsettings.json"
+$ayarMetni = [IO.File]::ReadAllText($paketAyar)
+$ayarMetni = $ayarMetni -replace '"(NodeId|PrivateKey|PublicKey)":\s*"test-[^"]*"', '"$1": ""'
+$ayarMetni = $ayarMetni -replace '"ControlPlaneUrl":\s*"http://localhost:8080"', '"ControlPlaneUrl": ""'
+if ($ayarMetni -match '"test-') { throw "paket appsettings.json'da yer tutucu kaldı" }
+[IO.File]::WriteAllText($paketAyar, $ayarMetni, (New-Object Text.UTF8Encoding $false))
+
+# Kurulum betiği: kur.cmd (çift tık) ajanı %ProgramFiles%\UzakEkran'a kurar ve oturum
+# açılışında başlatır; ayrıntı kur.ps1'de.
+Copy-Item (Join-Path $agentDir "kur.ps1"), (Join-Path $agentDir "kur.cmd") $publish
 
 $zipName = "UzakEkran-Agent-$Surum-win-x64.zip"
 $zip = Join-Path $Cikti $zipName

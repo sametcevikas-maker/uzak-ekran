@@ -58,6 +58,8 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
 
     private readonly ConcurrentDictionary<string, RTCDataChannel> _dataChannels = new();
     private readonly ConcurrentQueue<RTCIceCandidateInit> _pendingIceCandidates = new();
+    // The current peer connection's own candidates, held until its answer (or offer) is sent.
+    private LocalCandidateHold<RTCIceCandidate> _localCandidates = new();
     private volatile bool _remoteDescriptionSet;
     private volatile bool _isConnected = false;
     private string _nodeId = string.Empty;
@@ -342,25 +344,28 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         return await _auth.GetAccessTokenAsync(cancellationToken);
     }
 
-    private async Task InitializePeerConnectionAsync(bool clearPendingIceCandidates = true)
+    /// <summary>
+    /// ICE servers and options for a panel session's RTCPeerConnection.
+    /// </summary>
+    public static RTCConfiguration BuildRtcConfiguration(NetworkConfig config, ILogger logger)
     {
         var iceServers = new List<RTCIceServer>();
 
         // Add STUN servers
-        if (!string.IsNullOrWhiteSpace(_config.StunServers))
+        if (!string.IsNullOrWhiteSpace(config.StunServers))
         {
-            foreach (var stunUrl in _config.StunServers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var stunUrl in config.StunServers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 iceServers.Add(new RTCIceServer { urls = stunUrl.Trim() });
             }
         }
 
         // Add TURN servers from JSON
-        if (!string.IsNullOrWhiteSpace(_config.TurnServersJson) && _config.TurnServersJson != "[]")
+        if (!string.IsNullOrWhiteSpace(config.TurnServersJson) && config.TurnServersJson != "[]")
         {
             try
             {
-                var turnServers = System.Text.Json.JsonSerializer.Deserialize<List<TurnServerConfig>>(_config.TurnServersJson);
+                var turnServers = System.Text.Json.JsonSerializer.Deserialize<List<TurnServerConfig>>(config.TurnServersJson);
                 if (turnServers != null)
                 {
                     foreach (var turn in turnServers)
@@ -379,22 +384,34 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to parse TURN servers JSON");
+                logger.LogWarning(ex, "Failed to parse TURN servers JSON");
             }
         }
 
-        var config = new RTCConfiguration
+        return new RTCConfiguration
         {
             iceServers = iceServers,
-            iceTransportPolicy = ParseIceTransportPolicy(_config.IceTransportPolicy),
-            iceCandidatePoolSize = 10
+            iceTransportPolicy = ParseIceTransportPolicy(config.IceTransportPolicy),
+            iceCandidatePoolSize = 10,
+            // SIPSorcery offers by default only the addresses of the interface with the
+            // default route (the home Wi-Fi). A panel that reaches this PC only over another
+            // network, such as Tailscale or a separate Wi-Fi with client isolation, then
+            // never connects: the agent stays online but the video fails after ~15 s.
+            X_ICEIncludeAllInterfaceAddresses = config.IceIncludeAllInterfaces
         };
+    }
+
+    private async Task InitializePeerConnectionAsync(bool clearPendingIceCandidates = true)
+    {
+        var config = BuildRtcConfiguration(_config, _logger);
 
         _remoteDescriptionSet = false;
         if (clearPendingIceCandidates)
         {
             while (_pendingIceCandidates.TryDequeue(out _)) { }
         }
+        var candidateHold = new LocalCandidateHold<RTCIceCandidate>();
+        _localCandidates = candidateHold;
         var peerConnection = new RTCPeerConnection(config);
         _peerConnection = peerConnection;
 
@@ -558,22 +575,33 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         {
             if (candidate != null && candidate.candidate != null)
             {
-                _logger.LogDebug("ICE candidate generated: {Candidate}", candidate.candidate);
-                var iceMsg = new SignalingMessage
-                {
-                    Type = "ice-candidate",
-                    PeerId = _nodeId,
-                    Target = _peerId,
-                    Payload = JsonSerializer.SerializeToElement(new
-                    {
-                        candidate = candidate.candidate,
-                        sdpMid = candidate.sdpMid,
-                        sdpMLineIndex = candidate.sdpMLineIndex
-                    })
-                };
-                _ = SendSignalingMessage(iceMsg);
+                // Information, not Debug: which addresses were offered is the first question
+                // when a panel sees the PC online but gets no video.
+                _logger.LogInformation("ICE local candidate: {Candidate}", candidate.candidate);
+                if (candidateHold.TryHold(candidate)) return;
+                _ = SendLocalCandidate(candidate);
             }
         };
+
+        _peerConnection.oniceconnectionstatechange += state =>
+        {
+            var pair = state == RTCIceConnectionState.connected
+                ? peerConnection.GetRtpChannel()?.NominatedEntry
+                : null;
+            if (pair != null)
+            {
+                // The local side is the socket bound to the any address; the panel's address
+                // shows the route (100.64.0.0/10 = Tailscale).
+                _logger.LogInformation("ICE connected: panel at {Remote} ({RemoteType}), local port {LocalPort}",
+                    pair.RemoteCandidate?.DestinationEndPoint, pair.RemoteCandidate?.type, pair.LocalCandidate?.port);
+            }
+            else
+            {
+                _logger.LogInformation("ICE connection state: {State}", state);
+            }
+        };
+        _peerConnection.onicecandidateerror += (candidate, error) =>
+            _logger.LogWarning("ICE candidate error {Candidate}: {Error}", candidate?.candidate, error);
     }
 
     private void SetupDataChannel(RTCDataChannel channel)
@@ -1269,6 +1297,7 @@ private void HandleFileEnd(byte[] payload)
             });
 
             _logger.LogInformation("WebRTC answer sent to {PeerId}", _peerId);
+            await SendHeldCandidatesAsync();
         }
         catch (Exception ex)
         {
@@ -1331,6 +1360,7 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         });
 
         _logger.LogInformation("Offer sent to {TargetPeer}", targetPeerId);
+        await SendHeldCandidatesAsync();
         return true;
     }
     catch (Exception ex)
@@ -1357,10 +1387,39 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         }
     }
 
+    private Task SendLocalCandidate(RTCIceCandidate candidate) =>
+        SendSignalingMessage(new SignalingMessage
+        {
+            Type = "ice-candidate",
+            PeerId = _nodeId,
+            Target = _peerId,
+            Payload = JsonSerializer.SerializeToElement(new
+            {
+                candidate = candidate.candidate,
+                sdpMid = candidate.sdpMid,
+                sdpMLineIndex = candidate.sdpMLineIndex
+            })
+        });
+
+    /// <summary>
+    /// Sends the candidates found while the description was being made, now that the other
+    /// side has the description they belong to.
+    /// </summary>
+    private async Task SendHeldCandidatesAsync()
+    {
+        foreach (var candidate in _localCandidates.Release())
+        {
+            await SendLocalCandidate(candidate);
+        }
+    }
+
     private async Task HandleIceCandidate(SignalingMessage msg)
     {
         if (_peerConnection == null || msg.Payload == null) return;
         var candidate = JsonSerializer.Deserialize<RTCIceCandidateInit>(msg.Payload.Value.GetRawText());
+        // A browser without camera permission hides its host addresses behind .local names that
+        // the agent cannot resolve; the agent then learns the panel's address from its checks.
+        _logger.LogInformation("ICE remote candidate: {Candidate}", candidate?.candidate);
         if (!_remoteDescriptionSet)
         {
             _pendingIceCandidates.Enqueue(candidate);

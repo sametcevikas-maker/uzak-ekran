@@ -268,6 +268,52 @@ jobs:
           UZEK_EXPECT_MESHD_BUNDLE: '1'
         run: dotnet test apps/agent-windows/tests/UzakEkran.Agent.Mesh.Tests/UzakEkran.Agent.Mesh.Tests.csproj -c Release --filter "FullyQualifiedName~EmbeddedBundle"
 
+      - name: Installer test (kur.ps1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = Get-ChildItem apps/agent-windows/dist/*.zip | Select-Object -First 1
+          $paket = Join-Path $env:RUNNER_TEMP "paket"
+          Expand-Archive $zip.FullName $paket
+          foreach ($f in "UzakEkran.Agent.exe", "appsettings.json", "meshctl.exe", "kur.ps1", "kur.cmd") {
+            if (-not (Test-Path (Join-Path $paket $f))) { throw "pakette $f yok" }
+          }
+          if ((Get-Content -Raw (Join-Path $paket "appsettings.json")) -match '"test-') { throw "paket appsettings.json'da yer tutucu var" }
+          $hedef = Join-Path $env:ProgramFiles "UzakEkran"
+          $ayar = Join-Path $hedef "appsettings.json"
+          # Kurulum (sunucu yok: kayıt denemesi uyarı verir, kurulum sürer)
+          & (Join-Path $paket "kur.ps1") -ControlPlaneUrl http://uzak-ekran-ci.invalid:8080 -KayitAnahtari ci-kayit-anahtari-0123456789 -MaxVideoHeight 720 -BaslatmaYok
+          $a = (Get-Content -Raw $ayar | ConvertFrom-Json).Agent
+          if ($a.ControlPlaneUrl -ne "http://uzak-ekran-ci.invalid:8080") { throw "ControlPlaneUrl: $($a.ControlPlaneUrl)" }
+          if ($a.EnrollmentKey -ne "ci-kayit-anahtari-0123456789") { throw "EnrollmentKey yazılmadı" }
+          if ($a.Network.MaxVideoHeight -ne 720) { throw "MaxVideoHeight: $($a.Network.MaxVideoHeight)" }
+          if ($a.NodeId -notlike "PC$($env:COMPUTERNAME)-*") { throw "NodeId: $($a.NodeId)" }
+          # Üretilen anahtar .NET'te (ajanın okuduğu gibi) açılmalı ve açık anahtarla eşleşmeli
+          pwsh -NoProfile -Command {
+            param($k, $p)
+            $e = [Security.Cryptography.ECDsa]::Create(); $n = 0
+            $e.ImportECPrivateKey([Convert]::FromBase64String($k), [ref]$n)
+            if ([Convert]::ToBase64String($e.ExportSubjectPublicKeyInfo()) -ne $p) { throw "PublicKey PrivateKey ile eşleşmiyor" }
+            "anahtar çifti geçerli"
+          } -args $a.PrivateKey, $a.PublicKey
+          if ($LASTEXITCODE -ne 0) { throw "anahtar denetimi başarısız" }
+          $gorev = Get-ScheduledTask -TaskName "UzakEkran Ajan"
+          if ($gorev.Principal.RunLevel -ne "Highest") { throw "görev en yüksek yetkiyle değil" }
+          if (-not (Get-NetFirewallRule -DisplayName "UzakEkran Ajan" -ErrorAction SilentlyContinue)) { throw "güvenlik duvarı kuralı yok" }
+          # Güncelleme: kimlik korunur, anahtar .env biçimli dosyadan okunur
+          $env_ = Join-Path $env:RUNNER_TEMP "ci.env"
+          Set-Content $env_ "UZEK_ADMIN_EMAIL=x@y`nUZEK_ENROLLMENT_KEY=ci-ikinci-anahtar-0123456789"
+          & (Join-Path $paket "kur.ps1") -AnahtarDosyasi $env_ -BaslatmaYok
+          $b = (Get-Content -Raw $ayar | ConvertFrom-Json).Agent
+          if ($b.NodeId -ne $a.NodeId -or $b.PrivateKey -ne $a.PrivateKey) { throw "güncellemede kimlik değişti" }
+          if ($b.EnrollmentKey -ne "ci-ikinci-anahtar-0123456789") { throw "anahtar dosyasından okunmadı" }
+          if ($b.Network.MaxVideoHeight -ne 720) { throw "güncellemede MaxVideoHeight kayboldu" }
+          # Kaldırma
+          & (Join-Path $hedef "kur.ps1") -Kaldir
+          if (Test-Path $hedef) { throw "$hedef silinmedi" }
+          if (Get-ScheduledTask -TaskName "UzakEkran Ajan" -ErrorAction SilentlyContinue) { throw "görev silinmedi" }
+          "kur.ps1 testi geçti"
+
       - name: Upload agent package
         uses: actions/upload-artifact@v4
         with:
