@@ -3,7 +3,9 @@ using SIPSorceryMedia.Encoders.Codecs;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Encode;
 using Xunit;
+using Xunit.Abstractions;
 using CoreIVideoEncoder = UzakEkran.Agent.Core.Abstractions.IVideoEncoder;
+using System.Diagnostics;
 
 namespace UzakEkran.Agent.Encode.Tests;
 
@@ -14,6 +16,13 @@ namespace UzakEkran.Agent.Encode.Tests;
 public class SoftwareVp8EncoderTests
 {
     private static bool CanRun => OperatingSystem.IsWindows();
+
+    public SoftwareVp8EncoderTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
+    private ITestOutputHelper? _output;
 
     [Fact]
     public void FirstFrame_IsRealVp8Keyframe_WithFrameSize()
@@ -211,5 +220,155 @@ public class SoftwareVp8EncoderTests
         long sum = 0;
         for (var i = 0; i < a.Length; i++) sum += Math.Abs(a[i] - b[i]);
         return (double)sum / a.Length;
+    }
+
+    /// <summary>
+    /// Verifies that UpdateBitrate actually changes the output bitrate.
+    /// This is critical for ABR (BitrateController) to work correctly.
+    /// </summary>
+    [Fact]
+    public void BitrateChange_ActuallyChangesOutputSize()
+    {
+        if (!CanRun) return;
+
+        const int w = 1280, h = 720;
+        const int fps = 30;
+        const int framesPart1 = 90;
+        const int framesPart2 = 90;
+        const int settleFrames = 30; // frames to skip after bitrate change
+
+        using var encoder = NewEncoder(w, h);
+        var stopwatch = new Stopwatch();
+
+        // Part 1: Encode at 4000 kbps with synthetic changing content
+        long totalBytesPart1 = 0;
+        int keyFramesPart1 = 0;
+
+        for (int i = 0; i < framesPart1; i++)
+        {
+            var frame = SyntheticChangingFrame(w, h, i + 1);
+            var encoded = encoder.EncodeFrame(frame);
+            Assert.NotNull(encoded);
+            totalBytesPart1 += encoded!.Data.Length;
+            if (encoded.IsKeyFrame) keyFramesPart1++;
+        }
+
+        var avgBytesPart1 = (double)totalBytesPart1 / framesPart1;
+        var actualKbpsPart1 = avgBytesPart1 * fps * 8 / 1000.0;
+
+        // Part 2: Reduce bitrate to 500 kbps
+        encoder.UpdateBitrate(500);
+        Assert.Equal(500, encoder.GetStatistics().CurrentBitrateKbps);
+
+        long totalBytesPart2 = 0;
+        int keyFramesPart2 = 0;
+        int keyFramesAfterChange = 0;
+
+        for (int i = 0; i < framesPart2; i++)
+        {
+            var frame = SyntheticChangingFrame(w, h, framesPart1 + i + 1);
+            var encoded = encoder.EncodeFrame(frame);
+            Assert.NotNull(encoded);
+            if (i >= settleFrames)
+            {
+                totalBytesPart2 += encoded!.Data.Length;
+            }
+            if (encoded.IsKeyFrame)
+            {
+                keyFramesPart2++;
+                if (i < 10) keyFramesAfterChange++; // first 10 frames after change
+            }
+        }
+
+        var avgBytesPart2 = (double)totalBytesPart2 / (framesPart2 - settleFrames);
+        var actualKbpsPart2 = avgBytesPart2 * fps * 8 / 1000.0;
+
+        // Output measurements
+        _output?.WriteLine($"=== BitrateChange_ActuallyChangesOutputSize ===");
+        _output?.WriteLine($"Part 1 (4000 kbps target): {framesPart1} frames, avg {avgBytesPart1:F0} bytes/frame = {actualKbpsPart1:F0} kbps, keyframes: {keyFramesPart1}");
+        _output?.WriteLine($"Part 2 (500 kbps target): {framesPart2 - settleFrames} measured frames, avg {avgBytesPart2:F0} bytes/frame = {actualKbpsPart2:F0} kbps, keyframes: {keyFramesPart2}");
+        _output?.WriteLine($"Ratio Part2/Part1: {(avgBytesPart2 / avgBytesPart1) * 100:F1}%");
+        _output?.WriteLine($"Keyframes in first 10 frames after change: {keyFramesAfterChange}");
+
+        // Assertions
+        // 1. Second part should be ≤ 40% of first part (significant reduction)
+        Assert.True(avgBytesPart2 <= avgBytesPart1 * 0.40,
+            $"Bitrate reduction failed: Part2 avg {avgBytesPart2:F0} bytes > 40% of Part1 {avgBytesPart1:F0} bytes (ratio: {(avgBytesPart2 / avgBytesPart1) * 100:F1}%)");
+
+        // 2. UpdateBitrate should NOT force keyframe: no keyframe in first 10 frames after change
+        Assert.Equal(0, keyFramesAfterChange);
+
+        // 3. Reverse test: 500 -> 4000 kbps, output should grow significantly
+        encoder.UpdateBitrate(4000);
+        Assert.Equal(4000, encoder.GetStatistics().CurrentBitrateKbps);
+
+        long totalBytesPart3 = 0;
+        for (int i = 0; i < framesPart2; i++)
+        {
+            var frame = SyntheticChangingFrame(w, h, framesPart1 + framesPart2 + i + 1);
+            var encoded = encoder.EncodeFrame(frame);
+            Assert.NotNull(encoded);
+            if (i >= settleFrames)
+            {
+                totalBytesPart3 += encoded!.Data.Length;
+            }
+        }
+
+        var avgBytesPart3 = (double)totalBytesPart3 / (framesPart2 - settleFrames);
+        _output?.WriteLine($"Part 3 (4000 kbps again): {framesPart2 - settleFrames} measured frames, avg {avgBytesPart3:F0} bytes/frame");
+        _output?.WriteLine($"Ratio Part3/Part2: {avgBytesPart3 / avgBytesPart2:F1}x");
+
+        // Part 3 should be at least 2x Part 2
+        Assert.True(avgBytesPart3 >= avgBytesPart2 * 2.0,
+            $"Bitrate increase failed: Part3 avg {avgBytesPart3:F0} bytes < 2x Part2 {avgBytesPart2:F0} bytes (ratio: {avgBytesPart3 / avgBytesPart2:F1}x)");
+    }
+
+    /// <summary>
+    /// Generates a frame with synthetic content that changes every frame and is hard to compress.
+    /// Uses a fixed seed per frame so it's deterministic but produces different content each frame.
+    /// </summary>
+    private static CapturedFrame SyntheticChangingFrame(int w, int h, long frameNumber)
+    {
+        var bgra = new byte[w * h * 4];
+        var rand = new Random((int)(frameNumber ^ 0x9E3779B9)); // Knuth's hash for good distribution
+
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                // Generate per-pixel noise that changes every frame
+                // Use 16x16 blocks with random colors per block per frame
+                var blockX = x / 16;
+                var blockY = y / 16;
+                var blockSeed = (int)((frameNumber << 16) ^ (blockX << 8) ^ blockY ^ 0xC6A4A793);
+                var blockRand = new Random(blockSeed);
+
+                // 50% chance of random color, 50% gray (simulates screen content with some static areas)
+                var (r, g, b) = blockRand.Next(2) == 0
+                    ? (blockRand.Next(256), blockRand.Next(256), blockRand.Next(256))
+                    : (128, 128, 128);
+
+                // Dark border
+                if (x < 8 || y < 8 || x >= w - 8 || y >= h - 8)
+                {
+                    r = 30; g = 30; b = 30;
+                }
+
+                var idx = (y * w + x) * 4;
+                bgra[idx] = (byte)b;
+                bgra[idx + 1] = (byte)g;
+                bgra[idx + 2] = (byte)r;
+                bgra[idx + 3] = 255;
+            }
+        }
+
+        return new CapturedFrame
+        {
+            Width = w,
+            Height = h,
+            FrameNumber = frameNumber,
+            Timestamp = DateTime.UtcNow,
+            PixelData = bgra
+        };
     }
 }
