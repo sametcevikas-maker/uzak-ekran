@@ -107,8 +107,11 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    ile gelen sahte kodlayıcılar 12 Aralık'ta (PR #12) düzeltildi: `SoftwareVp8Encoder`
    libvpx ile gerçek VP8 kodluyor (ekran içeriği modu, CBR, panelden PLI/FIR gelince
    anahtar kare). `MediaFoundationH264Encoder` hâlâ yazılmadı; `IsAvailable` false döner
-   ve fabrika VP8'e düşer, ajan yalnızca VP8 sunar. `BitrateController` kodlayıcıya
-   bağlı değil, bit hızı ayardaki sabit değerde (varsayılan 8000 kbps) kalıyor. Ajan
+   ve fabrika VP8'e düşer, ajan yalnızca VP8 sunar. ABR döngüsü kodlayıcıya
+   bağlı ama alıcının RTCP raporları `BitrateController`'a ulaşmıyor. 14 Aralık'a kadar
+   bu yüzden hedef bit hızı her oturumda ~16 sn'de 30 Mbps'ye tırmanıyordu; artık geri
+   bildirim yokken ayardaki değerde (varsayılan 8000 kbps) kalıyor. RTCP raporlarını
+   denetleyiciye bağlamak açık iş. Ajan
    ömrü boyunca tek bir `RTCPeerConnection` kullanıyor: panel sayfası yenilenince ajan
    yeni oturumu kuramıyor (12 Ara testinde doğrulandı; düzeltmesi PR #21, açık). Diğer
    PC'de (Celeron J4125) 1080p30 yazılım VP8 işlemciyi %100'e dayıyor; donanım kodlayıcı
@@ -333,7 +336,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **2.2** | Windows: **WGC Capture** + Dirty region tracking | Windows | `capture-wgc` crate, cursor capture | ✅ `WgcCapturer` (SharpDX/D3D11) |
 | **2.3** | Linux: **PipeWire ScreenCast** + DMA-BUF zero-copy | Linux | `capture-pipewire` crate, portal permission flow | ⬜ |
 | **2.4** | macOS: **ScreenCaptureKit** + IOSurface zero-copy | macOS | `capture-sck` crate, permission helper app | 🧱 `apps/agent-macos` Swift iskeleti |
-| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🟡 VP8 (libvpx) gerçek kodluyor; H.264 (MediaFoundation) yazılmadı; `BitrateController` var ama kodlayıcıya bağlı değil |
+| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🟡 VP8 (libvpx) gerçek kodluyor; H.264 (MediaFoundation) yazılmadı; `BitrateController` kodlayıcıya bağlı, RTCP geri bildirimi almıyor (bit hızı ayardaki değerde kalır) |
 | **2.6** | **WebRTC Integration**: `webrtc-rs` / `gstreamer-webrtc` | All | DataChannel (input, file, clipboard), MediaStream (video) | ✅ SIPSorcery + tarayıcı WebRTC; girdi, dosya, pano, KVM kanalları |
 | **2.7** | **Input Injection Abstraction** | All | `InputInject` trait + platform impl | ✅ `IInputInjection` |
 | **2.8** | Windows: `SendInput` + Virtual Keyboard (Türkçe char support) | Windows | High-DPI aware, IME composition | ✅ `SendInput` + Unicode karakter girişi |
