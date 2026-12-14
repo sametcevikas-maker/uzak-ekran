@@ -32,8 +32,6 @@ Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içind
 - Varsayılan ACL (`*→*`) onaylı düğümlerin hepsini birbirine açar; daraltmak için
   `policy` kullanın. Boş kural listesi hiçbir şeye izin vermez.
 - Ağ değişiminde (ör. Wi-Fi'dan hotspot'a) kesinti saha testinde ~6 sn sürdü.
-- Docker köprüsü gibi yerel arayüzlerin STUN/aday adresleri de ilan edilir; `UZEK_DERP_URL`
-  STUN portunu her zaman 3478 kabul eder.
 
 İki gerçek PC ile saha testi betikleri ve ölçüm yöntemi: [scripts/saha/BENIOKU.md](scripts/saha/BENIOKU.md).
 

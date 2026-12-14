@@ -63,5 +63,7 @@ LAN'daki iki PC birbirini yerel adresten bulur.
   Tailscale tüneline biniyordu); hiç ağ değiştirmeyen PC'de Teredo/vEthernet yüzünden sık
   "network interfaces changed" olayı bütün yolları sıfırlayıp 4 dakikada 9 yol değişimine yol
   açıyordu (artık çalışan yol korunuyor).
-- Açık: Docker köprüsünün adresi (172.x) STUN/aday olarak ilan ediliyor; `UZEK_DERP_URL` STUN
-  portunu 3478 sabitliyor; pakette ffmpeg yok (oturum kaydı hata veriyor); hız testi yapılmadı.
+- Açık: pakette ffmpeg yok (oturum kaydı hata veriyor); hız testi yapılmadı.
+- Testten sonra giderilen (14 Ara): Docker köprüsünün adresi (172.x) STUN/aday olarak ilan
+  ediliyordu (artık meshd `exclude_interfaces`); `UZEK_DERP_URL` STUN portunu 3478
+  sabitliyordu (artık `UZEK_DERP_STUN`).
