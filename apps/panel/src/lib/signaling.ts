@@ -28,3 +28,16 @@ export function offerActionOnSignalingConnect(pc: Pick<RTCPeerConnection, 'signa
   if (pc.signalingState === 'have-local-offer') return 'resend';
   return 'none';
 }
+
+/**
+ * The agent's WebRTC library (SIPSorcery) writes a trickled candidate without the
+ * "candidate:" prefix that the browser requires ("2318853706 1 udp ... typ host"). Chrome
+ * refuses such a candidate, so the panel lost every address of the agent and connected only
+ * where the agent could reach the browser by itself (the same LAN). An empty candidate
+ * (end of candidates) is left as it is.
+ */
+export function normalizeRemoteCandidate(init: RTCIceCandidateInit): RTCIceCandidateInit {
+  const candidate = init.candidate?.trim();
+  if (!candidate || candidate.startsWith('candidate:')) return init;
+  return { ...init, candidate: `candidate:${candidate}` };
+}

@@ -44,3 +44,23 @@ public class IceConfigurationTests
         Assert.Equal(RTCIceTransportPolicy.relay, config.iceTransportPolicy);
     }
 }
+
+public class BrowserCandidateTests
+{
+    // Regression: Chrome refused the agent's trickled candidates, which SIPSorcery writes
+    // without "candidate:"; the panel then had none of the agent's addresses.
+    [Fact]
+    public void SipSorceryCandidate_GetsTheCandidatePrefix()
+    {
+        Assert.Equal("candidate:2318853706 1 udp 2113937663 100.79.207.62 54208 typ host generation 0",
+            WebRtcClient.ToBrowserCandidate("2318853706 1 udp 2113937663 100.79.207.62 54208 typ host generation 0"));
+    }
+
+    [Theory]
+    [InlineData("candidate:1 1 udp 1 1.2.3.4 5 typ host")]
+    [InlineData("")]
+    public void PrefixedOrEmpty_IsKept(string candidate)
+    {
+        Assert.Equal(candidate, WebRtcClient.ToBrowserCandidate(candidate));
+    }
+}
