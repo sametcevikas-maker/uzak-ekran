@@ -58,6 +58,8 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
 
     private readonly ConcurrentDictionary<string, RTCDataChannel> _dataChannels = new();
     private readonly ConcurrentQueue<RTCIceCandidateInit> _pendingIceCandidates = new();
+    // The current peer connection's own candidates, held until its answer (or offer) is sent.
+    private LocalCandidateHold<RTCIceCandidate> _localCandidates = new();
     private volatile bool _remoteDescriptionSet;
     private volatile bool _isConnected = false;
     private string _nodeId = string.Empty;
@@ -408,6 +410,8 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         {
             while (_pendingIceCandidates.TryDequeue(out _)) { }
         }
+        var candidateHold = new LocalCandidateHold<RTCIceCandidate>();
+        _localCandidates = candidateHold;
         var peerConnection = new RTCPeerConnection(config);
         _peerConnection = peerConnection;
 
@@ -574,19 +578,8 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                 // Information, not Debug: which addresses were offered is the first question
                 // when a panel sees the PC online but gets no video.
                 _logger.LogInformation("ICE local candidate: {Candidate}", candidate.candidate);
-                var iceMsg = new SignalingMessage
-                {
-                    Type = "ice-candidate",
-                    PeerId = _nodeId,
-                    Target = _peerId,
-                    Payload = JsonSerializer.SerializeToElement(new
-                    {
-                        candidate = candidate.candidate,
-                        sdpMid = candidate.sdpMid,
-                        sdpMLineIndex = candidate.sdpMLineIndex
-                    })
-                };
-                _ = SendSignalingMessage(iceMsg);
+                if (candidateHold.TryHold(candidate)) return;
+                _ = SendLocalCandidate(candidate);
             }
         };
 
@@ -1304,6 +1297,7 @@ private void HandleFileEnd(byte[] payload)
             });
 
             _logger.LogInformation("WebRTC answer sent to {PeerId}", _peerId);
+            await SendHeldCandidatesAsync();
         }
         catch (Exception ex)
         {
@@ -1366,6 +1360,7 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         });
 
         _logger.LogInformation("Offer sent to {TargetPeer}", targetPeerId);
+        await SendHeldCandidatesAsync();
         return true;
     }
     catch (Exception ex)
@@ -1389,6 +1384,32 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
             _peerConnection.setRemoteDescription(answer);
             _remoteDescriptionSet = true;
             ApplyPendingIceCandidates();
+        }
+    }
+
+    private Task SendLocalCandidate(RTCIceCandidate candidate) =>
+        SendSignalingMessage(new SignalingMessage
+        {
+            Type = "ice-candidate",
+            PeerId = _nodeId,
+            Target = _peerId,
+            Payload = JsonSerializer.SerializeToElement(new
+            {
+                candidate = candidate.candidate,
+                sdpMid = candidate.sdpMid,
+                sdpMLineIndex = candidate.sdpMLineIndex
+            })
+        });
+
+    /// <summary>
+    /// Sends the candidates found while the description was being made, now that the other
+    /// side has the description they belong to.
+    /// </summary>
+    private async Task SendHeldCandidatesAsync()
+    {
+        foreach (var candidate in _localCandidates.Release())
+        {
+            await SendLocalCandidate(candidate);
         }
     }
 
