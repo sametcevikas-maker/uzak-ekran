@@ -260,24 +260,3 @@ func TestExcludedInterface(t *testing.T) {
 		})
 	}
 }
-
-// TestCompileExcludePatterns tests the pattern compilation logic.
-func TestCompileExcludePatterns(t *testing.T) {
-	// nil -> defaults
-	patterns := compileExcludePatterns(nil)
-	if patterns == nil || len(patterns) == 0 {
-		t.Fatalf("nil patterns should return defaults, got %v", patterns)
-	}
-
-	// empty slice -> no exclusion (nil)
-	patterns = compileExcludePatterns([]string{})
-	if patterns != nil {
-		t.Errorf("empty slice should return nil, got %v", patterns)
-	}
-
-	// custom patterns
-	patterns = compileExcludePatterns([]string{"custom*", "test*"})
-	if len(patterns) != 2 || patterns[0] != "custom*" || patterns[1] != "test*" {
-		t.Errorf("custom patterns not preserved: %v", patterns)
-	}
-}

@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -80,10 +81,9 @@ type Options struct {
 	// overlay networks, so that a peer is never reached through a tunnel).
 	ExcludePrefixes []netip.Prefix
 	// ExcludeInterfaces are interface name patterns (case-insensitive, *
-	// wildcard) whose addresses should not be advertised as candidates.
-	// Default patterns (when nil): docker*, br-*, veth*, virbr*, cni*, flannel*
-	// on Linux; vEthernet (WSL*, vEthernet (Default Switch), vEthernet (DockerNAT)
-	// on Windows. Empty slice [] disables exclusion; nil uses defaults.
+	// wildcard) whose addresses are never advertised as candidates, such as
+	// Docker and WSL bridges that peers cannot reach. Empty: none. meshd's
+	// defaults live in its config (Config.GetExcludeInterfaces).
 	ExcludeInterfaces []string
 	// Logf logs; nil discards.
 	Logf func(format string, args ...any)
@@ -136,8 +136,7 @@ type Bind struct {
 	shutdown     chan struct{}
 	wg           sync.WaitGroup
 
-	// excludeIfaces are compiled interface name patterns for exclusion.
-	// nil means use defaults; empty slice means no exclusion.
+	// excludeIfaces are Options.ExcludeInterfaces.
 	excludeIfaces []string
 }
 
@@ -156,19 +155,19 @@ func New(opts Options) *Bind {
 		logf = func(string, ...any) {}
 	}
 	b := &Bind{
-		opts:      opts,
-		logf:      logf,
-		nodePub:   opts.PrivateKey.Public(),
-		discoPub:  opts.DiscoKey.Public(),
-		peers:     make(map[key.Public]*peer),
-		byDisco:   make(map[key.Public]*peer),
-		endpoints: make(map[key.Public]*Endpoint),
-		derps:     make(map[string]*derpConn),
-		stunTx:    make(map[stun.TxID]string),
-		reflexive: make(map[string]netip.AddrPort),
-		derpRecv:  make(chan derpPacket, 1024),
-		shutdown:  make(chan struct{}),
-		excludeIfaces: compileExcludePatterns(opts.ExcludeInterfaces),
+		opts:          opts,
+		logf:          logf,
+		nodePub:       opts.PrivateKey.Public(),
+		discoPub:      opts.DiscoKey.Public(),
+		peers:         make(map[key.Public]*peer),
+		byDisco:       make(map[key.Public]*peer),
+		endpoints:     make(map[key.Public]*Endpoint),
+		derps:         make(map[string]*derpConn),
+		stunTx:        make(map[stun.TxID]string),
+		reflexive:     make(map[string]netip.AddrPort),
+		derpRecv:      make(chan derpPacket, 1024),
+		shutdown:      make(chan struct{}),
+		excludeIfaces: slices.Clone(opts.ExcludeInterfaces),
 	}
 	if opts.HomeDERP != "" {
 		b.mu.Lock()

@@ -160,16 +160,16 @@ func New(cfg Config, tdev tun.Device) (*Engine, error) {
 		tlsCfg = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // opt-in for self-signed test relays
 	}
 	bind := magicbind.New(magicbind.Options{
-		PrivateKey:         cfg.PrivateKey,
-		DiscoKey:           cfg.DiscoKey,
-		HomeDERP:           cfg.HomeDERP,
-		DERPTLS:            tlsCfg,
-		DERPToken:          cfg.DERPToken,
-		STUNServers:        cfg.STUNServers,
-		IncludeLoopback:    cfg.IncludeLoopback,
-		ExcludePrefixes:    cfg.MeshPrefixes,
-		ExcludeInterfaces:  cfg.ExcludeInterfaces,
-		Logf:               logf,
+		PrivateKey:        cfg.PrivateKey,
+		DiscoKey:          cfg.DiscoKey,
+		HomeDERP:          cfg.HomeDERP,
+		DERPTLS:           tlsCfg,
+		DERPToken:         cfg.DERPToken,
+		STUNServers:       cfg.STUNServers,
+		IncludeLoopback:   cfg.IncludeLoopback,
+		ExcludePrefixes:   cfg.MeshPrefixes,
+		ExcludeInterfaces: cfg.ExcludeInterfaces,
+		Logf:              logf,
 	})
 
 	level := device.LogLevelError

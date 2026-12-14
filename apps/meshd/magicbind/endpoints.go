@@ -3,7 +3,6 @@ package magicbind
 import (
 	"net"
 	"net/netip"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -12,39 +11,9 @@ import (
 	"uzek.local/meshd/disco"
 )
 
-// compileExcludePatterns compiles the interface name patterns for exclusion.
-// nil patterns -> use defaults; empty slice -> no exclusion.
-func compileExcludePatterns(patterns []string) []string {
-	if patterns == nil {
-		// Use defaults based on OS
-		if runtime.GOOS == "windows" {
-			return []string{
-				"vEthernet (WSL*",
-				"vEthernet (Default Switch)",
-				"vEthernet (DockerNAT)",
-			}
-		}
-		return []string{
-			"docker*",
-			"br-*",
-			"veth*",
-			"virbr*",
-			"cni*",
-			"flannel*",
-		}
-	}
-	if len(patterns) == 0 {
-		return nil // No exclusion
-	}
-	return patterns
-}
-
 // excludedInterface reports whether the interface name matches any exclusion pattern.
 // Patterns are case-insensitive; * is a wildcard.
 func excludedInterface(name string, patterns []string) bool {
-	if patterns == nil {
-		return false // No patterns = no exclusion
-	}
 	lower := strings.ToLower(name)
 	for _, pat := range patterns {
 		if matchPattern(lower, strings.ToLower(pat)) {
