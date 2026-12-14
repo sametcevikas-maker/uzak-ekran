@@ -571,7 +571,9 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         {
             if (candidate != null && candidate.candidate != null)
             {
-                _logger.LogDebug("ICE candidate generated: {Candidate}", candidate.candidate);
+                // Information, not Debug: which addresses were offered is the first question
+                // when a panel sees the PC online but gets no video.
+                _logger.LogInformation("ICE local candidate: {Candidate}", candidate.candidate);
                 var iceMsg = new SignalingMessage
                 {
                     Type = "ice-candidate",
@@ -587,6 +589,26 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                 _ = SendSignalingMessage(iceMsg);
             }
         };
+
+        _peerConnection.oniceconnectionstatechange += state =>
+        {
+            var pair = state == RTCIceConnectionState.connected
+                ? peerConnection.GetRtpChannel()?.NominatedEntry
+                : null;
+            if (pair != null)
+            {
+                // The local side is the socket bound to the any address; the panel's address
+                // shows the route (100.64.0.0/10 = Tailscale).
+                _logger.LogInformation("ICE connected: panel at {Remote} ({RemoteType}), local port {LocalPort}",
+                    pair.RemoteCandidate?.DestinationEndPoint, pair.RemoteCandidate?.type, pair.LocalCandidate?.port);
+            }
+            else
+            {
+                _logger.LogInformation("ICE connection state: {State}", state);
+            }
+        };
+        _peerConnection.onicecandidateerror += (candidate, error) =>
+            _logger.LogWarning("ICE candidate error {Candidate}: {Error}", candidate?.candidate, error);
     }
 
     private void SetupDataChannel(RTCDataChannel channel)
@@ -1374,6 +1396,9 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
     {
         if (_peerConnection == null || msg.Payload == null) return;
         var candidate = JsonSerializer.Deserialize<RTCIceCandidateInit>(msg.Payload.Value.GetRawText());
+        // A browser without camera permission hides its host addresses behind .local names that
+        // the agent cannot resolve; the agent then learns the panel's address from its checks.
+        _logger.LogInformation("ICE remote candidate: {Candidate}", candidate?.candidate);
         if (!_remoteDescriptionSet)
         {
             _pendingIceCandidates.Enqueue(candidate);
