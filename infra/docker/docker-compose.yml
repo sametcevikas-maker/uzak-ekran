@@ -23,6 +23,8 @@ services:
       # meshd'nin DERP'e ulaştığı adres
       - UZEK_DERP_VERIFY_KEY=${UZEK_DERP_VERIFY_KEY:-}
       - UZEK_DERP_URL=${UZEK_PUBLIC_DERP_URL:-wss://localhost:8081/derp}
+      # Boşsa STUN, UZEK_DERP_URL'deki sunucunun 3478 portu
+      - UZEK_DERP_STUN=${UZEK_PUBLIC_DERP_STUN:-}
     volumes:
       - ./config/control-plane.yaml:/app/config.yaml:ro
       - control-plane-data:/app/data

@@ -109,6 +109,7 @@ func TestDERPSTUNEnv(t *testing.T) {
 		envSTUN    string
 		wantSTUN   string
 		wantURL    string
+		wantErr    bool
 	}{
 		{
 			name: "only URL -> host:3478 (old behavior)",
@@ -158,7 +159,7 @@ func TestDERPSTUNEnv(t *testing.T) {
 			wantURL:  "wss://derp.example.com:8081/derp",
 		},
 		{
-			name: "invalid UZEK_DERP_STUN falls back to config STUN port",
+			name: "invalid UZEK_DERP_STUN without port fails",
 			configYAML: `derp:
   default_region: fra
   regions:
@@ -168,13 +169,12 @@ func TestDERPSTUNEnv(t *testing.T) {
           hostname: derp-fra-1.uzak-ekran.local
           stun: "derp-fra-1.uzak-ekran.local:13478"
 `,
-			envURL:   "wss://derp.example.com:8081/derp",
-			envSTUN:  "invalid-no-port",
-			wantSTUN: "derp.example.com:13478",
-			wantURL:  "wss://derp.example.com:8081/derp",
+			envURL:  "wss://derp.example.com:8081/derp",
+			envSTUN: "invalid-no-port",
+			wantErr: true,
 		},
 		{
-			name: "invalid UZEK_DERP_STUN falls back to default 3478",
+			name: "UZEK_DERP_STUN port out of range fails",
 			configYAML: `derp:
   default_region: fra
   regions:
@@ -182,11 +182,41 @@ func TestDERPSTUNEnv(t *testing.T) {
       nodes:
         - name: fra-1
           hostname: derp-fra-1.uzak-ekran.local
+          stun: "derp-fra-1.uzak-ekran.local:13478"
 `,
-			envURL:   "wss://derp.example.com:8081/derp",
-			envSTUN:  "also-invalid",
-			wantSTUN: "derp.example.com:3478",
-			wantURL:  "wss://derp.example.com:8081/derp",
+			envURL:  "wss://derp.example.com:8081/derp",
+			envSTUN: "stun.example.com:70000",
+			wantErr: true,
+		},
+		{
+			name: "UZEK_DERP_STUN port not a number fails",
+			configYAML: `derp:
+  default_region: fra
+  regions:
+    - region_code: fra
+      nodes:
+        - name: fra-1
+          hostname: derp-fra-1.uzak-ekran.local
+          stun: "derp-fra-1.uzak-ekran.local:13478"
+`,
+			envURL:  "wss://derp.example.com:8081/derp",
+			envSTUN: "stun.example.com:abc",
+			wantErr: true,
+		},
+		{
+			name: "UZEK_DERP_STUN without host fails",
+			configYAML: `derp:
+  default_region: fra
+  regions:
+    - region_code: fra
+      nodes:
+        - name: fra-1
+          hostname: derp-fra-1.uzak-ekran.local
+          stun: "derp-fra-1.uzak-ekran.local:13478"
+`,
+			envURL:  "wss://derp.example.com:8081/derp",
+			envSTUN: ":3478",
+			wantErr: true,
 		},
 		{
 			name: "UZEK_DERP_STUN without URL uses its host with config port",
@@ -225,6 +255,12 @@ func TestDERPSTUNEnv(t *testing.T) {
 			}
 
 			cfg, err := Load(path)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Load accepted UZEK_DERP_STUN=%q", tc.envSTUN)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
