@@ -71,9 +71,9 @@ public class WakeOnLanRequest
     public string? IpAddress { get; set; }
 
     /// <summary>
-    /// UDP port (default 9).
+    /// UDP port; 0 uses Agent:WakeOnLan:DefaultPort (9 unless configured).
     /// </summary>
-    public int Port { get; set; } = 9;
+    public int Port { get; set; }
 
     /// <summary>
     /// Broadcast address.
