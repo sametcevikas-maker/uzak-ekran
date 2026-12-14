@@ -227,6 +227,24 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
     const p2pUp = () => pc.connectionState === 'connected';
     let everConnected = false;
+
+    // The agent may send its ICE candidates a few milliseconds before its answer. The
+    // browser refuses a candidate while it has no remote description, and a refused one is
+    // lost: in the field that dropped the agent's Tailscale address, so a panel outside the
+    // home network kept only the home router's public address and never connected.
+    const pendingCandidates: RTCIceCandidateInit[] = [];
+    const addRemoteCandidate = async (candidate: RTCIceCandidateInit) => {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (error) {
+        console.warn('Could not add ICE candidate from', computerId, error);
+      }
+    };
+    const addPendingCandidates = async () => {
+      while (pendingCandidates.length > 0) {
+        await addRemoteCandidate(pendingCandidates.shift() as RTCIceCandidateInit);
+      }
+    };
     let offerInFlight = false;
 
     // Runs on every (re)connect of the signaling socket. Only the first one
@@ -274,6 +292,7 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       if (!msg.payload) return;
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
+        await addPendingCandidates();
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         socket.emit('answer', {
@@ -293,16 +312,18 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
       } catch (error) {
         console.error('Could not apply WebRTC answer from', computerId, error);
+        return;
       }
+      await addPendingCandidates();
     });
 
     socket.on('ice-candidate', async (msg: SignalingMessage) => {
       if (!msg.payload) return;
-      try {
-        await pc.addIceCandidate(new RTCIceCandidate(msg.payload));
-      } catch (error) {
-        console.warn('Could not add ICE candidate from', computerId, error);
+      if (!pc.remoteDescription) {
+        pendingCandidates.push(msg.payload as RTCIceCandidateInit);
+        return;
       }
+      await addRemoteCandidate(msg.payload as RTCIceCandidateInit);
     });
 
     socket.on('peer-connected', (msg: SignalingMessage) => {

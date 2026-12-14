@@ -56,7 +56,10 @@ class FakePeerConnection {
     this.remoteDescription = d;
     this.signalingState = d.type === 'offer' ? 'have-remote-offer' : 'stable';
   });
-  addIceCandidate = jest.fn(async () => {});
+  // Like Chrome: a candidate needs the remote description it belongs to.
+  addIceCandidate = jest.fn(async (_candidate: RTCIceCandidateInit) => {
+    if (!this.remoteDescription) throw new Error('InvalidStateError: The remote description was null');
+  });
   addTransceiver = jest.fn();
   createDataChannel = jest.fn((label: string) => new FakeDataChannel(label));
   getSenders = () => [];
@@ -398,5 +401,40 @@ describe('WebRTCProvider audio', () => {
 
     expect(offersSent(socket)).toHaveLength(1);
     expect(offersSent(socket)[0].data.payload.sdp).toBe(OPUS_OFFER);
+  });
+});
+
+describe('WebRTCProvider ICE candidates', () => {
+  const candidate = (address: string) => ({
+    type: 'ice-candidate',
+    peerId: COMPUTER,
+    payload: { candidate: `candidate:1 1 udp 2113937663 ${address} 50000 typ host`, sdpMid: '0', sdpMLineIndex: 0 },
+  });
+  const added = (pc: FakePeerConnection) =>
+    pc.addIceCandidate.mock.calls.map(([c]) => (c as RTCIceCandidateInit).candidate?.split(' ')[4]);
+
+  // Regression: the agent sends its candidates a few milliseconds before its answer. The
+  // panel dropped them, the agent's Tailscale address among them, and a panel outside the
+  // home network never connected.
+  it('keeps the candidates that arrive before the answer and adds them after it', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    act(() => socket.serverUp());
+    await flush();
+
+    act(() => {
+      socket.fire('ice-candidate', candidate('192.168.1.160'));
+      socket.fire('ice-candidate', candidate('100.79.207.62'));
+    });
+    await flush();
+    expect(pc.addIceCandidate).not.toHaveBeenCalled();
+
+    act(() => socket.fire('answer', { type: 'answer', peerId: COMPUTER, payload: { type: 'answer', sdp: 'agent-answer' } }));
+    await flush();
+    expect(added(pc)).toEqual(['192.168.1.160', '100.79.207.62']);
+
+    act(() => socket.fire('ice-candidate', candidate('172.20.0.5')));
+    await flush();
+    expect(added(pc)).toEqual(['192.168.1.160', '100.79.207.62', '172.20.0.5']);
   });
 });
