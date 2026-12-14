@@ -115,6 +115,10 @@ export function ConnectionModal() {
   const [receive, setReceive] = useState<ReceiveSummary | null>(null);
   const [audioReceive, setAudioReceive] = useState<AudioReceiveSummary | null>(null);
   useEffect(() => {
+    // A new session starts from nothing: figures left from the previous one made a
+    // stuck "Bağlanıyor..." look like a session that was receiving video.
+    setReceive(null);
+    setAudioReceive(null);
     if (!pc || !showStats) return;
     let prev: InboundVideoCounters | null = null;
     let prevAudio: InboundAudioCounters | null = null;
@@ -454,7 +458,7 @@ export function ConnectionModal() {
           style={{ cursor: 'crosshair' }}
         />
 
-        {showStats && receive && (
+        {showStats && receive && connection?.status === 'connected' && (
           <div className="absolute bottom-2 left-2 z-10 rounded bg-black/60 px-2 py-1 font-mono text-xs text-white pointer-events-none">
             {receive.width}x{receive.height} · {receive.fps} fps · {receive.kbps} kbps · kayıp {receive.lostPackets} (%{receive.lostPercent}) ·
             kare isteği {receive.pli} · tam kare {receive.keyFrames} · donma {receive.freezes} ({receive.freezeSeconds} sn)
