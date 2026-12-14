@@ -27,87 +27,83 @@ public sealed class PathPolicy
     /// <summary>
     /// Returns the full local path for a path from the panel, or null when it is
     /// relative, a network or device path, or outside the allowed roots.
-    /// When AllowedRoots is not empty, resolves reparse points (junctions/symlinks)
-    /// in existing path components and rejects if the real target is outside allowed roots.
-    /// Non-existing final components (e.g., new files) are checked only against their
-    /// existing parent directories.
+    /// With allowed roots, a junction or symbolic link on the way (the last part
+    /// included) must also lead inside an allowed root, so that a link placed in
+    /// a shared folder cannot open the rest of the disk.
     /// </summary>
     public string? Resolve(string path)
     {
         var full = Normalize(path);
         if (full == null) return null;
         if (_roots.Count == 0) return full;
-
-        // When roots are configured, check each existing path component for reparse points
-        // that could escape the allowed roots.
-        if (!IsPathSafe(full))
-            return null;
-
-        return _roots.Any(r => IsUnder(full, r)) ? full : null;
+        var root = _roots.Where(r => IsUnder(full, r)).OrderByDescending(r => r.Length).FirstOrDefault();
+        if (root == null) return null;
+        return LinksStayInside(full, root) ? full : null;
     }
 
     /// <summary>
-    /// Checks if a path is safe by resolving reparse points in existing components.
-    /// Returns false if any reparse point (junction/symlink) points outside allowed roots.
-    /// OneDrive placeholder files (reparse points with null ResolveLinkTarget) are allowed.
+    /// True when <paramref name="entry"/> may be shown and opened: always without
+    /// allowed roots; otherwise a link entry must lead inside an allowed root.
+    /// For listing a folder that <see cref="Resolve"/> already accepted.
     /// </summary>
-    private bool IsPathSafe(string full)
+    public bool AllowsEntry(FileSystemInfo entry)
     {
-        // Get the existing parent directory (for new files, the parent must exist)
-        var existingDir = Directory.Exists(full) ? full : Path.GetDirectoryName(full);
-        if (string.IsNullOrEmpty(existingDir) || !Directory.Exists(existingDir))
-            return false; // Parent doesn't exist - can't verify safety
-
-        // Walk from the root down to the existing directory, checking each component
-        var root = Path.GetPathRoot(existingDir);
-        if (string.IsNullOrEmpty(root)) return false;
-
-        var current = root;
-        var relative = existingDir[root.Length..].TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var components = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-        foreach (var comp in components)
+        if (_roots.Count == 0) return true;
+        try
         {
-            if (string.IsNullOrEmpty(comp)) continue;
-            current = Path.Combine(current, comp);
+            return entry.LinkTarget == null || LinkLeadsInside(entry);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
 
-            // Check if this component is a reparse point
-            var attrs = File.GetAttributes(current);
-            if (attrs.HasFlag(FileAttributes.ReparsePoint))
+    /// <summary>
+    /// Walks the parts of <paramref name="full"/> below <paramref name="root"/> that
+    /// exist. The root itself is trusted: the person who configured it chose it.
+    /// Parts that do not exist yet cannot be links. Reparse points that are not
+    /// links (OneDrive placeholders, deduplicated files) are ordinary entries.
+    /// Any error while checking refuses the path.
+    /// </summary>
+    private bool LinksStayInside(string full, string root)
+    {
+        var rest = Path.GetRelativePath(root, full);
+        if (rest == ".") return true;
+        var current = TrimEnd(root);
+        foreach (var part in rest.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            try
             {
-                var linkTarget = ResolveLinkTargetSafe(current);
-                if (linkTarget != null)
+                FileAttributes attrs;
+                try
                 {
-                    // Reparse point has a valid target - check if it's under allowed roots
-                    var normalizedTarget = Normalize(linkTarget);
-                    if (normalizedTarget == null || !_roots.Any(r => IsUnder(normalizedTarget, r)))
-                        return false; // Target escapes allowed roots
+                    attrs = File.GetAttributes(current);
                 }
-                // If linkTarget is null (e.g., OneDrive placeholder), allow it
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    return true;
+                }
+                if ((attrs & FileAttributes.ReparsePoint) == 0) continue;
+                FileSystemInfo info = (attrs & FileAttributes.Directory) != 0 ? new DirectoryInfo(current) : new FileInfo(current);
+                if (info.LinkTarget == null) continue;
+                if (!LinkLeadsInside(info)) return false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return false;
             }
         }
-
         return true;
     }
 
-    /// <summary>
-    /// Safely resolves a reparse point target. Returns null for non-reparse points,
-    /// OneDrive placeholders (ResolveLinkTarget returns null), or on any error.
-    /// </summary>
-    private static string? ResolveLinkTargetSafe(string path)
+    /// <summary>Follows every hop of a link; true when it ends inside an allowed root.</summary>
+    private bool LinkLeadsInside(FileSystemInfo link)
     {
-        try
-        {
-            var info = new FileSystemInfo[] { new FileInfo(path), new DirectoryInfo(path) }[path.EndsWith(Path.DirectorySeparatorChar.ToString()) ? 1 : 0];
-            // Use the correct type for the reparse point
-            var dirInfo = new DirectoryInfo(path);
-            var target = dirInfo.ResolveLinkTarget(returnFinalTarget: true);
-            return target?.FullName;
-        }
-        catch
-        {
-            return null; // Not a reparse point, or error - treat as not a link
-        }
+        var target = link.ResolveLinkTarget(returnFinalTarget: true);
+        var real = target == null ? null : Normalize(target.FullName);
+        return real != null && _roots.Any(r => IsUnder(real, r));
     }
 
     /// <summary>True when <paramref name="full"/> is an allowed root itself.</summary>

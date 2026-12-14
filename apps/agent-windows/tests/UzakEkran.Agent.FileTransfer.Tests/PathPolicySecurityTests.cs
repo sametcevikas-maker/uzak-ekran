@@ -187,12 +187,13 @@ public sealed class PathPolicySecurityTests : IDisposable
     }
 
     [Fact]
-    public void Resolve_NewFileInNonExistentDir_Blocked()
+    public void Resolve_PathUnderMissingFolder_Allowed()
     {
+        // Nothing on the way exists yet, so nothing on the way can be a link:
+        // the caller answers "not found", not "access denied".
         var policy = CreatePolicy();
-        // Parent directory doesn't exist
         var result = policy.Resolve(Path.Combine(_allowedRoot, "nonexistent", "file.txt"));
-        Assert.Null(result);
+        Assert.NotNull(result);
     }
 
     [Fact]
@@ -378,5 +379,152 @@ public sealed class FileTransferServiceSecurityTests : IDisposable
         {
             return false;
         }
+    }
+}
+
+/// <summary>
+/// Symbolic links work without privileges on Linux and on the Windows CI runner
+/// (administrator); elsewhere on Windows a test that cannot create one returns early.
+/// </summary>
+public sealed class PathPolicySymlinkTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "uzak-ft-link-" + Guid.NewGuid().ToString("N"));
+    private readonly string _allowed;
+    private readonly string _outside;
+
+    public PathPolicySymlinkTests()
+    {
+        _allowed = Path.Combine(_root, "allowed");
+        _outside = Path.Combine(_root, "outside");
+        Directory.CreateDirectory(Path.Combine(_allowed, "inner"));
+        Directory.CreateDirectory(_outside);
+        File.WriteAllText(Path.Combine(_outside, "secret.txt"), "outside");
+        File.WriteAllText(Path.Combine(_allowed, "inner", "ok.txt"), "inside");
+    }
+
+    // Deleting the tree removes links themselves, never what they point to.
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); } catch { }
+    }
+
+    private PathPolicy Policy() => new(new[] { _allowed });
+
+    private static bool TryLink(Func<FileSystemInfo> create)
+    {
+        try
+        {
+            create();
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    [Fact]
+    public void FileLinkToOutside_IsRefused()
+    {
+        var link = Path.Combine(_allowed, "looks-harmless.txt");
+        if (!TryLink(() => File.CreateSymbolicLink(link, Path.Combine(_outside, "secret.txt")))) return;
+
+        Assert.Null(Policy().Resolve(link));
+    }
+
+    [Fact]
+    public void FolderLinkToOutside_IsRefusedWithEverythingUnderIt()
+    {
+        var link = Path.Combine(_allowed, "shared");
+        if (!TryLink(() => Directory.CreateSymbolicLink(link, _outside))) return;
+
+        Assert.Null(Policy().Resolve(link));
+        Assert.Null(Policy().Resolve(Path.Combine(link, "secret.txt")));
+        Assert.Null(Policy().Resolve(Path.Combine(link, "new-file.txt")));
+    }
+
+    [Fact]
+    public void LinkInsideTheRoot_IsAllowed()
+    {
+        var link = Path.Combine(_allowed, "shortcut");
+        if (!TryLink(() => Directory.CreateSymbolicLink(link, Path.Combine(_allowed, "inner")))) return;
+
+        Assert.NotNull(Policy().Resolve(Path.Combine(link, "ok.txt")));
+    }
+
+    [Fact]
+    public void ChainOfLinks_IsFollowedToTheEnd()
+    {
+        var hop = Path.Combine(_allowed, "hop");
+        var link = Path.Combine(_allowed, "first");
+        if (!TryLink(() => Directory.CreateSymbolicLink(hop, _outside))) return;
+        if (!TryLink(() => Directory.CreateSymbolicLink(link, hop))) return;
+
+        Assert.Null(Policy().Resolve(Path.Combine(link, "secret.txt")));
+    }
+
+    [Fact]
+    public void RootThatIsItselfALink_IsTrusted()
+    {
+        var rootLink = Path.Combine(_root, "root-link");
+        if (!TryLink(() => Directory.CreateSymbolicLink(rootLink, _allowed))) return;
+
+        var policy = new PathPolicy(new[] { rootLink });
+        Assert.NotNull(policy.Resolve(Path.Combine(rootLink, "inner", "ok.txt")));
+    }
+
+    [Fact]
+    public void WithoutRoots_LinksAreNotChecked()
+    {
+        var link = Path.Combine(_allowed, "shared");
+        if (!TryLink(() => Directory.CreateSymbolicLink(link, _outside))) return;
+
+        Assert.NotNull(new PathPolicy(Array.Empty<string>()).Resolve(Path.Combine(link, "secret.txt")));
+    }
+
+    [Fact]
+    public void Listing_HidesOnlyLinksThatLeadOutside()
+    {
+        var outsideLink = Path.Combine(_allowed, "to-outside");
+        var insideLink = Path.Combine(_allowed, "to-inner");
+        if (!TryLink(() => Directory.CreateSymbolicLink(outsideLink, _outside))) return;
+        if (!TryLink(() => Directory.CreateSymbolicLink(insideLink, Path.Combine(_allowed, "inner")))) return;
+
+        using (var limited = Service(new[] { _allowed }))
+        {
+            var names = limited.List(_allowed).Entries.Select(e => e.Name).ToList();
+            Assert.Contains("inner", names);
+            Assert.Contains("to-inner", names);
+            Assert.DoesNotContain("to-outside", names);
+        }
+        using (var open = Service(Array.Empty<string>()))
+        {
+            var names = open.List(_allowed).Entries.Select(e => e.Name).ToList();
+            Assert.Contains("to-outside", names);
+        }
+    }
+
+    [Fact]
+    public void SendTo_DoesNotEnterLinkedFolders()
+    {
+        var link = Path.Combine(_allowed, "to-outside");
+        if (!TryLink(() => Directory.CreateSymbolicLink(link, _outside))) return;
+
+        var files = SendToRequest.ExpandFolders(new[] { _allowed });
+
+        Assert.Contains(files, f => f.EndsWith("ok.txt"));
+        Assert.DoesNotContain(files, f => f.EndsWith("secret.txt"));
+    }
+
+    private FileTransferService Service(IEnumerable<string> roots)
+    {
+        var config = new FileTransferConfig
+        {
+            IncomingDirectory = Path.Combine(_root, "in"),
+            AllowBrowse = true,
+            MaxListEntries = 1000,
+        };
+        foreach (var r in roots) config.AllowedRoots.Add(r);
+        return new FileTransferService(Microsoft.Extensions.Logging.Abstractions.NullLogger<FileTransferService>.Instance, Options.Create(config));
     }
 }
