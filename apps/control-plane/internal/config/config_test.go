@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,5 +97,199 @@ func TestEnrollmentEnv(t *testing.T) {
 	}
 	if err := cfg.Auth.CheckEnrollmentKey(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestDERPSTUNEnv tests UZEK_DERP_STUN and UZEK_DERP_URL interaction.
+func TestDERPSTUNEnv(t *testing.T) {
+	cases := []struct {
+		name       string
+		configYAML string
+		envURL     string
+		envSTUN    string
+		wantSTUN   string
+		wantURL    string
+		wantErr    bool
+	}{
+		{
+			name: "only URL -> host:3478 (old behavior)",
+			configYAML: `derp:
+  default_region: fra
+  regions:
+    - region_code: fra
+      nodes:
+        - name: fra-1
+          hostname: derp-fra-1.uzak-ekran.local
+`,
+			envURL:   "wss://derp.example.com:8081/derp",
+			envSTUN:  "",
+			wantSTUN: "derp.example.com:3478",
+			wantURL:  "wss://derp.example.com:8081/derp",
+		},
+		{
+			name: "config STUN port 13478 + URL -> new host:13478",
+			configYAML: `derp:
+  default_region: fra
+  regions:
+    - region_code: fra
+      nodes:
+        - name: fra-1
+          hostname: derp-fra-1.uzak-ekran.local
+          stun: "derp-fra-1.uzak-ekran.local:13478"
+`,
+			envURL:   "wss://derp.example.com:8081/derp",
+			envSTUN:  "",
+			wantSTUN: "derp.example.com:13478",
+			wantURL:  "wss://derp.example.com:8081/derp",
+		},
+		{
+			name: "UZEK_DERP_STUN overrides everything",
+			configYAML: `derp:
+  default_region: fra
+  regions:
+    - region_code: fra
+      nodes:
+        - name: fra-1
+          hostname: derp-fra-1.uzak-ekran.local
+          stun: "derp-fra-1.uzak-ekran.local:13478"
+`,
+			envURL:   "wss://derp.example.com:8081/derp",
+			envSTUN:  "stun.custom.com:19302",
+			wantSTUN: "stun.custom.com:19302",
+			wantURL:  "wss://derp.example.com:8081/derp",
+		},
+		{
+			name: "invalid UZEK_DERP_STUN without port fails",
+			configYAML: `derp:
+  default_region: fra
+  regions:
+    - region_code: fra
+      nodes:
+        - name: fra-1
+          hostname: derp-fra-1.uzak-ekran.local
+          stun: "derp-fra-1.uzak-ekran.local:13478"
+`,
+			envURL:  "wss://derp.example.com:8081/derp",
+			envSTUN: "invalid-no-port",
+			wantErr: true,
+		},
+		{
+			name: "UZEK_DERP_STUN port out of range fails",
+			configYAML: `derp:
+  default_region: fra
+  regions:
+    - region_code: fra
+      nodes:
+        - name: fra-1
+          hostname: derp-fra-1.uzak-ekran.local
+          stun: "derp-fra-1.uzak-ekran.local:13478"
+`,
+			envURL:  "wss://derp.example.com:8081/derp",
+			envSTUN: "stun.example.com:70000",
+			wantErr: true,
+		},
+		{
+			name: "UZEK_DERP_STUN port not a number fails",
+			configYAML: `derp:
+  default_region: fra
+  regions:
+    - region_code: fra
+      nodes:
+        - name: fra-1
+          hostname: derp-fra-1.uzak-ekran.local
+          stun: "derp-fra-1.uzak-ekran.local:13478"
+`,
+			envURL:  "wss://derp.example.com:8081/derp",
+			envSTUN: "stun.example.com:abc",
+			wantErr: true,
+		},
+		{
+			name: "UZEK_DERP_STUN without host fails",
+			configYAML: `derp:
+  default_region: fra
+  regions:
+    - region_code: fra
+      nodes:
+        - name: fra-1
+          hostname: derp-fra-1.uzak-ekran.local
+          stun: "derp-fra-1.uzak-ekran.local:13478"
+`,
+			envURL:  "wss://derp.example.com:8081/derp",
+			envSTUN: ":3478",
+			wantErr: true,
+		},
+		{
+			name: "UZEK_DERP_STUN without URL uses its host with config port",
+			configYAML: `derp:
+  default_region: fra
+  regions:
+    - region_code: fra
+      nodes:
+        - name: fra-1
+          hostname: derp-fra-1.uzak-ekran.local
+          stun: "derp-fra-1.uzak-ekran.local:13478"
+`,
+			envURL:   "",
+			envSTUN:  "stun.custom.com:19302",
+			wantSTUN: "stun.custom.com:19302",
+			wantURL:  "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tc.configYAML), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// Clear any previous env
+			t.Setenv("UZEK_DERP_URL", "")
+			t.Setenv("UZEK_DERP_STUN", "")
+
+			if tc.envURL != "" {
+				t.Setenv("UZEK_DERP_URL", tc.envURL)
+			}
+			if tc.envSTUN != "" {
+				t.Setenv("UZEK_DERP_STUN", tc.envSTUN)
+			}
+
+			cfg, err := Load(path)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Load accepted UZEK_DERP_STUN=%q", tc.envSTUN)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Find the default region's first node
+			var node *DERPNode
+			for i := range cfg.DERP.Regions {
+				if cfg.DERP.Regions[i].RegionCode == cfg.DERP.DefaultRegion && len(cfg.DERP.Regions[i].Nodes) > 0 {
+					node = &cfg.DERP.Regions[i].Nodes[0]
+					break
+				}
+			}
+			if node == nil {
+				t.Fatal("default region node not found")
+			}
+
+			if tc.wantSTUN != "" && node.STUN != tc.wantSTUN {
+				t.Errorf("STUN = %q, want %q", node.STUN, tc.wantSTUN)
+			}
+			if tc.wantURL != "" && node.URL != tc.wantURL {
+				t.Errorf("URL = %q, want %q", node.URL, tc.wantURL)
+			}
+
+			// Validate STUN format if set
+			if node.STUN != "" {
+				if _, _, err := net.SplitHostPort(node.STUN); err != nil {
+					t.Errorf("STUN %q is not valid host:port: %v", node.STUN, err)
+				}
+			}
+		})
 	}
 }

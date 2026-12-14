@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -79,6 +80,11 @@ type Options struct {
 	// from a peer's CallMeMaybe (the mesh's own address ranges, and other
 	// overlay networks, so that a peer is never reached through a tunnel).
 	ExcludePrefixes []netip.Prefix
+	// ExcludeInterfaces are interface name patterns (case-insensitive, *
+	// wildcard) whose addresses are never advertised as candidates, such as
+	// Docker and WSL bridges that peers cannot reach. Empty: none. meshd's
+	// defaults live in its config (Config.GetExcludeInterfaces).
+	ExcludeInterfaces []string
 	// Logf logs; nil discards.
 	Logf func(format string, args ...any)
 }
@@ -129,6 +135,9 @@ type Bind struct {
 	shutdownOnce sync.Once
 	shutdown     chan struct{}
 	wg           sync.WaitGroup
+
+	// excludeIfaces are Options.ExcludeInterfaces.
+	excludeIfaces []string
 }
 
 type derpPacket struct {
@@ -146,18 +155,19 @@ func New(opts Options) *Bind {
 		logf = func(string, ...any) {}
 	}
 	b := &Bind{
-		opts:      opts,
-		logf:      logf,
-		nodePub:   opts.PrivateKey.Public(),
-		discoPub:  opts.DiscoKey.Public(),
-		peers:     make(map[key.Public]*peer),
-		byDisco:   make(map[key.Public]*peer),
-		endpoints: make(map[key.Public]*Endpoint),
-		derps:     make(map[string]*derpConn),
-		stunTx:    make(map[stun.TxID]string),
-		reflexive: make(map[string]netip.AddrPort),
-		derpRecv:  make(chan derpPacket, 1024),
-		shutdown:  make(chan struct{}),
+		opts:          opts,
+		logf:          logf,
+		nodePub:       opts.PrivateKey.Public(),
+		discoPub:      opts.DiscoKey.Public(),
+		peers:         make(map[key.Public]*peer),
+		byDisco:       make(map[key.Public]*peer),
+		endpoints:     make(map[key.Public]*Endpoint),
+		derps:         make(map[string]*derpConn),
+		stunTx:        make(map[stun.TxID]string),
+		reflexive:     make(map[string]netip.AddrPort),
+		derpRecv:      make(chan derpPacket, 1024),
+		shutdown:      make(chan struct{}),
+		excludeIfaces: slices.Clone(opts.ExcludeInterfaces),
 	}
 	if opts.HomeDERP != "" {
 		b.mu.Lock()

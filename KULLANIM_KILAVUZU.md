@@ -335,6 +335,9 @@ Write-Host "Public:  $publicKey"
 - Bütünlük: **BLAKE3** özeti (ajan ve panel aynı test vektörleriyle doğrulanır)
 - 64 bit boyut ve konum: 4 GB üstü dosyalar desteklenir
 - Güvenlik: göreli yollar ve UNC yolları reddedilir; `AllowedRoots` ile izin verilen klasörler sınırlandırılabilir
+- `AllowedRoots` tanımlıyken izinli klasördeki bir junction ya da sembolik bağlantı, yalnız yine
+  izinli bir klasöre çıkıyorsa açılır ve listede görünür; dışarı çıkanlar gizlenir. OneDrive
+  klasörleri normal klasör gibi davranır. "Gönder" menüsü bağlantılı klasörlerin içine girmez.
 
 ### 2. Ortak Pano
 

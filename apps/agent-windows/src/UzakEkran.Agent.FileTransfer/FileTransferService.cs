@@ -449,6 +449,10 @@ public sealed class FileTransferService : IDisposable
             foreach (var entry in dir.EnumerateFileSystemInfos("*", options))
             {
                 if (listing.Entries.Count >= _config.MaxListEntries) break;
+
+                // With allowed roots, hide links that lead outside them (they could not be opened).
+                if (!_policy.AllowsEntry(entry)) continue;
+
                 var isDir = entry is DirectoryInfo;
                 long size = 0;
                 if (!isDir)

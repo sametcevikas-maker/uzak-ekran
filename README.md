@@ -196,7 +196,7 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [x] İki gerçek PC arası NAT arkasından saha testi (12 Ara, PR #18; sonuçlar aşağıda)
 - [x] Yeni düğüme yönetici onayı (panelde "Mesh Ağı" sayfası), boş ACL = reddet
 - [ ] Tek kullanımlık / süreli kayıt anahtarı
-- [ ] Docker köprüsünün `172.x` adresini aday dışı bırakma; DERP STUN portunu ayarlanabilir yapma
+- [x] Docker/WSL sanal bağdaştırıcı adreslerini aday dışı bırakma (`exclude_interfaces`); DERP STUN portunu ayarlanabilir yapma (`UZEK_DERP_STUN`) (14 Ara)
 - [ ] Mesh üzerinden hız ölçümü; ağ değişiminde kesintiyi ~6 sn'den 500 ms'nin altına indirme
 - [ ] macOS cihazda deneme
 
@@ -217,7 +217,6 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
   sıfırlıyordu (4 dakikada 9 yol değişimi).
 - Açık kalanlar: hotspot düzeninde yoldan bağımsız ~%24 düzenli ping kaybı (büyük olasılıkla
   yerel Wi-Fi, doğrulanmadı); Wi-Fi'dan hotspot'a geçişte ~6 sn kesinti; hız testi yapılmadı;
-  Docker köprüsü adresi aday olarak ilan ediliyor; `UZEK_DERP_URL` STUN portunu 3478 sabitliyor;
   pakette ffmpeg olmadığı için oturum kaydı hata veriyor.
 
 ### 🟡 Faz 2: Remote Desktop Core (plan: Hafta 6-10 · gerçek: 1-7 Ara 2026)

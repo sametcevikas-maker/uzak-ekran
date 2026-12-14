@@ -27,13 +27,83 @@ public sealed class PathPolicy
     /// <summary>
     /// Returns the full local path for a path from the panel, or null when it is
     /// relative, a network or device path, or outside the allowed roots.
+    /// With allowed roots, a junction or symbolic link on the way (the last part
+    /// included) must also lead inside an allowed root, so that a link placed in
+    /// a shared folder cannot open the rest of the disk.
     /// </summary>
     public string? Resolve(string path)
     {
         var full = Normalize(path);
         if (full == null) return null;
         if (_roots.Count == 0) return full;
-        return _roots.Any(r => IsUnder(full, r)) ? full : null;
+        var root = _roots.Where(r => IsUnder(full, r)).OrderByDescending(r => r.Length).FirstOrDefault();
+        if (root == null) return null;
+        return LinksStayInside(full, root) ? full : null;
+    }
+
+    /// <summary>
+    /// True when <paramref name="entry"/> may be shown and opened: always without
+    /// allowed roots; otherwise a link entry must lead inside an allowed root.
+    /// For listing a folder that <see cref="Resolve"/> already accepted.
+    /// </summary>
+    public bool AllowsEntry(FileSystemInfo entry)
+    {
+        if (_roots.Count == 0) return true;
+        try
+        {
+            return entry.LinkTarget == null || LinkLeadsInside(entry);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Walks the parts of <paramref name="full"/> below <paramref name="root"/> that
+    /// exist. The root itself is trusted: the person who configured it chose it.
+    /// Parts that do not exist yet cannot be links. Reparse points that are not
+    /// links (OneDrive placeholders, deduplicated files) are ordinary entries.
+    /// Any error while checking refuses the path.
+    /// </summary>
+    private bool LinksStayInside(string full, string root)
+    {
+        var rest = Path.GetRelativePath(root, full);
+        if (rest == ".") return true;
+        var current = TrimEnd(root);
+        foreach (var part in rest.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            try
+            {
+                FileAttributes attrs;
+                try
+                {
+                    attrs = File.GetAttributes(current);
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    return true;
+                }
+                if ((attrs & FileAttributes.ReparsePoint) == 0) continue;
+                FileSystemInfo info = (attrs & FileAttributes.Directory) != 0 ? new DirectoryInfo(current) : new FileInfo(current);
+                if (info.LinkTarget == null) continue;
+                if (!LinkLeadsInside(info)) return false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Follows every hop of a link; true when it ends inside an allowed root.</summary>
+    private bool LinkLeadsInside(FileSystemInfo link)
+    {
+        var target = link.ResolveLinkTarget(returnFinalTarget: true);
+        var real = target == null ? null : Normalize(target.FullName);
+        return real != null && _roots.Any(r => IsUnder(real, r));
     }
 
     /// <summary>True when <paramref name="full"/> is an allowed root itself.</summary>

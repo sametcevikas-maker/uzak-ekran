@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -192,7 +193,9 @@ func Load(path string) (*Config, error) {
 		// Return default config if file doesn't exist
 		if os.IsNotExist(err) {
 			cfg := Default()
-			cfg.applyEnv()
+			if err := cfg.applyEnv(); err != nil {
+				return nil, err
+			}
 			return cfg, nil
 		}
 		return nil, err
@@ -205,12 +208,15 @@ func Load(path string) (*Config, error) {
 
 	// Apply defaults for missing values
 	cfg.applyDefaults()
-	cfg.applyEnv()
+	if err := cfg.applyEnv(); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
 }
 
 // applyEnv lets secrets come from the environment instead of the config file.
-func (c *Config) applyEnv() {
+// It fails on a malformed value that would otherwise be ignored silently.
+func (c *Config) applyEnv() error {
 	if v := os.Getenv("UZEK_JWT_SECRET"); v != "" {
 		c.Auth.JWTSecret = v
 	}
@@ -227,22 +233,60 @@ func (c *Config) applyEnv() {
 		c.Mesh.DERPVerifyKey = v
 	}
 	// UZEK_DERP_URL sets the address clients use for the default region's
-	// first relay (for example wss://derp.example.com:8081/derp); its STUN
-	// address becomes the same host on port 3478.
-	if v := os.Getenv("UZEK_DERP_URL"); v != "" {
-		for i := range c.DERP.Regions {
-			if c.DERP.Regions[i].RegionCode == c.DERP.DefaultRegion && len(c.DERP.Regions[i].Nodes) > 0 {
-				n := &c.DERP.Regions[i].Nodes[0]
-				n.URL = v
-				if u, err := url.Parse(v); err == nil && u.Hostname() != "" {
-					n.STUN = net.JoinHostPort(u.Hostname(), "3478")
+	// first relay (for example wss://derp.example.com:8081/derp). Its STUN
+	// address moves to the same host and keeps the port configured in
+	// config.yaml (3478 when none is). UZEK_DERP_STUN (host:port) sets the
+	// STUN address outright, for a STUN port published elsewhere.
+	stunEnv := strings.TrimSpace(os.Getenv("UZEK_DERP_STUN"))
+	if stunEnv != "" {
+		if err := checkHostPort(stunEnv); err != nil {
+			return fmt.Errorf("UZEK_DERP_STUN: %w", err)
+		}
+	}
+	if n := c.defaultDERPNode(); n != nil {
+		if v := os.Getenv("UZEK_DERP_URL"); v != "" {
+			n.URL = v
+			if u, err := url.Parse(v); err == nil && u.Hostname() != "" {
+				port := "3478"
+				if _, p, err := net.SplitHostPort(n.STUN); err == nil && p != "" {
+					port = p
 				}
+				n.STUN = net.JoinHostPort(u.Hostname(), port)
 			}
+		}
+		if stunEnv != "" {
+			n.STUN = stunEnv
 		}
 	}
 	if v := os.Getenv("UZEK_MESH_AUTO_APPROVE"); v != "" {
 		c.Mesh.AutoApprove = v == "1" || strings.EqualFold(v, "true")
 	}
+	return nil
+}
+
+// defaultDERPNode is the default region's first relay, or nil.
+func (c *Config) defaultDERPNode() *DERPNode {
+	for i := range c.DERP.Regions {
+		if c.DERP.Regions[i].RegionCode == c.DERP.DefaultRegion && len(c.DERP.Regions[i].Nodes) > 0 {
+			return &c.DERP.Regions[i].Nodes[0]
+		}
+	}
+	return nil
+}
+
+// checkHostPort accepts host:port with a non-empty host and a port in 1-65535.
+func checkHostPort(s string) error {
+	host, port, err := net.SplitHostPort(s)
+	if err != nil {
+		return fmt.Errorf("%q is not host:port: %w", s, err)
+	}
+	if host == "" {
+		return fmt.Errorf("%q has no host", s)
+	}
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		return fmt.Errorf("%q has an invalid port", s)
+	}
+	return nil
 }
 
 func Default() *Config {

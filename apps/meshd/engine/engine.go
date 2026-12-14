@@ -48,6 +48,10 @@ type Config struct {
 	// peer's); defaults to the CGNAT range, the mesh ULA range and
 	// Tailscale's ULA range.
 	MeshPrefixes []netip.Prefix
+	// ExcludeInterfaces are interface name patterns (case-insensitive, *
+	// wildcard) whose addresses should not be advertised as candidates.
+	// Passed to magicbind.Options.
+	ExcludeInterfaces []string
 
 	// Filter, when set, applies the control plane's ACL to packets from
 	// peers (nil lets every packet from a configured peer in).
@@ -156,15 +160,16 @@ func New(cfg Config, tdev tun.Device) (*Engine, error) {
 		tlsCfg = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // opt-in for self-signed test relays
 	}
 	bind := magicbind.New(magicbind.Options{
-		PrivateKey:      cfg.PrivateKey,
-		DiscoKey:        cfg.DiscoKey,
-		HomeDERP:        cfg.HomeDERP,
-		DERPTLS:         tlsCfg,
-		DERPToken:       cfg.DERPToken,
-		STUNServers:     cfg.STUNServers,
-		IncludeLoopback: cfg.IncludeLoopback,
-		ExcludePrefixes: cfg.MeshPrefixes,
-		Logf:            logf,
+		PrivateKey:        cfg.PrivateKey,
+		DiscoKey:          cfg.DiscoKey,
+		HomeDERP:          cfg.HomeDERP,
+		DERPTLS:           tlsCfg,
+		DERPToken:         cfg.DERPToken,
+		STUNServers:       cfg.STUNServers,
+		IncludeLoopback:   cfg.IncludeLoopback,
+		ExcludePrefixes:   cfg.MeshPrefixes,
+		ExcludeInterfaces: cfg.ExcludeInterfaces,
+		Logf:              logf,
 	})
 
 	level := device.LogLevelError

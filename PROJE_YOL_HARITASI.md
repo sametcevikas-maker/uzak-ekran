@@ -127,11 +127,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    - Kayıt anahtarı tek kullanımlık değil (süresi de yok). Yeni düğüm panelde onaylanmadan
      mesh'e giremediği için anahtarın sızması artık yalnız onay bekleyen düğüm listesini
      doldurabilir.
-   - Docker'ın çalıştığı PC'de Docker köprüsünün `172.x` adresi de aday adres olarak ilan
-     ediliyor (karşı uçtan ulaşılamayan yol; bağlantıyı bozmuyor, gereksiz deneme).
-   - `UZEK_DERP_URL` ortam değişkeni DERP'in STUN adresini her zaman aynı sunucunun 3478
-     portu yapıyor ve `config.yaml`'daki `stun` değerini eziyor; STUN başka porttan
-     yayınlanınca (saha testinde 13478) bu değişken kullanılamıyor.
+   - (14 Ara'da giderildi: Docker/WSL/Hyper-V sanal bağdaştırıcılarının adresleri artık aday
+     olarak ilan edilmiyor, meshd `exclude_interfaces`; `UZEK_DERP_URL` STUN portunu ezmiyor,
+     STUN adresi `UZEK_DERP_STUN` ile ayrıca verilebiliyor.)
    - Hotspot düzeninde her fazda (DERP dahil) ~%24 düzenli ping kaybı görüldü; yoldan
      bağımsız, büyük olasılıkla yerel Wi-Fi/hotspot kaynaklı, doğrulanmadı.
    - Ağ değişiminde (ev Wi-Fi'ı → hotspot) kesinti ~6 sn; hedef 500 ms.
@@ -176,9 +174,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    monitör akışı ve panelde monitör seçimi (3-5 gün), Wake-on-LAN'ı panelden tetikleme (1-2 gün).
 4. **Güvenlik temizliği:** depodaki özel anahtarı yenile ve kaldır.
 5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18); yeni düğüme yönetici onayı ve "boş
-   ACL = reddet" eklendi. Sıradakiler: tek kullanımlık/süreli kayıt anahtarı, Docker
-   köprü adresini aday dışı bırakmak ve `UZEK_DERP_URL` ile STUN portunu ayarlanabilir
-   yapmak (yarım gün), mesh üzerinden hız
+   ACL = reddet" eklendi. Sıradakiler: tek kullanımlık/süreli kayıt anahtarı, mesh üzerinden hız
    ölçümü ve hotspot'taki ping kaybının sebebi, ağ değişimindeki ~6 sn kesintiyi kısaltmak,
    CI'da ara sıra düşen meshd testini düzeltmek.
 6. **Kalıcı depolama:** control plane node kaydını PostgreSQL'e taşı.
@@ -283,7 +279,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ### FAZ 1: Core Mesh VPN — 🟡 Windows ve Linux'ta çalışıyor ve paketli, NAT saha testi geçti
 
-**İlk plan:** Hafta 3-5 · **Gerçekleşen:** 10-11 Aralık 2026 C# iskeleti (hiç paket taşımadı); 12 Aralık'ta Go `meshd` + resmi wireguard-go ile yeniden yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)), control plane'e bağlandı, Windows ajanına gömüldü (PR #13-#16), iki PC arası saha testi yapıldı ve bulunan iki hata düzeltildi (PR #18) · **Kalan:** 1-2 gün (tek kullanımlık kayıt anahtarı, Docker köprü adresi, DERP STUN portu), macOS için bir Mac gerekiyor
+**İlk plan:** Hafta 3-5 · **Gerçekleşen:** 10-11 Aralık 2026 C# iskeleti (hiç paket taşımadı); 12 Aralık'ta Go `meshd` + resmi wireguard-go ile yeniden yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)), control plane'e bağlandı, Windows ajanına gömüldü (PR #13-#16), iki PC arası saha testi yapıldı ve bulunan iki hata düzeltildi (PR #18) · **Kalan:** 1-2 gün (tek kullanımlık kayıt anahtarı; Docker köprü adresi ve DERP STUN portu 14 Ara'da giderildi), macOS için bir Mac gerekiyor
 
 | Görev | Açıklama | Teslimat | Durum |
 |-------|----------|----------|-------|
@@ -322,8 +318,8 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
   aday adres olarak ilan ediliyor, mesh yolu Tailscale tüneline biniyordu; Teredo/vEthernet
   yüzünden sık gelen "ağ arayüzü değişti" olayı bütün yolları sıfırlıyor, 4 dakikada 9 yol
   değişimine yol açıyordu (artık çalışan doğrudan yol korunuyor).
-- Testte bulunup açık kalanlar: [Bilinen sorunlar](#bilinen-sorunlar) 2 (Docker köprüsü
-  adresi, DERP STUN portu) ve 3 (pakette ffmpeg yok).
+- Testte bulunup açık kalanlar: [Bilinen sorunlar](#bilinen-sorunlar) 3 (pakette ffmpeg yok).
+  Docker köprüsü adresi ve DERP STUN portu 14 Aralık'ta giderildi.
 
 ---
 

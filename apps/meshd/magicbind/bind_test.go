@@ -202,3 +202,61 @@ func TestSharedDiscoKeyGivesNoDirectPath(t *testing.T) {
 		t.Fatal("disco not restored")
 	}
 }
+
+// TestExcludedInterface tests the interface name pattern matching.
+func TestExcludedInterface(t *testing.T) {
+	cases := []struct {
+		name     string
+		iface    string
+		patterns []string
+		want     bool
+	}{
+		// Windows patterns
+		{"vEthernet (WSL)", "vEthernet (WSL)", []string{"vEthernet (WSL*"}, true},
+		{"vEthernet (WSL (Hyper-V firewall))", "vEthernet (WSL (Hyper-V firewall))", []string{"vEthernet (WSL*"}, true},
+		{"vEthernet (Default Switch)", "vEthernet (Default Switch)", []string{"vEthernet (Default Switch)"}, true},
+		{"vEthernet (DockerNAT)", "vEthernet (DockerNAT)", []string{"vEthernet (DockerNAT)"}, true},
+		{"vEthernet (External) - should NOT match", "vEthernet (External)", []string{"vEthernet (WSL*", "vEthernet (Default Switch)", "vEthernet (DockerNAT)"}, false},
+		{"Ethernet - should NOT match", "Ethernet", []string{"vEthernet (WSL*"}, false},
+		{"Wi-Fi - should NOT match", "Wi-Fi", []string{"vEthernet (WSL*"}, false},
+
+		// Linux patterns
+		{"docker0", "docker0", []string{"docker*"}, true},
+		{"docker1", "docker1", []string{"docker*"}, true},
+		{"br-abc", "br-abc", []string{"br-*"}, true},
+		{"br-123", "br-123", []string{"br-*"}, true},
+		{"veth123", "veth123", []string{"veth*"}, true},
+		{"virbr0", "virbr0", []string{"virbr*"}, true},
+		{"cni0", "cni0", []string{"cni*"}, true},
+		{"flannel.1", "flannel.1", []string{"flannel*"}, true},
+		{"eth0 - should NOT match", "eth0", []string{"docker*", "br-*", "veth*"}, false},
+		{"ens33 - should NOT match", "ens33", []string{"docker*", "br-*"}, false},
+
+		// Case insensitivity
+		{"DOCKER0", "DOCKER0", []string{"docker*"}, true},
+		{"Docker0", "Docker0", []string{"docker*"}, true},
+		{"VETH123", "VETH123", []string{"veth*"}, true},
+
+		// Empty patterns = no exclusion
+		{"empty patterns", "docker0", []string{}, false},
+		{"nil patterns", "docker0", nil, false},
+
+		// Wildcard only
+		{"wildcard only", "anything", []string{"*"}, true},
+
+		// Complex patterns
+		{"prefix only", "docker0", []string{"docker"}, false}, // exact match only
+		{"prefix only match", "docker", []string{"docker"}, true},
+		{"middle wildcard", "br-abc-def", []string{"br-*-def"}, true},
+		{"middle wildcard no match", "br-abc-xyz", []string{"br-*-def"}, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := excludedInterface(tc.iface, tc.patterns)
+			if got != tc.want {
+				t.Errorf("excludedInterface(%q, %v) = %v, want %v", tc.iface, tc.patterns, got, tc.want)
+			}
+		})
+	}
+}

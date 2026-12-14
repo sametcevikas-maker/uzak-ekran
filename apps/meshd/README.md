@@ -32,8 +32,6 @@ Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içind
 - Varsayılan ACL (`*→*`) onaylı düğümlerin hepsini birbirine açar; daraltmak için
   `policy` kullanın. Boş kural listesi hiçbir şeye izin vermez.
 - Ağ değişiminde (ör. Wi-Fi'dan hotspot'a) kesinti saha testinde ~6 sn sürdü.
-- Docker köprüsü gibi yerel arayüzlerin STUN/aday adresleri de ilan edilir; `UZEK_DERP_URL`
-  STUN portunu her zaman 3478 kabul eder.
 
 İki gerçek PC ile saha testi betikleri ve ölçüm yöntemi: [scripts/saha/BENIOKU.md](scripts/saha/BENIOKU.md).
 
@@ -246,4 +244,5 @@ olur. DERP yolunu görmek için B'nin UDP portunu güvenlik duvarında kapatın.
 | `enrollment_key` | Kendi kaydı için anahtar (`UZEK_ENROLLMENT_KEY` ortam değişkeni de olur) |
 | `token_file` | Windows ajanının yazdığı düğüm token'ı; verilirse meshd kendini kaydetmez |
 | `hostname` | Control plane'e bildirilen ad (varsayılan: işletim sisteminin adı) |
+| `exclude_interfaces` | Arayüz adı desenlerinin listesi (büyük/küçük harf duyarsız, `*` joker). Bu arayüzlerin adresleri aday olarak ilan edilmez. `nil` (yoksa): işletim sistemine göre varsayılanlar (Linux: `docker*`, `br-*`, `veth*`, `virbr*`, `cni*`, `flannel*`; Windows: `vEthernet (WSL*`, `vEthernet (Default Switch)`, `vEthernet (DockerNAT)`). Boş liste `[]`: dışlama kapalı. Dolu liste: varsayılanların yerine geçer. |
 | `peers[]` | Yalnız control plane olmadan: `name`, `public_key`, `disco_key`, `allowed_ips`, isteğe bağlı `derp_url` ve `endpoints` |

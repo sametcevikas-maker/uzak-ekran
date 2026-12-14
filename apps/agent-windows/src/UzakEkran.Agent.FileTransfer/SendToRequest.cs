@@ -48,7 +48,12 @@ public static class SendToRequest
         }
     }
 
-    /// <summary>Expands folders to the files under them (Explorer can send folders).</summary>
+    /// <summary>
+    /// Expands folders to the files under them (Explorer can send folders). Linked
+    /// folders (junctions, symbolic links) are not entered: they can lead anywhere
+    /// on the disk or back into the same folder. OneDrive folders and files are
+    /// reparse points too, but not links, so they are included.
+    /// </summary>
     public static List<string> ExpandFolders(IEnumerable<string> paths, int max = MaxPaths)
     {
         var files = new List<string>();
@@ -57,8 +62,8 @@ public static class SendToRequest
             if (files.Count >= max) break;
             if (Directory.Exists(p))
             {
-                var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
-                files.AddRange(Directory.EnumerateFiles(p, "*", options).Take(max - files.Count));
+                // Use custom recursion that skips junction/symlink directories
+                files.AddRange(EnumerateFilesSafe(p, max - files.Count));
             }
             else
             {
@@ -66,5 +71,40 @@ public static class SendToRequest
             }
         }
         return files;
+    }
+
+    /// <summary>Files under <paramref name="rootDir"/>, without entering linked folders.</summary>
+    private static IEnumerable<string> EnumerateFilesSafe(string rootDir, int max)
+    {
+        var options = new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = true };
+        var dirs = new Stack<string>();
+        dirs.Push(rootDir);
+
+        while (dirs.Count > 0 && max > 0)
+        {
+            var currentDir = dirs.Pop();
+            foreach (var file in Directory.EnumerateFiles(currentDir, "*", options))
+            {
+                if (max <= 0) yield break;
+                yield return file;
+                max--;
+            }
+            foreach (var subDir in new DirectoryInfo(currentDir).EnumerateDirectories("*", options))
+            {
+                if (!IsLink(subDir)) dirs.Push(subDir.FullName);
+            }
+        }
+    }
+
+    private static bool IsLink(FileSystemInfo entry)
+    {
+        try
+        {
+            return entry.LinkTarget != null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true; // cannot tell: do not enter
+        }
     }
 }

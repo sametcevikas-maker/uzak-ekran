@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"uzek.local/derp/key"
@@ -40,6 +41,13 @@ type Config struct {
 	DERPURL      string   `json:"derp_url"`
 	DERPInsecure bool     `json:"derp_insecure"`
 	STUNServers  []string `json:"stun_servers"`
+
+	// ExcludeInterfaces is a list of interface name patterns (case-insensitive,
+	// * wildcard) whose addresses should not be advertised as candidates.
+	// Default patterns (when nil): docker*, br-*, veth*, virbr*, cni*, flannel*
+	// on Linux; vEthernet (WSL*, vEthernet (Default Switch), vEthernet (DockerNAT)
+	// on Windows. Empty list [] disables exclusion; nil uses defaults.
+	ExcludeInterfaces []string `json:"exclude_interfaces"`
 
 	// StatusAddr is the local HTTP API (status, ping); empty disables it.
 	StatusAddr string `json:"status_addr"`
@@ -117,6 +125,39 @@ func Load(path string) (*Config, error) {
 		return nil, errors.New("derp_url is required (peers find each other through DERP)")
 	}
 	return &c, nil
+}
+
+// defaultExcludePatterns returns the default interface exclusion patterns.
+func defaultExcludePatterns() []string {
+	if runtime.GOOS == "windows" {
+		return []string{
+			"vEthernet (WSL*",
+			"vEthernet (Default Switch)",
+			"vEthernet (DockerNAT)",
+		}
+	}
+	return []string{
+		"docker*",
+		"br-*",
+		"veth*",
+		"virbr*",
+		"cni*",
+		"flannel*",
+	}
+}
+
+// GetExcludeInterfaces returns the interface exclusion patterns to use.
+// If cfg.ExcludeInterfaces is nil, returns defaults.
+// If cfg.ExcludeInterfaces is empty slice, returns nil (no exclusion).
+// Otherwise returns the configured patterns.
+func (c *Config) GetExcludeInterfaces() []string {
+	if c.ExcludeInterfaces == nil {
+		return defaultExcludePatterns()
+	}
+	if len(c.ExcludeInterfaces) == 0 {
+		return nil
+	}
+	return c.ExcludeInterfaces
 }
 
 // Userspace reports whether meshd runs its own network stack.

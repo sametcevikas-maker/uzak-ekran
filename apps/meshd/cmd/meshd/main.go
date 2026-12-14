@@ -123,16 +123,17 @@ func runStatic(ctx context.Context, cfg *config.Config, nodeKey, discoKey key.Pr
 		return err
 	}
 	e, tnet, err := newEngine(cfg, engine.Config{
-		PrivateKey:   nodeKey,
-		DiscoKey:     discoKey,
-		ListenPort:   cfg.ListenPort,
-		Addresses:    addrs,
-		MTU:          cfg.MTU,
-		HomeDERP:     cfg.DERPURL,
-		DERPInsecure: cfg.DERPInsecure,
-		STUNServers:  cfg.STUNServers,
-		Logf:         log.Printf,
-		Verbose:      verbose,
+		PrivateKey:        nodeKey,
+		DiscoKey:          discoKey,
+		ListenPort:        cfg.ListenPort,
+		Addresses:         addrs,
+		MTU:               cfg.MTU,
+		HomeDERP:          cfg.DERPURL,
+		DERPInsecure:      cfg.DERPInsecure,
+		STUNServers:       cfg.STUNServers,
+		ExcludeInterfaces: cfg.GetExcludeInterfaces(),
+		Logf:              log.Printf,
+		Verbose:           verbose,
 	})
 	if err != nil {
 		return err
@@ -198,10 +199,11 @@ func runControlled(ctx context.Context, cfg *config.Config, nodeKey, discoKey ke
 		DERPInsecure: cfg.DERPInsecure,
 		STUNServers:  cfg.STUNServers,
 		Engine: engine.Config{
-			ListenPort: cfg.ListenPort,
-			MTU:        cfg.MTU,
-			Logf:       log.Printf,
-			Verbose:    verbose,
+			ListenPort:        cfg.ListenPort,
+			MTU:               cfg.MTU,
+			ExcludeInterfaces: cfg.GetExcludeInterfaces(),
+			Logf:              log.Printf,
+			Verbose:           verbose,
 		},
 		NewEngine: func(ec engine.Config) (*engine.Engine, error) {
 			e, tnet, err := newEngine(cfg, ec)

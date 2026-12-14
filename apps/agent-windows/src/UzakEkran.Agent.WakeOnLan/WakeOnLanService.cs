@@ -65,9 +65,19 @@ public sealed class WakeOnLanService : IWakeOnLanService
                 return response;
             }
 
-            // Parse MAC address
-            var magicPacket = MagicPacket.FromMacString(macAddress);
-            var packetData = magicPacket.Data;
+            // A malformed MAC fails the same way every time: no attempts, no retries.
+            byte[] packetData;
+            try
+            {
+                packetData = MagicPacket.FromMacString(macAddress).Data;
+            }
+            catch (ArgumentException ex)
+            {
+                response.Success = false;
+                response.ErrorMessage = ex.Message;
+                _logger.LogWarning("Wake request for {NodeId} has an invalid MAC address {Mac}", request.TargetNodeId, macAddress);
+                return response;
+            }
 
             // Determine target endpoint
             var port = request.Port > 0 ? request.Port : _config.DefaultPort;
