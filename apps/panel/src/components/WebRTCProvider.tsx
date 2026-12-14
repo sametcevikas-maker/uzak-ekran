@@ -24,7 +24,7 @@ import { FileTransferEngine, fileSource, type TransferInfo } from '@/lib/filetra
 import { isFileProtocolMessage, type DirectoryListing } from '@/lib/filetransfer/protocol';
 import { parseUriList } from '@/lib/filetransfer/uriList';
 import { preferStereoOpus } from '@/lib/opusSdp';
-import { closeSocket, offerActionOnSignalingConnect } from '@/lib/signaling';
+import { closeSocket, normalizeRemoteCandidate, offerActionOnSignalingConnect } from '@/lib/signaling';
 
 /** Largest clipboard payload sent or accepted (matches the agent default). */
 const CLIPBOARD_MAX_BYTES = 16 * 1024 * 1024;
@@ -235,7 +235,7 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     const pendingCandidates: RTCIceCandidateInit[] = [];
     const addRemoteCandidate = async (candidate: RTCIceCandidateInit) => {
       try {
-        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        await pc.addIceCandidate(new RTCIceCandidate(normalizeRemoteCandidate(candidate)));
       } catch (error) {
         console.warn('Could not add ICE candidate from', computerId, error);
       }

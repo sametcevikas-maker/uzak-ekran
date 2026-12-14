@@ -1395,11 +1395,24 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
             Target = _peerId,
             Payload = JsonSerializer.SerializeToElement(new
             {
-                candidate = candidate.candidate,
+                candidate = ToBrowserCandidate(candidate.candidate),
                 sdpMid = candidate.sdpMid,
                 sdpMLineIndex = candidate.sdpMLineIndex
             })
         });
+
+    /// <summary>
+    /// SIPSorcery writes a candidate without the "candidate:" prefix ("2318853706 1 udp ...
+    /// typ host"); a browser refuses it ("Error processing ICE candidate"), which left a panel
+    /// outside this PC's LAN with none of its addresses.
+    /// </summary>
+    public static string ToBrowserCandidate(string candidate)
+    {
+        var trimmed = candidate.Trim();
+        return trimmed.Length == 0 || trimmed.StartsWith("candidate:", StringComparison.Ordinal)
+            ? trimmed
+            : "candidate:" + trimmed;
+    }
 
     /// <summary>
     /// Sends the candidates found while the description was being made, now that the other

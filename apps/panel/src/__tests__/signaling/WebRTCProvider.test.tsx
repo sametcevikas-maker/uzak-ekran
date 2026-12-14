@@ -2,7 +2,7 @@ import './textEncoding';
 import { act, render } from '@testing-library/react';
 import { io } from 'socket.io-client';
 import { WebRTCProvider, useWebRTC } from '@/components/WebRTCProvider';
-import { offerActionOnSignalingConnect } from '@/lib/signaling';
+import { normalizeRemoteCandidate, offerActionOnSignalingConnect } from '@/lib/signaling';
 import { useAppStore } from '@/store';
 import { FakeSocket } from './fakeSocket';
 
@@ -59,6 +59,9 @@ class FakePeerConnection {
   // Like Chrome: a candidate needs the remote description it belongs to.
   addIceCandidate = jest.fn(async (_candidate: RTCIceCandidateInit) => {
     if (!this.remoteDescription) throw new Error('InvalidStateError: The remote description was null');
+    if (_candidate.candidate && !_candidate.candidate.startsWith('candidate:')) {
+      throw new Error('OperationError: Error processing ICE candidate');
+    }
   });
   addTransceiver = jest.fn();
   createDataChannel = jest.fn((label: string) => new FakeDataChannel(label));
@@ -436,5 +439,35 @@ describe('WebRTCProvider ICE candidates', () => {
     act(() => socket.fire('ice-candidate', candidate('172.20.0.5')));
     await flush();
     expect(added(pc)).toEqual(['192.168.1.160', '100.79.207.62', '172.20.0.5']);
+  });
+
+  // Regression: SIPSorcery writes "2318853706 1 udp ... typ host" without "candidate:",
+  // Chrome refused it and the panel lost all of the agent's addresses.
+  it('adds the candidate: prefix the agent leaves out', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+
+    act(() =>
+      socket.fire('ice-candidate', {
+        type: 'ice-candidate',
+        peerId: COMPUTER,
+        payload: { candidate: '2318853706 1 udp 2113937663 100.79.207.62 54208 typ host generation 0', sdpMid: '0', sdpMLineIndex: 0 },
+      }));
+    await flush();
+
+    expect(pc.addIceCandidate).toHaveBeenCalledWith(expect.objectContaining({
+      candidate: 'candidate:2318853706 1 udp 2113937663 100.79.207.62 54208 typ host generation 0',
+    }));
+    expect(added(pc)).toEqual(['100.79.207.62']);
+  });
+});
+
+describe('normalizeRemoteCandidate', () => {
+  it('keeps a browser candidate and the end-of-candidates marker as they are', () => {
+    const browser = { candidate: 'candidate:1 1 udp 1 1.2.3.4 5 typ host', sdpMid: '0' };
+    expect(normalizeRemoteCandidate(browser)).toBe(browser);
+    const end = { candidate: '', sdpMid: '0' };
+    expect(normalizeRemoteCandidate(end)).toBe(end);
   });
 });
