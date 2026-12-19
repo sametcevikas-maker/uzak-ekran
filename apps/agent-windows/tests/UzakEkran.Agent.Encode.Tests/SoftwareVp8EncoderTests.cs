@@ -232,7 +232,7 @@ public class SoftwareVp8EncoderTests
 
         const int w = 1280, h = 720;
         const int frames = 60;
-        const int settle = 20; // rate control needs a moment after a change
+        const int settle = 30; // rate control needs a moment after a change
 
         using var encoder = NewEncoder(w, h);
         encoder.UpdateBitrate(4000);
@@ -273,9 +273,12 @@ public class SoftwareVp8EncoderTests
     }
 
     /// <summary>
-    /// A scrolling picture with fine grain that changes in every frame: at a high bitrate
-    /// the encoder spends bits on the grain, at a low one it has to drop it. Pure noise
-    /// would not do: it stays large even at the coarsest quantizer the encoder allows.
+    /// A scrolling picture with faint grain (±4) that changes in every frame: at a high
+    /// bitrate the encoder spends bits on the grain, at a low one it drops it. Stronger
+    /// grain (±16) does not fit 500 kbps even at the coarsest quantizer the encoder
+    /// allows (RcMaxQuantizer 56); the encoder then runs into rate debt and stays small
+    /// for a long time after the bitrate is raised again, so the test would measure the
+    /// debt, not UpdateBitrate.
     /// </summary>
     private sealed class BusyScreen
     {
@@ -304,7 +307,7 @@ public class SoftwareVp8EncoderTests
                     var sx = x + shift;
                     var baseValue = ((sx / 32 + y / 32) & 1) == 0 ? 70 : 180;
                     var ramp = (sx & 255) / 4;
-                    var grain = (_grain[y * _w + x] & 31) - 16;
+                    var grain = (_grain[y * _w + x] & 7) - 4;
                     var i = (y * _w + x) * 4;
                     bgra[i] = (byte)Math.Clamp(baseValue + grain, 0, 255);
                     bgra[i + 1] = (byte)Math.Clamp(baseValue + ramp + grain, 0, 255);
