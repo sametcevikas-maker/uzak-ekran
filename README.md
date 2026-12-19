@@ -182,7 +182,7 @@ Ayrıntılı görev tablosu ve kalan süre tahminleri [PROJE_YOL_HARITASI.md](PR
 - [x] Web Panel (Next.js + React + Tailwind)
 - [x] Docker Compose + CI (4 zorunlu kontrol, dal koruması)
 - [x] `meshctl` CLI: `status`, `ping`, `metrics` (`apps/meshd/cmd/meshctl`; login/yönetim komutları yok)
-- [ ] Kalıcı depolama (node kaydı şu an bellekte)
+- [x] Kalıcı depolama: node kaydı, panel etiketleri ve panelden kaydedilen politika SQLite'ta ([ADR-005](docs/adr/005-control-plane-kalici-depolama.md)); mesh durumu ayrı JSON dosyasında
 
 ### 🟡 Faz 1: Core Mesh VPN (plan: Hafta 3-5 · gerçek: 10-12 Ara 2026)
 Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wireguard-go.

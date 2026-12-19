@@ -169,9 +169,15 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 3. **Bağlanmamış Faz 5 parçaları.** Çoklu monitör yakalayıcının kareleri akışa gitmiyor; Wake-on-LAN
    ve yazıcı servisini panelden ya da control plane'den tetikleyen bir yol yok. Paketli
    ajanda ffmpeg yok, bu yüzden oturum kaydı hata veriyor (saha testinde görüldü).
-4. **Control plane durumu bellekte.** Node kaydı ve kullanıcılar bellekte tutuluyor;
-   docker-compose'daki PostgreSQL ve Redis henüz kullanılmıyor. Yalnız mesh adres ve
-   anahtar eşlemeleri `mesh.state_file` ile diske yazılıyor.
+4. **Control plane durumu.** `storage.path` ayarlıysa düğüm kaydı (kimlik, açık anahtar, panel
+   etiketleri) ve panelden kaydedilen politika bir SQLite dosyasında kalıyor
+   ([ADR-005](docs/adr/005-control-plane-kalici-depolama.md),
+   [KALICI_DEPOLAMA.md](docs/KALICI_DEPOLAMA.md)); ayarlı değilse hepsi bellekte ve her
+   yeniden başlatmada kayboluyor. Kullanıcılar config'ten okunuyor. Mesh adres ve anahtar
+   eşlemeleri hâlâ ayrı bir JSON dosyasında (`mesh.state_file`). docker-compose'daki
+   PostgreSQL ve Redis kullanılmıyor. Canlı sunucuda `storage.path` henüz açık değil (yeni
+   control plane imajına geçince açılır). Panelden silinen ama çalışan ajan kendini yeniden
+   kaydediyor (iptal listesi yok).
 5. **Git geçmişinde özel anahtar.** `apps/deploy-single/appsettings.json` içindeki gerçek ajan
    özel anahtarı PR #36'da depodan çıkarıldı (yerine anahtarsız `appsettings.example.json`),
    ama depo herkese açık ve anahtar geçmişte duruyor: ele geçmiş sayılmalı. Bu anahtarı
@@ -201,7 +207,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18); yeni düğüme yönetici onayı ve "boş
    ACL = reddet" eklendi. Sıradakiler: tek kullanımlık/süreli kayıt anahtarı, mesh üzerinden hız
    ölçümü ve hotspot'taki ping kaybının sebebi, ağ değişimindeki ~6 sn kesintiyi kısaltmak.
-6. **Kalıcı depolama:** control plane node kaydını PostgreSQL'e taşı.
+6. **Kalıcı depolama** (ADR-005): kod hazır, canlı sunucuya geçiş kullanıcı onayıyla. Ardından
+   tek kullanımlık/süreli kayıt anahtarı ve iptal listesi yapılabilir (düğüm kimliği ↔ açık
+   anahtar bağı artık yeniden başlatmada silinmiyor). Mesh durumunu da SQLite'a taşımak isteğe bağlı.
 7. **Ajan güncellemesi:** ajanlar şimdilik elle güncelleniyor (`kur.ps1 -Kaynak <yeni paket>`);
    otomatik güncelleme Faz 6'da.
 
@@ -295,7 +303,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 | **0.1** | Monorepo kurulumu (Turborepo/Nx) | `apps/agent`, `apps/control-plane`, `apps/panel`, `packages/*` | ✅ npm workspaces + Turborepo |
 | **0.2** | WireGuard userspace entegrasyonu (`wireguard-go` / `boringtun`) | `packages/wireguard/` - cross-platform wrapper | ✅ `apps/meshd`: resmi wireguard-go (ADR-004); eski C# taslağı `taslak/`'ta |
 | **0.3** | DERP relay sunucusu (Go) | `apps/derp/` - Tailscale DERP kompatible | ✅ Gerçek röle + STUN, anahtar kanıtlı istemci, control plane doğrulaması, testli (Tailscale ile tel uyumu hedeflenmedi) |
-| **0.4** | Control plane API (gRPC + REST) | Node registry, auth, ACL, key distribution | ✅ REST + gRPC, JWT, kullanıcı girişi, imzalı ajan kaydı (kayıtlar bellekte) |
+| **0.4** | Control plane API (gRPC + REST) | Node registry, auth, ACL, key distribution | ✅ REST + gRPC, JWT, kullanıcı girişi, imzalı ajan kaydı (kayıtlar `storage.path` ile SQLite'ta) |
 | **0.5** | CLI araçları: `meshctl` (node yönetimi, debug) | Kurulum, login, status, diag komutları | 🟡 `meshctl status/ping/metrics/version` (Go, meshd'nin yerel API'si üzerinden); login ve node yönetimi yok |
 | **0.6** | Temel güvenlik: Ed25519 node keys, Noise_IK handshake | Mutual auth, forward secrecy | 🟡 ECDSA P-256 node anahtarı + imzalı kayıt + JWT; Noise_IK kodu ağda kullanılmıyor |
 

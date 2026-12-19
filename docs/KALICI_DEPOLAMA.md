@@ -1,0 +1,83 @@
+# Control plane kalıcı depolama
+
+Control plane durumunu bir SQLite dosyasında tutar ([ADR-005](adr/005-control-plane-kalici-depolama.md)).
+Ek servis gerekmez.
+
+## Ne saklanır, ne saklanmaz
+
+| Saklanır | Nerede |
+|----------|--------|
+| Düğüm kaydı: kimlik, açık anahtar, ad, ana makine adı, işletim sistemi, sürüm, **panelden verilen etiketler**, yetenekler, son görülme | `nodes` tablosu |
+| Panelden kaydedilen politika (ACL kuralları, `tag_owners`, subnet router, exit node) | `settings` tablosu, `policy` anahtarı |
+
+| Saklanmaz | Neden |
+|-----------|-------|
+| Kullanıcılar, JWT sırrı, kayıt anahtarı | config.yaml / ortam değişkenleri |
+| Mesh adresleri, düğüm anahtarları, mesh onayları | `mesh.state_file` (kendi JSON dosyası; değişmedi) |
+| Çevrim içi durumu, uç noktalar | geçici; ajan bağlanınca yeniden dolar |
+
+Açılışta kayıtlı düğümlerin hepsi **çevrim dışı** yüklenir, ajan bağlanınca çevrim içi olur.
+Kayıt defteri artık yeniden başlatmada boşalmadığı için bir düğüm kimliği hep ilk kaydolduğu
+açık anahtarla birlikte bilinir: aynı kimlikle başka anahtar ya da imzasız kayıt reddedilir
+(`node_id_taken`, `signature_required`), mesh onayları da yeniden başlatmadan sonra düşmez.
+
+## Ayar
+
+```yaml
+storage:
+  path: "/app/data/uzek.db"   # Docker config'inde böyle; geliştirmede "data/uzek.db"
+```
+
+`UZEK_DB_PATH` aynı ayarı ortamdan verir ve config'i ezer. **Boş bırakılırsa** eski davranış:
+her şey bellekte, açılışta uyarı yazılır, yeniden başlatmada kaybolur.
+
+Docker'da dosya `control-plane-data` biriminde (`/app/data`), `mesh-state.json` ile yan yana.
+Dosya yalnız sahibinin okuyacağı kiple (0600) açılır.
+
+Açılış logu hangi kaynağın kullanıldığını söyler:
+
+```
+Database ready  path=/app/data/uzek.db nodes=3 policy_from=config.yaml
+```
+
+## Politika önceliği
+
+`policy.default_acl` (config.yaml) yalnız **ilk değerdir**. Panelden (ya da `PUT /api/v1/policy`
+ile) bir kez politika kaydedilince o değer veritabanına yazılır ve sonraki açılışlarda
+**config.yaml'daki politika bölümü yok sayılır** (`policy_from=database ...`). Config'e
+dönmek için control plane'i durdurup kayıtlı politikayı silin, sonra yeniden başlatın:
+
+```bash
+docker compose stop control-plane
+docker compose run --rm control-plane -config /app/config.yaml -reset-saved-policy
+docker compose start control-plane
+```
+
+Veritabanındaki politika kaydedildiğinde geçerliydi ama sonra kurallar sıkılaştıysa (doğrulama
+başarısız olursa) kullanılmaz: control plane config.yaml'daki politikayla açılır ve nedenini loga
+yazar. Kaydedilemeyen bir politika uygulanmaz, panele hata döner.
+
+## Yedek ve geri yükleme
+
+SQLite WAL kipinde çalışır ve imajda `sqlite3` yok; en basit yol control plane'i kısa süre
+durdurup birimdeki dosyaları kopyalamaktır (`uzek.db`, varsa `uzek.db-wal` ve `uzek.db-shm`
+birlikte):
+
+```bash
+docker compose stop control-plane
+docker run --rm -v docker_control-plane-data:/data -v "$PWD":/yedek alpine \
+  sh -c 'cp /data/uzek.db* /yedek/'
+docker compose start control-plane
+```
+
+(Birim adındaki önek compose proje adına bağlıdır; `docker volume ls` ile bakın.) Geri yüklemek
+için aynı komutun tersi. Dosya silinirse hiçbir şey bozulmaz: control plane boş bir veritabanıyla
+açılır, ajanlar yeniden kaydolur (kayıt anahtarı gerekir), panel etiketleri ve panelden kaydedilen
+politika gider.
+
+## Sürüm ve geri alma
+
+Şema sürümü dosyanın içinde (`PRAGMA user_version`). Yeni bir control plane eski dosyayı kendisi
+yükseltir. **Eski** bir control plane sürümü daha yeni şemalı dosyayı açmaz
+(`database schema is newer than this control plane`); geri dönmek gerekirse yükseltmeden önce
+alınmış yedeği geri koyun ya da `storage.path`'i boşaltıp bellek kipinde açın.
