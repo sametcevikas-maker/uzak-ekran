@@ -129,7 +129,13 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    oranına bakıyor (RTT, REMB ve transport-cc kullanılmıyor). VP8 kodlayıcı bit hızı düşüşüne
    yavaş ve eksik uyuyor: Windows CI'daki testte (720p, 30 fps) 4000'den 500 kbps'ye inince
    1,5 sn sonra hâlâ ~2,2 Mbps üretiyordu (`BitrateChange_ActuallyChangesOutputSize` yalnız
-   yönü denetliyor; nedeni araştırılmadı, `RcMaxQuantizer` ve tampon şüpheli). Panel sayfası
+   yönü denetliyor). Linux'ta libvpx 1.14 ile aynı ayarlar ([deney](docs/deneyler/vp8-bit-hizi.c),
+   simüle saat) bunu yeniden üretmedi: gürültülü gri içerikte hedef 0,5 sn içinde izleniyor
+   (4000 → ~530 kbps, geri 4000'e ~1 sn). Ekran benzeri içerikte (160x120'lik rastgele bir bölge
+   her karede değişiyor) çıktı 500 kbps hedefte 1,2 Mbps'de kalıyor: tavan nicemleyici
+   (`RcMaxQuantizer` 56; 63'te 0,9 Mbps) sıkıştırılamaz içeriği hedefin altına indirmiyor.
+   Buna göre tampon ayarı (500/600/1000 ms) suçlu görünmüyor; CI'daki fark Windows'taki libvpx
+   sürümünden ya da gerçek zamanlı pts'ten gelebilir, doğrulanmadı. Panel sayfası
    yenilenince ajan yeni oturumu kuramıyordu; PR #21 ile giderildi (yeni offer'da yeni
    `RTCPeerConnection`). Diğer PC'de (Celeron J4125) 1080p30 yazılım VP8 işlemciyi %100'e
    dayıyor; 720p seçeneği (PR #26) ve PR #35 ayarları hafifletti, donanım kodlayıcı hâlâ
