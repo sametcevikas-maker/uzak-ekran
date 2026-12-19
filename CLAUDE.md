@@ -12,7 +12,7 @@ apps/
 │   ├── src/
 │   │   ├── UzakEkran.Agent/           # Ana entry point, FirstRunWizard, SendTo (Explorer "Gönder")
 │   │   ├── UzakEkran.Agent.Capture/   # WGC (Windows Graphics Capture), çoklu monitör, WASAPI ses
-│   │   ├── UzakEkran.Agent.Encode/    # VP8 (libvpx) + H.264 (MediaFoundation, yazılmadı), Opus ses, ABR
+│   │   ├── UzakEkran.Agent.Encode/    # VP8 (libvpx) + H.264 (MediaFoundation MFT, donanım önce), Opus ses, ABR
 │   │   ├── UzakEkran.Agent.Input/     # SendInput + Clipboard/ (pano senkronu)
 │   │   ├── UzakEkran.Agent.Network/   # WebRTC (SIPSorcery), ControlPlaneAuthClient
 │   │   ├── UzakEkran.Agent.Synergy/   # KVM: kenar geçişi, imleç aktarımı, düzen, kısayol
@@ -73,7 +73,7 @@ infra/
 
 ### Windows Agent
 - **Capture**: Windows.Graphics.Capture (WGC) + SharpDX/Direct3D11
-- **Encode**: VP8 (libvpx, SIPSorceryMedia.Encoders'ın `vpxmd.dll`'i üzerinden kendi ayarlarımızla) çalışıyor; MediaFoundation H.264 (HW) henüz yazılmadı (`IsAvailable` false, fabrika VP8'e düşer)
+- **Encode**: VP8 (libvpx, SIPSorceryMedia.Encoders'ın `vpxmd.dll`'i üzerinden kendi ayarlarımızla) çalışıyor; MediaFoundation H.264 MFT (donanım: QSV/NVENC/AMF; ajan açılışta dener, olmazsa ya da tarayıcı istemezse VP8). `MediaFoundation/` ham COM vtable çağrıları (SharpDX'in ProcessOutput'u MFT'nin ayırdığı örneği döndürmüyor)
 - **Network**: SIPSorcery (WebRTC: ICE/DTLS/SRTP/SCTP)
 - **Input**: SendInput / Interception driver
 - **Config**: JSON (appsettings.json) + Command line args

@@ -14,7 +14,7 @@ tarihler ve kalan süre tahminleri için:
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
 | 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı var, tek kullanımlık kayıt anahtarı yok | 1-2 gün (+ Mac'te deneme) |
-| 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12-19 Ara düzeltmeler) | 🟡 Windows, VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); H.264 donanım yok, ABR sahada denenmedi | ~1 hafta |
+| 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12-19 Ara düzeltmeler) | 🟡 Windows, VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); H.264 donanım kodlayıcı PR #38'de, ABR sahada denenmedi | ~1 hafta |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | 5 Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan kodu; 13 Ara ses bağlandı) | 🟡 Kısmi (ses sahada doğrulandı) | 3-5 hafta |
@@ -34,8 +34,9 @@ kalan iş yaklaşık **10-14 hafta** olarak tahmin ediliyor.
 > fare/klavye ve donma hataları düzeltildi (PR #17, #19, #20, #21). Uzak PC'nin sesi de
 > panele geliyor (PR #29). Ajan 13-19 Aralık'ta Tailscale üzerinden 3 PC'lik düzene geçirildi;
 > evin dışından bağlanmayı engelleyen dört hata giderildi (PR #28, #32, #34). Alıcının RTCP
-> kayıp raporlarıyla çalışan bit hızı denetimi PR #36'da bağlanıyor. MediaFoundation H.264
-> donanım kodlayıcısı henüz yok. Ayrıntı: [Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
+> kayıp raporlarıyla çalışan bit hızı denetimi PR #36'da bağlandı. PR #38 Media Foundation
+> H.264 donanım kodlayıcısını ekliyor (donanım yoksa ya da tarayıcı istemezse VP8); gerçek
+> Intel donanımında henüz denenmedi. Ayrıntı: [Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
 
 ## 🎯 Proje Vizyonu
 
@@ -227,7 +228,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] macOS: ScreenCaptureKit (Swift iskeleti var)
 - [x] Encoder Pipeline: VP8 (libvpx, yazılım)
 - [x] Kayıp tabanlı ABR: alıcının RTCP raporları bit hızı denetleyicisine bağlı (PR #36; sahada denenmedi)
-- [ ] Encoder Pipeline: H.264 donanım (MediaFoundation)
+- [ ] Encoder Pipeline: H.264 donanım (MediaFoundation) — PR #38'de yazıldı, sahada denenmedi
 - [x] WebRTC Integration (SIPSorcery + tarayıcı WebRTC, DataChannel'lar; PLI/FIR ile anahtar kare isteği)
 - [x] Input Injection: Windows SendInput (Unicode dahil; panelden mutlak fare konumu, sağ/orta tık, özel tuşlar)
 - [x] Web Client Panel (giriş, bilgisayar listesi, bağlantı penceresi)

@@ -54,7 +54,10 @@
   ajanın yeniden bağlanamaması (PR #17), panelin Socket.IO bağlantı sızıntısı (PR #19),
   fare/klavye eşlemesi ve kayıptan sonra görüntü donması (PR #20) düzeltildi. Panel sayfası
   yenilenince ajan artık yeni oturumu kuruyor (PR #21). Alıcının RTCP kayıp raporları ve ABR
-  döngüsü PR #36'da bağlanıyor. MediaFoundation H.264 donanım kodlayıcısı henüz yazılmadı
+  döngüsü PR #36'da bağlandı. PR #38 Media Foundation H.264 kodlayıcısını ekliyor: ajan
+  donanım kodlayıcısı (Intel QSV, NVENC, AMF) bulursa H.264 sunar, tarayıcı H.264 istemezse ya
+  da donanım yoksa VP8'e döner. Konteynerde Chromium'a H.264 akışı ve Windows CI'da Microsoft
+  yazılım kodlayıcısıyla kodla/çöz doğrulandı; gerçek Intel donanımında henüz denenmedi
   ([Bilinen sorunlar](#bilinen-sorunlar)).
 
 ### Durum işaretleri
@@ -72,7 +75,7 @@
 |-----|----------|-------------|-------|-------------------|
 | **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
 | **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme PR #13-#16; saha testi PR #18) | 🟡 Windows ve Linux'ta uçtan uca ve paketli, iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı ve boş ACL=reddet var; tek kullanımlık kayıt anahtarı yok, macOS denenmedi | 1-2 gün (+ Mac'te deneme) |
-| **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 ve panelden uçtan uca test düzeltmeleri, PR #12, #17, #19, #20, #21; 13-19 Ara 3 PC'de günlük kullanım düzeltmeleri, PR #26-#35) | 🟡 Windows, VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); H.264 donanım yok, ABR sahada denenmedi | ~1 hafta (Windows) |
+| **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 ve panelden uçtan uca test düzeltmeleri, PR #12, #17, #19, #20, #21; 13-19 Ara 3 PC'de günlük kullanım düzeltmeleri, PR #26-#35) | 🟡 Windows, VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); H.264 donanım kodlayıcı PR #38'de (sahada denenmedi), ABR sahada denenmedi | ~1 hafta (Windows) |
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod; 13 Ara ses panele bağlandı) | 🟡 Kısmi (ses bağlı ve sahada doğrulandı) | 3-5 hafta |
@@ -116,11 +119,16 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ### Bilinen sorunlar
 
-1. **Video: H.264 donanım kodlayıcısı yok, ABR sahada denenmedi.** 10 Aralık'taki `a0a31f6`
+1. **Video: H.264 donanım kodlayıcısı sahada denenmedi, ABR sahada denenmedi.** 10 Aralık'taki `a0a31f6`
    ile gelen sahte kodlayıcılar 12 Aralık'ta (PR #12) düzeltildi: `SoftwareVp8Encoder`
    libvpx ile gerçek VP8 kodluyor (ekran içeriği modu, CBR, panelden PLI/FIR gelince
-   anahtar kare). `MediaFoundationH264Encoder` hâlâ yazılmadı; `IsAvailable` false döner
-   ve fabrika VP8'e düşer, ajan yalnızca VP8 sunar. ABR: PR #31 denetleyiciyi düzeltti
+   anahtar kare). PR #38 ile `MediaFoundationH264Encoder` gerçek: Media Foundation H.264
+   MFT'si (donanım önce; Microsoft yazılım kodlayıcısı yalnız `AllowSoftwareH264` ile),
+   düşük gecikme, CBR, B karesiz, baseline profil. Ajan başlarken kısa bir deneme kodlaması
+   yapar; geçerse SDP'de H.264 (packetization-mode=1) ve VP8 sunar, tarayıcının teklifinde
+   önce gelen ve bizde çalışan kodlayıcı seçilir. Kodlayıcı üst üste 3 kez hata verirse sonraki
+   panel oturumu VP8'e döner. Gerçek Intel QSV'de (aszyhome) denenmedi; donanım MFT'sinin
+   eşzamansız (async) yolu yalnız kodla incelendi, CI'da donanım yok. ABR: PR #31 denetleyiciyi düzeltti
    (geri bildirim yokken bit hızı ayardaki değerde kalır; önceden her oturumda ~16 sn'de
    30 Mbps'ye tırmanıyordu). PR #36'da iki eksik daha giderildi: `_isConnected` hiç `true`
    olmadığı için ABR döngüsü kodlayıcıya hiçbir zaman bit hızı vermiyordu, ve alıcının RTCP
@@ -189,9 +197,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 ### 🎯 Sıradaki adımlar (öncelik sırasıyla)
 
 1. **Video** (Faz 2.5): VP8 yolu çalışıyor, panelden uçtan uca ve evin dışından denendi. Sırada
-   PR #36'daki ABR bağlantısını zayıf ağda sahada izlemek (kayıp altında bit hızı düşüyor mu,
-   kayıp bitince geri çıkıyor mu), VP8'in bit hızı düşüşüne yavaş uymasının nedeni, ardından
-   MediaFoundation H.264 (NVENC/QSV/AMF, 3-5 gün; zayıf işlemcide yazılım VP8 yetmiyor).
+   PR #38'deki H.264 donanım kodlayıcısını aszyhome'da (Intel UHD 600) denemek (işlemci
+   yükü, fps, ilk dakikadaki donmalar), PR #36'daki ABR bağlantısını zayıf ağda sahada
+   izlemek ve VP8'in bit hızı düşüşüne yavaş uymasının nedeni.
 2. **Saha testi:** görüntü, ses ve girdi 2-3 PC'de denendi; sırada pano, dosya transferi, KVM,
    "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi) ve üçüncü PC'nin kurulumu.
 3. **Faz 5 parçalarını bağla:** çoklu monitör akışı ve panelde monitör seçimi (3-5 gün),
@@ -266,7 +274,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 | WebRTC | `webrtc-rs` / `gstreamer-webrtc` | Ajanda **SIPSorcery**, panelde tarayıcının kendi WebRTC'si |
 | Sinyal | WebSocket + Noise | Panel **Socket.IO v4**, ajan `/api/v1/ws` (WebSocket) |
 | Kimlik doğrulama | Ed25519 + Noise_IK | Kullanıcı girişi (bcrypt) + **JWT**; ajan kaydı **ECDSA P-256** imzalı |
-| Video | VP9/AV1 donanım | VP8 (libvpx, yazılım) çalışıyor; hedef H.264 (MediaFoundation) henüz yok |
+| Video | VP9/AV1 donanım | VP8 (libvpx, yazılım) çalışıyor; H.264 (MediaFoundation, donanım) PR #38'de, sahada denenmedi |
 | Dosya bütünlüğü | BLAKE3 | **BLAKE3** (protokol v2, ajan ve panelde yönetilen kod) |
 | Synergy | Rust `synergy-proto` crate | C# `UzakEkran.Agent.Synergy` + TS `packages/synergy` |
 | Paketleme | `.msi`, `.deb`, `.rpm`, `.pkg` | Windows için tek dosya, self-contained EXE |
@@ -349,7 +357,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 
 ---
 
-### FAZ 2: Remote Desktop Core — 🟡 Windows'ta var, VP8 çalışıyor, H.264 donanım yok
+### FAZ 2: Remote Desktop Core — 🟡 Windows'ta var, VP8 çalışıyor, H.264 donanım PR #38'de
 
 **İlk plan:** Hafta 6-10 · **Gerçekleşen:** 1-7 Aralık 2026 (yakalama, WebRTC, girdi, panel); 10 Aralık'ta kodlayıcı taslak sınıflarla değiştirildi, 12 Aralık'ta gerçek VP8 geri bağlandı (PR #12); 13-19 Aralık'ta 3 PC'de günlük kullanımda çıkan bağlantı ve takılma sorunları düzeltildi (PR #21, #26-#28, #32, #34, #35) · **Kalan:** ~1 hafta (Windows), Linux/macOS ajanları ayrıca 4-6 hafta
 
@@ -359,7 +367,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **2.2** | Windows: **WGC Capture** + Dirty region tracking | Windows | `capture-wgc` crate, cursor capture | ✅ `WgcCapturer` (SharpDX/D3D11) |
 | **2.3** | Linux: **PipeWire ScreenCast** + DMA-BUF zero-copy | Linux | `capture-pipewire` crate, portal permission flow | ⬜ |
 | **2.4** | macOS: **ScreenCaptureKit** + IOSurface zero-copy | macOS | `capture-sck` crate, permission helper app | 🧱 `apps/agent-macos` Swift iskeleti |
-| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🟡 VP8 (libvpx) gerçek kodluyor; H.264 (MediaFoundation) yazılmadı; `BitrateController` alıcının RTCP kayıp raporunu alıp kodlayıcıya bit hızı veriyor (PR #36, sahada denenmedi) |
+| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🟡 VP8 (libvpx) gerçek kodluyor; H.264 (MediaFoundation MFT, donanım önce) PR #38'de, VP8'e geri dönüşlü; `BitrateController` alıcının RTCP kayıp raporunu alıp kodlayıcıya bit hızı veriyor (PR #36, sahada denenmedi) |
 | **2.6** | **WebRTC Integration**: `webrtc-rs` / `gstreamer-webrtc` | All | DataChannel (input, file, clipboard), MediaStream (video) | ✅ SIPSorcery + tarayıcı WebRTC; girdi, dosya, pano, KVM kanalları |
 | **2.7** | **Input Injection Abstraction** | All | `InputInject` trait + platform impl | ✅ `IInputInjection` |
 | **2.8** | Windows: `SendInput` + Virtual Keyboard (Türkçe char support) | Windows | High-DPI aware, IME composition | ✅ `SendInput` + Unicode karakter girişi |
@@ -377,7 +385,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **CPU usage (host)** | < 5% | < 10% | < 15% |
 | **GPU encode latency** | < 5ms | < 8ms | < 12ms |
 
-**Kalan (Windows):** ~~VP8 (libvpx) yolunu geri bağlama~~ (12 Ara, PR #12), ~~yeniden bağlanma~~ (PR #21), ~~ABR bağlama~~ (PR #36, sahada izlenecek), MediaFoundation H.264 donanım kodlayıcı (3-5 gün), uçtan uca gecikme ölçümü ve ayar (2-3 gün).
+**Kalan (Windows):** ~~VP8 (libvpx) yolunu geri bağlama~~ (12 Ara, PR #12), ~~yeniden bağlanma~~ (PR #21), ~~ABR bağlama~~ (PR #36, sahada izlenecek), ~~MediaFoundation H.264 donanım kodlayıcı~~ (PR #38, sahada denenecek), uçtan uca gecikme ölçümü ve ayar (2-3 gün).
 
 ---
 

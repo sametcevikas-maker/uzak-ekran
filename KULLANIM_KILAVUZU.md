@@ -3,8 +3,9 @@
 > **Uzak Masaüstü Erişim ve Kontrol Çözümü**  
 > Geliştirme sürümü | Son güncelleme: 12 Aralık 2026
 
-> ℹ️ **Video (12 Aralık 2026):** ajan görüntüyü libvpx ile VP8 olarak kodluyor.
-> H.264 donanım kodlayıcısı henüz yok. Açık işler:
+> ℹ️ **Video (20 Aralık 2026):** ajan, ekran kartının H.264 donanım kodlayıcısı (Intel QSV,
+> NVIDIA NVENC, AMD AMF) varsa görüntüyü H.264 olarak, yoksa libvpx ile VP8 olarak kodluyor
+> (H.264: PR #38, sahada henüz denenmedi). Açık işler:
 > [Proje Yol Haritası](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
 
 ---
@@ -32,7 +33,7 @@
 
 | Özellik | Açıklama |
 |---------|----------|
-| 🎥 **Ekran Görüntüleme** | WebRTC video akışı (VP8/libvpx; H.264 donanım kodlayıcı henüz yok) |
+| 🎥 **Ekran Görüntüleme** | WebRTC video akışı (H.264 donanım kodlayıcı varsa H.264, yoksa VP8/libvpx) |
 | ⌨️ **Klavye/Fare Kontrolü** | Tam fare, klavye ve metin girişi desteği |
 | 📁 **Dosya Aktarımı** | Kaldığı yerden devam eden, BLAKE3 doğrulamalı transfer; uzak dosya gezgini, Explorer "Gönder" menüsü |
 | 📋 **Ortak Pano** | Metin, HTML, RTF ve görsel; ajandan kopyalanan dosyalar panelde liste olarak |
@@ -282,6 +283,9 @@ npx next start -p 3001
 | `IceIncludeAllInterfaces` | Görüntü bağlantısı için tüm ağ arayüzlerinin (Tailscale, ikinci Wi-Fi, Ethernet) adreslerini sun. `false`: yalnız varsayılan yoldaki arayüz | `true` |
 | `FrameRate` | Video FPS (1-60) | 30 |
 | `Quality` | VP8 kalite (1-100) | 80 |
+| `PreferredCodec` (`Network`) | `h264`: donanım H.264 kodlayıcısı varsa onu kullan (tarayıcı istemezse VP8). `vp8`: her zaman VP8 | `h264` |
+| `EnableHardwareEncoding` (`Network`) | `false`: H.264 donanım kodlayıcısını hiç deneme | `true` |
+| `AllowSoftwareH264` (`Network`) | Donanım yoksa Microsoft'un yazılım H.264 kodlayıcısını kullan (zayıf işlemcide VP8'den hızlı değil, deneme amaçlı) | `false` |
 
 ### Anahtar Üretimi (Manuel Gerekirse)
 
