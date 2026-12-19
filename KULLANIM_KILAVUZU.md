@@ -465,6 +465,7 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 | `WebSocket connection failed` | Sunucuya ulaşılamıyor | Control plane URL/port (8080), firewall, Tailscale IP |
 | `ICE connection failed` | NAT traversal başarısız | TURN sunucusu ekleyin, `relay` modu deneyin |
 | Cihaz panelde çevrim içi ama ekran gelmiyor, ~15 sn sonra kopuyor (ajan logunda `WebRTC connection state: failed`) | Panelin açıldığı PC ajana yalnız Tailscale ya da başka bir ağ üzerinden ulaşabiliyor (ör. aynı modemde ama istemci yalıtımlı ayrı Wi-Fi ağları) ve ajan yalnız varsayılan ağ arayüzünün adresini sunuyor | `IceIncludeAllInterfaces` açık olmalı (varsayılan `true`); bu ayardan önceki ajanı güncelleyin. Geçici çözüm: iki PC'yi aynı Wi-Fi'a bağlayın |
+| Cihaz panelde çevrim içi ama bağlantı "Bağlanıyor..."da kalıyor; ajan logunda isteğe dair hiçbir satır yok, daha önce `Signaling connection lost` ve `Signaling loop ended` var | Eski ajan, sunucuyla bağlantısı kopup yeniden kurulunca gelen mesajları okumayı bırakıyordu: kendini çevrim içi bildirir ama teklifleri görmez | Ajanı yeniden başlatın (`kur.cmd -Durdur`, sonra `-Baslat`) ve bu düzeltmeyi içeren sürüme güncelleyin |
 | `Authentication failed` | JWT/anahtar uyuşmazlığı | Private/Public key eşleşmesini, ECDSA P-256 formatını kontrol edin |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
 | `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |

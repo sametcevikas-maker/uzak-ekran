@@ -1,0 +1,269 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using UzakEkran.Agent.Core.Abstractions;
+using UzakEkran.Agent.Core.Models;
+using UzakEkran.Agent.Network;
+using Xunit;
+
+namespace UzakEkran.Agent.Tests;
+
+/// <summary>
+/// The agent's signaling socket against a local WebSocket server that plays the control plane.
+/// </summary>
+public class SignalingReconnectTests
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// Regression (18 Dec 2026): the control plane dropped the agent's socket, the agent
+    /// connected again and stayed "online" in the panel, but nothing read the new socket.
+    /// Every offer from the panel went unanswered until the agent was restarted.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AfterTheServerDropsTheSocket_TheAgentStillAnswers(bool closeFrame)
+    {
+        using var server = new SignalingServer();
+        var client = CreateClient();
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+
+            using (var first = await accepted)
+            {
+                await first.ReceiveAsync("join");
+                await first.SendAsync("""{"type":"ping","peerId":"server"}""");
+                await first.ReceiveAsync("pong");
+
+                if (closeFrame)
+                {
+                    await first.CloseAsync();
+                }
+                else
+                {
+                    first.Drop();
+                }
+            }
+
+            // In the field the agent was back after 5 s. Until the server answers, the new
+            // socket is not connected, so the old socket's reader stops and only the code
+            // that reconnects can start a new one.
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            using var second = await server.AcceptAsync();
+            await second.ReceiveAsync("join");
+            await second.SendAsync("""{"type":"ping","peerId":"server"}""");
+            var pong = await second.ReceiveAsync("pong");
+            Assert.Equal("test-node", pong.GetProperty("peerId").GetString());
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AMessageLargerThanTheReadBuffer_IsReadWhole()
+    {
+        using var server = new SignalingServer();
+        var client = CreateClient();
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            await connection.ReceiveAsync("join");
+
+            // An offer with every codec Chrome supports passes 8 KB.
+            var padding = new string('a', 20_000);
+            await connection.SendAsync(JsonSerializer.Serialize(new { type = "ping", peerId = "server", payload = new { pad = padding } }));
+
+            await connection.ReceiveAsync("pong");
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    private static WebRtcClient CreateClient()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var agent = new AgentConfig
+        {
+            NodeId = "test-node",
+            ControlPlaneUrl = "http://control-plane.test",
+            PrivateKey = Convert.ToBase64String(key.ExportECPrivateKey()),
+        };
+        var auth = new ControlPlaneAuthClient(agent, new HttpClient(new TokenIssuer()), NullLogger.Instance);
+
+        return new WebRtcClient(
+            NullLogger<WebRtcClient>.Instance,
+            Options.Create(new NetworkConfig { StunServers = string.Empty }),
+            new NoCapture(),
+            DispatchProxy.Create<IInputInjection, NoInput>(),
+            new HttpClient(),
+            authClient: auth);
+    }
+
+    /// <summary>A WebSocket server on loopback that accepts the agent like /api/v1/ws does.</summary>
+    private sealed class SignalingServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+
+        public SignalingServer() => _listener.Start();
+
+        public string Url => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
+
+        public async Task<PanelSide> AcceptAsync()
+        {
+            using var cts = new CancellationTokenSource(Timeout);
+            var tcp = await _listener.AcceptTcpClientAsync(cts.Token);
+            var stream = tcp.GetStream();
+
+            var request = await ReadRequestHeadAsync(stream, cts.Token);
+            var lines = request.Split("\r\n");
+            Assert.StartsWith("GET /api/v1/ws?token=", lines[0]);
+            var key = lines
+                .Select(line => line.Split(':', 2))
+                .Single(parts => parts.Length == 2 && parts[0].Trim().Equals("Sec-WebSocket-Key", StringComparison.OrdinalIgnoreCase))[1]
+                .Trim();
+            var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+            var response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                           $"Sec-WebSocket-Accept: {accept}\r\n\r\n";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(response), cts.Token);
+
+            var socket = WebSocket.CreateFromStream(stream, new WebSocketCreationOptions { IsServer = true });
+            return new PanelSide(tcp, socket);
+        }
+
+        private static async Task<string> ReadRequestHeadAsync(Stream stream, CancellationToken cancellationToken)
+        {
+            var head = new List<byte>();
+            var one = new byte[1];
+            while (head.Count < 4 || head[^4] != '\r' || head[^3] != '\n' || head[^2] != '\r' || head[^1] != '\n')
+            {
+                if (await stream.ReadAsync(one, cancellationToken) == 0)
+                {
+                    throw new IOException("connection closed during the handshake");
+                }
+                head.Add(one[0]);
+            }
+            return Encoding.ASCII.GetString(head.ToArray());
+        }
+
+        public void Dispose() => _listener.Stop();
+    }
+
+    /// <summary>The control plane's end of one agent socket.</summary>
+    private sealed class PanelSide : IDisposable
+    {
+        private readonly TcpClient _tcp;
+        private readonly WebSocket _socket;
+
+        public PanelSide(TcpClient tcp, WebSocket socket)
+        {
+            _tcp = tcp;
+            _socket = socket;
+        }
+
+        public async Task SendAsync(string json)
+        {
+            using var cts = new CancellationTokenSource(Timeout);
+            await _socket.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, cts.Token);
+        }
+
+        /// <summary>The next message of this type, skipping others (keep-alive pings).</summary>
+        public async Task<JsonElement> ReceiveAsync(string type)
+        {
+            using var cts = new CancellationTokenSource(Timeout);
+            var buffer = new byte[4096];
+            using var message = new MemoryStream();
+            while (true)
+            {
+                var result = await _socket.ReceiveAsync(buffer, cts.Token);
+                Assert.NotEqual(WebSocketMessageType.Close, result.MessageType);
+                message.Write(buffer, 0, result.Count);
+                if (!result.EndOfMessage)
+                {
+                    continue;
+                }
+
+                using var document = JsonDocument.Parse(message.ToArray());
+                message.SetLength(0);
+                if (document.RootElement.GetProperty("type").GetString() == type)
+                {
+                    return document.RootElement.Clone();
+                }
+            }
+        }
+
+        /// <summary>A close frame, as on a server shutdown.</summary>
+        public async Task CloseAsync()
+        {
+            using var cts = new CancellationTokenSource(Timeout);
+            await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "idle timeout", cts.Token);
+        }
+
+        /// <summary>The connection just ends, as on a read timeout.</summary>
+        public void Drop()
+        {
+            // Reset rather than close: the agent gets no close frame and no orderly FIN.
+            _tcp.Client.LingerState = new LingerOption(true, 0);
+            _socket.Abort();
+            _tcp.Dispose();
+        }
+
+        public void Dispose()
+        {
+            _socket.Dispose();
+            _tcp.Dispose();
+        }
+    }
+
+    /// <summary>Answers /api/v1/register with a token, like the Go control plane.</summary>
+    private sealed class TokenIssuer : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            static string B64(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s))
+                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+            var exp = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+            var body = JsonSerializer.Serialize(new
+            {
+                node_id = "test-node",
+                access_token = $"{B64("{\"alg\":\"none\"}")}.{B64("{\"exp\":" + exp + "}")}.test",
+                refresh_token = "refresh-1",
+                expires_in = 3600,
+            });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            });
+        }
+    }
+
+    private sealed class NoCapture : ICapturer
+    {
+        public event Action<CapturedFrame>? FrameCaptured { add { } remove { } }
+        public bool IsCapturing => false;
+        public Task<bool> StartAsync(IntPtr windowHandle = default, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task StopAsync() => Task.CompletedTask;
+        public void Dispose() { }
+    }
+
+    /// <summary>An input injector that is never called in these tests.</summary>
+    public class NoInput : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => null;
+    }
+}
