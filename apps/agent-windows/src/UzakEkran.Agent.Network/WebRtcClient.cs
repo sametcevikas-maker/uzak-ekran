@@ -77,6 +77,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private readonly ISessionRecorder? _sessionRecorder;
     private uint _rtpTimestamp = 0;
     private CapturerVideoSource? _videoSource;
+    private MediaStreamTrack? _videoTrack;
 
     // Sound: sent only to a panel whose offer asks for audio (see AddAudioTrackIfOffered).
     private readonly AudioSender? _audioSender;
@@ -485,13 +486,15 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         var meshVpnChannel = await _peerConnection.createDataChannel("meshvpn", new RTCDataChannelInit { ordered = true });
         SetupDataChannel(meshVpnChannel);
 
-        // Video: screen capture -> VP8 (libvpx) -> RTP. The track offers only the encoder's codec, so
-        // SIPSorcery always packetizes the encoder output as what it really is.
+        // Video: screen capture -> H.264 (GPU) or VP8 (libvpx) -> RTP. The track offers only codecs the
+        // encoder produces, narrowed to one per offer (NarrowVideoCodecToOffer), so SIPSorcery always
+        // packetizes the encoder output as what it really is.
         _videoSource?.Dispose();
         var videoSource = new CapturerVideoSource(_capturer, _logger, _videoEncoder);
         _videoSource = videoSource;
         videoSource.SetFrameRate(_config.TargetFrameRate, _config.TargetBitrateKbps);
         var videoTrack = new MediaStreamTrack(videoSource.GetVideoSourceFormats(), MediaStreamStatusEnum.SendOnly);
+        _videoTrack = videoTrack;
 
         await videoSource.InitialiseVideoSourceDevice();
         await videoSource.StartVideo();
@@ -548,8 +551,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     var encodedFrame = new CoreEncodedFrame
                     {
                         Data = sample,
-                        // VP8 frame tag: bit 0 of the first byte is 0 for a keyframe.
-                        IsKeyFrame = sample.Length > 0 && (sample[0] & 0x01) == 0,
+                        IsKeyFrame = IsKeyFrame(videoSource.ActiveCodec, sample),
                         Timestamp = DateTime.UtcNow,
                         FrameNumber = sent,
                         RtpTimestamp = _rtpTimestamp,
@@ -1275,6 +1277,7 @@ private void HandleFileEnd(byte[] payload)
             }
 
             AddAudioTrackIfOffered(_peerConnection, offer.sdp);
+            NarrowVideoCodecToOffer(offer.sdp);
 
             _logger.LogInformation("Applying WebRTC offer from {PeerId}", _peerId);
             _peerConnection.setRemoteDescription(offer);
@@ -1301,6 +1304,36 @@ private void HandleFileEnd(byte[] payload)
             _logger.LogError(ex, "Failed to handle WebRTC offer from {PeerId}", msg.PeerId);
         }
     }
+
+    /// <summary>
+    /// Leaves the video track with the one codec this session uses (H.264 when the agent has a
+    /// working encoder and the browser takes it, VP8 otherwise). SIPSorcery answers in the
+    /// offerer's codec order, which puts VP8 first in Chrome, so both codecs on the track would
+    /// always end in VP8.
+    /// </summary>
+    private void NarrowVideoCodecToOffer(string? sdp)
+    {
+        var track = _videoTrack;
+        var source = _videoSource;
+        if (track == null || source == null)
+        {
+            return;
+        }
+
+        var format = source.SelectFormatForOffer(sdp);
+        var offered = string.Join(", ", VideoCodecNegotiation.OfferedVideoCodecs(sdp));
+        track.Capabilities.Clear();
+        track.Capabilities.Add(new SDPAudioVideoMediaFormat(format));
+        _logger.LogInformation("Video codec for this session: {Codec} (the panel offered: {Offered})", format.Codec, offered);
+    }
+
+    /// <summary>True when an encoded frame of <paramref name="codec"/> is a keyframe.</summary>
+    public static bool IsKeyFrame(VideoCodecsEnum codec, byte[] sample) => codec switch
+    {
+        VideoCodecsEnum.H264 => H264Bitstream.IsKeyFrame(sample),
+        // VP8 frame tag: bit 0 of the first byte is 0 for a keyframe.
+        _ => sample.Length > 0 && (sample[0] & 0x01) == 0
+    };
 
     /// <summary>
     /// Adds the send-only Opus track when the panel's offer asks for audio. Done per offer,
@@ -1940,12 +1973,14 @@ internal class FileTransferState
 }
 
 /// <summary>
-/// SIPSorcery video source: screen capturer frames -> video encoder (VP8 on libvpx) -> encoded samples.
+/// SIPSorcery video source: screen capturer frames -> video encoder (H.264 on the GPU, or VP8 on
+/// libvpx) -> encoded samples.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Only the encoder's own codec is offered in SDP, so SIPSorcery can never packetize the encoder's
-/// output as a different codec. Encoding runs only while a peer is connected.
+/// Only codecs the agent can encode are offered in SDP, and before each answer the track is narrowed
+/// to the one codec chosen for that session (<see cref="SelectFormatForOffer"/>), so SIPSorcery can
+/// never packetize the encoder's output as a different codec. Encoding runs only while a peer is connected.
 /// </para>
 /// <para>
 /// Desktop Duplication delivers a frame only when something on screen changes. The source keeps the
@@ -1967,7 +2002,8 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     private readonly ICapturer _capturer;
     private readonly ILogger _logger;
     private readonly EncodeIVideoEncoder? _videoEncoder;
-    private readonly VideoFormat _encoderFormat;
+    private readonly List<VideoFormat> _formats = new();
+    private VideoFormat _encoderFormat;
     private readonly bool _encoderSupported;
     private readonly object _encodeLock = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -2025,11 +2061,21 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
         _logger = logger;
         _videoEncoder = videoEncoder;
 
-        // VP8 is the codec the browser can always decode and SIPSorcery packetizes.
-        _encoderFormat = new VideoFormat(VideoCodecsEnum.VP8, 96);
+        // The codecs the encoder can produce, preferred first: H.264 (when the PC has a working
+        // encoder) and VP8, which every browser decodes. SIPSorcery packetizes both.
+        var codecs = videoEncoder is SelectableVideoEncoder selectable
+            ? selectable.AvailableCodecs
+            : videoEncoder != null ? new[] { videoEncoder.CodecName } : Array.Empty<string>();
+        foreach (var codec in codecs)
+        {
+            if (codec.Equals("vp8", StringComparison.OrdinalIgnoreCase) || codec.Equals("h264", StringComparison.OrdinalIgnoreCase))
+            {
+                _formats.Add(VideoCodecNegotiation.FormatFor(codec));
+            }
+        }
+        _encoderSupported = _formats.Count > 0;
+        _encoderFormat = _encoderSupported ? _formats[0] : VideoCodecNegotiation.FormatFor("vp8");
         _currentFormat = _encoderFormat;
-        _encoderSupported = videoEncoder != null &&
-            string.Equals(videoEncoder.CodecName, "vp8", StringComparison.OrdinalIgnoreCase);
 
         if (videoEncoder == null)
         {
@@ -2075,6 +2121,13 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     public void SetVideoSourceFormat(VideoFormat format)
     {
         _currentFormat = format;
+        if (_videoEncoder is SelectableVideoEncoder selectable &&
+            _formats.Exists(f => f.Codec == format.Codec) &&
+            selectable.Select(VideoCodecNegotiation.CodecName(format.Codec)))
+        {
+            _encoderFormat = _formats.Find(f => f.Codec == format.Codec);
+        }
+
         if (format.Codec != _encoderFormat.Codec)
         {
             _logger.LogError("Negotiated video codec {Codec} does not match the encoder ({EncoderCodec})",
@@ -2089,7 +2142,38 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
         OnVideoSourceFormatChanged?.Invoke(format);
     }
 
-    public List<VideoFormat> GetVideoSourceFormats() => new() { _encoderFormat };
+    public List<VideoFormat> GetVideoSourceFormats() => new(_formats);
+
+    /// <summary>The codec of the frames this source sends (after negotiation).</summary>
+    public VideoCodecsEnum ActiveCodec => _encoderFormat.Codec;
+
+    /// <summary>
+    /// The one format to answer the browser's offer with: the first codec of
+    /// <see cref="GetVideoSourceFormats"/> that the offer accepts (H.264 needs
+    /// packetization-mode=1), VP8 when it names none of them. The encoder is switched to it.
+    /// </summary>
+    public VideoFormat SelectFormatForOffer(string? offerSdp)
+    {
+        if (!_encoderSupported)
+        {
+            return _encoderFormat;
+        }
+
+        var codecs = _formats.ConvertAll(f => VideoCodecNegotiation.CodecName(f.Codec));
+        if (_videoEncoder is SelectableVideoEncoder selectable)
+        {
+            // An H.264 encoder that failed since the track was made is no longer offered.
+            codecs = codecs.FindAll(c => selectable.AvailableCodecs.Contains(c));
+        }
+        var chosen = VideoCodecNegotiation.Choose(codecs, offerSdp);
+        var format = _formats.Find(f => VideoCodecNegotiation.CodecName(f.Codec) == chosen);
+        if (format.IsEmpty())
+        {
+            format = _encoderFormat;
+        }
+        SetVideoSourceFormat(format);
+        return format;
+    }
 
     public void SetFrameRate(double frameRate, int? bitrateKbps = null)
     {
@@ -2162,7 +2246,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
 
     public void RestrictFormats(Func<VideoFormat, bool> filter)
     {
-        // Only one format is offered.
+        // The format is chosen per offer (SelectFormatForOffer).
     }
 
     public void ExternalVideoSourceRawSample(uint timestamp, int width, int height, byte[] sample, VideoPixelFormatsEnum pixelFormat)

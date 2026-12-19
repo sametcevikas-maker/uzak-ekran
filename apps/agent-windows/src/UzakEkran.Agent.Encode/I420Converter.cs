@@ -61,23 +61,69 @@ public static class I420Converter
                 Height = height,
                 Stride = strideBytes,
                 ChromaWidth = chromaWidth,
+                ChromaRowBytes = chromaWidth,
+                ChromaStep = 1,
             };
 
-            if ((long)width * height >= ParallelThresholdPixels && Environment.ProcessorCount > 1)
+            Run(job, chromaHeight);
+        }
+    }
+
+    /// <summary>
+    /// Converts a BGRA image to NV12 (Y plane, then interleaved U/V rows), the input format of
+    /// the Media Foundation H.264 encoders. Width and height must be even.
+    /// </summary>
+    /// <param name="bgra">Source pixels, <paramref name="height"/> rows of <paramref name="strideBytes"/> bytes.</param>
+    /// <param name="width">Image width in pixels (even).</param>
+    /// <param name="height">Image height in pixels (even).</param>
+    /// <param name="strideBytes">Bytes per source row (at least width * 4).</param>
+    /// <param name="nv12">Destination, at least <see cref="GetI420Size"/> bytes, rows tightly packed.</param>
+    public static unsafe void BgraToNv12(ReadOnlySpan<byte> bgra, int width, int height, int strideBytes, Span<byte> nv12)
+    {
+        if (width <= 0 || (width & 1) != 0) throw new ArgumentOutOfRangeException(nameof(width), "NV12 needs an even width.");
+        if (height <= 0 || (height & 1) != 0) throw new ArgumentOutOfRangeException(nameof(height), "NV12 needs an even height.");
+        if (strideBytes < width * 4) throw new ArgumentOutOfRangeException(nameof(strideBytes), "Stride is smaller than one row of BGRA pixels.");
+
+        var requiredSource = (long)strideBytes * (height - 1) + (long)width * 4;
+        if (bgra.Length < requiredSource) throw new ArgumentException("Source buffer is too small for the given dimensions.", nameof(bgra));
+        if (nv12.Length < GetI420Size(width, height)) throw new ArgumentException("Destination buffer is too small for NV12.", nameof(nv12));
+
+        fixed (byte* src = bgra)
+        fixed (byte* dst = nv12)
+        {
+            var job = new Job
             {
-                var bands = Math.Min(Environment.ProcessorCount, 8);
-                var rowsPerBand = (chromaHeight + bands - 1) / bands;
-                Parallel.For(0, bands, band =>
-                {
-                    var first = band * rowsPerBand;
-                    var last = Math.Min(chromaHeight, first + rowsPerBand);
-                    job.ConvertChromaRows(first, last);
-                });
-            }
-            else
+                Src = src,
+                Y = dst,
+                U = dst + width * height,
+                V = dst + width * height + 1,
+                Width = width,
+                Height = height,
+                Stride = strideBytes,
+                ChromaWidth = width / 2,
+                ChromaRowBytes = width,
+                ChromaStep = 2,
+            };
+            Run(job, height / 2);
+        }
+    }
+
+    private static void Run(Job job, int chromaHeight)
+    {
+        if ((long)job.Width * job.Height >= ParallelThresholdPixels && Environment.ProcessorCount > 1)
+        {
+            var bands = Math.Min(Environment.ProcessorCount, 8);
+            var rowsPerBand = (chromaHeight + bands - 1) / bands;
+            Parallel.For(0, bands, band =>
             {
-                job.ConvertChromaRows(0, chromaHeight);
-            }
+                var first = band * rowsPerBand;
+                var last = Math.Min(chromaHeight, first + rowsPerBand);
+                job.ConvertChromaRows(first, last);
+            });
+        }
+        else
+        {
+            job.ConvertChromaRows(0, chromaHeight);
         }
     }
 
@@ -92,6 +138,10 @@ public static class I420Converter
         public int Height;
         public int Stride;
         public int ChromaWidth;
+        /// <summary>Bytes from one chroma row to the next in the U (and V) output.</summary>
+        public int ChromaRowBytes;
+        /// <summary>1 for planar U and V (I420), 2 for interleaved UV (NV12).</summary>
+        public int ChromaStep;
 
         public readonly void ConvertChromaRows(int firstChromaRow, int endChromaRow)
         {
@@ -103,8 +153,8 @@ public static class I420Converter
                 var row1 = hasSecondRow ? row0 + Stride : row0;
                 var yOut0 = Y + (long)y0 * Width;
                 var yOut1 = yOut0 + Width;
-                var uOut = U + (long)cy * ChromaWidth;
-                var vOut = V + (long)cy * ChromaWidth;
+                var uOut = U + (long)cy * ChromaRowBytes;
+                var vOut = V + (long)cy * ChromaRowBytes;
 
                 for (var cx = 0; cx < ChromaWidth; cx++)
                 {
@@ -133,8 +183,8 @@ public static class I420Converter
                     var g = (g00 + g01 + g10 + g11 + 2) >> 2;
                     var b = (b00 + b01 + b10 + b11 + 2) >> 2;
 
-                    uOut[cx] = (byte)(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
-                    vOut[cx] = (byte)(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+                    uOut[cx * ChromaStep] = (byte)(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
+                    vOut[cx * ChromaStep] = (byte)(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
                 }
             }
         }

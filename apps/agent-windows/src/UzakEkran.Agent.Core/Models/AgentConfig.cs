@@ -237,15 +237,22 @@ public class NetworkConfig
     public int MaxVideoHeight { get; set; } = 1080;
 
     /// <summary>
-    /// Enable hardware encoding (H.264 via MediaFoundation). The MediaFoundation encoder is not
-    /// implemented yet, so this has no effect today.
+    /// Use the GPU's H.264 encoder (Intel Quick Sync, AMD, NVIDIA through Media Foundation).
+    /// The agent checks it at start-up; without a working one it sends VP8.
     /// </summary>
     public bool EnableHardwareEncoding { get; set; } = true;
 
     /// <summary>
-    /// Preferred video codec. Only "vp8" is implemented; any other value falls back to VP8.
+    /// Use Microsoft's software H.264 encoder when the PC has no GPU encoder. Off by default:
+    /// on a slow CPU it is no cheaper than VP8.
     /// </summary>
-    public string PreferredCodec { get; set; } = "vp8";
+    public bool AllowSoftwareH264 { get; set; }
+
+    /// <summary>
+    /// Preferred video codec: "h264" (default) sends H.264 when the agent has a working encoder
+    /// and the panel's browser takes it, VP8 otherwise; "vp8" always sends VP8.
+    /// </summary>
+    public string PreferredCodec { get; set; } = "h264";
 }
 
 /// <summary>

@@ -13,6 +13,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Tests drive the Media Foundation interop directly (H.264 decoder for round trips). -->
+    <InternalsVisibleTo Include="UzakEkran.Agent.Encode.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 2.x: the same version SIPSorcery brings in, so the app runs the API this project compiles against -->
     <PackageReference Include="Concentus" Version="2.2.2" />
     <!-- libvpx (vpxmd.dll) and its bindings for the VP8 encoder -->
