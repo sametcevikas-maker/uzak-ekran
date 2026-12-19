@@ -1995,7 +1995,17 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     /// this a loss froze the picture until libvpx's own keyframe (every ~20 s at 15 fps).
     /// A 720p screen keyframe is ~35 KB: about 100 kbps at this interval.
     /// </summary>
-    private const long KeyframeRefreshMs = 3000;
+    public const long KeyframeRefreshMs = 3000;
+
+    /// <summary>
+    /// On a slow CPU (field: Celeron J4125, software VP8) a keyframe costs 100+ ms and a
+    /// forced one every 3 s stalled the picture and starved the audio. The refresh interval
+    /// therefore stretches to this many times the recent keyframe encode time, up to
+    /// <see cref="MaxKeyframeRefreshMs"/>; a fast PC (keyframe &lt; 30 ms) keeps 3 s.
+    /// </summary>
+    public const double KeyframeCostFactor = 100;
+    public const long MaxKeyframeRefreshMs = 15000;
+    private double _keyframeEncodeMsAvg;
     private long _lastKeyframeAtMs = long.MinValue / 2;
     private int _keyframeRequests;
 
@@ -2202,6 +2212,10 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
         TryEncode(fromTimer: false);
     }
 
+    /// <summary>How often to force a keyframe, given the recent keyframe encode time.</summary>
+    public static long KeyframeRefreshInterval(double keyframeEncodeMs) =>
+        (long)Math.Clamp(keyframeEncodeMs * KeyframeCostFactor, KeyframeRefreshMs, MaxKeyframeRefreshMs);
+
     private void TryEncode(bool fromTimer)
     {
         var encoder = _videoEncoder;
@@ -2227,7 +2241,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             var now = _clock.ElapsedMilliseconds;
             var sinceLastEncode = now - _lastEncodeAtMs;
             var dirty = Volatile.Read(ref _latestFrameDirty) != 0;
-            var keyframe = _keyframeRequested || now - _lastKeyframeAtMs >= KeyframeRefreshMs;
+            var keyframe = _keyframeRequested || now - _lastKeyframeAtMs >= KeyframeRefreshInterval(_keyframeEncodeMsAvg);
             var minIntervalMs = 1000.0 / _targetFrameRate * 0.9;
 
             var due = dirty || keyframe
@@ -2261,6 +2275,9 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             if (encoded!.IsKeyFrame)
             {
                 _lastKeyframeAtMs = now;
+                _keyframeEncodeMsAvg = _keyframeEncodeMsAvg <= 0
+                    ? encodeMs
+                    : _keyframeEncodeMsAvg * 0.7 + encodeMs * 0.3;
             }
             var report = _sendStats.Record(now, data.Length, encodeMs, encoded.IsKeyFrame);
             if (report is { } r)

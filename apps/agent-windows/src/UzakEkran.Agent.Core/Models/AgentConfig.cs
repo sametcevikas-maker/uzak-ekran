@@ -83,9 +83,21 @@ public class AgentConfig
 public class CaptureConfig
 {
     /// <summary>
-    /// Target frames per second for capture.
+    /// Target frames per second for capture. The video sender encodes at most 30 fps, so
+    /// capturing faster only costs CPU (field: 60 fps capture on a Celeron).
     /// </summary>
-    public int TargetFps { get; set; } = 60;
+    public int TargetFps { get; set; } = 30;
+
+    /// <summary>
+    /// The name appsettings.json has always used ("Agent:Capture:FrameRate"); it was never
+    /// bound, so capture ran at 60 fps. Installed agents keep their appsettings on update,
+    /// so this alias makes their existing setting take effect.
+    /// </summary>
+    public int? FrameRate
+    {
+        get => null;
+        set { if (value is > 0) TargetFps = value.Value; }
+    }
 
     /// <summary>
     /// Maximum bitrate in kbps.

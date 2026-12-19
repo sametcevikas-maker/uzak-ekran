@@ -259,12 +259,39 @@ public sealed class AudioSender : IDisposable
         lock (_lock) return session == _session && _send != null;
     }
 
+    [ThreadStatic]
+    private static bool t_priorityRaised;
+
+    /// <summary>
+    /// The capture thread also encodes. On a busy CPU (field: Celeron, software VP8) it waited
+    /// behind the video threads and a 20 ms frame took 50-180 ms, so the sound broke up with
+    /// the picture. Opus needs ~1% of a core, so running it above the video costs the video
+    /// next to nothing.
+    /// </summary>
+    private static void RaiseCaptureThreadPriority()
+    {
+        if (t_priorityRaised)
+        {
+            return;
+        }
+        t_priorityRaised = true;
+        try
+        {
+            Thread.CurrentThread.Priority = ThreadPriority.Highest;
+        }
+        catch (Exception)
+        {
+            // Not allowed on this thread: keep the default.
+        }
+    }
+
     private void OnFrameCaptured(AudioFrame frame)
     {
         if (frame.Samples == null || frame.Samples.Length == 0)
         {
             return;
         }
+        RaiseCaptureThreadPriority();
 
         lock (_lock)
         {

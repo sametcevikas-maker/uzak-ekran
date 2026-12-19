@@ -95,6 +95,28 @@ public class CapturerVideoSourceTests
         Assert.Equal(1, encoder.Calls.ElementAt(1).FrameNumber);
     }
 
+    [Theory]
+    [InlineData(0, 3000)]       // no keyframe measured yet
+    [InlineData(15, 3000)]      // fast PC keeps the 3 s refresh
+    [InlineData(60, 6000)]
+    [InlineData(170, 15000)]    // Celeron J4125 in the field: capped
+    [InlineData(7000, 15000)]
+    public void KeyframeRefresh_StretchesWithKeyframeCost(double keyframeEncodeMs, long expectedMs)
+    {
+        Assert.Equal(expectedMs, CapturerVideoSource.KeyframeRefreshInterval(keyframeEncodeMs));
+    }
+
+    [Fact]
+    public void CaptureConfig_FrameRateSettingSetsTargetFps()
+    {
+        // appsettings.json has always written "FrameRate"; it was never bound (capture ran at 60).
+        Assert.Equal(30, new UzakEkran.Agent.Core.Models.CaptureConfig().TargetFps);
+        var config = new UzakEkran.Agent.Core.Models.CaptureConfig { FrameRate = 15 };
+        Assert.Equal(15, config.TargetFps);
+        config.FrameRate = 0;
+        Assert.Equal(15, config.TargetFps);
+    }
+
     [Fact]
     public async Task StillScreen_GetsAKeyframeEveryFewSeconds()
     {
