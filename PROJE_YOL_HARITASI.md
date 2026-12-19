@@ -111,7 +111,10 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    bağlı ama alıcının RTCP raporları `BitrateController`'a ulaşmıyor. 14 Aralık'a kadar
    bu yüzden hedef bit hızı her oturumda ~16 sn'de 30 Mbps'ye tırmanıyordu; artık geri
    bildirim yokken ayardaki değerde (varsayılan 8000 kbps) kalıyor. RTCP raporlarını
-   denetleyiciye bağlamak açık iş. Ajan
+   denetleyiciye bağlamak açık iş. VP8 kodlayıcı bit hızı düşüşüne yavaş ve eksik uyuyor:
+   Windows CI'daki testte (720p, 30 fps) 4000'den 500 kbps'ye inince 1,5 sn sonra hâlâ
+   ~2,2 Mbps üretiyordu (`BitrateChange_ActuallyChangesOutputSize` yalnız yönü denetliyor).
+   ABR geri bildirimi bağlanınca bu da ele alınmalı. Ajan
    ömrü boyunca tek bir `RTCPeerConnection` kullanıyor: panel sayfası yenilenince ajan
    yeni oturumu kuramıyor (12 Ara testinde doğrulandı; düzeltmesi PR #21, açık). Diğer
    PC'de (Celeron J4125) 1080p30 yazılım VP8 işlemciyi %100'e dayıyor; donanım kodlayıcı

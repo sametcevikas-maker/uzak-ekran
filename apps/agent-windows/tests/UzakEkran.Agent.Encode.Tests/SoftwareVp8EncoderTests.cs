@@ -3,6 +3,7 @@ using SIPSorceryMedia.Encoders.Codecs;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Encode;
 using Xunit;
+using Xunit.Abstractions;
 using CoreIVideoEncoder = UzakEkran.Agent.Core.Abstractions.IVideoEncoder;
 
 namespace UzakEkran.Agent.Encode.Tests;
@@ -14,6 +15,13 @@ namespace UzakEkran.Agent.Encode.Tests;
 public class SoftwareVp8EncoderTests
 {
     private static bool CanRun => OperatingSystem.IsWindows();
+
+    private readonly ITestOutputHelper _output;
+
+    public SoftwareVp8EncoderTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
 
     [Fact]
     public void FirstFrame_IsRealVp8Keyframe_WithFrameSize()
@@ -211,5 +219,156 @@ public class SoftwareVp8EncoderTests
         long sum = 0;
         for (var i = 0; i < a.Length; i++) sum += Math.Abs(a[i] - b[i]);
         return (double)sum / a.Length;
+    }
+
+    /// <summary>
+    /// The adaptive bitrate controller only helps if the encoder obeys a new bitrate while
+    /// it runs: frames must shrink after a cut and grow after a raise, without a keyframe.
+    /// Frames are fed at a real 30 fps: the encoder takes frame times from the wall clock,
+    /// so frames fed as fast as possible would shrink the budget per frame and the encoder
+    /// would sit at its coarsest quantizer at both bitrates.
+    /// The thresholds check the direction of the change, not that the encoder reaches the
+    /// new bitrate: on the Windows CI runner (720p, 45 frames a part) the frames shrank only
+    /// to about half after a cut from 4000 to 500 kbps (about 2.2 Mbps instead of 0.5) and
+    /// grew 1.4x after the raise. If UpdateBitrate had no effect, both ratios would be
+    /// about 1.0. Making the encoder follow a cut faster is a known open issue (roadmap).
+    /// </summary>
+    [Fact]
+    public void BitrateChange_ActuallyChangesOutputSize()
+    {
+        if (!CanRun) return;
+
+        const int w = 1280, h = 720;
+        const int frames = 90;   // 3 s a part
+        const int settle = 45;   // rate control needs time after a change; measure the last 1.5 s
+
+        var log = new WarningLog();
+        using var encoder = new SoftwareVp8Encoder(log);
+        Assert.True(encoder.Initialize(w, h, 30, 4000, 300), "libvpx could not be initialized");
+        var content = new GrainyDesktop(w, h);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var sent = 0;
+
+        var high = EncodePart(encoder, content, clock, ref sent, frames, settle, out _);
+
+        encoder.UpdateBitrate(500);
+        var low = EncodePart(encoder, content, clock, ref sent, frames, settle, out var keyframesAfterCut);
+
+        encoder.UpdateBitrate(4000);
+        var highAgain = EncodePart(encoder, content, clock, ref sent, frames, settle, out _);
+
+        static string Kbps(double bytesPerFrame) => $"{bytesPerFrame * 8 * 30 / 1000:F0} kbps";
+        var summary = $"4000 kbps: {high:F0} B/frame (~{Kbps(high)}), " +
+                      $"500 kbps: {low:F0} B/frame (~{Kbps(low)}, {low / high:P0}), " +
+                      $"4000 kbps again: {highAgain:F0} B/frame (~{Kbps(highAgain)}, {highAgain / low:F2}x); " +
+                      $"keyframes in the 10 frames after the cut: {keyframesAfterCut}; " +
+                      $"encoder warnings: {(log.Messages.Count == 0 ? "none" : string.Join(" | ", log.Messages))}";
+        _output.WriteLine(summary);
+
+        Assert.Empty(log.Messages);
+        Assert.True(low <= high * 0.75, $"After the cut to 500 kbps frames are {low / high:P0} of the 4000 kbps size (want <= 75%). {summary}");
+        Assert.True(highAgain >= low * 1.2, $"After the raise to 4000 kbps frames grew only {highAgain / low:F2}x (want >= 1.2x). {summary}");
+        Assert.Equal(0, keyframesAfterCut);
+    }
+
+    /// <summary>
+    /// Encodes <paramref name="count"/> frames at 30 fps and returns the average size of
+    /// those after the first <paramref name="settle"/>; counts keyframes among the first ten.
+    /// </summary>
+    private static double EncodePart(SoftwareVp8Encoder encoder, GrainyDesktop content, System.Diagnostics.Stopwatch clock,
+        ref int sent, int count, int settle, out int earlyKeyframes)
+    {
+        long bytes = 0;
+        earlyKeyframes = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var frame = content.Next();
+            var due = TimeSpan.FromMilliseconds(sent * 1000.0 / 30);
+            var wait = due - clock.Elapsed;
+            if (wait > TimeSpan.Zero) Thread.Sleep(wait);
+            sent++;
+
+            var encoded = encoder.EncodeFrame(frame);
+            Assert.NotNull(encoded);
+            if (i < 10 && encoded!.IsKeyFrame) earlyKeyframes++;
+            if (i >= settle) bytes += encoded!.Data.Length;
+        }
+        return (double)bytes / (count - settle);
+    }
+
+    /// <summary>
+    /// A still desktop-like picture with faint grey grain (±3) that changes in every frame.
+    /// At a fine quantizer the grain costs a lot of bits; at a coarse one it is dropped and
+    /// the frames shrink to almost nothing. Earlier tries on the Windows CI runner: strong
+    /// or coloured grain (±8, ±16) and a scrolling picture stay large even at the coarsest
+    /// quantizer the encoder allows (RcMaxQuantizer 56), so they cannot show a cut.
+    /// </summary>
+    private sealed class GrainyDesktop
+    {
+        private readonly int _w, _h;
+        private readonly byte[] _picture;
+        private readonly byte[] _grain;
+        private readonly Random _random = new(12345);
+        private long _frame;
+
+        public GrainyDesktop(int w, int h)
+        {
+            _w = w;
+            _h = h;
+            _grain = new byte[w * h];
+            _picture = new byte[w * h * 4];
+            for (var y = 0; y < h; y++)
+            {
+                for (var x = 0; x < w; x++)
+                {
+                    var baseValue = ((x / 32 + y / 32) & 1) == 0 ? 70 : 180;
+                    var i = (y * w + x) * 4;
+                    _picture[i] = (byte)baseValue;
+                    _picture[i + 1] = (byte)(baseValue + (x & 255) / 4);
+                    _picture[i + 2] = (byte)(255 - baseValue);
+                    _picture[i + 3] = 255;
+                }
+            }
+        }
+
+        public CapturedFrame Next()
+        {
+            _frame++;
+            _random.NextBytes(_grain);
+            var bgra = (byte[])_picture.Clone();
+            for (var p = 0; p < _grain.Length; p++)
+            {
+                var grain = _grain[p] % 7 - 3;
+                var i = p * 4;
+                bgra[i] = (byte)(bgra[i] + grain);
+                bgra[i + 1] = (byte)(bgra[i + 1] + grain);
+                bgra[i + 2] = (byte)(bgra[i + 2] + grain);
+            }
+            return new CapturedFrame
+            {
+                Width = _w,
+                Height = _h,
+                FrameNumber = _frame,
+                Timestamp = DateTime.UtcNow,
+                PixelData = bgra
+            };
+        }
+    }
+
+    /// <summary>Keeps the encoder's warnings and errors so the test can show them.</summary>
+    private sealed class WarningLog : Microsoft.Extensions.Logging.ILogger
+    {
+        public List<string> Messages { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) =>
+            logLevel >= Microsoft.Extensions.Logging.LogLevel.Warning;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId,
+            TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel)) Messages.Add(formatter(state, exception));
+        }
     }
 }
