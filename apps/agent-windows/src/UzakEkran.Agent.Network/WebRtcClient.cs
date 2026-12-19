@@ -62,6 +62,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private LocalCandidateHold<RTCIceCandidate> _localCandidates = new();
     private volatile bool _remoteDescriptionSet;
     private volatile bool _isConnected = false;
+    private int _abrLoopStarted;
     private string _nodeId = string.Empty;
     private string _peerId = string.Empty;
     private readonly ControlPlaneAuthClient? _auth;
@@ -422,6 +423,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                 return;
             }
             _videoSource?.SetPeerConnected(state == RTCPeerConnectionState.connected);
+            _isConnected = state == RTCPeerConnectionState.connected;
             if (state != RTCPeerConnectionState.connected)
             {
                 _audioSender?.Stop();
@@ -444,10 +446,17 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                 }
                 Connected?.Invoke(_peerId);
 
-                // Start adaptive bitrate controller when connected
+                // A new viewer starts from the configured bitrate, not from what the last one's
+                // network allowed; the loop (one for the client's whole life) lowers it again if the
+                // new viewer's reports show loss.
                 if (_bitrateController != null)
                 {
-                    _ = Task.Run(AdaptiveBitrateLoopAsync);
+                    _bitrateController.Reset();
+                    _videoEncoder?.UpdateBitrate(_bitrateController.GetTargetBitrateKbps());
+                    if (Interlocked.Exchange(ref _abrLoopStarted, 1) == 0)
+                    {
+                        _ = Task.Run(AdaptiveBitrateLoopAsync);
+                    }
                 }
             }
             else if (state == RTCPeerConnectionState.disconnected || state == RTCPeerConnectionState.failed)
@@ -509,12 +518,23 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             }
         };
 
-        // The browser asks for a keyframe (PLI/FIR) when it joins late or loses packets.
-        _peerConnection.OnReceiveReport += (_, _, report) =>
+        // The browser asks for a keyframe (PLI/FIR) when it joins late or loses packets, and its
+        // receiver reports tell how much of the video it lost: the adaptive bitrate controller's input.
+        var videoSsrc = videoTrack.Ssrc;
+        _peerConnection.OnReceiveReport += (_, media, report) =>
         {
             if (IsKeyframeRequest(report))
             {
                 videoSource.ForceKeyFrame();
+            }
+
+            if (_bitrateController != null && media == SDPMediaTypesEnum.video)
+            {
+                var feedback = RtcpFeedbackReader.FromReport(report, videoSsrc);
+                if (feedback != null)
+                {
+                    _bitrateController.OnRtcpFeedback(feedback);
+                }
             }
         };
 
@@ -1822,32 +1842,41 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
     {
         _logger.LogInformation("Starting adaptive bitrate control loop");
 
-        while (!_cts!.Token.IsCancellationRequested)
+        // The token of the client's run that started this loop; a later run starts its own loop.
+        var token = _cts!.Token;
+        try
         {
-            try
+            while (!token.IsCancellationRequested)
             {
-                await Task.Delay(2000, _cts.Token); // Update every 2 seconds
-
-                // Check if we're still connected (track via event)
-                if (_bitrateController != null && _isConnected)
+                try
                 {
-                    var targetBitrate = _bitrateController.GetTargetBitrateKbps();
+                    await Task.Delay(2000, token); // Update every 2 seconds
 
-                    // Update encoder bitrate
-                    _videoEncoder?.UpdateBitrate(targetBitrate);
+                    // Check if we're still connected (track via event)
+                    if (_bitrateController != null && _isConnected)
+                    {
+                        var targetBitrate = _bitrateController.GetTargetBitrateKbps();
 
-                    _logger.LogDebug("ABR: Target bitrate = {Bitrate}kbps, State = {State}",
-                        targetBitrate, _bitrateController.State);
+                        // Update encoder bitrate
+                        _videoEncoder?.UpdateBitrate(targetBitrate);
+
+                        _logger.LogDebug("ABR: Target bitrate = {Bitrate}kbps, State = {State}",
+                            targetBitrate, _bitrateController.State);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Error in adaptive bitrate loop");
                 }
             }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error in adaptive bitrate loop");
-            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _abrLoopStarted, 0);
         }
 
         _logger.LogInformation("Adaptive bitrate control loop stopped");
