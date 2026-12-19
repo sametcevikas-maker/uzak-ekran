@@ -34,6 +34,7 @@ import (
 	"uzek.local/control-plane/internal/mesh"
 	"uzek.local/control-plane/internal/node"
 	"uzek.local/control-plane/internal/policy"
+	"uzek.local/control-plane/internal/store"
 	"uzek.local/control-plane/internal/telemetry"
 )
 
@@ -808,8 +809,9 @@ const testPageHTML = `<!DOCTYPE html>
 
 func main() {
 	var configPath string
-	var hashPassword bool
+	var hashPassword, resetSavedPolicy bool
 	flag.StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
+	flag.BoolVar(&resetSavedPolicy, "reset-saved-policy", false, "Delete the policy saved from the panel (storage.path database) so config.yaml's policy applies again, and exit")
 	flag.BoolVar(&hashPassword, "hash-password", false, "Read a password from stdin, print its bcrypt hash for auth.users[].password_hash, and exit")
 	flag.Parse()
 
@@ -840,6 +842,22 @@ func main() {
 		log.Fatalw("Failed to load config", "error", err)
 	}
 
+	if resetSavedPolicy {
+		if cfg.Storage.Path == "" {
+			log.Fatalw("storage.path / UZEK_DB_PATH is not set: there is no saved policy")
+		}
+		db, err := store.Open(cfg.Storage.Path)
+		if err != nil {
+			log.Fatalw("Cannot open the database", "path", cfg.Storage.Path, "error", err)
+		}
+		defer db.Close()
+		if err := db.DeleteSetting(policy.SettingsKey); err != nil {
+			log.Fatalw("Cannot delete the saved policy", "error", err)
+		}
+		log.Infow("Saved policy deleted; the policy section of config.yaml applies at the next start", "path", cfg.Storage.Path)
+		return
+	}
+
 	// Initialize telemetry
 	tel, err := telemetry.New(telemetry.Config{
 		Enabled:        cfg.Telemetry.Enabled,
@@ -865,6 +883,42 @@ func main() {
 		log.Fatalw("Invalid policy.default_acl", "error", err)
 	}
 	policyEngine.SetValidator(mesh.ValidateRules)
+
+	// Persistent state (ADR-005): the node registry and the policy saved from
+	// the panel survive a restart. Without storage.path everything stays in
+	// memory, as it used to.
+	persistCtx, stopPersist := context.WithCancel(context.Background())
+	persistDone := make(chan struct{})
+	if cfg.Storage.Path == "" {
+		close(persistDone)
+		log.Warnw("storage.path / UZEK_DB_PATH is not set: nodes, node tags and policy edits are kept in memory and are lost on a restart")
+	} else {
+		db, err := store.Open(cfg.Storage.Path)
+		if err != nil {
+			log.Fatalw("Cannot open the database", "path", cfg.Storage.Path, "error", err)
+		}
+		defer db.Close()
+		registry.SetPersister(db)
+		n, err := registry.Load()
+		if err != nil {
+			log.Fatalw("Cannot load nodes from the database", "path", cfg.Storage.Path, "error", err)
+		}
+		policyEngine.SetSettings(db)
+		saved, err := policyEngine.LoadSaved()
+		if err != nil {
+			// Keep running on the policy from config.yaml; the next panel save replaces the bad one.
+			log.Errorw("Saved policy not used, config.yaml policy stays", "error", err)
+		}
+		policySource := "config.yaml"
+		if saved {
+			policySource = "database (saved from the panel; the policy section of config.yaml is ignored)"
+		}
+		log.Infow("Database ready", "path", cfg.Storage.Path, "nodes", n, "policy_from", policySource)
+		go func() {
+			defer close(persistDone)
+			registry.RunPersistence(persistCtx, node.DefaultLastSeenFlush)
+		}()
+	}
 
 	// Mesh VPN state (meshd login, long poll, DERP verification)
 	meshStore, err := newMeshStore(cfg, registry, policyEngine, log)
@@ -1475,7 +1529,10 @@ func main() {
 		}
 	})
 
-	if err := g.Wait(); err != nil {
+	err = g.Wait()
+	stopPersist() // writes the last-seen times once more
+	<-persistDone
+	if err != nil {
 		log.Errorw("Server error", "error", err)
 		os.Exit(1)
 	}

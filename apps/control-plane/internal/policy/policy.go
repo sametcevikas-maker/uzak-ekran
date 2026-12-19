@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,12 +14,22 @@ import (
 // ErrInvalidPolicy wraps validation errors from UpdatePolicy.
 var ErrInvalidPolicy = errors.New("invalid policy")
 
+// SettingsKey is the setting the saved policy is kept under.
+const SettingsKey = "policy"
+
+// SettingsStore keeps small named values across restarts (ADR-005).
+type SettingsStore interface {
+	GetSetting(key string) (value string, found bool, err error)
+	SetSetting(key, value string) error
+}
+
 type Engine struct {
 	mu       sync.RWMutex
 	config   config.PolicyConfig
 	log      *zap.SugaredLogger
 	validate func([]config.ACLRule) error
 	onChange func()
+	settings SettingsStore // nil: policy edits last until the next restart
 }
 
 func NewEngine(cfg config.PolicyConfig, log *zap.SugaredLogger) *Engine {
@@ -40,6 +51,47 @@ func (e *Engine) SetOnChange(fn func()) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.onChange = fn
+}
+
+// SetSettings turns on saving: UpdatePolicy keeps the new policy in s. Call
+// LoadSaved next.
+func (e *Engine) SetSettings(s SettingsStore) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.settings = s
+}
+
+// LoadSaved replaces the configured policy (config.yaml, which is only the
+// first value) with the one saved by an earlier UpdatePolicy. It reports
+// whether there was one. A saved policy that no longer passes validation is
+// not used: the configured one stays and the error says why.
+func (e *Engine) LoadSaved() (bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.settings == nil {
+		return false, nil
+	}
+	raw, found, err := e.settings.GetSetting(SettingsKey)
+	if err != nil {
+		return false, fmt.Errorf("reading saved policy: %w", err)
+	}
+	if !found {
+		return false, nil
+	}
+	var saved Policy
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+		return false, fmt.Errorf("saved policy is not valid JSON: %w", err)
+	}
+	if e.validate != nil {
+		if err := e.validate(saved.Rules); err != nil {
+			return false, fmt.Errorf("saved policy rejected: %w", err)
+		}
+	}
+	e.config.DefaultACL = slices.Clone(saved.Rules)
+	e.config.TagOwners = saved.TagOwners
+	e.config.SubnetRouters = slices.Clone(saved.SubnetRouters)
+	e.config.ExitNodes = slices.Clone(saved.ExitNodes)
+	return true, nil
 }
 
 func (e *Engine) GetPolicy() *Policy {
@@ -66,6 +118,18 @@ func (e *Engine) UpdatePolicy(policy *Policy) error {
 		if err := e.validate(policy.Rules); err != nil {
 			e.mu.Unlock()
 			return fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
+		}
+	}
+	// Save first: a policy that could not be saved must not look saved to
+	// the user who just edited it.
+	if e.settings != nil {
+		raw, err := json.Marshal(policy)
+		if err == nil {
+			err = e.settings.SetSetting(SettingsKey, string(raw))
+		}
+		if err != nil {
+			e.mu.Unlock()
+			return fmt.Errorf("saving policy: %w", err)
 		}
 	}
 	e.config.DefaultACL = slices.Clone(policy.Rules)

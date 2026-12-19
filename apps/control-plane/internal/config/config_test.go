@@ -293,3 +293,30 @@ func TestDERPSTUNEnv(t *testing.T) {
 		})
 	}
 }
+
+func TestStoragePath(t *testing.T) {
+	t.Setenv("UZEK_DB_PATH", "")
+	dir := t.TempDir()
+	file := filepath.Join(dir, "c.yaml")
+	if err := os.WriteFile(file, []byte("storage:\n  path: \"data/from-yaml.db\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Storage.Path != "data/from-yaml.db" {
+		t.Errorf("yaml path = %q", cfg.Storage.Path)
+	}
+
+	t.Setenv("UZEK_DB_PATH", " /var/lib/uzek/uzek.db ")
+	if cfg, err = Load(file); err != nil || cfg.Storage.Path != "/var/lib/uzek/uzek.db" {
+		t.Errorf("UZEK_DB_PATH must win over yaml: %q %v", cfg.Storage.Path, err)
+	}
+
+	// No path anywhere: memory only, as before ADR-005.
+	t.Setenv("UZEK_DB_PATH", "")
+	if cfg, err = Load(filepath.Join(dir, "missing.yaml")); err != nil || cfg.Storage.Path != "" {
+		t.Errorf("default storage path = %q %v, want empty", cfg.Storage.Path, err)
+	}
+}

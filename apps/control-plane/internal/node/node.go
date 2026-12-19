@@ -63,6 +63,9 @@ type Registry struct {
 	limiter  *rate.Limiter
 	onDelete func(nodeID string)
 	onTags   func(nodeID string)
+
+	store     Persister           // nil: memory only (see persist.go)
+	seenDirty map[string]struct{} // nodes whose last_seen changed since the last flush
 }
 
 // SetOnTags installs a callback run after a node's tags change.
@@ -98,6 +101,7 @@ func (r *Registry) SetTags(nodeID string, tags []string) error {
 		return fmt.Errorf("node not found: %s", nodeID)
 	}
 	n.Tags = clean
+	r.saveLocked(n)
 	onTags := r.onTags
 	r.mu.Unlock()
 	r.log.Infow("Node tags set", "id", nodeID, "tags", clean)
@@ -192,12 +196,14 @@ func (r *Registry) Register(ctx context.Context, req *pb.RegisterNodeRequest) (*
 		existing.Metadata = node.Metadata
 		existing.LastSeen = time.Now()
 		existing.Online = true
+		r.saveLocked(existing)
 		r.log.Infow("Node re-registered", "id", existing.ID, "pubkey", node.PublicKey[:16]+"...")
 		return existing, nil
 	}
 
 	r.nodes[node.ID] = node
 	r.byPubKey[node.PublicKey] = node
+	r.saveLocked(node)
 	r.log.Infow("Node registered", "id", node.ID, "name", node.Name, "pubkey", node.PublicKey[:16]+"...")
 	return node, nil
 }
@@ -214,6 +220,7 @@ func (r *Registry) Heartbeat(ctx context.Context, nodeID string, endpoints []str
 	node.Endpoints = endpoints
 	node.LastSeen = time.Now()
 	node.Online = true
+	r.markSeenLocked(nodeID)
 	return nil
 }
 
@@ -263,6 +270,12 @@ func (r *Registry) Delete(nodeID string) error {
 
 	delete(r.nodes, nodeID)
 	delete(r.byPubKey, node.PublicKey)
+	delete(r.seenDirty, nodeID)
+	if r.store != nil {
+		if err := r.store.DeleteNode(nodeID); err != nil {
+			r.log.Errorw("Deleting node from the store failed; it may come back after a restart", "id", nodeID, "error", err)
+		}
+	}
 	onDelete := r.onDelete
 	r.mu.Unlock()
 	r.log.Infow("Node deleted", "id", nodeID)
@@ -281,6 +294,7 @@ func (r *Registry) Touch(nodeID string) {
 	if node, ok := r.nodes[nodeID]; ok {
 		node.LastSeen = time.Now()
 		node.Online = true
+		r.markSeenLocked(nodeID)
 	}
 }
 
@@ -340,12 +354,14 @@ func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) (*Node, er
 		existing.Hostname = node.Hostname
 		existing.LastSeen = time.Now()
 		existing.Online = true
+		r.saveLocked(existing)
 		r.log.Infow("Node re-registered", "id", existing.ID, "pubkey", getPubKeyPreview(node.PublicKey)+"...")
 		return existing, nil
 	}
 
 	r.nodes[node.ID] = node
 	r.byPubKey[node.PublicKey] = node
+	r.saveLocked(node)
 	pubkeyPreview := getPubKeyPreview(node.PublicKey)
 	r.log.Infow("Node registered", "id", node.ID, "name", node.Name, "pubkey", pubkeyPreview+"...")
 	return node, nil

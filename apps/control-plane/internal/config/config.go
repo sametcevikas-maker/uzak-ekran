@@ -18,7 +18,16 @@ type Config struct {
 	DERP      DERPConfig      `yaml:"derp"`
 	Policy    PolicyConfig    `yaml:"policy"`
 	Mesh      MeshConfig      `yaml:"mesh"`
+	Storage   StorageConfig   `yaml:"storage"`
 	Telemetry TelemetryConfig `yaml:"telemetry"`
+}
+
+// StorageConfig says where the control plane keeps its state (ADR-005).
+type StorageConfig struct {
+	// Path is the SQLite file: the node registry (identities, public keys,
+	// tags) and the policy saved from the panel. Overridden by UZEK_DB_PATH.
+	// Empty keeps everything in memory, as before (lost on a restart).
+	Path string `yaml:"path"`
 }
 
 type ServerConfig struct {
@@ -219,6 +228,9 @@ func Load(path string) (*Config, error) {
 func (c *Config) applyEnv() error {
 	if v := os.Getenv("UZEK_JWT_SECRET"); v != "" {
 		c.Auth.JWTSecret = v
+	}
+	if v := strings.TrimSpace(os.Getenv("UZEK_DB_PATH")); v != "" {
+		c.Storage.Path = v
 	}
 	if v := strings.TrimSpace(os.Getenv("UZEK_ENROLLMENT_KEY")); v != "" {
 		c.Auth.EnrollmentKey = v

@@ -92,6 +92,13 @@ policy:
   subnet_routers: []
   exit_nodes: []
 
+# Control plane state (ADR-005, docs/KALICI_DEPOLAMA.md): the node registry (who is
+# enrolled, under which public key, with which tags) and the policy saved from the
+# panel. Without a path everything stays in memory and is lost on a restart.
+# UZEK_DB_PATH overrides it.
+storage:
+  path: "data/uzek.db"
+
 mesh:
   ipv4_prefix: "100.64.0.0/10"
   ipv6_prefix: "fd7a:7a6b:6d73::/48"
