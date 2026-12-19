@@ -90,3 +90,6 @@ apps/agent-windows/src/UzakEkran.Agent.Mesh/bundle/
 apps/agent-windows/dist/
 apps/agent-windows/obj-paket/
 apps/meshd/dist/
+
+# Dağıtım örneği: gerçek ayarlar (özel anahtar içerir) depoya girmez
+/apps/deploy-single/appsettings.json
