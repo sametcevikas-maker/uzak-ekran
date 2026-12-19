@@ -74,3 +74,18 @@ Temizlikten sonra:
 - Açık PR'lar yeni geçmişe göre yeniden açılmalıdır.
 - GitHub eski commit'leri bir süre doğrudan SHA ile göstermeye devam edebilir; tamamen
   kaldırılması için GitHub Destek'ten önbellek temizliği istenebilir.
+
+## Ek: `apps/deploy-single/appsettings.json` (19 Aralık 2026)
+
+Bu klasörde de gerçek bir ajan özel anahtarı vardı (düğüm `PCASZYHOME-f6029514`, ECDSA P-256).
+Depo herkese açık olduğundan o anahtar da ele geçmiş sayılmalı. Dosya depodan çıkarıldı,
+yerine anahtarsız `appsettings.example.json` kondu ve gerçek dosya `.gitignore`'a eklendi.
+
+Anahtar git geçmişinde durmaya devam eder, bu yüzden dosyayı silmek yetmez:
+
+- Güncel ajanlar (`kur.ps1` ile kurulanlar) anahtar çiftini kendileri üretir, bu anahtarı
+  kullanmaz. `PCASZYHOME-f6029514` düğümü hâlâ bir PC'de çalışıyorsa o ajanı durdurun,
+  `appsettings.json`'unu silip ajanı yeniden kaydedin (yukarıdaki 1. bölüm).
+- Control plane kayıt anahtarı olmadan hiçbir düğümü kaydetmediği için bu anahtarla yeni bir
+  kayıt açılamaz; yine de eski kayıt varsa `DELETE /api/v1/nodes/{id}` ile silin.
+- Geçmiş temizliği (2. bölüm) için yol `--path apps/deploy-single/appsettings.json`.

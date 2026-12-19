@@ -4,20 +4,20 @@
 
 Kendi sunucunuzda çalışan, AnyDesk benzeri uzaktan masaüstü çözümü. Claude Code ile geliştirilmiştir.
 
-## 📍 Güncel Durum (12 Aralık 2026)
+## 📍 Güncel Durum (19 Aralık 2026)
 
-Proje 1 Aralık 2026'da başladı; 12 günde 19 PR birleşti. Ayrıntılı durum, gerçekleşen
+Proje 1 Aralık 2026'da başladı; 19 günde 34 PR birleşti. Ayrıntılı durum, gerçekleşen
 tarihler ve kalan süre tahminleri için:
-**[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-12-aralık-2026)**.
+**[Proje Yol Haritası](PROJE_YOL_HARITASI.md#-güncel-durum-19-aralık-2026)**.
 
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan (tahmin) |
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
 | 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı var, tek kullanımlık kayıt anahtarı yok | 1-2 gün (+ Mac'te deneme) |
-| 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara düzeltmeler) | 🟡 Windows, VP8 + fare/klavye panelden uçtan uca çalışıyor; H.264 donanım yok | ~1-1,5 hafta |
+| 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12-19 Ara düzeltmeler) | 🟡 Windows, VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); H.264 donanım yok, ABR sahada denenmedi | ~1 hafta |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
-| 5 Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan kodu) | 🟡 Kısmi | 4-6 hafta |
+| 5 Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan kodu; 13 Ara ses bağlandı) | 🟡 Kısmi (ses sahada doğrulandı) | 3-5 hafta |
 | 6 Otomatik Güncelleme | Hafta 23-25 | — | 🧱 İskelet | 2-3 hafta |
 | 7 Mobil & Web | Hafta 26-30 | — | ⬜ Başlanmadı | 6+ hafta |
 
@@ -31,9 +31,11 @@ kalan iş yaklaşık **10-14 hafta** olarak tahmin ediliyor.
 >
 > ℹ️ **Video:** ajan görüntüyü libvpx ile VP8 olarak kodluyor (12 Aralık'ta geri
 > bağlandı) ve panelden uçtan uca denendi; testte çıkan çökme, bağlantı sızıntısı,
-> fare/klavye ve donma hataları düzeltildi (PR #17, #19, #20). Sayfa yenilemede yeniden
-> bağlanma PR #21'de. MediaFoundation H.264 donanım kodlayıcısı henüz yok. Ayrıntı:
-> [Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
+> fare/klavye ve donma hataları düzeltildi (PR #17, #19, #20, #21). Uzak PC'nin sesi de
+> panele geliyor (PR #29). Ajan 13-19 Aralık'ta Tailscale üzerinden 3 PC'lik düzene geçirildi;
+> evin dışından bağlanmayı engelleyen dört hata giderildi (PR #28, #32, #34). Alıcının RTCP
+> kayıp raporlarıyla çalışan bit hızı denetimi PR #36'da bağlanıyor. MediaFoundation H.264
+> donanım kodlayıcısı henüz yok. Ayrıntı: [Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
 
 ## 🎯 Proje Vizyonu
 
@@ -224,12 +226,14 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [x] Windows: WGC Capture + dirty region tracking
 - [ ] macOS: ScreenCaptureKit (Swift iskeleti var)
 - [x] Encoder Pipeline: VP8 (libvpx, yazılım)
-- [ ] Encoder Pipeline: H.264 donanım (MediaFoundation) ve ABR bağlantısı
+- [x] Kayıp tabanlı ABR: alıcının RTCP raporları bit hızı denetleyicisine bağlı (PR #36; sahada denenmedi)
+- [ ] Encoder Pipeline: H.264 donanım (MediaFoundation)
 - [x] WebRTC Integration (SIPSorcery + tarayıcı WebRTC, DataChannel'lar; PLI/FIR ile anahtar kare isteği)
 - [x] Input Injection: Windows SendInput (Unicode dahil; panelden mutlak fare konumu, sağ/orta tık, özel tuşlar)
 - [x] Web Client Panel (giriş, bilgisayar listesi, bağlantı penceresi)
 - [x] Panelden diğer PC'ye uçtan uca görüntü ve girdi testi (12 Ara; düzeltmeler PR #17, #19, #20)
-- [ ] Panel sayfası yenilenince yeniden bağlanma (PR #21, açık)
+- [x] Panel sayfası yenilenince yeniden bağlanma (PR #21)
+- [x] 3 PC'de günlük kullanım: kurulum betiği (`kur.cmd`), Tailscale üzerinden bağlantı düzeltmeleri (PR #28, #32, #34)
 - [ ] Latency Optimization (ABR var; gecikme ölçümü, FEC yok)
 
 ### ✅ Faz 3: KVM & Clipboard Sync (plan: Hafta 11-13 · gerçek: 10-11 Ara 2026)
@@ -255,7 +259,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] Session Recording (ajanda ffmpeg kaydı var; panel kontrolü yok)
 - [ ] Wake-on-LAN (ajanda magic packet var; panelden tetikleme yok)
 - [ ] Multi-Monitor (yakalayıcı var; akışa ve panele bağlı değil)
-- [ ] Audio Forwarding (WASAPI + Opus WebRTC ses izi olarak panele bağlandı, 13 Ara; gerçek PC'de saha denemesi kaldı)
+- [x] Audio Forwarding (WASAPI + Opus WebRTC ses izi olarak panele bağlandı, 13 Ara; gerçek PC'de Tailscale üzerinden doğrulandı, 19 Ara)
 - [ ] Remote Print (servis iskeleti)
 - [ ] VPN Subnet Router / Exit Node
 - [ ] SSH/K8s Integration

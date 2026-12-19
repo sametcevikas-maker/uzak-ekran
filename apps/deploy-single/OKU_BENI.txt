@@ -1,8 +1,13 @@
 # Uzak Ekran Agent - 3. PC Kurulum Rehberi
 
+> ℹ️ Bu rehber eski elle kurulum içindir. Güncel yol: paketle gelen `kur.cmd` / `kur.ps1`
+> (anahtar çiftini kendisi üretir, ajanı görev olarak kaydeder). Anahtar türü Ed25519 değil
+> ECDSA P-256'dır; elle üretmek için `GUVENLIK_ANAHTAR_YENILEME.md`'deki PowerShell satırlarını kullanın.
+
 ## 📦 Paket İçeriği
 - `UzakEkran.Agent.exe` - Tek dosya agent (300+ MB)
-- `appsettings.json` - Yapılandırma dosyası (DÜZENLEME GEREKLİ)
+- `appsettings.example.json` - Yapılandırma şablonu: `appsettings.json` adıyla kopyalayıp
+  düzenleyin. Gerçek `appsettings.json` (özel anahtar içerir) git'e girmez.
 
 ---
 
