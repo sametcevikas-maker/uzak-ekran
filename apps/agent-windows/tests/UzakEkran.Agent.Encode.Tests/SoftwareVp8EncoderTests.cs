@@ -273,12 +273,18 @@ public class SoftwareVp8EncoderTests
     }
 
     /// <summary>
-    /// A scrolling picture with faint grain (±4) that changes in every frame: at a high
-    /// bitrate the encoder spends bits on the grain, at a low one it drops it. Stronger
-    /// grain (±16) does not fit 500 kbps even at the coarsest quantizer the encoder
-    /// allows (RcMaxQuantizer 56); the encoder then runs into rate debt and stays small
-    /// for a long time after the bitrate is raised again, so the test would measure the
-    /// debt, not UpdateBitrate.
+    /// A still desktop-like picture with grain (±8) that changes in every frame: at a high
+    /// bitrate the encoder spends bits on the grain, at a low one its coarsest quantizer
+    /// drops it and the frames shrink to almost nothing.
+    /// <para>
+    /// What did not work on the Windows CI runner: strong grain (±16), or a picture that
+    /// scrolls in every frame. Even at the coarsest quantizer (RcMaxQuantizer 56) those
+    /// frames stay above the 500 kbps budget (motion data alone is ~4.6 KB a frame at
+    /// 720p), the encoder runs into rate debt and keeps frames small for a long time after
+    /// the bitrate is raised again: the test then measured the debt, not UpdateBitrate.
+    /// The encoder takes frame times from the wall clock, so frames come faster than
+    /// 30 fps here and the budget per frame is smaller than in real use.
+    /// </para>
     /// </summary>
     private sealed class BusyScreen
     {
@@ -298,16 +304,14 @@ public class SoftwareVp8EncoderTests
         {
             _frame++;
             _random.NextBytes(_grain);
-            var shift = (int)(_frame * 4);
             var bgra = new byte[_w * _h * 4];
             for (var y = 0; y < _h; y++)
             {
                 for (var x = 0; x < _w; x++)
                 {
-                    var sx = x + shift;
-                    var baseValue = ((sx / 32 + y / 32) & 1) == 0 ? 70 : 180;
-                    var ramp = (sx & 255) / 4;
-                    var grain = (_grain[y * _w + x] & 7) - 4;
+                    var baseValue = ((x / 32 + y / 32) & 1) == 0 ? 70 : 180;
+                    var ramp = (x & 255) / 4;
+                    var grain = (_grain[y * _w + x] & 15) - 8;
                     var i = (y * _w + x) * 4;
                     bgra[i] = (byte)Math.Clamp(baseValue + grain, 0, 255);
                     bgra[i + 1] = (byte)Math.Clamp(baseValue + ramp + grain, 0, 255);
