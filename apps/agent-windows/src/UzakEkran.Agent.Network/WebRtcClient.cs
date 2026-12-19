@@ -307,11 +307,8 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             // Initialize WebRTC peer connection
             await InitializePeerConnectionAsync();
 
-            // Start signaling message loop
-            _signalingTask = Task.Run(SignalingLoopAsync, _cts.Token);
-
-            // Start keep-alive (every 3 seconds)
-            _keepAliveTask = Task.Run(KeepAliveLoopAsync, _cts.Token);
+            // Read signaling messages and send keep-alives on this socket.
+            StartSignalingLoops(_signalingSocket);
 
             // Start capturer
             _capturer.FrameCaptured += OnFrameCaptured;
@@ -1452,17 +1449,31 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         }
     }
 
-    private async Task SignalingLoopAsync()
+    /// <summary>
+    /// Starts the message reader and the keep-alive of one signaling socket. Both end with
+    /// that socket, so every socket MonitorConnectionAsync reconnects with needs its own:
+    /// without a reader the agent stays "online" in the panel but never sees an offer.
+    /// </summary>
+    private void StartSignalingLoops(ClientWebSocket socket)
+    {
+        var token = _cts!.Token;
+        _signalingTask = Task.Run(() => SignalingLoopAsync(socket, token), token);
+        _keepAliveTask = Task.Run(() => KeepAliveLoopAsync(socket, token), token);
+    }
+
+    private async Task SignalingLoopAsync(WebSocket socket, CancellationToken cancellationToken)
     {
         var buffer = new byte[8192];
+        // A message larger than the buffer (an offer with many codecs) arrives in parts.
+        using var message = new MemoryStream();
         var consecutiveErrors = 0;
         const int maxConsecutiveErrors = 20;
 
-        while (!_cts!.Token.IsCancellationRequested && _signalingSocket?.State == WebSocketState.Open)
+        while (!cancellationToken.IsCancellationRequested && socket.State == WebSocketState.Open)
         {
             try
             {
-                var result = await _signalingSocket!.ReceiveAsync(new ArraySegment<byte>(buffer), _cts.Token);
+                var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken);
 
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
@@ -1470,9 +1481,19 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
                     break;
                 }
 
-                if (result.MessageType == WebSocketMessageType.Text)
+                message.Write(buffer, 0, result.Count);
+                if (!result.EndOfMessage)
                 {
-                    var text = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                    continue;
+                }
+
+                var text = result.MessageType == WebSocketMessageType.Text
+                    ? Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length)
+                    : null;
+                message.SetLength(0);
+
+                if (text != null)
+                {
                     if (string.IsNullOrWhiteSpace(text))
                     {
                         _logger.LogDebug("Received empty message, skipping");
@@ -1492,6 +1513,7 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
             catch (Exception ex)
             {
                 consecutiveErrors++;
+                message.SetLength(0);
                 _logger.LogError(ex, "Error in signaling loop (error {Count}/{Max}), continuing...", consecutiveErrors, maxConsecutiveErrors);
 
                 // Don't break immediately on error, allow some retries
@@ -1501,24 +1523,32 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
                     break;
                 }
 
-                await Task.Delay(100, _cts.Token);
+                await Task.Delay(100, cancellationToken);
             }
+        }
+
+        if (!cancellationToken.IsCancellationRequested && socket.State == WebSocketState.Open)
+        {
+            // Nobody would read this socket any more, yet it looks open, so the monitor
+            // would not reconnect. Drop it: the monitor then connects again with a new reader.
+            _logger.LogWarning("Signaling reader stopped on an open socket; closing it to reconnect");
+            socket.Abort();
         }
         _logger.LogInformation("Signaling loop ended");
     }
 
-    private async Task KeepAliveLoopAsync()
+    private async Task KeepAliveLoopAsync(WebSocket socket, CancellationToken cancellationToken)
     {
         // Send keep-alive every 10 seconds to minimize idle window
         // Control plane has a bug where idle timeout (60s) isn't reset by keep-alive messages
         // We still send ping to keep connection as alive as possible
-        while (!_cts!.Token.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested)
         {
-            await Task.Delay(10000, _cts.Token);
+            await Task.Delay(10000, cancellationToken);
 
-            if (_signalingSocket?.State != WebSocketState.Open)
+            if (socket.State != WebSocketState.Open)
             {
-                _logger.LogWarning("KeepAlive: WebSocket connection lost (state: {State})", _signalingSocket?.State);
+                _logger.LogWarning("KeepAlive: WebSocket connection lost (state: {State})", socket.State);
                 break;
             }
 
@@ -1611,6 +1641,9 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
 
                     _logger.LogInformation("Reconnected to control plane signaling");
 
+                    // The previous socket's reader and keep-alive ended with it.
+                    StartSignalingLoops(_signalingSocket!);
+
                     // Re-send join message
                     await SendSignalingMessage(new SignalingMessage { Type = "join", Target = "panel" });
 
@@ -1700,7 +1733,15 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
 
         if (_signalingSocket?.State == WebSocketState.Open)
         {
-            await _signalingSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Client disconnect", CancellationToken.None);
+            try
+            {
+                await _signalingSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Client disconnect", CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is WebSocketException or IOException)
+            {
+                // The control plane is already gone; there is nothing left to close politely.
+                _logger.LogDebug(ex, "Signaling socket was already closed by the other side");
+            }
         }
 
         _videoSource?.Dispose();
