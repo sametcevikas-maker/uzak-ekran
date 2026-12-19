@@ -1,30 +1,42 @@
 # Mesh Remote Desktop - Proje Yol Haritası
 ## AnyDesk + Tailscale + Synergy Hibriti
 
-> **Son güncelleme:** 12 Aralık 2026 (akşam) · Faz 1 saha testi sonuçları işlendi; panelden uçtan uca
-> görüntü testinde bulunan hatalar (PR #17, #19, #20) düzeltildi
+> **Son güncelleme:** 19 Aralık 2026 · 13-19 Aralık işleri işlendi: ses, günlük kullanım kurulumu,
+> Tailscale üzerinden bağlantı düzeltmeleri, ABR, mesh onayı (PR #21-#36)
 >
 > Bu belge kodun gerçek durumuna göre güncellendi. Her fazda ilk plandaki süre,
 > gerçekleşen tarih ve kalan iş için tahmin yan yana verilir.
 
 ---
 
-## 📍 Güncel Durum (12 Aralık 2026)
+## 📍 Güncel Durum (19 Aralık 2026)
 
 ### Özet
 
-- Proje **1 Aralık 2026**'da başladı (ilk commit `8bca480`). 12 günde 19 PR birleşti,
-  master'da 74 commit var (`2ef0cbf`).
+- Proje **1 Aralık 2026**'da başladı (ilk commit `8bca480`). 19 günde 34 PR birleşti,
+  master'da 135 commit var (`9273341`).
 - **Windows'ta uçtan uca çalışan akışlar:** panel girişi → bilgisayar listesi → WebRTC
   bağlantısı, klavye/fare, ortak pano (metin, HTML, RTF, görsel), dosya transferi
   (devam ettirilebilir, BLAKE3 doğrulamalı), Explorer "Gönder" menüsü, KVM (kenardan
   geçiş, imleç aktarımı, çoklu ekran düzeni).
 - **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:** çoklu monitör yakalama,
   oturum kaydı, Wake-on-LAN, uzak yazıcı.
-- **Ses (13 Aralık):** uzak PC'nin sesi (WASAPI loopback → Opus 48 kHz stereo) WebRTC ses izi
+- **Ses (13 Aralık, PR #29):** uzak PC'nin sesi (WASAPI loopback → Opus 48 kHz stereo) WebRTC ses izi
   olarak panele geliyor; panel tarayıcıda çalıyor, otomatik oynatma engellenirse "sesi aç"
   düğmesi çıkıyor. SIPSorcery → Chromium uçtan uca testinde stereo doğru çözüldü, gecikme
-  ~110 ms; gerçek Windows PC'de saha denemesi bekliyor.
+  ~110 ms; 19 Aralık'ta gerçek PC'de, Tailscale üzerinden sesin geldiği doğrulandı.
+- **Günlük kullanım (13-19 Aralık):** ajan Tailscale üzerinden 3 PC'lik düzene geçirildi (ikisi
+  çalışıyor, üçüncüsü kurulmayı bekliyor). Paketle
+  gelen `kur.cmd` / `kur.ps1` ajanı `%ProgramFiles%\UzakEkran` altına kurar, anahtar çiftini
+  üretir ve oturum açılışında başlatan görevi kaydeder (PR #28); sunucu (control plane, DERP,
+  panel) bir PC'de Docker ile çalışıyor. Bağlantı kurulamamasının dört kök nedeni bulunup
+  giderildi: ajan yalnız varsayılan arayüzün ICE adayını sunuyordu (PR #28), adaylar cevaptan
+  önce gittiği için panel atıyordu (PR #28), SIPSorcery trickle adayını `candidate:` önekisiz
+  yazıyordu (PR #32) ve control plane soketi kapanınca ajan yeniden bağlanıp sinyal
+  mesajlarını dinlemeyi bırakıyordu (PR #34). Zayıf işlemcide (Celeron) takılma için 720p
+  seçeneği (PR #26), 3 sn'de bir tam kare ve panelde alım istatistikleri (PR #27), anahtar
+  kare aralığı ve ses iş parçacığı önceliği (PR #35) eklendi. Kurulum ve ayarlar
+  [KULLANIM_KILAVUZU.md](KULLANIM_KILAVUZU.md)'nda.
 - **Mesh VPN (Faz 1):** 12 Aralık'ta veri düzlemi Go `meshd` + resmi wireguard-go olarak yeniden
   yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)); NAT delme ve DERP yedeği testlerde
   çalışıyor. Control plane'den kayıt, adres, eş listesi ve ACL alıyor; ACL düğümde paket
@@ -41,8 +53,9 @@
   uçtan uca görüntü testi yapıldı: görüntü geliyor; testte çıkan control plane çökmesi,
   ajanın yeniden bağlanamaması (PR #17), panelin Socket.IO bağlantı sızıntısı (PR #19),
   fare/klavye eşlemesi ve kayıptan sonra görüntü donması (PR #20) düzeltildi. Panel sayfası
-  yenilenince ajanın yeni oturumu kuramaması için PR #21 açık. MediaFoundation H.264 donanım
-  kodlayıcısı henüz yazılmadı ([Bilinen sorunlar](#bilinen-sorunlar)).
+  yenilenince ajan artık yeni oturumu kuruyor (PR #21). Alıcının RTCP kayıp raporları ve ABR
+  döngüsü PR #36'da bağlanıyor. MediaFoundation H.264 donanım kodlayıcısı henüz yazılmadı
+  ([Bilinen sorunlar](#bilinen-sorunlar)).
 
 ### Durum işaretleri
 
@@ -59,10 +72,10 @@
 |-----|----------|-------------|-------|-------------------|
 | **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
 | **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme PR #13-#16; saha testi PR #18) | 🟡 Windows ve Linux'ta uçtan uca ve paketli, iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı ve boş ACL=reddet var; tek kullanımlık kayıt anahtarı yok, macOS denenmedi | 1-2 gün (+ Mac'te deneme) |
-| **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 ve panelden uçtan uca test düzeltmeleri, PR #12, #17, #19, #20) | 🟡 Windows, VP8 + fare/klavye panelden uçtan uca çalışıyor; H.264 donanım yok | ~1-1,5 hafta (Windows) |
+| **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 ve panelden uçtan uca test düzeltmeleri, PR #12, #17, #19, #20, #21; 13-19 Ara 3 PC'de günlük kullanım düzeltmeleri, PR #26-#35) | 🟡 Windows, VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); H.264 donanım yok, ABR sahada denenmedi | ~1 hafta (Windows) |
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
-| **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod) | 🟡 Kısmi | 4-6 hafta |
+| **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod; 13 Ara ses panele bağlandı) | 🟡 Kısmi (ses bağlı ve sahada doğrulandı) | 3-5 hafta |
 | **6** Otomatik Güncelleme | Hafta 23-25 | — | 🧱 İskelet | 2-3 hafta |
 | **7** Mobil & Web | Hafta 26-30 | — | ⬜ Başlanmadı | 6+ hafta |
 
@@ -75,50 +88,52 @@ macOS ajanları ayrıca 4-6 hafta sürer.
 > süreyi asıl belirleyen, gerçek donanımda (GPU kodlayıcı, iki PC, NAT arkası ağ) test ve
 > entegrasyon. Tahminler kesin değildir; her faz bitişinde güncellenmelidir.
 
-### Test durumu (CI, master `2ef0cbf`)
+### Test durumu (CI, master `9273341`, 19 Aralık)
 
 | Bileşen | Test | Sonuç |
 |---------|------|-------|
-| Windows ajanı: dosya transferi | 76 | ✅ |
-| Windows ajanı: girdi ve pano (fare/tuş eşlemesi dahil) | 72 | ✅ |
+| Windows ajanı: dosya transferi | 100 | ✅ |
+| Windows ajanı: girdi ve pano (fare/tuş eşlemesi dahil) | 73 | ✅ |
 | Windows ajanı: Synergy / KVM | 119 | ✅ |
-| Windows ajanı: video kodlama (VP8/libvpx, BGRA→I420, video kaynağı) | 31 | ✅ |
+| Windows ajanı: video ve ses kodlama (VP8/libvpx, BGRA→I420, video kaynağı, Opus, ABR denetleyicisi) | 77 | ✅ |
 | Windows ajanı: mesh (meshd denetimi, token, gömülü paket) | 17 | ✅ |
-| Windows ajanı: genel (control plane token'ı, uzak girdi, SDP PLI/FIR) | 19 | ✅ |
-| Panel: Jest (Synergy bileşenleri, Socket.IO/WebRTC sağlayıcıları, uzak girdi, mesh yolları, Mesh Ağı onay sayfası) | 150 | ✅ |
+| Windows ajanı: genel (control plane token'ı, uzak girdi, SDP, ses, sinyal yeniden bağlanma, ICE ayarları, basılı kalan tuşlar) | 100 | ✅ |
+| Panel: Jest (Synergy bileşenleri, Socket.IO/WebRTC sağlayıcıları, uzak girdi, mesh yolları, Mesh Ağı onay sayfası) | 169 | ✅ |
 | Panel: Node testleri (dosya 17, pano 7, düzen 12) | 36 | ✅ |
-| Control plane (Go): `auth`, `node`, `mesh` (adres havuzu, ACL, login/poll, düğüm onayı, DERP doğrulama, yol raporları), ajan WebSocket yazma kilidi | 39 test fonksiyonu | ✅ |
+| Control plane (Go): `auth`, `node`, `mesh` (adres havuzu, ACL, login/poll, düğüm onayı, DERP doğrulama, yol raporları), ajan WebSocket yazma kilidi, kayıt anahtarı | 45 test fonksiyonu | ✅ |
 | DERP (Go): anahtar, STUN, röle sunucusu | 16 test fonksiyonu | ✅ |
-| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi, yol raporu, `meshctl` | 41 test fonksiyonu | ✅ (biri ara sıra düşüyor, [Bilinen sorunlar](#bilinen-sorunlar) 6) |
+| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi, yol raporu, `meshctl` | 49 test fonksiyonu | ✅ |
 | Mesh uçtan uca, Linux: control plane + DERP + iki meshd (gerçek ikili dosyalar, TUN, systemd paketi, düğüm onayı, panel yol API'si) | `apps/meshd/scripts/e2e-control.sh` | ✅ |
 | Mesh uçtan uca, Windows: Wintun bağdaştırıcısı (CI "Mesh Windows E2E") | `apps/meshd/scripts/e2e-windows.ps1` | ✅ |
 | Windows ajan paketi (meshd + wintun gömülü tek dosya, CI "Agent Package") | `paketle.ps1` + gömülü paket testi | ✅ |
 | Docker imajları (control-plane, derp, panel) + panel duman testi | Build | ✅ |
 | İki ajanlı entegrasyon (Synergy, süreç içi) | PR'larda ve master push'unda | ✅ |
 | Mesh saha testi: iki gerçek Windows PC, farklı NAT (elle, 12 Ara) | `apps/meshd/scripts/saha` | ✅ ([sonuçlar](#saha-testi-sonuçları-12-aralık-2026)) |
-| Panelden ajana uçtan uca görüntü/girdi (elle, 12 Ara, iki PC) | — | ✅ PR #17, #19, #20 sonrası (sayfa yenileme PR #21'de) |
+| Panelden ajana uçtan uca görüntü/girdi/ses (elle, 12-19 Ara, 2-3 PC; 14 Ara'dan beri evin dışından Tailscale ile) | — | ✅ PR #17, #19, #20, #21, #28, #32, #34 sonrası |
 
 Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**,
 **Build Verification**, **Docker Build Test**. master'a yalnızca PR ile girilir.
 
 ### Bilinen sorunlar
 
-1. **Video: H.264 donanım kodlayıcısı yok, ABR bağlı değil.** 10 Aralık'taki `a0a31f6`
+1. **Video: H.264 donanım kodlayıcısı yok, ABR sahada denenmedi.** 10 Aralık'taki `a0a31f6`
    ile gelen sahte kodlayıcılar 12 Aralık'ta (PR #12) düzeltildi: `SoftwareVp8Encoder`
    libvpx ile gerçek VP8 kodluyor (ekran içeriği modu, CBR, panelden PLI/FIR gelince
    anahtar kare). `MediaFoundationH264Encoder` hâlâ yazılmadı; `IsAvailable` false döner
-   ve fabrika VP8'e düşer, ajan yalnızca VP8 sunar. ABR döngüsü kodlayıcıya
-   bağlı ama alıcının RTCP raporları `BitrateController`'a ulaşmıyor. 14 Aralık'a kadar
-   bu yüzden hedef bit hızı her oturumda ~16 sn'de 30 Mbps'ye tırmanıyordu; artık geri
-   bildirim yokken ayardaki değerde (varsayılan 8000 kbps) kalıyor. RTCP raporlarını
-   denetleyiciye bağlamak açık iş. VP8 kodlayıcı bit hızı düşüşüne yavaş ve eksik uyuyor:
-   Windows CI'daki testte (720p, 30 fps) 4000'den 500 kbps'ye inince 1,5 sn sonra hâlâ
-   ~2,2 Mbps üretiyordu (`BitrateChange_ActuallyChangesOutputSize` yalnız yönü denetliyor).
-   ABR geri bildirimi bağlanınca bu da ele alınmalı. Ajan
-   ömrü boyunca tek bir `RTCPeerConnection` kullanıyor: panel sayfası yenilenince ajan
-   yeni oturumu kuramıyor (12 Ara testinde doğrulandı; düzeltmesi PR #21, açık). Diğer
-   PC'de (Celeron J4125) 1080p30 yazılım VP8 işlemciyi %100'e dayıyor; donanım kodlayıcı
-   bu yüzden öncelikli. Ajan panelin tam ekran / ekran görüntüsü isteklerini (0xFE/0xFF)
+   ve fabrika VP8'e düşer, ajan yalnızca VP8 sunar. ABR: PR #31 denetleyiciyi düzeltti
+   (geri bildirim yokken bit hızı ayardaki değerde kalır; önceden her oturumda ~16 sn'de
+   30 Mbps'ye tırmanıyordu). PR #36'da iki eksik daha giderildi: `_isConnected` hiç `true`
+   olmadığı için ABR döngüsü kodlayıcıya hiçbir zaman bit hızı vermiyordu, ve alıcının RTCP
+   raporları denetleyiciye ulaşmıyordu. Artık tarayıcının rapor ettiği video kaybı denetleyiciye
+   gidiyor. Gerçek ağda (Tailscale/DERP, zayıf Wi-Fi) denenmedi; denetleyici yalnız kayıp
+   oranına bakıyor (RTT, REMB ve transport-cc kullanılmıyor). VP8 kodlayıcı bit hızı düşüşüne
+   yavaş ve eksik uyuyor: Windows CI'daki testte (720p, 30 fps) 4000'den 500 kbps'ye inince
+   1,5 sn sonra hâlâ ~2,2 Mbps üretiyordu (`BitrateChange_ActuallyChangesOutputSize` yalnız
+   yönü denetliyor; nedeni araştırılmadı, `RcMaxQuantizer` ve tampon şüpheli). Panel sayfası
+   yenilenince ajan yeni oturumu kuramıyordu; PR #21 ile giderildi (yeni offer'da yeni
+   `RTCPeerConnection`). Diğer PC'de (Celeron J4125) 1080p30 yazılım VP8 işlemciyi %100'e
+   dayıyor; 720p seçeneği (PR #26) ve PR #35 ayarları hafifletti, donanım kodlayıcı hâlâ
+   öncelikli. Ajan panelin tam ekran / ekran görüntüsü isteklerini (0xFE/0xFF)
    işlemiyor. Panel testinde bulunup düzeltilenler: control plane'in ajan WebSocket'ine
    aynı anda yazıp çökmesi ve ajanın token hatasıyla geri bağlanamaması (PR #17), panelin
    control plane yeniden başlayınca ~40 Socket.IO bağlantısı açması (PR #19), farenin sol
@@ -151,17 +166,14 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 4. **Control plane durumu bellekte.** Node kaydı ve kullanıcılar bellekte tutuluyor;
    docker-compose'daki PostgreSQL ve Redis henüz kullanılmıyor. Yalnız mesh adres ve
    anahtar eşlemeleri `mesh.state_file` ile diske yazılıyor.
-5. **Depoda özel anahtar.** `apps/deploy-single/appsettings.json` içinde gerçek bir ajan
-   özel anahtarı duruyor. Anahtar yenilenmeli ve dosya depodan çıkarılmalı
-   ([GUVENLIK_ANAHTAR_YENILEME.md](GUVENLIK_ANAHTAR_YENILEME.md)).
-6. **CI'da ara sıra düşen test.** meshd'nin `TestNodeRotatesExpiredKeyAndAppliesMap`
-   testi (`apps/meshd/control`) zaman zaman "never polled" ile düşüyor ve Build
-   Verification kırmızı oluyor (12 Ara'daki son 5 master çalışmasının 2'sinde: `b48e67d`,
-   `6770314`); yeniden çalıştırınca geçiyor. Test, eş listesi uygulanır uygulanmaz sahte
-   sunucunun yoklama (poll) isteğini de almış olmasını bekliyor; ilk liste giriş yanıtıyla
-   geldiği için yoklama bazen henüz gitmemiş oluyor. Büyük olasılıkla ürün hatası değil,
-   testin beklemesi düzeltilmeli. (Eski "iki ajanlı entegrasyon master'da atlanıyor" sorunu PR #11 ile
-   giderildi.)
+5. **Git geçmişinde özel anahtar.** `apps/deploy-single/appsettings.json` içindeki gerçek ajan
+   özel anahtarı PR #36'da depodan çıkarıldı (yerine anahtarsız `appsettings.example.json`),
+   ama depo herkese açık ve anahtar geçmişte duruyor: ele geçmiş sayılmalı. Bu anahtarı
+   kullanan bir ajan varsa yenilenmeli, isteğe bağlı olarak geçmiş temizlenmeli
+   ([GUVENLIK_ANAHTAR_YENILEME.md](GUVENLIK_ANAHTAR_YENILEME.md)). Güncel ajanlar anahtar çiftini
+   kendileri üretiyor.
+6. ~~**CI'da ara sıra düşen test.**~~ meshd'nin `TestNodeRotatesExpiredKeyAndAppliesMap`
+   testindeki bekleme yarışı PR #27'de düzeltildi; sonraki master çalışmaları yeşil.
 7. **Kayıt anahtarı artık zorunlu.** Control plane `UZEK_ENROLLMENT_KEY` olmadan hiçbir
    ajanı kaydetmez (503 `enrollment_closed`; yalnız geliştirmede
    `UZEK_ALLOW_OPEN_ENROLLMENT=true`). Anahtarsız çalışan bir kurulum bu sürüme
@@ -170,20 +182,22 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ### 🎯 Sıradaki adımlar (öncelik sırasıyla)
 
-1. **Video** (Faz 2.5): VP8 yolu geri bağlandı (PR #12) ve panelden uçtan uca test edildi
-   (PR #17, #19, #20). Sırada sayfa yenilemede yeni peer connection (PR #21, açık), ABR'yi
-   bağlama (1 gün), ardından MediaFoundation H.264 (NVENC/QSV/AMF, 3-5 gün; zayıf
-   işlemcide yazılım VP8 yetmiyor).
-2. **İki gerçek Windows PC ile saha testi:** görüntü ve girdi denendi; sırada pano, dosya
-   transferi, KVM, "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi).
-3. **Faz 5 parçalarını bağla:** ses izi bağlandı (gerçek PC'de saha denemesi kaldı), çoklu
-   monitör akışı ve panelde monitör seçimi (3-5 gün), Wake-on-LAN'ı panelden tetikleme (1-2 gün).
-4. **Güvenlik temizliği:** depodaki özel anahtarı yenile ve kaldır.
+1. **Video** (Faz 2.5): VP8 yolu çalışıyor, panelden uçtan uca ve evin dışından denendi. Sırada
+   PR #36'daki ABR bağlantısını zayıf ağda sahada izlemek (kayıp altında bit hızı düşüyor mu,
+   kayıp bitince geri çıkıyor mu), VP8'in bit hızı düşüşüne yavaş uymasının nedeni, ardından
+   MediaFoundation H.264 (NVENC/QSV/AMF, 3-5 gün; zayıf işlemcide yazılım VP8 yetmiyor).
+2. **Saha testi:** görüntü, ses ve girdi 2-3 PC'de denendi; sırada pano, dosya transferi, KVM,
+   "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi) ve üçüncü PC'nin kurulumu.
+3. **Faz 5 parçalarını bağla:** çoklu monitör akışı ve panelde monitör seçimi (3-5 gün),
+   Wake-on-LAN'ı panelden tetikleme (1-2 gün).
+4. **Güvenlik temizliği:** `apps/deploy-single` anahtarı PR #36 ile depodan çıktı; o anahtarı
+   kullanan ajan varsa yenile, isteğe bağlı olarak git geçmişini temizle.
 5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18); yeni düğüme yönetici onayı ve "boş
    ACL = reddet" eklendi. Sıradakiler: tek kullanımlık/süreli kayıt anahtarı, mesh üzerinden hız
-   ölçümü ve hotspot'taki ping kaybının sebebi, ağ değişimindeki ~6 sn kesintiyi kısaltmak,
-   CI'da ara sıra düşen meshd testini düzeltmek.
+   ölçümü ve hotspot'taki ping kaybının sebebi, ağ değişimindeki ~6 sn kesintiyi kısaltmak.
 6. **Kalıcı depolama:** control plane node kaydını PostgreSQL'e taşı.
+7. **Ajan güncellemesi:** ajanlar şimdilik elle güncelleniyor (`kur.ps1 -Kaynak <yeni paket>`);
+   otomatik güncelleme Faz 6'da.
 
 ---
 
@@ -331,7 +345,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 
 ### FAZ 2: Remote Desktop Core — 🟡 Windows'ta var, VP8 çalışıyor, H.264 donanım yok
 
-**İlk plan:** Hafta 6-10 · **Gerçekleşen:** 1-7 Aralık 2026 (yakalama, WebRTC, girdi, panel); 10 Aralık'ta kodlayıcı taslak sınıflarla değiştirildi, 12 Aralık'ta gerçek VP8 geri bağlandı (PR #12) · **Kalan:** ~1-1,5 hafta (Windows), Linux/macOS ajanları ayrıca 4-6 hafta
+**İlk plan:** Hafta 6-10 · **Gerçekleşen:** 1-7 Aralık 2026 (yakalama, WebRTC, girdi, panel); 10 Aralık'ta kodlayıcı taslak sınıflarla değiştirildi, 12 Aralık'ta gerçek VP8 geri bağlandı (PR #12); 13-19 Aralık'ta 3 PC'de günlük kullanımda çıkan bağlantı ve takılma sorunları düzeltildi (PR #21, #26-#28, #32, #34, #35) · **Kalan:** ~1 hafta (Windows), Linux/macOS ajanları ayrıca 4-6 hafta
 
 | Görev | Açıklama | Platform | Teslimat | Durum |
 |-------|----------|----------|----------|-------|
@@ -339,14 +353,14 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **2.2** | Windows: **WGC Capture** + Dirty region tracking | Windows | `capture-wgc` crate, cursor capture | ✅ `WgcCapturer` (SharpDX/D3D11) |
 | **2.3** | Linux: **PipeWire ScreenCast** + DMA-BUF zero-copy | Linux | `capture-pipewire` crate, portal permission flow | ⬜ |
 | **2.4** | macOS: **ScreenCaptureKit** + IOSurface zero-copy | macOS | `capture-sck` crate, permission helper app | 🧱 `apps/agent-macos` Swift iskeleti |
-| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🟡 VP8 (libvpx) gerçek kodluyor; H.264 (MediaFoundation) yazılmadı; `BitrateController` kodlayıcıya bağlı, RTCP geri bildirimi almıyor (bit hızı ayardaki değerde kalır) |
+| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🟡 VP8 (libvpx) gerçek kodluyor; H.264 (MediaFoundation) yazılmadı; `BitrateController` alıcının RTCP kayıp raporunu alıp kodlayıcıya bit hızı veriyor (PR #36, sahada denenmedi) |
 | **2.6** | **WebRTC Integration**: `webrtc-rs` / `gstreamer-webrtc` | All | DataChannel (input, file, clipboard), MediaStream (video) | ✅ SIPSorcery + tarayıcı WebRTC; girdi, dosya, pano, KVM kanalları |
 | **2.7** | **Input Injection Abstraction** | All | `InputInject` trait + platform impl | ✅ `IInputInjection` |
 | **2.8** | Windows: `SendInput` + Virtual Keyboard (Türkçe char support) | Windows | High-DPI aware, IME composition | ✅ `SendInput` + Unicode karakter girişi |
 | **2.9** | Linux: `uinput` + `libei` (Wayland) | Linux | Relative/absolute motion, scroll, touch | ⬜ |
 | **2.10** | macOS: `CGEventPost` + VirtualHID (karabiner-element style) | macOS | Secure input, permission persistence | 🧱 Swift iskeleti |
 | **2.11** | **Web Client Panel** (React + TypeScript) | Web | WebRTC viewer, toolbar, connection management | ✅ Next.js panel: giriş, bilgisayar listesi, bağlantı penceresi, araç çubuğu |
-| **2.12** | **Latency Optimization**: NACK/PLI, FEC, jitter buffer, congestion control | All | Sub-50ms LAN, <150ms WAN target | 🟡 ABR var; gecikme ölçümü ve FEC yok |
+| **2.12** | **Latency Optimization**: NACK/PLI, FEC, jitter buffer, congestion control | All | Sub-50ms LAN, <150ms WAN target | 🟡 Kayıp tabanlı ABR var; gecikme ölçümü ve FEC yok |
 
 **Performans Hedefleri:** (henüz ölçülmedi; VP8 ile iki PC arasında ölçülecek)
 | Metrik | LAN | WAN (Same Region) | WAN (Cross-Region) |
@@ -357,7 +371,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **CPU usage (host)** | < 5% | < 10% | < 15% |
 | **GPU encode latency** | < 5ms | < 8ms | < 12ms |
 
-**Kalan (Windows):** ~~VP8 (libvpx) yolunu geri bağlama~~ (12 Ara, PR #12), ABR bağlama ve yeniden bağlanma (1-2 gün), MediaFoundation H.264 donanım kodlayıcı (3-5 gün), uçtan uca gecikme ölçümü ve ayar (2-3 gün).
+**Kalan (Windows):** ~~VP8 (libvpx) yolunu geri bağlama~~ (12 Ara, PR #12), ~~yeniden bağlanma~~ (PR #21), ~~ABR bağlama~~ (PR #36, sahada izlenecek), MediaFoundation H.264 donanım kodlayıcı (3-5 gün), uçtan uca gecikme ölçümü ve ayar (2-3 gün).
 
 ---
 
@@ -407,7 +421,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **5.1 Session Recording** | MP4/WebM kayıt, timestamped events, replay | Yüksek | 🟡 Ajanda ffmpeg ile kayıt + oynatıcı (artık gerçek VP8 kareleri alıyor, denenmedi); panelden kontrol yok |
 | **5.2 Wake-on-LAN** | Magic packet via local peers, subnet router | Yüksek | 🟡 Ajanda magic packet servisi; panelden/control plane'den tetikleme yok |
 | **5.3 Multi-Monitor** | Per-monitor stream, unified layout, per-monitor quality | Yüksek | 🟡 Çoklu monitör yakalayıcı var; kareler akışa bağlı değil, panelde monitör seçimi yok |
-| **5.4 Audio Forwarding** | Opus low-latency, virtual audio device (VB-Cable/PipeWire) | Orta | 🟡 WASAPI loopback → Opus (Concentus 2.x) → WebRTC ses izi, panelde oynatma (13 Ara); gerçek PC'de saha denemesi ve sanal ses aygıtı yok |
+| **5.4 Audio Forwarding** | Opus low-latency, virtual audio device (VB-Cable/PipeWire) | Orta | 🟡 WASAPI loopback → Opus (Concentus 2.x) → WebRTC ses izi, panelde oynatma (13 Ara); gerçek PC'de Tailscale üzerinden doğrulandı (19 Ara); sanal ses aygıtı yok |
 | **5.5 Remote Print** | Virtual printer → local PDF/print | Orta | 🧱 Yazıcı servisi var, hiçbir yerden çağrılmıyor; XPS → PDF dönüşümü yok |
 | **5.6 VPN Subnet Router** | LAN access via any node (Tailscale subnet router) | Yüksek | ⬜ Faz 1'e bağlı |
 | **5.7 Exit Node** | Route all traffic via selected node | Orta | ⬜ Faz 1'e bağlı |
@@ -415,7 +429,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **5.9 Device Posture** | OS version, disk encryption, firewall status | Düşük | 🧱 Yalnızca modeller |
 | **5.10 Audit Log** | Tamper-proof (sigstore), SIEM export | Düşük | 🧱 Yalnızca modeller |
 
-**Kalan:** ses için saha denemesi (yarım gün), çoklu monitör akışı + panel seçimi (3-5 gün), Wake-on-LAN ve kayıt için panel kontrolleri (2-4 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
+**Kalan:** çoklu monitör akışı + panel seçimi (3-5 gün), Wake-on-LAN ve kayıt için panel kontrolleri (2-4 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
 
 ---
 
@@ -574,4 +588,4 @@ uzak-ekran/
 ---
 
 *İlk taslak: Claude (Anthropic) — 2025-11-25*
-*Son güncelleme: 12 Aralık 2026 (Faz 1 saha testi sonuçları, panelden uçtan uca test düzeltmeleri, CI test sayıları). Bu belge canlıdır; her aşamada güncellenecektir.*
+*Son güncelleme: 19 Aralık 2026 (13-19 Aralık işleri, ABR bağlantısı, CI test sayıları). Bu belge canlıdır; her aşamada güncellenecektir.*
