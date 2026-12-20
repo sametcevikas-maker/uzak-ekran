@@ -38,9 +38,11 @@ public class CapturerVideoSourceTests
         source.SetPeerConnected(true);
         capturer.Raise(Frame(2));
 
-        await WaitUntil(() => samples.Count >= 1);
+        // The source may first send the frame it held from before the connection (see
+        // StillScreen_NewPeerGetsTheLastFrame), so frame 1 or 2 can come first.
+        await WaitUntil(() => encoder.Calls.Any(c => c.FrameNumber == 2));
         Assert.True(encoder.Calls.First().ForceKeyframe, "a new peer must start with a keyframe");
-        Assert.Equal(2, encoder.Calls.First().FrameNumber);
+        Assert.Contains(encoder.Calls.First().FrameNumber, new long[] { 1, 2 });
     }
 
     [Fact]
