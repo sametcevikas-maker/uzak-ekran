@@ -11,7 +11,11 @@ namespace UzakEkran.Agent.Encode.Tests;
 /// <summary>
 /// Encodes with the real libvpx (vpxmd.dll) and decodes the result again. libvpx ships for Windows
 /// only, so on other systems these tests return without checking anything; CI runs them on Windows.
+/// They run alone (<see cref="RealTimeCollection"/>): the bitrate test feeds frames at a real 30 fps
+/// and libvpx sizes frames by wall-clock time, so other test classes encoding at the same time
+/// (H.264 round trips) skewed its sizes on the CI runner (1.19x where 1.2x is required).
 /// </summary>
+[Collection(RealTimeCollection.Name)]
 public class SoftwareVp8EncoderTests
 {
     private static bool CanRun => OperatingSystem.IsWindows();
