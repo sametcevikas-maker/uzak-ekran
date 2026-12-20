@@ -74,8 +74,11 @@ meshd.json...`, `administrator must set UZEK_ENROLLMENT_KEY`) ve yeniden dener. 
 
 ## Anahtarı değiştirmek
 
-Control plane düğüm listesini bellekte tutar: her yeniden başlatmada ajanlar yeniden kaydolur
-ve o an sunucudaki anahtarı göndermeleri gerekir. Anahtarı değiştirirken önce sunucuyu, hemen
+`storage.path` ayarlı değilse control plane düğüm listesini bellekte tutar: her yeniden
+başlatmada ajanlar yeniden kaydolur ve o an sunucudaki anahtarı göndermeleri gerekir.
+Ayarlıysa ([KALICI_DEPOLAMA.md](KALICI_DEPOLAMA.md)) kayıtlı düğümler ve açık anahtarları
+yeniden başlatmadan sonra da bilinir; ama ajanlar her kayıtta anahtarı yine gönderir ve sunucu
+yine denetler, bu yüzden aşağıdaki sıra geçerli kalır. Anahtarı değiştirirken önce sunucuyu, hemen
 ardından ajanları güncelleyin; arada yeniden başlayan ajan "anahtar yanlış" deyip durur ve
 anahtar düzelince elle başlatılmalıdır. Anahtar ele geçtiyse değiştirin ve panelden tanımadığınız
 düğümleri silin.
