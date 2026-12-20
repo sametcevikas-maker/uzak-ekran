@@ -22,6 +22,17 @@ public interface IVideoEncoderHealth
     bool Faulted { get; }
 }
 
+/// <summary>
+/// An encoder that can have more than one encoded frame ready after a call (asynchronous
+/// hardware encoders). The sender takes the rest with <see cref="TakePending"/> right after
+/// sending the frame EncodeFrame returned, so frames do not pile up and add latency.
+/// </summary>
+public interface IVideoEncoderBacklog
+{
+    /// <summary>The next frame already encoded, or null.</summary>
+    EncodedFrame? TakePending();
+}
+
 /// <summary>Settings for <see cref="VideoEncoderFactory.CreateEncoders"/>.</summary>
 /// <param name="PreferredCodec">"h264" (default): H.264 when available and the browser takes it, VP8 otherwise; "vp8": VP8 only.</param>
 /// <param name="EnableHardware">Use the GPU's H.264 encoder (Intel Quick Sync, AMD, NVIDIA).</param>
@@ -41,7 +52,7 @@ public sealed record VideoEncoderOptions(
 /// <see cref="Select"/>, from what the browser's offer supports; bitrate and frame-rate changes
 /// go to both, so a switch at the next session starts from the current target.
 /// </summary>
-public sealed class SelectableVideoEncoder : IVideoEncoder
+public sealed class SelectableVideoEncoder : IVideoEncoder, IVideoEncoderBacklog
 {
     private readonly ILogger _logger;
     private readonly IVideoEncoder _vp8;
@@ -120,6 +131,8 @@ public sealed class SelectableVideoEncoder : IVideoEncoder
 
     public EncodedFrame? EncodeFrame(CapturedFrame frame, bool forceKeyframe = false)
         => _active.EncodeFrame(frame, forceKeyframe);
+
+    public EncodedFrame? TakePending() => (_active as IVideoEncoderBacklog)?.TakePending();
 
     public void UpdateBitrate(int bitrateKbps)
     {

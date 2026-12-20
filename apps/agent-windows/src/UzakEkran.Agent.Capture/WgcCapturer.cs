@@ -59,8 +59,14 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     private bool _captureCursor = true;
     private bool _useDirtyRegions;
 
+    // GPU scaling + NV12 conversion of each frame (CaptureConfig.GpuConversion).
+    private GpuNv12Converter? _gpuConverter;
+    private bool _gpuConversionDisabled;
+    private string? _gpuConversionMessage;
+
     // Where the capture loop spends its time, logged every StatsIntervalMs while frames flow:
-    // copy = GPU copy + readback into the frame buffer, extras = dirty regions + cursor,
+    // copy = GPU copy (+ scaling and NV12 conversion when the GPU does them) + readback,
+    // extras = dirty regions + cursor,
     // handlers = the FrameCaptured subscribers (they run on this loop).
     private const long StatsIntervalMs = 10_000;
     private readonly Stopwatch _statsClock = Stopwatch.StartNew();
@@ -223,6 +229,9 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     /// </summary>
     private void ReleaseSelectedOutput()
     {
+        _gpuConverter?.Dispose();
+        _gpuConverter = null;
+
         _duplication?.Dispose();
         _duplication = null;
 
@@ -342,7 +351,7 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                         _dxgiAdapter = adapter;
                         _dxgiOutput = output1;
                         output1 = null; // owned by _dxgiOutput from here on
-                        _d3dDevice = new Device(_dxgiAdapter, DeviceCreationFlags.BgraSupport);
+                        _d3dDevice = CreateDevice(_dxgiAdapter);
                         _d3dContext = _d3dDevice.ImmediateContext;
 
                         var width = desc.DesktopBounds.Right - desc.DesktopBounds.Left;
@@ -381,6 +390,8 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                         {
                             CreateCursorTexture();
                         }
+
+                        CreateGpuConverter();
 
                         _logger.LogInformation("Desktop Duplication initialized: {Width}x{Height} on monitor {MonitorIndex}", _width, _height, _monitorIndex);
                         _testPatternMode = false;
@@ -598,33 +609,27 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                 using (var texture2D = desktopResource.QueryInterface<Texture2D>())
                 {
                     var copyStart = Stopwatch.GetTimestamp();
-                    _d3dContext.CopyResource(texture2D, _stagingTexture);
-
-                    // Map the staging texture and read pixel data
-                    var dataBox = _d3dContext.MapSubresource(_stagingTexture, 0, MapMode11.Read, MapFlags11.None);
-
-                    var pixelData = new byte[_width * _height * 4];
-                    var stride = dataBox.RowPitch;
-
-                    unsafe
+                    byte[] pixelData;
+                    var pixelFormat = VideoPixelFormat.BGRA;
+                    int frameWidth = _width, frameHeight = _height;
+                    var nv12 = _gpuConverter != null ? ConvertOnGpu(texture2D) : null;
+                    if (nv12 != null)
                     {
-                        fixed (byte* dst = pixelData)
-                        {
-                            byte* src = (byte*)dataBox.DataPointer.ToPointer();
-                            for (int y = 0; y < _height; y++)
-                            {
-                                System.Buffer.MemoryCopy(src + y * stride, dst + y * _width * 4, _width * 4, _width * 4);
-                            }
-                        }
+                        pixelData = nv12;
+                        pixelFormat = VideoPixelFormat.NV12;
+                        frameWidth = _gpuConverter!.OutputWidth;
+                        frameHeight = _gpuConverter.OutputHeight;
                     }
-
-                    _d3dContext.UnmapSubresource(_stagingTexture, 0);
+                    else
+                    {
+                        pixelData = ReadBgra(texture2D);
+                    }
                     var copyMs = Stopwatch.GetElapsedTime(copyStart).TotalMilliseconds;
                     var extrasStart = Stopwatch.GetTimestamp();
 
-                    // Get dirty regions (frame differencing)
+                    // Get dirty regions (frame differencing; BGRA only, nothing reads them yet)
                     List<DirtyRegion> dirtyRegions = new();
-                    if (_useDirtyRegions)
+                    if (_useDirtyRegions && pixelFormat == VideoPixelFormat.BGRA)
                     {
                         dirtyRegions = DetectDirtyRegions(pixelData);
                     }
@@ -632,13 +637,23 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                     // Capture cursor if enabled
                     if (_captureCursor)
                     {
-                        CaptureCursorOnFrame(pixelData);
+                        if (pixelFormat == VideoPixelFormat.NV12)
+                        {
+                            CaptureCursorOnNv12Frame(pixelData, frameWidth, frameHeight);
+                        }
+                        else
+                        {
+                            CaptureCursorOnFrame(pixelData);
+                        }
                     }
 
                     var capturedFrame = new CapturedFrame
                     {
-                        Width = _width,
-                        Height = _height,
+                        Width = frameWidth,
+                        Height = frameHeight,
+                        SourceWidth = pixelFormat == VideoPixelFormat.NV12 ? _width : 0,
+                        SourceHeight = pixelFormat == VideoPixelFormat.NV12 ? _height : 0,
+                        PixelFormat = pixelFormat,
                         DesktopLeft = _desktopLeft,
                         DesktopTop = _desktopTop,
                         Timestamp = DateTime.UtcNow,
@@ -691,6 +706,125 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     }
 
     private byte[]? _previousFrameData;
+
+    /// <summary>Copies the desktop texture to the staging texture and reads it as tight BGRA.</summary>
+    private unsafe byte[] ReadBgra(Texture2D texture)
+    {
+        _d3dContext!.CopyResource(texture, _stagingTexture);
+        var dataBox = _d3dContext.MapSubresource(_stagingTexture, 0, MapMode11.Read, MapFlags11.None);
+        try
+        {
+            var pixelData = new byte[_width * _height * 4];
+            var stride = dataBox.RowPitch;
+            fixed (byte* dst = pixelData)
+            {
+                byte* src = (byte*)dataBox.DataPointer.ToPointer();
+                for (int y = 0; y < _height; y++)
+                {
+                    System.Buffer.MemoryCopy(src + (long)y * stride, dst + (long)y * _width * 4, _width * 4, _width * 4);
+                }
+            }
+            return pixelData;
+        }
+        finally
+        {
+            _d3dContext.UnmapSubresource(_stagingTexture, 0);
+        }
+    }
+
+    /// <summary>
+    /// The frame scaled and converted to NV12 on the GPU, or null when that failed; the GPU
+    /// path is then switched off and frames are read as BGRA. A lost device is rethrown, so
+    /// the duplication (and the converter) is created again.
+    /// </summary>
+    private byte[]? ConvertOnGpu(Texture2D texture)
+    {
+        var converter = _gpuConverter!;
+        try
+        {
+            var nv12 = new byte[converter.OutputBytes];
+            converter.Convert(texture, nv12);
+            return nv12;
+        }
+        catch (SharpDXException ex) when (!NeedsNewDuplication(ex.ResultCode.Code))
+        {
+            _logger.LogWarning("GPU frame conversion failed ({Error}); reading frames as BGRA on the CPU from now on", ex.Message);
+            converter.Dispose();
+            _gpuConverter = null;
+            _gpuConversionDisabled = true;
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Sets up the GPU conversion for the selected output (logged once per change of outcome).
+    /// </summary>
+    private void CreateGpuConverter()
+    {
+        _gpuConverter?.Dispose();
+        _gpuConverter = null;
+        if (!_config.GpuConversion || _gpuConversionDisabled || _d3dDevice == null)
+        {
+            return;
+        }
+
+        var (outputWidth, outputHeight) = VideoSize.Fit(_width, _height, _config.OutputMaxHeight);
+        _gpuConverter = GpuNv12Converter.TryCreate(_d3dDevice, _width, _height, outputWidth, outputHeight, out var error);
+        var message = _gpuConverter != null
+            ? $"GPU frame conversion: {_width}x{_height} BGRA -> {outputWidth}x{outputHeight} NV12 (D3D11 video processor)"
+            : $"GPU frame conversion unavailable ({error}); scaling and colour conversion run on the CPU";
+        if (message != _gpuConversionMessage)
+        {
+            _gpuConversionMessage = message;
+            if (_gpuConverter != null) _logger.LogInformation("{Message}", message);
+            else _logger.LogWarning("{Message}", message);
+        }
+    }
+
+    /// <summary>Draws the crosshair cursor into the luma plane of a (scaled) NV12 frame.</summary>
+    private void CaptureCursorOnNv12Frame(byte[] nv12, int width, int height)
+    {
+        try
+        {
+            var cursorInfo = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+            if (!GetCursorInfo(out cursorInfo))
+            {
+                return;
+            }
+            _cursorVisible = (cursorInfo.flags & CURSOR_SHOWING) != 0;
+            _cursorPosition = new PointInt(cursorInfo.ptScreenPos.x, cursorInfo.ptScreenPos.y);
+            if (!_cursorVisible || _width <= 0 || _height <= 0)
+            {
+                return;
+            }
+
+            var x = (int)((long)(_cursorPosition.X - _desktopLeft) * width / _width);
+            var y = (int)((long)(_cursorPosition.Y - _desktopTop) * height / _height);
+            DrawCrosshairNv12(nv12, width, height, x, y, Math.Max(8, 16 * height / Math.Max(1, _height)));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to capture cursor");
+        }
+    }
+
+    /// <summary>A white crosshair centred on (x, y), as the BGRA path draws it.</summary>
+    internal static void DrawCrosshairNv12(byte[] nv12, int width, int height, int x, int y, int size)
+    {
+        if (x < 0 || y < 0 || x >= width || y >= height)
+        {
+            return;
+        }
+        const byte White = 235; // BT.601 studio-range white
+        var half = size / 2;
+        for (var i = -half; i < half; i++)
+        {
+            var px = x + i;
+            if (px >= 0 && px < width) nv12[y * width + px] = White;
+            var py = y + i;
+            if (py >= 0 && py < height) nv12[py * width + x] = White;
+        }
+    }
 
     private List<DirtyRegion> DetectDirtyRegions(byte[] currentFrameData)
     {
@@ -1038,6 +1172,25 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         await Task.CompletedTask;
     }
 
+    /// <summary>
+    /// The capture device, with video support for the GPU conversion when the driver offers it.
+    /// </summary>
+    private Device CreateDevice(Adapter1 adapter)
+    {
+        if (_config.GpuConversion && !_gpuConversionDisabled)
+        {
+            try
+            {
+                return new Device(adapter, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport);
+            }
+            catch (SharpDXException ex)
+            {
+                _logger.LogDebug("Direct3D device with video support failed ({Error}); creating one without", ex.Message);
+            }
+        }
+        return new Device(adapter, DeviceCreationFlags.BgraSupport);
+    }
+
     private void RecordCaptureStats(double copyMs, double extrasMs, double handlersMs)
     {
         var now = _statsClock.ElapsedMilliseconds;
@@ -1059,8 +1212,9 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         }
 
         _logger.LogInformation(
-            "Capture {Seconds:0}s: {Frames} frames ({Fps:0.0} fps) {Width}x{Height}, copy avg {Copy:0.0} ms max {CopyMax:0} ms, dirty regions + cursor avg {Extras:0.0} ms, frame handlers avg {Handlers:0.0} ms max {HandlersMax:0} ms",
+            "Capture {Seconds:0}s: {Frames} frames ({Fps:0.0} fps) {Width}x{Height} -> {Output}, copy avg {Copy:0.0} ms max {CopyMax:0} ms, dirty regions + cursor avg {Extras:0.0} ms, frame handlers avg {Handlers:0.0} ms max {HandlersMax:0} ms",
             elapsed / 1000.0, _statsFrames, _statsFrames * 1000.0 / Math.Max(1, elapsed), _width, _height,
+            _gpuConverter is { } gpu ? $"{gpu.OutputWidth}x{gpu.OutputHeight} NV12 (GPU)" : "BGRA",
             _statsCopyMs / _statsFrames, _statsCopyMaxMs, _statsExtrasMs / _statsFrames,
             _statsHandlersMs / _statsFrames, _statsHandlersMaxMs);
         _statsFrames = 0;

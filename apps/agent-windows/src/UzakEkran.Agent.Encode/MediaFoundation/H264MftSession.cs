@@ -304,12 +304,13 @@ internal sealed unsafe class H264MftSession : IDisposable
     }
 
     /// <summary>
-    /// Converts a BGRA frame of exactly <see cref="Settings"/> size to NV12 and feeds it to the
-    /// encoder; access units that come out are added to <paramref name="outputs"/>.
+    /// Converts a BGRA frame of exactly <see cref="Settings"/> size to NV12 (or takes an NV12
+    /// frame as it is, <paramref name="nv12Input"/>) and feeds it to the encoder; access units
+    /// that come out are added to <paramref name="outputs"/>.
     /// </summary>
     /// <param name="timeHns">Presentation time in 100 ns units (made strictly increasing here).</param>
     /// <param name="outputWaitMs">How long to wait for this frame's output (asynchronous encoders).</param>
-    public H264EncodeStatus Encode(ReadOnlySpan<byte> bgra, int strideBytes, long timeHns, bool keyframe, int outputWaitMs, List<byte[]> outputs)
+    public H264EncodeStatus Encode(ReadOnlySpan<byte> bgra, int strideBytes, long timeHns, bool keyframe, int outputWaitMs, List<byte[]> outputs, bool nv12Input = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         LastTimings = default;
@@ -345,7 +346,15 @@ internal sealed unsafe class H264MftSession : IDisposable
             try
             {
                 phase = Stopwatch.GetTimestamp();
-                I420Converter.BgraToNv12(bgra, Settings.Width, Settings.Height, strideBytes, new Span<byte>(data, (int)size));
+                if (nv12Input)
+                {
+                    // Already NV12 at the session size (converted on the GPU): a plain copy.
+                    bgra[..(int)size].CopyTo(new Span<byte>(data, (int)size));
+                }
+                else
+                {
+                    I420Converter.BgraToNv12(bgra, Settings.Width, Settings.Height, strideBytes, new Span<byte>(data, (int)size));
+                }
                 LastTimings.ConvertMs = Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
             }
             finally

@@ -133,6 +133,20 @@ public class CaptureConfig
     public bool DirtyRegionTracking { get; set; } = false;
 
     /// <summary>
+    /// Scale the screen to the video size and convert it to NV12 on the GPU (D3D11 video
+    /// processor) before reading it back. On a Celeron J4125 the CPU path cost ~20 ms of
+    /// scaling, ~5 ms of colour conversion and an 8 MB readback a frame; the NV12 frame is
+    /// 1.4 MB at 720p. Falls back to BGRA on the CPU when the GPU cannot do it.
+    /// </summary>
+    public bool GpuConversion { get; set; } = true;
+
+    /// <summary>
+    /// Height the GPU conversion scales to (keeping the aspect ratio); 0 = the screen's own
+    /// size. Set from Network.MaxVideoHeight at start-up when left at 0.
+    /// </summary>
+    public int OutputMaxHeight { get; set; }
+
+    /// <summary>
     /// Keyframe interval in frames.
     /// </summary>
     public int KeyframeInterval { get; set; } = 60;

@@ -404,6 +404,20 @@ Write-Host "Public:  $publicKey"
 > `Agent:MultiMonitor:Enabled` ile tüm monitörleri yakalayan yeni yakalayıcı açılabilir, ancak
 > kareleri henüz video akışına bağlı değil (Faz 5.3).
 
+### 3a. Ekran kartında küçültme ve renk dönüşümü
+
+Ajan, yakalanan ekranı ekran kartında (Direct3D 11 video işlemcisi) video boyutuna küçültüp
+NV12'ye çevirir; işlemciden 1080p yerine 720p kare okunur, zayıf PC'lerde işlemci yükü düşer.
+Ekran kartı ya da sürücü bunu yapamazsa ajan logunda `GPU frame conversion: unavailable` yazar
+ve eski (işlemcide) yola döner. Bir sorun çıkarsa kapatmak için:
+
+```json
+"Capture": {
+  "GpuConversion": false,   // eski yol: kare işlemcide küçültülür ve çevrilir
+  "OutputMaxHeight": 0      // 0 = Network.MaxVideoHeight (varsayılan 720)
+}
+```
+
 ### 4. TURN Sunucusu ile NAT Traversal
 
 Korporat ağlarda/NAT arkasında doğrudan P2P bağlantı kurulamıyorsa:

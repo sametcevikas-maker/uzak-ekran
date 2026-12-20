@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using UzakEkran.Agent.Core.Abstractions;
 
 namespace UzakEkran.Agent.Core.Models;
 
@@ -62,9 +63,37 @@ public class CapturedFrame : IDisposable
     public long FrameNumber { get; set; }
 
     /// <summary>
-    /// Gets or sets the pixel data in BGRA format.
+    /// The pixels, tightly packed in <see cref="PixelFormat"/>: BGRA (Width * 4 bytes a row),
+    /// or NV12 (Width * Height luma bytes, then Width * Height / 2 bytes of interleaved U/V).
     /// </summary>
     public byte[]? PixelData { get; set; }
+
+    /// <summary>
+    /// Layout of <see cref="PixelData"/>: <see cref="VideoPixelFormat.BGRA"/> (the default) or
+    /// <see cref="VideoPixelFormat.NV12"/>, which the capturer produces on the GPU already
+    /// scaled to the video size.
+    /// </summary>
+    public VideoPixelFormat PixelFormat { get; set; } = VideoPixelFormat.BGRA;
+
+    /// <summary>
+    /// Width of the captured monitor in desktop pixels when the frame was scaled before it was
+    /// published (GPU conversion); 0 when the frame has the monitor's own size.
+    /// </summary>
+    public int SourceWidth { get; set; }
+
+    /// <summary>Height of the captured monitor in desktop pixels; see <see cref="SourceWidth"/>.</summary>
+    public int SourceHeight { get; set; }
+
+    /// <summary>Monitor width in desktop pixels (<see cref="SourceWidth"/>, else <see cref="Width"/>).</summary>
+    public int DesktopWidth => SourceWidth > 0 ? SourceWidth : Width;
+
+    /// <summary>Monitor height in desktop pixels (<see cref="SourceHeight"/>, else <see cref="Height"/>).</summary>
+    public int DesktopHeight => SourceHeight > 0 ? SourceHeight : Height;
+
+    /// <summary>Bytes <see cref="PixelData"/> needs for this size and format.</summary>
+    public long RequiredBytes => PixelFormat == VideoPixelFormat.NV12
+        ? (long)Width * Height * 3 / 2
+        : (long)Width * Height * 4;
 
     /// <summary>
     /// Gets or sets the dirty regions.

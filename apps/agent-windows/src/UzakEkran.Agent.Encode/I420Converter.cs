@@ -191,4 +191,30 @@ public static class I420Converter
 
         private static byte Luma(int r, int g, int b) => (byte)(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
     }
+
+    /// <summary>
+    /// Splits NV12 (luma plane, then interleaved U/V) into planar I420 of the same size
+    /// (even width and height). Both are tightly packed.
+    /// </summary>
+    public static void Nv12ToI420(ReadOnlySpan<byte> nv12, int width, int height, Span<byte> i420)
+    {
+        if (width < 2 || height < 2 || (width & 1) != 0 || (height & 1) != 0)
+        {
+            throw new ArgumentException($"NV12 needs even dimensions, got {width}x{height}");
+        }
+        var lumaSize = width * height;
+        var chromaSize = lumaSize / 4;
+        if (nv12.Length < lumaSize + 2 * chromaSize) throw new ArgumentException("NV12 buffer is too small.", nameof(nv12));
+        if (i420.Length < lumaSize + 2 * chromaSize) throw new ArgumentException("I420 buffer is too small.", nameof(i420));
+
+        nv12[..lumaSize].CopyTo(i420);
+        var uv = nv12.Slice(lumaSize, 2 * chromaSize);
+        var u = i420.Slice(lumaSize, chromaSize);
+        var v = i420.Slice(lumaSize + chromaSize, chromaSize);
+        for (var i = 0; i < chromaSize; i++)
+        {
+            u[i] = uv[2 * i];
+            v[i] = uv[2 * i + 1];
+        }
+    }
 }

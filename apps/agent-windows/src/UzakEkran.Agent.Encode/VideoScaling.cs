@@ -16,20 +16,7 @@ public static class VideoScaling
     /// are even, as I420 needs.
     /// </summary>
     public static (int Width, int Height) Fit(int width, int height, int maxHeight)
-    {
-        if (width < 2 || height < 2)
-        {
-            return (Math.Max(0, width & ~1), Math.Max(0, height & ~1));
-        }
-        if (maxHeight <= 0 || height <= maxHeight)
-        {
-            return (width & ~1, height & ~1);
-        }
-
-        var scaledHeight = Math.Max(2, maxHeight & ~1);
-        var scaledWidth = (int)Math.Round((double)width * scaledHeight / height);
-        return (Math.Max(2, scaledWidth & ~1), scaledHeight);
-    }
+        => UzakEkran.Agent.Core.Models.VideoSize.Fit(width, height, maxHeight);
 
     /// <summary>
     /// Scales BGRA pixels down by averaging the source pixels that fall on each target

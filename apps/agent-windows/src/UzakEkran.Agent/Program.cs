@@ -152,6 +152,14 @@ internal sealed class Program
                 }
             });
             builder.Services.Configure<CaptureConfig>(builder.Configuration.GetSection("Agent:Capture"));
+            // The GPU conversion scales to the video size the encoders and the mouse mapping use.
+            builder.Services.AddOptions<CaptureConfig>().PostConfigure<IOptions<NetworkConfig>>((capture, network) =>
+            {
+                if (capture.OutputMaxHeight <= 0)
+                {
+                    capture.OutputMaxHeight = network.Value.MaxVideoHeight;
+                }
+            });
             builder.Services.Configure<InputConfig>(builder.Configuration.GetSection("Agent:Input"));
             builder.Services.Configure<NetworkConfig>(builder.Configuration.GetSection("Agent:Network"));
             builder.Services.Configure<UpdaterConfig>(builder.Configuration.GetSection("Agent:Updater"));
