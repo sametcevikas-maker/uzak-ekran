@@ -664,6 +664,19 @@ internal sealed class AgentHostedService : IHostedService
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _logger.LogInformation("Starting UzakEkran Agent...");
+        if (_config.AboveNormalPriority)
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.GetCurrentProcess();
+                process.PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal;
+                _logger.LogInformation("Process priority: AboveNormal");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("Could not raise the process priority: {Error}", ex.Message);
+            }
+        }
 
         if (string.IsNullOrEmpty(_config.ControlPlaneUrl))
         {

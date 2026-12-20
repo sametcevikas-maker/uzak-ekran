@@ -418,6 +418,11 @@ ve eski (işlemcide) yola döner. Bir sorun çıkarsa kapatmak için:
 }
 ```
 
+Ajan varsayılan olarak normalin üstü öncelikle çalışır (`Agent.AboveNormalPriority`, varsayılan
+`true`): uzak PC'de başka programlar işlemciyi doldurduğunda da yakalama, kodlama ve fare önce
+çalışır. Panel, bağlantı birkaç saniye koptuğunda ekranı kapatmaz, "yeniden bağlanıyor" gösterir;
+tarayıcı bağlantıdan vazgeçerse (yaklaşık 30 sn) oturum kapanır.
+
 ### 4. TURN Sunucusu ile NAT Traversal
 
 Korporat ağlarda/NAT arkasında doğrudan P2P bağlantı kurulamıyorsa:

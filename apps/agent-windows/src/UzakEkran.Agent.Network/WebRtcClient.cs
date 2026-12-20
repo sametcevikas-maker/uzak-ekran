@@ -2132,7 +2132,8 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
                 videoEncoder.CodecName);
         }
 
-        _encodeThread = new Thread(EncodeLoop) { IsBackground = true, Name = "Video encode" };
+        // Above the capture and the thread pool: a frame that waits here is a frame late.
+        _encodeThread = new Thread(EncodeLoop) { IsBackground = true, Name = "Video encode", Priority = ThreadPriority.AboveNormal };
         _encodeThread.Start();
         _capturer.FrameCaptured += OnCapturerFrameCaptured;
     }
