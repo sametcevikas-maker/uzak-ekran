@@ -63,6 +63,7 @@ type Registry struct {
 	limiter  *rate.Limiter
 	onDelete func(nodeID string)
 	onTags   func(nodeID string)
+	now      func() time.Time // time.Now; tests replace it
 
 	store     Persister           // nil: memory only (see persist.go)
 	seenDirty map[string]struct{} // nodes whose last_seen changed since the last flush
@@ -152,6 +153,7 @@ func NewRegistry(log *zap.SugaredLogger) *Registry {
 		byPubKey: make(map[string]*Node),
 		log:      log,
 		limiter:  rate.NewLimiter(rate.Every(time.Second), 100),
+		now:      time.Now,
 	}
 }
 
@@ -173,17 +175,23 @@ func (r *Registry) Register(ctx context.Context, req *pb.RegisterNodeRequest) (*
 		Tags:         req.Tags,
 		Capabilities: req.Capabilities,
 		Metadata:     req.Metadata,
-		RegisteredAt: time.Now(),
-		LastSeen:     time.Now(),
+		RegisteredAt: r.now(),
+		LastSeen:     r.now(),
 		Online:       true,
 	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// Check for existing node with same public key
+	// Same rules as RegisterSimple: an ID may not be taken over by another
+	// key, and a key may not be re-registered under another ID.
+	if existing, ok := r.nodes[node.ID]; ok && existing.PublicKey != node.PublicKey {
+		return nil, ErrNodeIDTaken
+	}
 	if existing, ok := r.byPubKey[node.PublicKey]; ok {
-		// Update existing node
+		if existing.ID != node.ID {
+			return nil, ErrPublicKeyTaken
+		}
 		existing.Name = node.Name
 		existing.Hostname = node.Hostname
 		existing.OS = node.OS
@@ -194,17 +202,17 @@ func (r *Registry) Register(ctx context.Context, req *pb.RegisterNodeRequest) (*
 		existing.Tags = node.Tags
 		existing.Capabilities = node.Capabilities
 		existing.Metadata = node.Metadata
-		existing.LastSeen = time.Now()
+		existing.LastSeen = r.now()
 		existing.Online = true
 		r.saveLocked(existing)
-		r.log.Infow("Node re-registered", "id", existing.ID, "pubkey", node.PublicKey[:16]+"...")
+		r.log.Infow("Node re-registered", "id", existing.ID, "pubkey", getPubKeyPreview(node.PublicKey)+"...")
 		return existing, nil
 	}
 
 	r.nodes[node.ID] = node
 	r.byPubKey[node.PublicKey] = node
 	r.saveLocked(node)
-	r.log.Infow("Node registered", "id", node.ID, "name", node.Name, "pubkey", node.PublicKey[:16]+"...")
+	r.log.Infow("Node registered", "id", node.ID, "name", node.Name, "pubkey", getPubKeyPreview(node.PublicKey)+"...")
 	return node, nil
 }
 
@@ -218,7 +226,7 @@ func (r *Registry) Heartbeat(ctx context.Context, nodeID string, endpoints []str
 	}
 
 	node.Endpoints = endpoints
-	node.LastSeen = time.Now()
+	node.LastSeen = r.now()
 	node.Online = true
 	r.markSeenLocked(nodeID)
 	return nil
@@ -253,7 +261,7 @@ func (r *Registry) ListOnline() []*Node {
 	defer r.mu.RUnlock()
 	nodes := make([]*Node, 0, len(r.nodes))
 	for _, n := range r.nodes {
-		if n.Online && time.Since(n.LastSeen) < 2*time.Minute {
+		if n.Online && r.now().Sub(n.LastSeen) < 2*time.Minute {
 			nodes = append(nodes, n)
 		}
 	}
@@ -292,7 +300,7 @@ func (r *Registry) Touch(nodeID string) {
 	defer r.mu.Unlock()
 
 	if node, ok := r.nodes[nodeID]; ok {
-		node.LastSeen = time.Now()
+		node.LastSeen = r.now()
 		node.Online = true
 		r.markSeenLocked(nodeID)
 	}
@@ -330,8 +338,8 @@ func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) (*Node, er
 		Tags:         []string{},
 		Capabilities: []string{},
 		Metadata:     map[string]string{},
-		RegisteredAt: time.Now(),
-		LastSeen:     time.Now(),
+		RegisteredAt: r.now(),
+		LastSeen:     r.now(),
 		Online:       true,
 	}
 
@@ -352,7 +360,7 @@ func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) (*Node, er
 			return nil, ErrPublicKeyTaken
 		}
 		existing.Hostname = node.Hostname
-		existing.LastSeen = time.Now()
+		existing.LastSeen = r.now()
 		existing.Online = true
 		r.saveLocked(existing)
 		r.log.Infow("Node re-registered", "id", existing.ID, "pubkey", getPubKeyPreview(node.PublicKey)+"...")
@@ -386,7 +394,7 @@ func (r *Registry) cleanupStaleNodes() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	cutoff := time.Now().Add(-10 * time.Minute)
+	cutoff := r.now().Add(-10 * time.Minute)
 	for id, node := range r.nodes {
 		if node.Online && node.LastSeen.Before(cutoff) {
 			node.Online = false
