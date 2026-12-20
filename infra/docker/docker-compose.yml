@@ -43,6 +43,13 @@ services:
     build:
       context: ../../apps/derp
       dockerfile: Dockerfile
+    # PID 1 olarak küçük bir init süreci çalışır ve biten çocuk süreçleri
+    # toplar. Sağlık denetimi HTTPS kullandığı için Alpine'in wget'i her
+    # seferinde bir `ssl_client` yardımcısı başlatıyor; wget kapanınca yardımcı
+    # derp'in (PID 1) altına düşüyor ve derp bunları wait() ile toplamadığı
+    # için zombi olarak birikiyordu (günde ~2.500, 6-7 günde Docker yeni işlem
+    # başlatamaz hale geliyordu). apps/derp/compose_init_test.go bunu korur.
+    init: true
     ports:
       - "8081:8081"
       - "3478:3478/udp"
