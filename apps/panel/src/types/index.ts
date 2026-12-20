@@ -49,6 +49,8 @@ export interface ProcessInfo {
 export interface ConnectionState {
   computerId: string;
   status: 'connecting' | 'connected' | 'disconnected' | 'failed';
+  /** The media path dropped for a moment and the browser is trying to get it back. */
+  reconnecting?: boolean;
   peerId?: string;
   quality?: 'excellent' | 'good' | 'fair' | 'poor';
   latency?: number;

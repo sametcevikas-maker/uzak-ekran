@@ -480,11 +480,12 @@ export function ConnectionModal() {
 
         {/* Connection Status Overlay */}
         {!connection || connection.status !== 'connected' ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/80 z-10">
+          <div className={`absolute inset-0 flex items-center justify-center z-10 ${connection?.reconnecting ? 'bg-black/40' : 'bg-black/80'}`}>
             <div className="text-center p-8">
               <div className="w-16 h-16 mx-auto mb-4 border-4 border-primary/30 border-t-primary rounded-full animate-spin" />
               <p className="text-lg text-white">
-                {connection?.status === 'connecting' ? 'Bağlanıyor...' :
+                {connection?.reconnecting ? 'Bağlantı koptu, yeniden bağlanıyor...' :
+                 connection?.status === 'connecting' ? 'Bağlanıyor...' :
                  connection?.status === 'failed' ? 'Bağlantı başarısız' :
                  'Bağlantı bekleniyor...'}
               </p>

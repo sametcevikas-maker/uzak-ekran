@@ -302,6 +302,28 @@ describe('WebRTCProvider signaling', () => {
     expect(pcs()).toHaveLength(1);
   });
 
+  it('keeps the session open while the media path drops for a moment', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+    act(() => pc.setConnectionState('connected'));
+
+    act(() => pc.setConnectionState('disconnected'));
+    expect(status()).toBe('connecting');
+    expect(ctx.connections.get(COMPUTER)?.reconnecting).toBe(true);
+    expect(pc.close).not.toHaveBeenCalled();
+    expect(socket.closed).toBe(false);
+
+    // Clicking the computer again does not throw the recovering session away.
+    await connect();
+    expect(pcs()).toHaveLength(1);
+    expect(sockets).toHaveLength(1);
+
+    act(() => pc.setConnectionState('connected'));
+    expect(status()).toBe('connected');
+    expect(ctx.connections.get(COMPUTER)?.reconnecting).toBe(false);
+  });
+
   it('closes the signaling socket when the peer connection fails', async () => {
     renderProvider();
     const { socket, pc } = await connect();

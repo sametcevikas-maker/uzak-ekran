@@ -143,11 +143,16 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       console.log(`WebRTC connection state for ${computerId}:`, state);
 
       if (state === 'connected') {
-        updateConnection(computerId, { status: 'connected' });
-      } else if (state === 'disconnected' || state === 'failed') {
-        updateConnection(computerId, { status: 'disconnected' });
+        updateConnection(computerId, { status: 'connected', reconnecting: false });
+      } else if (state === 'disconnected') {
+        // Consent checks missed (a busy remote PC, a Wi-Fi hiccup): this often comes back
+        // by itself within seconds, so the screen stays open. The browser moves on to
+        // 'failed' when it gives up, and that one closes the session.
+        updateConnection(computerId, { status: 'connecting', reconnecting: true });
+      } else if (state === 'failed') {
+        updateConnection(computerId, { status: 'disconnected', reconnecting: false });
         // A failed session does not come back: close its signaling socket too.
-        if (state === 'failed') closeSession(computerId, pc);
+        closeSession(computerId, pc);
       } else if (state === 'connecting') {
         updateConnection(computerId, { status: 'connecting' });
       }
@@ -955,7 +960,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
   const connect = async (computerId: string, signalingUrl: string, authToken: string) => {
     const existing = peerConnectionsRef.current.get(computerId);
-    if (existing?.connectionState === 'connected') {
+    // A session that dropped for a moment is left to recover; a new one would start over.
+    if (existing?.connectionState === 'connected' || existing?.connectionState === 'disconnected') {
       return;
     }
 

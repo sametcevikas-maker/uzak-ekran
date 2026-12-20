@@ -35,6 +35,14 @@ public class AgentConfig
     public string EnrollmentKey { get; set; } = string.Empty;
 
     /// <summary>
+    /// Run the agent above normal priority. On a weak PC (Celeron J4125) other programs, a
+    /// video playing in Chrome, Defender, fill the CPU to 100%; capture, encoding and mouse
+    /// input then wait their turn and the remote screen stalls for seconds. The agent itself
+    /// needs ~0.1 core with the GPU conversion, so it takes little from the others.
+    /// </summary>
+    public bool AboveNormalPriority { get; set; } = true;
+
+    /// <summary>
     /// Control plane gRPC URL.
     /// </summary>
     public string ControlPlaneGrpcUrl { get; set; } = string.Empty;
