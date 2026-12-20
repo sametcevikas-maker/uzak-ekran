@@ -201,6 +201,29 @@ public class CapturerVideoSourceTests
     }
 
     [Fact]
+    public async Task FramesTheEncoderHadWaiting_GoOutRightAway()
+    {
+        // An asynchronous hardware encoder that answered late has two frames at once. The
+        // second must go out now: kept for the next call, every later frame (and the mouse
+        // on it) would reach the screen a frame late.
+        var capturer = new FakeCapturer();
+        var encoder = new BacklogEncoder();
+        using var source = await StartedSource(capturer, encoder, fps: 5);
+        var samples = Collect(source);
+        source.SetPeerConnected(true);
+
+        capturer.Raise(Frame(1));
+        await WaitUntil(() => samples.Count >= 2);
+
+        Assert.Single(encoder.Calls);
+        var sent = samples.ToArray();
+        Assert.Equal(new byte[] { 0, 1, 2, 3 }, sent[0].Sample);
+        Assert.Equal(new byte[] { 9 }, sent[1].Sample);
+        Assert.True(sent[1].Duration > 0, "the second frame needs its own RTP timestamp");
+        Assert.Null(encoder.TakePending());
+    }
+
+    [Fact]
     public void DirtyRegionTracking_IsOffByDefault()
     {
         // Nothing reads CapturedFrame.DirtyRegions; computing them cost the capture loop a full
@@ -266,7 +289,7 @@ public class CapturerVideoSourceTests
         public void Dispose() { }
     }
 
-    private sealed class FakeEncoder : IVideoEncoder
+    private class FakeEncoder : IVideoEncoder
     {
         public ConcurrentQueue<(long FrameNumber, bool ForceKeyframe)> Calls { get; } = new();
         public int DelayMs { get; init; }
@@ -294,5 +317,13 @@ public class CapturerVideoSourceTests
         public EncoderStatistics GetStatistics() => new();
         public EncoderCapabilities GetCapabilities() => new();
         public void Dispose() { }
+    }
+
+    private sealed class BacklogEncoder : FakeEncoder, IVideoEncoderBacklog
+    {
+        private int _pending = 1;
+
+        public EncodedFrame? TakePending()
+            => Interlocked.Exchange(ref _pending, 0) == 1 ? new EncodedFrame { Data = new byte[] { 9 } } : null;
     }
 }

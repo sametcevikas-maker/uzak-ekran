@@ -16,6 +16,7 @@
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
     <ProjectReference Include="..\UzakEkran.Agent.Core\UzakEkran.Agent.Core.csproj" />
+    <InternalsVisibleTo Include="UzakEkran.Agent.Encode.Tests" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     <PackageReference Include="SharpDX" Version="4.2.0" />
     <PackageReference Include="SharpDX.DXGI" Version="4.2.0" />

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using SIPSorceryMedia.Encoders.Codecs;
+using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Encode;
 using Xunit;
@@ -180,6 +181,50 @@ public class SoftwareVp8EncoderTests
         {
             encoder.Dispose();
         }
+    }
+
+    [Fact]
+    public void Nv12Frame_FromTheGpuConversion_DecodesBackToThePicture()
+    {
+        if (!CanRun) return;
+        const int w = 320, h = 240;
+        using var encoder = NewEncoder(w, h);
+        using var decoder = new Vp8Codec();
+        decoder.InitialiseDecoder();
+
+        var bgra = Quadrants(w, h, 1);
+        var source = new byte[I420Converter.GetI420Size(w, h)];
+        I420Converter.BgraToI420(bgra.PixelData, w, h, w * 4, source);
+        var nv12 = new byte[w * h * 3 / 2];
+        I420Converter.BgraToNv12(bgra.PixelData, w, h, w * 4, nv12);
+
+        byte[]? decoded = null;
+        for (var i = 0; i < 5; i++)
+        {
+            var frame = new CapturedFrame
+            {
+                Width = w,
+                Height = h,
+                SourceWidth = w * 2,
+                SourceHeight = h * 2,
+                PixelFormat = VideoPixelFormat.NV12,
+                FrameNumber = i + 1,
+                Timestamp = DateTime.UtcNow,
+                PixelData = nv12,
+            };
+            var encoded = encoder.EncodeFrame(frame);
+            Assert.NotNull(encoded);
+            var frames = decoder.Decode(encoded!.Data, encoded.Data.Length, out var dw, out var dh);
+            Assert.Single(frames);
+            Assert.Equal((uint)w, dw); // its own size, not SourceWidth
+            Assert.Equal((uint)h, dh);
+            decoded = frames[0];
+        }
+
+        var lumaError = MeanAbsoluteError(source.AsSpan(0, w * h), decoded!.AsSpan(0, w * h));
+        var chromaError = MeanAbsoluteError(source.AsSpan(w * h), decoded.AsSpan(w * h));
+        Assert.True(lumaError < 3, $"Luma differs by {lumaError:F2} on average");
+        Assert.True(chromaError < 3, $"Chroma differs by {chromaError:F2} on average");
     }
 
     private static SoftwareVp8Encoder NewEncoder(int w, int h)

@@ -114,16 +114,27 @@ public sealed class SoftwareVp8Encoder : IVideoEncoder
             return null;
         }
 
-        if (pixels.LongLength < (long)frame.Width * frame.Height * 4)
+        if (pixels.LongLength < frame.RequiredBytes)
         {
             _logger.LogWarning("Captured frame buffer is too small: {Actual} < {Required} bytes",
-                pixels.LongLength, (long)frame.Width * frame.Height * 4);
+                pixels.LongLength, frame.RequiredBytes);
             return null;
         }
 
         lock (_sync)
         {
             ThrowIfDisposed();
+
+            if (frame.PixelFormat == VideoPixelFormat.NV12)
+            {
+                // Scaled and converted on the GPU: only the chroma planes are split for libvpx.
+                if ((frame.Width & 1) != 0 || (frame.Height & 1) != 0 || !PrepareForSize(frame.Width, frame.Height))
+                {
+                    return null;
+                }
+                I420Converter.Nv12ToI420(pixels, frame.Width, frame.Height, _i420);
+                return EncodeI420Locked(forceKeyframe, frame.Timestamp, frame.FrameNumber);
+            }
 
             var (width, height) = VideoScaling.Fit(frame.Width, frame.Height, MaxEncodeHeight);
             if (!PrepareForSize(width, height))

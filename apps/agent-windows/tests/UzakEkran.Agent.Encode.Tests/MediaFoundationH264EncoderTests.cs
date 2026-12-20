@@ -105,7 +105,25 @@ public sealed class MediaFoundationH264EncoderTests : IDisposable
         return mse == 0 ? 99 : 10 * Math.Log10(255.0 * 255.0 / mse);
     }
 
-    private void RoundTrip(H264EncoderSource source, int width, int height)
+    /// <summary>The BGRA picture as the GPU conversion delivers it: NV12, with the monitor's size.</summary>
+    private static CapturedFrame AsNv12(CapturedFrame bgra)
+    {
+        var nv12 = new byte[bgra.Width * bgra.Height * 3 / 2];
+        I420Converter.BgraToNv12(bgra.PixelData!, bgra.Width, bgra.Height, bgra.Width * 4, nv12);
+        return new CapturedFrame
+        {
+            Width = bgra.Width,
+            Height = bgra.Height,
+            SourceWidth = bgra.Width * 3 / 2,
+            SourceHeight = bgra.Height * 3 / 2,
+            PixelFormat = VideoPixelFormat.NV12,
+            FrameNumber = bgra.FrameNumber,
+            Timestamp = bgra.Timestamp,
+            PixelData = nv12,
+        };
+    }
+
+    private void RoundTrip(H264EncoderSource source, int width, int height, bool nv12Input = false)
     {
         using var encoder = NewEncoder(source, width, height);
         using var decoder = MfH264Decoder.Create(out var decoderError);
@@ -118,7 +136,7 @@ public sealed class MediaFoundationH264EncoderTests : IDisposable
         for (var i = 0; i < 30; i++)
         {
             last = Picture(width, height, i);
-            var frame = encoder.EncodeFrame(last);
+            var frame = encoder.EncodeFrame(nv12Input ? AsNv12(last) : last);
             if (frame == null) continue;
             encoded.Add(frame);
             pictures.AddRange(decoder!.Decode(frame.Data));
@@ -156,6 +174,21 @@ public sealed class MediaFoundationH264EncoderTests : IDisposable
     {
         SkipUnlessEncoder(hardware: false);
         RoundTrip(H264EncoderSource.SoftwareOnly, 640, 480);
+    }
+
+    [SkippableFact]
+    public void SoftwareEncoder_TakesNv12FramesFromTheGpuConversion()
+    {
+        // The frame is encoded at its own size (it was scaled on the GPU), not at SourceWidth.
+        SkipUnlessEncoder(hardware: false);
+        RoundTrip(H264EncoderSource.SoftwareOnly, 640, 480, nv12Input: true);
+    }
+
+    [SkippableFact]
+    public void HardwareEncoder_TakesNv12FramesFromTheGpuConversion()
+    {
+        SkipUnlessEncoder(hardware: true);
+        RoundTrip(H264EncoderSource.HardwareOnly, 1280, 720, nv12Input: true);
     }
 
     [SkippableFact]

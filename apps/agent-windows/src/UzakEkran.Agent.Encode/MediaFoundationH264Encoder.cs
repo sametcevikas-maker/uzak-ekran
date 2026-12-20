@@ -35,7 +35,7 @@ public enum H264EncoderSource
 /// <see cref="Faulted"/>; the agent then offers VP8 to the next panel session.
 /// </para>
 /// </remarks>
-public sealed class MediaFoundationH264Encoder : IVideoEncoder, IVideoEncoderHealth
+public sealed class MediaFoundationH264Encoder : IVideoEncoderBacklog, IVideoEncoder, IVideoEncoderHealth
 {
     private const int MinBitrateKbps = 100;
     private const int MaxBitrateKbps = 50000;
@@ -220,10 +220,16 @@ public sealed class MediaFoundationH264Encoder : IVideoEncoder, IVideoEncoderHea
         {
             return null;
         }
-        if (pixels.LongLength < (long)frame.Width * frame.Height * 4)
+        if (pixels.LongLength < frame.RequiredBytes)
         {
             _logger.LogWarning("Captured frame buffer is too small: {Actual} < {Required} bytes",
-                pixels.LongLength, (long)frame.Width * frame.Height * 4);
+                pixels.LongLength, frame.RequiredBytes);
+            return null;
+        }
+        var nv12Input = frame.PixelFormat == VideoPixelFormat.NV12;
+        if (nv12Input && ((frame.Width & 1) != 0 || (frame.Height & 1) != 0))
+        {
+            _logger.LogWarning("NV12 frame has odd dimensions {Width}x{Height}", frame.Width, frame.Height);
             return null;
         }
 
@@ -235,7 +241,11 @@ public sealed class MediaFoundationH264Encoder : IVideoEncoder, IVideoEncoderHea
                 return null;
             }
 
-            var (width, height) = VideoScaling.Fit(frame.Width, frame.Height, MaxEncodeHeight);
+            // An NV12 frame was already scaled on the GPU (to the same MaxVideoHeight); it is
+            // encoded at its own size.
+            var (width, height) = nv12Input
+                ? (frame.Width, frame.Height)
+                : VideoScaling.Fit(frame.Width, frame.Height, MaxEncodeHeight);
             if (!PrepareSession(width, height))
             {
                 return null;
@@ -244,7 +254,7 @@ public sealed class MediaFoundationH264Encoder : IVideoEncoder, IVideoEncoderHea
             ReadOnlySpan<byte> source = pixels;
             var stride = frame.Width * 4;
             var scaleStart = Stopwatch.GetTimestamp();
-            if (width < (frame.Width & ~1) || height < (frame.Height & ~1))
+            if (!nv12Input && (width < (frame.Width & ~1) || height < (frame.Height & ~1)))
             {
                 var scaledSize = width * height * 4;
                 if (_scaled == null || _scaled.Length != scaledSize)
@@ -262,7 +272,7 @@ public sealed class MediaFoundationH264Encoder : IVideoEncoder, IVideoEncoderHea
             _outputs.Clear();
             var started = Stopwatch.GetTimestamp();
             var waitMs = _sessionHasOutput ? Math.Clamp(2000 / _frameRate, 30, 150) : FirstOutputWaitMs;
-            var status = session.Encode(source, stride, NowHns(), keyframe, waitMs, _outputs);
+            var status = session.Encode(source, stride, NowHns(), keyframe, waitMs, _outputs, nv12Input);
             var encodeMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             RecordTimings(session, scaleMs, status, _outputs.Count);
 
@@ -310,25 +320,45 @@ public sealed class MediaFoundationH264Encoder : IVideoEncoder, IVideoEncoderHea
                 return null;
             }
 
-            var (data, isKeyFrame) = _queue.Dequeue();
             _sessionHasOutput = true;
             _sessionFailures = 0;
-            _frameCount++;
-            if (isKeyFrame) _keyFrameCount++;
-            _totalBytesEncoded += data.Length;
             _totalEncodeTimeMs += encodeMs;
-            _rtpTimestamp += (uint)Math.Max(1, 90000 / _frameRate);
-
-            return new EncodedFrame
-            {
-                Data = data,
-                IsKeyFrame = isKeyFrame,
-                Timestamp = frame.Timestamp,
-                FrameNumber = frame.FrameNumber,
-                RtpTimestamp = _rtpTimestamp,
-                RtpDuration = (uint)Math.Max(1, 90000 / _frameRate)
-            };
+            return DequeueLocked(frame.Timestamp, frame.FrameNumber);
         }
+    }
+
+    /// <summary>
+    /// An access unit that came out of the encoder after the one the last
+    /// <see cref="EncodeFrame(CapturedFrame, bool)"/> returned (an asynchronous encoder that
+    /// answered late hands over two at once). The caller sends these right away: left in the
+    /// queue, every later frame would be one frame (70-80 ms at 12 fps) late for good.
+    /// </summary>
+    public EncodedFrame? TakePending()
+    {
+        lock (_sync)
+        {
+            if (_disposed || _queue.Count == 0) return null;
+            return DequeueLocked(DateTime.UtcNow, Interlocked.Read(ref _frameCount) + 1);
+        }
+    }
+
+    private EncodedFrame DequeueLocked(DateTime timestamp, long frameNumber)
+    {
+        var (data, isKeyFrame) = _queue.Dequeue();
+        _frameCount++;
+        if (isKeyFrame) _keyFrameCount++;
+        _totalBytesEncoded += data.Length;
+        _rtpTimestamp += (uint)Math.Max(1, 90000 / _frameRate);
+
+        return new EncodedFrame
+        {
+            Data = data,
+            IsKeyFrame = isKeyFrame,
+            Timestamp = timestamp,
+            FrameNumber = frameNumber,
+            RtpTimestamp = _rtpTimestamp,
+            RtpDuration = (uint)Math.Max(1, 90000 / _frameRate)
+        };
     }
 
     private void RecordTimings(H264MftSession session, double scaleMs, H264EncodeStatus status, int outputs)

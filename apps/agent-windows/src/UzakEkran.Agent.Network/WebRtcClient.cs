@@ -1721,13 +1721,25 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         // Frames are sent by CapturerVideoSource. Remember where the captured monitor is,
         // so remote mouse positions (frame pixels) can be put on the desktop.
         var current = _inputGeometry;
+        var (videoWidth, videoHeight) = FrameVideoSize(frame, _config.MaxVideoHeight);
         if (current == null || current.Left != frame.DesktopLeft || current.Top != frame.DesktopTop ||
-            current.Width != frame.Width || current.Height != frame.Height)
+            current.Width != frame.DesktopWidth || current.Height != frame.DesktopHeight ||
+            current.VideoWidth != videoWidth || current.VideoHeight != videoHeight)
         {
-            // The panel sees the video at the size the encoder scales the frame to.
-            var (videoWidth, videoHeight) = VideoScaling.Fit(frame.Width, frame.Height, _config.MaxVideoHeight);
-            _inputGeometry = new FrameGeometry(frame.DesktopLeft, frame.DesktopTop, frame.Width, frame.Height, videoWidth, videoHeight);
+            _inputGeometry = new FrameGeometry(frame.DesktopLeft, frame.DesktopTop, frame.DesktopWidth, frame.DesktopHeight, videoWidth, videoHeight);
         }
+    }
+
+    /// <summary>
+    /// The size the panel sees the frame at: the size the encoder scales it to. A frame the
+    /// capturer already scaled on the GPU (NV12) is encoded at its own size; its
+    /// <see cref="CapturedFrame.DesktopWidth"/> is still the monitor's size in desktop pixels.
+    /// </summary>
+    public static (int Width, int Height) FrameVideoSize(CapturedFrame frame, int maxVideoHeight)
+    {
+        return frame.PixelFormat == VideoPixelFormat.NV12
+            ? (frame.Width, frame.Height)
+            : VideoScaling.Fit(frame.Width, frame.Height, maxVideoHeight);
     }
 
     private sealed record FrameGeometry(int Left, int Top, int Width, int Height, int VideoWidth, int VideoHeight);
@@ -2427,8 +2439,8 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             _lastSentAtMs = now;
 
             OnVideoSourceEncodedSample?.Invoke(elapsedRtpUnits, data);
-
             var sent = Interlocked.Increment(ref _framesSent);
+
             if (encoded!.IsKeyFrame)
             {
                 _lastKeyframeAtMs = now;
@@ -2439,13 +2451,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             var report = _sendStats.Record(now, data.Length, encodeMs, encoded.IsKeyFrame);
             if (report is { } r)
             {
-                // Stutter diagnosis: low fps with a high encode time means the CPU, a long
-                // gap with a fast encoder means capture or the network; keyframe requests
-                // are the browser's PLI/FIR after a loss.
-                _logger.LogInformation(
-                    "Video {Seconds:0}s: {Frames} frames ({Fps} fps), {Kbps} kbps, {Keyframes} keyframes, {Requests} keyframe requests, encode avg {EncodeAvg} ms max {EncodeMax} ms, longest gap {Gap} ms",
-                    r.Seconds, r.Frames, r.Fps, r.Kbps, r.Keyframes, Interlocked.Exchange(ref _keyframeRequests, 0),
-                    r.EncodeMsAverage, r.EncodeMsMax, r.MaxGapMs);
+                LogSendReport(r);
             }
             if (sent == 1)
             {
@@ -2455,6 +2461,20 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             else if (keyframe)
             {
                 _logger.LogDebug("Keyframe {Count} sent: {Bytes} bytes", sent, data.Length);
+            }
+
+            // An asynchronous hardware encoder can have a second frame ready already. Send it
+            // now (1 ms later on the RTP clock): held back to the next call, every frame from
+            // then on would reach the screen one frame late, and the mouse lags behind.
+            if (encoder is IVideoEncoderBacklog backlog)
+            {
+                while (backlog.TakePending() is { Data.Length: > 0 } pending)
+                {
+                    OnVideoSourceEncodedSample?.Invoke(90u, pending.Data);
+                    sent = Interlocked.Increment(ref _framesSent);
+                    if (pending.IsKeyFrame) _lastKeyframeAtMs = now;
+                    if (_sendStats.Record(now, pending.Data.Length, 0, pending.IsKeyFrame) is { } pendingReport) LogSendReport(pendingReport);
+                }
             }
         }
         catch (Exception ex)
@@ -2468,5 +2488,16 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
         {
             Monitor.Exit(_encodeLock);
         }
+    }
+
+    // Stutter diagnosis: low fps with a high encode time means the CPU, a long gap with a
+    // fast encoder means capture or the network; keyframe requests are the browser's PLI/FIR
+    // after a loss.
+    private void LogSendReport(VideoSendStats.Report r)
+    {
+        _logger.LogInformation(
+            "Video {Seconds:0}s: {Frames} frames ({Fps} fps), {Kbps} kbps, {Keyframes} keyframes, {Requests} keyframe requests, encode avg {EncodeAvg} ms max {EncodeMax} ms, longest gap {Gap} ms",
+            r.Seconds, r.Frames, r.Fps, r.Kbps, r.Keyframes, Interlocked.Exchange(ref _keyframeRequests, 0),
+            r.EncodeMsAverage, r.EncodeMsMax, r.MaxGapMs);
     }
 }
