@@ -125,9 +125,12 @@ public class CaptureConfig
     public bool CursorCapture { get; set; } = true;
 
     /// <summary>
-    /// Track dirty regions for delta encoding.
+    /// Compute the changed 16x16 blocks of every frame (<c>CapturedFrame.DirtyRegions</c>).
+    /// Nothing reads them yet (the encoders take whole frames), and on a 1080p screen the
+    /// comparison plus the copy of the previous frame cost a slow CPU (Celeron J4125) several
+    /// milliseconds and 8 MB of garbage per frame, so it is off unless a consumer needs it.
     /// </summary>
-    public bool DirtyRegionTracking { get; set; } = true;
+    public bool DirtyRegionTracking { get; set; } = false;
 
     /// <summary>
     /// Keyframe interval in frames.

@@ -176,6 +176,39 @@ public class CapturerVideoSourceTests
     }
 
     [Fact]
+    public async Task SlowEncoder_DoesNotHoldUpTheCaptureLoop()
+    {
+        // Field (Celeron J4125): the capture loop ran the encoder for every frame, so capture
+        // time and encode time added up and the picture stayed at 8-12 fps.
+        var capturer = new FakeCapturer();
+        var encoder = new FakeEncoder { DelayMs = 300 };
+        using var source = await StartedSource(capturer, encoder);
+        var samples = Collect(source);
+        source.SetPeerConnected(true);
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        capturer.Raise(Frame(1));
+        await WaitUntil(() => encoder.Started >= 1);
+        capturer.Raise(Frame(2)); // the encoder is busy with frame 1
+        capturer.Raise(Frame(3));
+        var raiseMs = watch.ElapsedMilliseconds;
+
+        Assert.True(raiseMs < 250, $"handing frames to the video source took {raiseMs} ms; it must not wait for the encoder");
+        // Frame 2 was replaced by 3 before the encoder was free: only the newest is encoded.
+        await WaitUntil(() => encoder.Calls.Any(c => c.FrameNumber == 3));
+        Assert.DoesNotContain(encoder.Calls, c => c.FrameNumber == 2);
+        await WaitUntil(() => samples.Count >= 2);
+    }
+
+    [Fact]
+    public void DirtyRegionTracking_IsOffByDefault()
+    {
+        // Nothing reads CapturedFrame.DirtyRegions; computing them cost the capture loop a full
+        // 1080p comparison and an 8 MB copy per frame.
+        Assert.False(new UzakEkran.Agent.Core.Models.CaptureConfig().DirtyRegionTracking);
+    }
+
+    [Fact]
     public void KeyframeRequest_IsRecognizedFromRtcp()
     {
         var pli = new RTCPCompoundPacket(new RTCPFeedback(1, 2, PSFBFeedbackTypesEnum.PLI).GetBytes());
@@ -236,6 +269,9 @@ public class CapturerVideoSourceTests
     private sealed class FakeEncoder : IVideoEncoder
     {
         public ConcurrentQueue<(long FrameNumber, bool ForceKeyframe)> Calls { get; } = new();
+        public int DelayMs { get; init; }
+        private int _started;
+        public int Started => Volatile.Read(ref _started);
         public string CodecName => "vp8";
         public bool IsHardwareAccelerated => false;
         public IReadOnlyList<VideoPixelFormat> SupportedInputFormats => new[] { VideoPixelFormat.BGRA };
@@ -245,6 +281,8 @@ public class CapturerVideoSourceTests
 
         public EncodedFrame? EncodeFrame(CapturedFrame frame, bool forceKeyframe = false)
         {
+            Interlocked.Increment(ref _started);
+            if (DelayMs > 0) Thread.Sleep(DelayMs);
             Calls.Enqueue((frame.FrameNumber, forceKeyframe));
             return new EncodedFrame { Data = new byte[] { (byte)(forceKeyframe ? 0 : 1), 1, 2, 3 }, IsKeyFrame = forceKeyframe, FrameNumber = frame.FrameNumber };
         }

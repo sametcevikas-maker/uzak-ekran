@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using Microsoft.Extensions.Logging;
 
@@ -9,6 +10,15 @@ namespace UzakEkran.Agent.Encode.MediaFoundation;
 internal readonly record struct H264MftSettings(int Width, int Height, int FrameRate, int BitrateKbps, int GopFrames);
 
 /// <summary>Result of feeding one frame to an <see cref="H264MftSession"/>.</summary>
+/// <summary>Milliseconds spent in each phase of one encode call.</summary>
+internal struct H264EncodeTimings
+{
+    public double InputWaitMs;
+    public double ConvertMs;
+    public double SubmitMs;
+    public double OutputMs;
+}
+
 internal enum H264EncodeStatus
 {
     /// <summary>The frame was accepted (its output may come now or with a later frame).</summary>
@@ -302,12 +312,16 @@ internal sealed unsafe class H264MftSession : IDisposable
     public H264EncodeStatus Encode(ReadOnlySpan<byte> bgra, int strideBytes, long timeHns, bool keyframe, int outputWaitMs, List<byte[]> outputs)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        LastTimings = default;
         if (_fatal != 0) return H264EncodeStatus.Failed;
 
+        var phase = Stopwatch.GetTimestamp();
         if (IsAsync)
         {
             // An asynchronous MFT may only get input after asking for it.
-            if (!_needInput.Wait(InputWaitMs))
+            var gotInput = _needInput.Wait(InputWaitMs);
+            LastTimings.InputWaitMs = Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+            if (!gotInput)
             {
                 CollectSignalledOutputs(outputs);
                 return H264EncodeStatus.Busy;
@@ -330,7 +344,9 @@ internal sealed unsafe class H264MftSession : IDisposable
             if (MfNative.Failed(hr)) return H264EncodeStatus.Failed;
             try
             {
+                phase = Stopwatch.GetTimestamp();
                 I420Converter.BgraToNv12(bgra, Settings.Width, Settings.Height, strideBytes, new Span<byte>(data, (int)size));
+                LastTimings.ConvertMs = Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
             }
             finally
             {
@@ -348,7 +364,9 @@ internal sealed unsafe class H264MftSession : IDisposable
                 SetCodecValue(MfNative.CODECAPI_AVEncVideoForceKeyFrame, MfNative.Variant.FromUInt32(1));
             }
 
+            phase = Stopwatch.GetTimestamp();
             hr = MfNative.ProcessInput(_transform, _inputId, sample);
+            LastTimings.SubmitMs = Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
             if (hr == MfNative.MF_E_NOTACCEPTING && !IsAsync)
             {
                 // A synchronous MFT holding output: take it, then the input fits.
@@ -367,6 +385,7 @@ internal sealed unsafe class H264MftSession : IDisposable
             MfNative.Release(sample);
         }
 
+        phase = Stopwatch.GetTimestamp();
         if (IsAsync)
         {
             _pendingOutputs++;
@@ -385,9 +404,16 @@ internal sealed unsafe class H264MftSession : IDisposable
         {
             if (DrainSync(outputs) == OutputResult.Failed) return H264EncodeStatus.Failed;
         }
+        LastTimings.OutputMs = Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
 
         return _fatal != 0 ? H264EncodeStatus.Failed : H264EncodeStatus.Accepted;
     }
+
+    /// <summary>
+    /// Where the last <see cref="Encode"/> spent its time: waiting for the asynchronous MFT to
+    /// ask for input, BGRA to NV12 on the CPU, ProcessInput, and waiting for / reading output.
+    /// </summary>
+    public H264EncodeTimings LastTimings;
 
     /// <summary>Takes the outputs the asynchronous MFT has already announced, without waiting.</summary>
     private void CollectSignalledOutputs(List<byte[]> outputs)
