@@ -343,8 +343,9 @@ Her PR'da GitHub Actions şunları çalıştırır; dördü master için zorunlu
 
 Zorunlu olmayan işler: Mesh Windows E2E (Wintun), Agent Package (Windows; meshd gömülü
 ajan zip'i artifact olarak), Two-Agent Integration Tests. Son master çalışmasında hepsi yeşil.
-meshd'nin bir testi ara sıra zamanlama yüzünden düşüyor ve Build Verification'ı kırmızı
-yapıyor; yeniden çalıştırınca geçiyor ([Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar) 6).
+meshd'nin ara sıra düşen `TestNodeRotatesExpiredKeyAndAppliesMap` testindeki bekleme yarışı
+düzeltildi (`d422944`, PR #27); 13 Aralık'tan beri master'daki 10 CI çalışmasında düşmedi
+([Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar) 6).
 
 master korumalıdır: doğrudan push ve force-push kapalı, değişiklikler PR ile girer.
 
