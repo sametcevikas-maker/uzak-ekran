@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -87,10 +88,7 @@ func (e *Engine) LoadSaved() (bool, error) {
 			return false, fmt.Errorf("saved policy rejected: %w", err)
 		}
 	}
-	e.config.DefaultACL = slices.Clone(saved.Rules)
-	e.config.TagOwners = saved.TagOwners
-	e.config.SubnetRouters = slices.Clone(saved.SubnetRouters)
-	e.config.ExitNodes = slices.Clone(saved.ExitNodes)
+	e.apply(&saved)
 	return true, nil
 }
 
@@ -98,18 +96,41 @@ func (e *Engine) GetPolicy() *Policy {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return &Policy{
-		Rules:         slices.Clone(e.config.DefaultACL),
-		TagOwners:     e.config.TagOwners,
+		Rules:         cloneRules(e.config.DefaultACL),
+		TagOwners:     maps.Clone(e.config.TagOwners),
 		SubnetRouters: slices.Clone(e.config.SubnetRouters),
 		ExitNodes:     slices.Clone(e.config.ExitNodes),
 	}
+}
+
+// apply stores a deep copy of p: neither the caller nor anyone who later
+// reads the policy may share its slices or map with the engine.
+func (e *Engine) apply(p *Policy) {
+	e.config.DefaultACL = cloneRules(p.Rules)
+	e.config.TagOwners = maps.Clone(p.TagOwners)
+	e.config.SubnetRouters = slices.Clone(p.SubnetRouters)
+	e.config.ExitNodes = slices.Clone(p.ExitNodes)
+}
+
+func cloneRules(rules []config.ACLRule) []config.ACLRule {
+	if rules == nil {
+		return nil
+	}
+	out := make([]config.ACLRule, len(rules))
+	for i, r := range rules {
+		r.Src = slices.Clone(r.Src)
+		r.Dst = slices.Clone(r.Dst)
+		r.Ports = slices.Clone(r.Ports)
+		out[i] = r
+	}
+	return out
 }
 
 // Rules returns a copy of the ACL rules.
 func (e *Engine) Rules() []config.ACLRule {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return slices.Clone(e.config.DefaultACL)
+	return cloneRules(e.config.DefaultACL)
 }
 
 func (e *Engine) UpdatePolicy(policy *Policy) error {
@@ -132,10 +153,7 @@ func (e *Engine) UpdatePolicy(policy *Policy) error {
 			return fmt.Errorf("saving policy: %w", err)
 		}
 	}
-	e.config.DefaultACL = slices.Clone(policy.Rules)
-	e.config.TagOwners = policy.TagOwners
-	e.config.SubnetRouters = slices.Clone(policy.SubnetRouters)
-	e.config.ExitNodes = slices.Clone(policy.ExitNodes)
+	e.apply(policy)
 	onChange := e.onChange
 	e.mu.Unlock()
 	e.log.Infow("Policy updated")

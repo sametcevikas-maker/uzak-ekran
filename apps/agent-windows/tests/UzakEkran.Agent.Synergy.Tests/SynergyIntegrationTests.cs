@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -509,6 +510,21 @@ public class SynergyIntegrationTests : IAsyncLifetime
         receivedCount.Should().BeGreaterThan(15); // At least 75% delivery with 5% loss
     }
 
+    [Theory]
+    [InlineData(0.0, 100)]
+    [InlineData(0.05, 95)]
+    [InlineData(0.5, 50)]
+    public void TestTransport_DropsExactlyTheConfiguredShare(double lossRate, int expected)
+    {
+        var receiver = new TestTransport();
+        var sender = new TestTransport { Peer = receiver, PacketLossRate = lossRate };
+        var heartbeat = new SynergyProtocol(Mock.Of<ILogger<SynergyProtocol>>()).CreateHeartbeat("test-client");
+
+        for (int i = 0; i < 100; i++) sender.Send(heartbeat);
+
+        receiver.Messages.Should().HaveCount(expected);
+    }
+
     [Fact]
     public async Task ConcurrentEdgeCrossings_HandledGracefully()
     {
@@ -553,18 +569,19 @@ public class TestTransport : ISynergyTransport
     public int LatencyMs { get; set; } = 0;
     public double PacketLossRate { get; set; } = 0;
     public List<TestMessage> Messages { get; } = new();
-    private readonly Random _random = new();
     private readonly object _lock = new();
+    private long _sent;
     private Task _delivery = Task.CompletedTask;
 
     public void Send(byte[] data)
     {
         if (Peer == null) return;
 
-        // Simulate packet loss
-        double roll;
-        lock (_random) roll = _random.NextDouble();
-        if (roll < PacketLossRate)
+        // Simulate packet loss: every (1 / rate)th packet is dropped, so a
+        // test sees the same loss on every run (a random roll made
+        // PacketLoss_5Percent fail now and then).
+        var sent = Interlocked.Increment(ref _sent);
+        if (PacketLossRate > 0 && sent % (long)Math.Round(1 / PacketLossRate) == 0)
             return;
 
         if (LatencyMs <= 0)
