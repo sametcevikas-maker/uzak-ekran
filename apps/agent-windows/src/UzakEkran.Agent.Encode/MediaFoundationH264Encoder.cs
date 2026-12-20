@@ -72,6 +72,14 @@ public sealed class MediaFoundationH264Encoder : IVideoEncoder, IVideoEncoderHea
     private long _busyCount;
     private long _totalBytesEncoded;
     private double _totalEncodeTimeMs;
+
+    // Per-phase timings, logged every TimingLogIntervalMs while frames flow (field diagnosis:
+    // on a Celeron the CPU-side scaling and NV12 conversion, not the GPU, set the frame rate).
+    private const long TimingLogIntervalMs = 10_000;
+    private readonly Stopwatch _timingClock = Stopwatch.StartNew();
+    private long _timingStartMs;
+    private int _timingCalls, _timingOutputs, _timingBusy;
+    private double _timingScaleMs, _timingInputWaitMs, _timingConvertMs, _timingSubmitMs, _timingOutputMs, _timingOutputMaxMs;
     private uint _rtpTimestamp;
 
     public MediaFoundationH264Encoder(ILogger logger, H264EncoderSource source = H264EncoderSource.HardwareOnly)
@@ -235,6 +243,7 @@ public sealed class MediaFoundationH264Encoder : IVideoEncoder, IVideoEncoderHea
 
             ReadOnlySpan<byte> source = pixels;
             var stride = frame.Width * 4;
+            var scaleStart = Stopwatch.GetTimestamp();
             if (width < (frame.Width & ~1) || height < (frame.Height & ~1))
             {
                 var scaledSize = width * height * 4;
@@ -247,6 +256,7 @@ public sealed class MediaFoundationH264Encoder : IVideoEncoder, IVideoEncoderHea
                 stride = width * 4;
             }
 
+            var scaleMs = Stopwatch.GetElapsedTime(scaleStart).TotalMilliseconds;
             var keyframe = forceKeyframe || _keyframeRequested;
             var session = _session!;
             _outputs.Clear();
@@ -254,6 +264,7 @@ public sealed class MediaFoundationH264Encoder : IVideoEncoder, IVideoEncoderHea
             var waitMs = _sessionHasOutput ? Math.Clamp(2000 / _frameRate, 30, 150) : FirstOutputWaitMs;
             var status = session.Encode(source, stride, NowHns(), keyframe, waitMs, _outputs);
             var encodeMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            RecordTimings(session, scaleMs, status, _outputs.Count);
 
             switch (status)
             {
@@ -318,6 +329,39 @@ public sealed class MediaFoundationH264Encoder : IVideoEncoder, IVideoEncoderHea
                 RtpDuration = (uint)Math.Max(1, 90000 / _frameRate)
             };
         }
+    }
+
+    private void RecordTimings(H264MftSession session, double scaleMs, H264EncodeStatus status, int outputs)
+    {
+        var now = _timingClock.ElapsedMilliseconds;
+        if (_timingCalls == 0)
+        {
+            _timingStartMs = now;
+        }
+        var t = session.LastTimings;
+        _timingCalls++;
+        _timingOutputs += outputs;
+        if (status == H264EncodeStatus.Busy) _timingBusy++;
+        _timingScaleMs += scaleMs;
+        _timingInputWaitMs += t.InputWaitMs;
+        _timingConvertMs += t.ConvertMs;
+        _timingSubmitMs += t.SubmitMs;
+        _timingOutputMs += t.OutputMs;
+        _timingOutputMaxMs = Math.Max(_timingOutputMaxMs, t.OutputMs);
+
+        var elapsed = now - _timingStartMs;
+        if (elapsed < TimingLogIntervalMs)
+        {
+            return;
+        }
+
+        double Avg(double total) => total / _timingCalls;
+        _logger.LogInformation(
+            "H.264 {Seconds:0}s: {Calls} frames in, {Outputs} out, {Busy} busy; avg ms: scale {Scale:0.0}, wait for input {InputWait:0.0}, NV12 {Convert:0.0}, submit {Submit:0.0}, wait for output {Output:0.0} (max {OutputMax:0})",
+            elapsed / 1000.0, _timingCalls, _timingOutputs, _timingBusy,
+            Avg(_timingScaleMs), Avg(_timingInputWaitMs), Avg(_timingConvertMs), Avg(_timingSubmitMs), Avg(_timingOutputMs), _timingOutputMaxMs);
+        _timingCalls = _timingOutputs = _timingBusy = 0;
+        _timingScaleMs = _timingInputWaitMs = _timingConvertMs = _timingSubmitMs = _timingOutputMs = _timingOutputMaxMs = 0;
     }
 
     EncodedFrame? UzakEkran.Agent.Core.Abstractions.IVideoEncoder.EncodeFrame(ReadOnlySpan<byte> frameData, int width, int height, VideoPixelFormat inputFormat, bool forceKeyframe)

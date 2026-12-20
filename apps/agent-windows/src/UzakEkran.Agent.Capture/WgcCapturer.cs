@@ -57,7 +57,16 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     private Texture2D? _cursorTexture;
     private int _monitorIndex = 0;
     private bool _captureCursor = true;
-    private bool _useDirtyRegions = true;
+    private bool _useDirtyRegions;
+
+    // Where the capture loop spends its time, logged every StatsIntervalMs while frames flow:
+    // copy = GPU copy + readback into the frame buffer, extras = dirty regions + cursor,
+    // handlers = the FrameCaptured subscribers (they run on this loop).
+    private const long StatsIntervalMs = 10_000;
+    private readonly Stopwatch _statsClock = Stopwatch.StartNew();
+    private long _statsStartMs;
+    private int _statsFrames;
+    private double _statsCopyMs, _statsCopyMaxMs, _statsExtrasMs, _statsHandlersMs, _statsHandlersMaxMs;
 
     // Desktop Duplication is refused while the session is locked, on the secure desktop
     // (UAC, Ctrl+Alt+Del) or in a disconnected RDP session. We then publish the test pattern
@@ -588,6 +597,7 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                 // Copy the resource to staging texture
                 using (var texture2D = desktopResource.QueryInterface<Texture2D>())
                 {
+                    var copyStart = Stopwatch.GetTimestamp();
                     _d3dContext.CopyResource(texture2D, _stagingTexture);
 
                     // Map the staging texture and read pixel data
@@ -609,6 +619,8 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                     }
 
                     _d3dContext.UnmapSubresource(_stagingTexture, 0);
+                    var copyMs = Stopwatch.GetElapsedTime(copyStart).TotalMilliseconds;
+                    var extrasStart = Stopwatch.GetTimestamp();
 
                     // Get dirty regions (frame differencing)
                     List<DirtyRegion> dirtyRegions = new();
@@ -644,7 +656,10 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                         _lastKeyFrameTime = DateTime.UtcNow;
                     }
 
+                    var extrasMs = Stopwatch.GetElapsedTime(extrasStart).TotalMilliseconds;
+                    var handlersStart = Stopwatch.GetTimestamp();
                     PublishFrame(capturedFrame);
+                    RecordCaptureStats(copyMs, extrasMs, Stopwatch.GetElapsedTime(handlersStart).TotalMilliseconds);
                 }
             }
             finally
@@ -1021,6 +1036,35 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
 
         PublishFrame(capturedFrame);
         await Task.CompletedTask;
+    }
+
+    private void RecordCaptureStats(double copyMs, double extrasMs, double handlersMs)
+    {
+        var now = _statsClock.ElapsedMilliseconds;
+        if (_statsFrames == 0)
+        {
+            _statsStartMs = now;
+        }
+        _statsFrames++;
+        _statsCopyMs += copyMs;
+        _statsCopyMaxMs = Math.Max(_statsCopyMaxMs, copyMs);
+        _statsExtrasMs += extrasMs;
+        _statsHandlersMs += handlersMs;
+        _statsHandlersMaxMs = Math.Max(_statsHandlersMaxMs, handlersMs);
+
+        var elapsed = now - _statsStartMs;
+        if (elapsed < StatsIntervalMs)
+        {
+            return;
+        }
+
+        _logger.LogInformation(
+            "Capture {Seconds:0}s: {Frames} frames ({Fps:0.0} fps) {Width}x{Height}, copy avg {Copy:0.0} ms max {CopyMax:0} ms, dirty regions + cursor avg {Extras:0.0} ms, frame handlers avg {Handlers:0.0} ms max {HandlersMax:0} ms",
+            elapsed / 1000.0, _statsFrames, _statsFrames * 1000.0 / Math.Max(1, elapsed), _width, _height,
+            _statsCopyMs / _statsFrames, _statsCopyMaxMs, _statsExtrasMs / _statsFrames,
+            _statsHandlersMs / _statsFrames, _statsHandlersMaxMs);
+        _statsFrames = 0;
+        _statsCopyMs = _statsCopyMaxMs = _statsExtrasMs = _statsHandlersMs = _statsHandlersMaxMs = 0;
     }
 
     private void PublishFrame(CapturedFrame frame)

@@ -2025,7 +2025,7 @@ internal class FileTransferState
 /// </remarks>
 public sealed class CapturerVideoSource : IVideoSource, IDisposable
 {
-    private const int RefreshTimerMs = 50;
+    private const int RefreshTimerMs = 20;
     private const int IdleRefreshMs = 1000;
 
     private readonly ICapturer _capturer;
@@ -2036,7 +2036,11 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     private readonly bool _encoderSupported;
     private readonly object _encodeLock = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private readonly System.Threading.Timer _refreshTimer;
+    // Encoding runs on its own thread. The capture loop only hands over the newest frame, so
+    // capturing the next frame and encoding this one overlap (field: Celeron J4125, capture
+    // and encode in series held the picture to 8-12 fps).
+    private readonly Thread _encodeThread;
+    private readonly AutoResetEvent _encodeSignal = new(false);
 
     private VideoFormat _currentFormat;
     private volatile bool _started;
@@ -2116,7 +2120,8 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
                 videoEncoder.CodecName);
         }
 
-        _refreshTimer = new System.Threading.Timer(_ => TryEncode(fromTimer: true), null, Timeout.Infinite, Timeout.Infinite);
+        _encodeThread = new Thread(EncodeLoop) { IsBackground = true, Name = "Video encode" };
+        _encodeThread.Start();
         _capturer.FrameCaptured += OnCapturerFrameCaptured;
     }
 
@@ -2236,12 +2241,11 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
         {
             _keyframeRequested = true;
             lock (_encodeLock) _sendStats.Reset();
-            _refreshTimer.Change(RefreshTimerMs, RefreshTimerMs);
+            WakeEncoder();
             _logger.LogInformation("Video: peer connected, sending screen");
         }
         else
         {
-            _refreshTimer.Change(Timeout.Infinite, Timeout.Infinite);
             _logger.LogInformation("Video: peer gone, stopped encoding after {Frames} frames", FramesSent);
         }
     }
@@ -2293,6 +2297,19 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     {
         Interlocked.Increment(ref _keyframeRequests);
         _keyframeRequested = true;
+        WakeEncoder();
+    }
+
+    private void WakeEncoder()
+    {
+        try
+        {
+            if (!_disposed) _encodeSignal.Set();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Disposed meanwhile; nothing to encode.
+        }
     }
 
     public bool HasEncodedVideoSubscribers() => OnVideoSourceEncodedSample != null;
@@ -2305,11 +2322,35 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
         _disposed = true;
         _started = false;
         _capturer.FrameCaptured -= OnCapturerFrameCaptured;
-        _refreshTimer.Dispose();
+        _encodeSignal.Set();
+        if (Thread.CurrentThread != _encodeThread && _encodeThread.Join(TimeSpan.FromSeconds(2)))
+        {
+            _encodeSignal.Dispose();
+        }
         lock (_encodeLock)
         {
             // Wait for an encode in progress; the encoder itself is owned by the DI container.
             _latestFrame = null;
+        }
+    }
+
+    private void EncodeLoop()
+    {
+        while (!_disposed)
+        {
+            bool signalled;
+            try
+            {
+                // While a peer is connected, wake regularly: a frame held back by the frame-rate
+                // limit, a keyframe request and the idle refresh are all sent from here.
+                signalled = _encodeSignal.WaitOne(_peerConnected ? RefreshTimerMs : Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+            if (_disposed) return;
+            TryEncode(fromTimer: !signalled);
         }
     }
 
@@ -2322,7 +2363,10 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
 
         Volatile.Write(ref _latestFrame, frame);
         Interlocked.Exchange(ref _latestFrameDirty, 1);
-        TryEncode(fromTimer: false);
+        if (IsSending)
+        {
+            WakeEncoder();
+        }
     }
 
     /// <summary>How often to force a keyframe, given the recent keyframe encode time.</summary>
@@ -2337,7 +2381,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             return;
         }
 
-        // A frame arriving while another thread encodes stays marked dirty; the timer sends it.
+        // Only the encode thread encodes; the lock keeps Dispose and the stats reset out of it.
         if (!Monitor.TryEnter(_encodeLock))
         {
             return;
