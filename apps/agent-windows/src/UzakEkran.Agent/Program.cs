@@ -174,19 +174,18 @@ internal sealed class Program
             builder.Services.Configure<AudioConfig>(builder.Configuration.GetSection("Agent:Audio"));
 
             // Encoder services
-            // VP8 on libvpx; the factory falls back to it while H.264 (MediaFoundation) is not implemented.
-            // The video source initializes it with the real screen size when a peer connects.
+            // H.264 on the GPU (Media Foundation, checked at start-up) and VP8 on libvpx; each panel
+            // session gets H.264 when its browser takes it, VP8 otherwise (CapturerVideoSource).
             builder.Services.AddSingleton<CoreIVideoEncoder>(sp =>
             {
-                var logger = sp.GetRequiredService<ILogger<SoftwareVp8Encoder>>();
+                var logger = sp.GetRequiredService<ILogger<SelectableVideoEncoder>>();
                 var netConfig = sp.GetRequiredService<IOptions<NetworkConfig>>().Value;
-                var encoder = VideoEncoderFactory.CreateBestEncoder(netConfig.PreferredCodec, netConfig.EnableHardwareEncoding, logger);
-                if (encoder is SoftwareVp8Encoder vp8)
-                {
+                return VideoEncoderFactory.CreateEncoders(new VideoEncoderOptions(
+                    PreferredCodec: netConfig.PreferredCodec,
+                    EnableHardware: netConfig.EnableHardwareEncoding,
+                    AllowSoftwareH264: netConfig.AllowSoftwareH264,
                     // Must match the size WebRtcClient maps remote mouse positions from.
-                    vp8.MaxEncodeHeight = netConfig.MaxVideoHeight;
-                }
-                return encoder;
+                    MaxEncodeHeight: netConfig.MaxVideoHeight), logger);
             });
 
             builder.Services.AddSingleton<BitrateController>(sp =>

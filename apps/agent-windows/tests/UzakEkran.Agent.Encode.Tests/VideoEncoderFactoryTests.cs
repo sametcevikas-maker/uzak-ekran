@@ -7,12 +7,11 @@ namespace UzakEkran.Agent.Encode.Tests;
 public class VideoEncoderFactoryTests
 {
     [Theory]
-    [InlineData("h264", true)]
-    [InlineData("H.264", false)]
     [InlineData("vp8", true)]
-    [InlineData("vp9", false)]
-    [InlineData("", true)]
-    public void BestEncoder_IsVp8_UntilH264IsImplemented(string codec, bool preferHardware)
+    [InlineData("vp9", true)]
+    [InlineData("h264", false)]
+    [InlineData("H.264", false)]
+    public void BestEncoder_IsVp8_WhenH264IsNotWantedOrNotAllowed(string codec, bool preferHardware)
     {
         using var encoder = VideoEncoderFactory.CreateBestEncoder(codec, preferHardware, NullLogger.Instance);
 
@@ -21,13 +20,41 @@ public class VideoEncoderFactoryTests
     }
 
     [Fact]
-    public void MediaFoundationH264_RefusesToStart_AndProducesNoFrames()
+    public void Encoders_AlwaysHaveVp8_WithTheScalingLimit()
     {
-        Assert.False(MediaFoundationH264Encoder.IsAvailable);
-        using var encoder = new MediaFoundationH264Encoder(NullLogger.Instance);
+        using var encoders = VideoEncoderFactory.CreateEncoders(new VideoEncoderOptions(PreferredCodec: "vp8", MaxEncodeHeight: 720), NullLogger.Instance);
 
-        Assert.False(encoder.Initialize(1920, 1080, 30, 8000, 60));
-        Assert.False(encoder.IsHardwareAccelerated);
-        Assert.Null(encoder.EncodeFrame(SoftwareVp8EncoderTests.Quadrants(64, 64, 1)));
+        var vp8 = Assert.IsType<SoftwareVp8Encoder>(encoders.Vp8);
+        Assert.Equal(720, vp8.MaxEncodeHeight);
+        Assert.Equal("vp8", encoders.CodecName);
+    }
+
+    [Fact]
+    public void UnknownCodec_CannotBeSelected()
+    {
+        using var encoders = VideoEncoderFactory.CreateEncoders(new VideoEncoderOptions(PreferredCodec: "vp8"), NullLogger.Instance);
+
+        Assert.False(encoders.Select("av1"));
+        Assert.False(encoders.Select("h264"));
+        Assert.True(encoders.Select("vp8"));
+    }
+
+    [Fact]
+    public void H264Encoder_WithoutMediaFoundationEncoder_ProducesNothing()
+    {
+        // On Linux (and Windows without a GPU encoder) the hardware encoder finds no MFT:
+        // it must fail cleanly, never hand out made-up bytes.
+        using var encoder = new MediaFoundationH264Encoder(NullLogger.Instance, H264EncoderSource.HardwareOnly);
+        if (OperatingSystem.IsWindows() && encoder.Probe(out _))
+        {
+            return; // this PC has a hardware encoder; MediaFoundationH264EncoderTests cover it
+        }
+
+        encoder.Initialize(64, 64, 30, 1000, 300);
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Null(encoder.EncodeFrame(SoftwareVp8EncoderTests.Quadrants(64, 64, i)));
+        }
+        Assert.True(encoder.Faulted, "after repeated failures the encoder must report itself faulted");
     }
 }
