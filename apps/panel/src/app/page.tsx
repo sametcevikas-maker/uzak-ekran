@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { COMPACT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { login, AuthError } from '@/lib/auth';
 import { useAppStore } from '@/store';
 import { useSocket } from '@/components/SocketProvider';
@@ -36,34 +37,37 @@ export default function Dashboard() {
   const { connected: socketConnected } = useSocket();
   useComputerList();
   useMeshAccess();
+  // On a phone the sidebar is a drawer over the page, closed until asked for.
+  const compact = useMediaQuery(COMPACT_QUERY);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   if (!auth.authenticated) {
     return <AuthScreen />;
   }
 
   return (
-    <div className="h-screen w-full flex overflow-hidden bg-background">
+    <div className="app-height w-full flex overflow-hidden bg-background">
       {/* Sidebar */}
-      <Sidebar />
+      <Sidebar drawer={compact ? { open: drawerOpen, onClose: () => setDrawerOpen(false) } : undefined} />
 
       {/* Main Content */}
-      <div className={`flex-1 flex flex-col overflow-hidden transition-all ${sidebarOpen ? 'ml-64' : 'ml-20'}`}>
+      <div className={`flex-1 min-w-0 flex flex-col overflow-hidden transition-all compact:ml-0 ${sidebarOpen ? 'ml-64' : 'ml-20'}`}>
         {/* Top Bar */}
-        <header className="h-16 border-b border-border bg-card/50 backdrop-blur-sm flex items-center justify-between px-4 z-10">
-          <div className="flex items-center gap-4">
+        <header className="h-16 compact:h-14 shrink-0 border-b border-border bg-card/50 backdrop-blur-sm flex items-center justify-between px-4 compact:px-2 z-10">
+          <div className="flex items-center gap-4 compact:gap-2 min-w-0">
             <button
-              onClick={() => setSidebarOpen(!sidebarOpen)}
+              onClick={() => (compact ? setDrawerOpen(true) : setSidebarOpen(!sidebarOpen))}
               className="p-2 rounded-lg hover:bg-accent transition-colors"
-              aria-label="Toggle sidebar"
+              aria-label="Menü"
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             </button>
-            <h1 className="text-xl font-semibold">UzakEkran Panel</h1>
+            <h1 className="text-xl compact:text-base font-semibold truncate">UzakEkran Panel</h1>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-3 compact:gap-2">
             {/* Connection Status */}
             <div className="flex items-center gap-2 text-sm">
               <span
@@ -75,8 +79,8 @@ export default function Dashboard() {
             </div>
 
             {/* User Menu */}
-            <div className="flex items-center gap-2 pl-4 border-l border-border">
-              <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-medium">
+            <div className="flex items-center gap-2 pl-4 compact:pl-2 border-l border-border">
+              <div className="w-8 h-8 rounded-full bg-primary flex compact:hidden items-center justify-center text-primary-foreground font-medium">
                 {auth.user?.name?.[0]?.toUpperCase() || 'U'}
               </div>
               <span className="text-sm hidden sm:block">{auth.user?.name}</span>
@@ -142,9 +146,9 @@ function AuthScreen() {
   };
 
   return (
-    <div className="flex h-screen w-full items-center justify-center bg-gradient-to-br from-background via-background to-muted">
-      <div className="w-full max-w-md p-8 bg-card border border-border rounded-xl shadow-xl">
-        <div className="text-center mb-8">
+    <div className="app-height flex w-full overflow-y-auto bg-gradient-to-br from-background via-background to-muted">
+      <div className="m-auto w-full max-w-md p-8 compact:p-6 bg-card border border-border rounded-xl shadow-xl compact:border-0 compact:shadow-none compact:bg-transparent">
+        <div className="text-center mb-8 compact:mb-6">
           <div className="w-16 h-16 mx-auto mb-4 bg-primary rounded-xl flex items-center justify-center">
             <svg className="w-8 h-8 text-primary-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />

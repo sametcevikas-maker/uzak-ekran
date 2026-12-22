@@ -477,7 +477,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 |----------|----------|--------|
 | **iOS/iPadOS** | Swift + NetworkExtension + ScreenCaptureKit (iOS 17+) | App Store guidelines: "Remote Desktop" category |
 | **Android** | Kotlin + MediaProjection + VirtualDisplay API | Foreground service, notification |
-| **Web (PWA)** | WebRTC + WebCodecs + WebGPU (encode/decode) | Service worker offline, installable |
+| **Web (PWA)** | WebRTC + WebCodecs + WebGPU (encode/decode) | Service worker offline, installable. 22 Ara 2026: panel telefon tarayıcısında kullanılabiliyor (dokunma hareketleri, ekran klavyesi, ana ekrana ekleme); çevrim dışı çalışma ve bildirim yok, gerçek telefonda denenmedi |
 | **Vision Pro** | visionOS + Persona + Virtual Display | Future exploration |
 
 ---

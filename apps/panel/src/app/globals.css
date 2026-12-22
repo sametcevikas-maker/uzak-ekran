@@ -78,6 +78,23 @@
   @apply w-full h-full object-contain;
 }
 
+/* Full height without the part a phone's address bar covers (100vh includes it) */
+.app-height {
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* The pointer a finger moves over the remote screen */
+.touch-cursor {
+  @apply absolute left-0 top-0 z-10 pointer-events-none;
+  will-change: transform;
+}
+
+.touch-cursor[data-held]::after {
+  content: '';
+  @apply absolute -left-5 -top-5 h-10 w-10 rounded-full border-2 border-white bg-white/30;
+}
+
 /* Connection status indicators */
 .status-dot {
   @apply w-2 h-2 rounded-full;

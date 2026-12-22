@@ -8,6 +8,10 @@ module.exports = {
   ],
   theme: {
     extend: {
+      screens: {
+        // Phones, also held sideways. Same as COMPACT_QUERY in src/hooks/useMediaQuery.ts.
+        compact: { raw: '(max-width: 767px), (pointer: coarse) and (max-height: 500px)' },
+      },
       colors: {
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
