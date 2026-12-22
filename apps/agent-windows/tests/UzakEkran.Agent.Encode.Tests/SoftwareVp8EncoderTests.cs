@@ -303,8 +303,11 @@ public class SoftwareVp8EncoderTests
         encoder.UpdateBitrate(500);
         var low = EncodePart(encoder, content, clock, ref sent, frames, settle, out var keyframesAfterCut);
 
+        // Going up takes libvpx longer than going down: its buffer model is empty after the
+        // cut and it spends conservatively until it refills. In 3 s on a loaded CI runner
+        // the frames grew only 1.12x (22 Dec), so the raise gets 5 s and the last 2 s count.
         encoder.UpdateBitrate(4000);
-        var highAgain = EncodePart(encoder, content, clock, ref sent, frames, settle, out _);
+        var highAgain = EncodePart(encoder, content, clock, ref sent, 150, 90, out _);
 
         static string Kbps(double bytesPerFrame) => $"{bytesPerFrame * 8 * 30 / 1000:F0} kbps";
         var summary = $"4000 kbps: {high:F0} B/frame (~{Kbps(high)}), " +

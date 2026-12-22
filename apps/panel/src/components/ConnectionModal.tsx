@@ -14,6 +14,7 @@ import {
   type InboundVideoCounters,
   type ReceiveSummary,
 } from '@/lib/receiveStats';
+import { playWithoutBuffering } from '@/lib/lowLatency';
 import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity } from 'lucide-react';
 
 interface ConnectionModalProps {
@@ -61,6 +62,8 @@ export function ConnectionModal() {
 
     const attach = (track: MediaStreamTrack) => {
       if (track.kind === 'video' && videoRef.current) {
+        const receiver = pc.getReceivers().find((r) => r.track === track);
+        if (receiver) playWithoutBuffering(receiver);
         videoRef.current.srcObject = new MediaStream([track]);
         videoRef.current.play().catch(console.error);
       } else if (track.kind === 'audio' && audioRef.current) {
