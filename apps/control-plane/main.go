@@ -1018,32 +1018,28 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "version": version, "enrollment": enrollment})
 	})
 
-	// Signaling bridge: maps nodeID to both Socket.IO socket and legacy WebSocket connection
+	// Signaling bridge: maps nodeID to its Socket.IO socket; agents' legacy
+	// WebSockets are in agents.
 	type SignalingBridge struct {
-		mu                sync.RWMutex
-		socketIOConns     map[string]*socket.Socket // nodeID -> Socket.IO socket
-		legacyWSConns     map[string]*legacyConn     // nodeID -> legacy WebSocket
-		wsNodeIDs         map[*legacyConn]string     // WebSocket -> nodeID
-		socketIONodeIDs   map[*socket.Socket]string  // Socket.IO socket -> nodeID
+		mu              sync.RWMutex
+		socketIOConns   map[string]*socket.Socket // nodeID -> Socket.IO socket
+		socketIONodeIDs map[*socket.Socket]string // Socket.IO socket -> nodeID
 	}
 
 	bridge := &SignalingBridge{
 		socketIOConns:   make(map[string]*socket.Socket),
-		legacyWSConns:   make(map[string]*legacyConn),
-		wsNodeIDs:       make(map[*legacyConn]string),
 		socketIONodeIDs: make(map[*socket.Socket]string),
 	}
+	agents := newAgentConns()
 
 	// A deleted node leaves the mesh and loses its signaling connection now,
 	// not when its token expires.
 	registry.SetOnDelete(func(id string) {
 		meshStore.Remove(id)
 		bridge.mu.RLock()
-		ws, sio := bridge.legacyWSConns[id], bridge.socketIOConns[id]
+		sio := bridge.socketIOConns[id]
 		bridge.mu.RUnlock()
-		if ws != nil {
-			ws.Close()
-		}
+		agents.closeAll(id)
 		if sio != nil {
 			sio.Disconnect(true)
 		}
@@ -1142,9 +1138,7 @@ func main() {
 			log.Infow("Bridging signaling from Socket.IO", "type", eventType, "from", nodeID, "target", target)
 			signalingNsp.To(socket.Room(target)).Emit(eventType, forwarded)
 
-			bridge.mu.RLock()
-			ws := bridge.legacyWSConns[target]
-			bridge.mu.RUnlock()
+			ws := agents.get(target)
 			if ws == nil {
 				log.Warnw("No legacy WebSocket connected for signaling target", "type", eventType, "target", target)
 				return
@@ -1172,9 +1166,7 @@ func main() {
 			if target, ok := msg["target"].(string); ok {
 				signalingNsp.To(socket.Room(target)).Emit("peer-connected", msg)
 
-				bridge.mu.RLock()
-				ws := bridge.legacyWSConns[target]
-				bridge.mu.RUnlock()
+				ws := agents.get(target)
 				if ws != nil {
 					jsonBytes, _ := json.Marshal(msg)
 					if err := ws.WriteMessage(websocket.TextMessage, jsonBytes); err != nil {
@@ -1195,9 +1187,7 @@ func main() {
 			if target, ok := msg["target"].(string); ok {
 				signalingNsp.To(socket.Room(target)).Emit("peer-disconnected", msg)
 
-				bridge.mu.RLock()
-				ws := bridge.legacyWSConns[target]
-				bridge.mu.RUnlock()
+				ws := agents.get(target)
 				if ws != nil {
 					jsonBytes, _ := json.Marshal(msg)
 					if err := ws.WriteMessage(websocket.TextMessage, jsonBytes); err != nil {
@@ -1334,23 +1324,11 @@ func main() {
 
 	log.Infof("WebSocket connected for node: %s", nodeID)
 
-	// Register this legacy WebSocket in the bridge
-	bridge.mu.Lock()
-	bridge.legacyWSConns[nodeID] = ws
-	bridge.wsNodeIDs[ws] = nodeID
-	bridge.mu.Unlock()
-
-	// Cleanup on disconnect. A reconnect may already have replaced this
-	// connection; only then leave the bridge entry and online state alone.
+	// The node is offline only when its last connection is gone: a reconnect
+	// may overlap with this one, in either order.
+	agents.add(nodeID, ws)
 	defer func() {
-		bridge.mu.Lock()
-		current := bridge.legacyWSConns[nodeID] == ws
-		if current {
-			delete(bridge.legacyWSConns, nodeID)
-		}
-		delete(bridge.wsNodeIDs, ws)
-		bridge.mu.Unlock()
-		if current {
+		if !agents.remove(nodeID, ws) {
 			registry.MarkOffline(nodeID)
 		}
 	}()
@@ -1402,9 +1380,7 @@ func main() {
 				signalingNsp.To(socket.Room(target)).Emit(msgType, signalMsg)
 
 				// 2. Forward to legacy WebSocket target (for legacy WS agents)
-				bridge.mu.RLock()
-				targetWS := bridge.legacyWSConns[target]
-				bridge.mu.RUnlock()
+				targetWS := agents.get(target)
 				if targetWS != nil {
 					// Add peerId to forwarded message
 					forwarded := make(map[string]interface{}, len(signalMsg)+1)
