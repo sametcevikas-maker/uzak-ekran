@@ -1345,6 +1345,7 @@ private void HandleFileEnd(byte[] payload)
 
             AddAudioTrackIfOffered(_peerConnection, offer.sdp);
             NarrowVideoCodecToOffer(offer.sdp);
+            var playoutDelayId = UseZeroPlayoutDelay(offer.sdp);
 
             _logger.LogInformation("Applying WebRTC offer from {PeerId}", _peerId);
             _peerConnection.setRemoteDescription(offer);
@@ -1354,7 +1355,12 @@ private void HandleFileEnd(byte[] payload)
             var answer = _peerConnection.createAnswer(new RTCAnswerOptions());
             _peerConnection.setLocalDescription(answer);
             // The browser only asks for keyframes (PLI/FIR) if our SDP says we take them.
-            var sentAnswer = new RTCSessionDescriptionInit { type = answer.type, sdp = SdpFeedback.AddKeyframeRequests(answer.sdp) };
+            var answerSdp = SdpFeedback.AddKeyframeRequests(answer.sdp);
+            if (playoutDelayId is int pdId)
+            {
+                answerSdp = PlayoutDelay.AddToAnswer(answerSdp, pdId);
+            }
+            var sentAnswer = new RTCSessionDescriptionInit { type = answer.type, sdp = answerSdp };
             await SendSignalingMessage(new SignalingMessage
             {
                 Type = "answer",
@@ -1392,6 +1398,36 @@ private void HandleFileEnd(byte[] payload)
         track.Capabilities.Clear();
         track.Capabilities.Add(new SDPAudioVideoMediaFormat(format));
         _logger.LogInformation("Video codec for this session: {Codec} (the panel offered: {Offered})", format.Codec, offered);
+    }
+
+    /// <summary>
+    /// Puts the zero playout-delay extension on the video track when the browser offered it
+    /// (see <see cref="PlayoutDelay"/>); returns its id for the answer, or null.
+    /// </summary>
+    private int? UseZeroPlayoutDelay(string? offerSdp)
+    {
+        var track = _videoTrack;
+        if (track == null)
+        {
+            return null;
+        }
+        foreach (var key in track.HeaderExtensions.Where(e => e.Value.Uri == PlayoutDelay.Uri).Select(e => e.Key).ToList())
+        {
+            track.HeaderExtensions.Remove(key);
+        }
+        if (!_config.ZeroPlayoutDelay)
+        {
+            return null;
+        }
+        var id = PlayoutDelay.FindId(offerSdp);
+        if (id is not int value || track.HeaderExtensions.ContainsKey(value))
+        {
+            _logger.LogInformation("Zero playout delay: not offered by the panel's browser");
+            return null;
+        }
+        track.HeaderExtensions[value] = new PlayoutDelay.Extension(value);
+        _logger.LogInformation("Zero playout delay: on (RTP header extension id {Id})", value);
+        return value;
     }
 
     /// <summary>True when an encoded frame of <paramref name="codec"/> is a keyframe.</summary>
