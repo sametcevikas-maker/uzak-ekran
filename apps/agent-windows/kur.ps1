@@ -88,6 +88,18 @@ if (-not (Test-Yonetici)) {
     return
 }
 
+# İçinde özel anahtar ve kayıt anahtarı olan dosya (appsettings.json ve her kopyası):
+# yalnız SYSTEM ve Administrators okusun, klasörden izin devralınmasın. Copy-Item kopyayı
+# klasörün izinleriyle (Users okuyabilir) oluşturur; kopyalardan sonra bu çağrılmalı.
+function Set-GizliDosya {
+    param([string]$Yol)
+    $acl = New-Object Security.AccessControl.FileSecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier "S-1-5-18"), "FullControl", "Allow"))
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier "S-1-5-32-544"), "FullControl", "Allow"))
+    Set-Acl -Path $Yol -AclObject $acl
+}
+
 function Get-AjanSurecleri {
     param([string]$Klasor)
     Get-Process -ErrorAction SilentlyContinue | Where-Object {
@@ -145,6 +157,7 @@ if ($Kaldir) {
     if (Test-Path $ayar) {
         New-Item -ItemType Directory -Force -Path (Split-Path $yedek) | Out-Null
         Copy-Item $ayar $yedek
+        Set-GizliDosya $yedek
         Write-Host "Ayarlar (kimlik dahil) saklandı: $yedek  (yeniden kurarken -KimlikKaynagi ile verilebilir)"
     }
     Remove-Item -Recurse -Force $Hedef -ErrorAction SilentlyContinue
@@ -339,14 +352,25 @@ $logLevel = Get-AltNesne $logging "LogLevel"
 if (-not (Get-Alan $logLevel "Default")) { Set-Alan $logLevel "Default" "Information" }
 
 $json = $kok | ConvertTo-Json -Depth 32
-if ($guncelleme) { Copy-Item $ayarYolu "$ayarYolu.onceki" -Force }
+if ($guncelleme) {
+    Copy-Item $ayarYolu "$ayarYolu.onceki" -Force
+    Set-GizliDosya "$ayarYolu.onceki"
+}
 [IO.File]::WriteAllText($ayarYolu, $json, (New-Object Text.UTF8Encoding $false))
 # İçinde özel anahtar ve kayıt anahtarı var: yalnız SYSTEM ve yöneticiler okusun.
-$dosyaAcl = New-Object Security.AccessControl.FileSecurity
-$dosyaAcl.SetAccessRuleProtection($true, $false)
-$dosyaAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier "S-1-5-18"), "FullControl", "Allow"))
-$dosyaAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier "S-1-5-32-544"), "FullControl", "Allow"))
-Set-Acl -Path $ayarYolu -AclObject $dosyaAcl
+Set-GizliDosya $ayarYolu
+# Önceki sürümlerin bıraktığı ya da elle alınan ayar kopyaları (appsettings.json.onceki,
+# appsettings.oncesi-*.json, kaldırmadan kalan appsettings-kaldirilan-*.json) aynı korumayı alsın:
+# eski kur.ps1 bunları Users okuyabilecek izinlerle bırakıyordu.
+foreach ($klasor in @($Hedef, (Join-Path $env:ProgramData "UzakEkran"))) {
+    if (Test-Path $klasor) {
+        Get-ChildItem -Path $klasor -File -Filter "appsettings*" -ErrorAction SilentlyContinue |
+            ForEach-Object {
+                try { Set-GizliDosya $_.FullName }
+                catch { Write-Warning "İzinler kısıtlanamadı: $($_.FullName): $($_.Exception.Message)" }
+            }
+    }
+}
 
 # ---------------------------------------------------------------- başlatıcı + görev
 
