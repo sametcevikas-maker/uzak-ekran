@@ -151,7 +151,6 @@ func TestDialFakeServerAfterHandshake(t *testing.T) {
 			return
 		}
 
-		// Now send: empty frame, unknown type (0x7f), FramePing(7), FrameRecvPacket
 		// Empty frame
 		if err := conn.Write(ctx, websocket.MessageBinary, []byte{}); err != nil {
 			return
@@ -163,12 +162,6 @@ func TestDialFakeServerAfterHandshake(t *testing.T) {
 		// FramePing(7) - client should respond with Pong(7)
 		pingFrame := derpproto.EncodePing(derpproto.FramePing, 7)
 		if err := conn.Write(ctx, websocket.MessageBinary, pingFrame); err != nil {
-			return
-		}
-		// FrameRecvPacket
-		srcKey = key.NewPrivate().Public()
-		pkt := derpproto.EncodeKeyed(derpproto.FrameRecvPacket, srcKey, []byte("test-packet"))
-		if err := conn.Write(ctx, websocket.MessageBinary, pkt); err != nil {
 			return
 		}
 
@@ -184,6 +177,13 @@ func TestDialFakeServerAfterHandshake(t *testing.T) {
 			}
 		}
 		receivedFrames = append(receivedFrames, resp)
+
+		// FrameRecvPacket
+		srcKey = key.NewPrivate().Public()
+		pkt := derpproto.EncodeKeyed(derpproto.FrameRecvPacket, srcKey, []byte("test-packet"))
+		if err := conn.Write(ctx, websocket.MessageBinary, pkt); err != nil {
+			return
+		}
 	}))
 	defer ts.Close()
 
