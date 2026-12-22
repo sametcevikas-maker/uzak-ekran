@@ -15,6 +15,7 @@ import {
   type ReceiveSummary,
 } from '@/lib/receiveStats';
 import { playWithoutBuffering } from '@/lib/lowLatency';
+import { FAST_MOVE_LABEL, MouseMoveSender, type MoveChannels } from '@/lib/mouseMoves';
 import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity } from 'lucide-react';
 
 interface ConnectionModalProps {
@@ -271,20 +272,30 @@ export function ConnectionModal() {
     sendToInputChannel(keyMessage(false, key));
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLVideoElement>) => {
+  // One move per frame, the latest position; see lib/mouseMoves.
+  const moveSenderRef = useRef<MouseMoveSender | null>(null);
+  const moveChannelsRef = useRef<MoveChannels>({});
+  moveChannelsRef.current = selectedComputerId
+    ? { reliable: dataChannels.get(selectedComputerId)?.get('input'), fast: dataChannels.get(selectedComputerId)?.get(FAST_MOVE_LABEL) }
+    : {};
+  if (!moveSenderRef.current) moveSenderRef.current = new MouseMoveSender(() => moveChannelsRef.current);
+
+  const pointerOnPicture = (e: React.MouseEvent<HTMLVideoElement>) => {
     const video = videoRef.current;
-    if (!selectedComputerId || !video) return;
-
+    if (!selectedComputerId || !video) return null;
     // The video is letterboxed (object-fit: contain): map onto the picture, not the element.
-    const point = pointerToVideo(e.clientX, e.clientY, video.getBoundingClientRect(), video.videoWidth, video.videoHeight);
-    if (!point) return;
+    return pointerToVideo(e.clientX, e.clientY, video.getBoundingClientRect(), video.videoWidth, video.videoHeight);
+  };
 
-    const data = new ArrayBuffer(9);
-    const view = new DataView(data);
-    view.setUint8(0, 1); // MouseMove = 0x01
-    view.setInt32(1, point.x, true);
-    view.setInt32(5, point.y, true);
-    sendToInputChannel(data);
+  const handleMouseMove = (e: React.MouseEvent<HTMLVideoElement>) => {
+    const point = pointerOnPicture(e);
+    if (point) moveSenderRef.current?.move(point.x, point.y);
+  };
+
+  /** The position right now, on the reliable channel, ahead of a press or release. */
+  const movePointerNow = (e: React.MouseEvent<HTMLVideoElement>) => {
+    const point = pointerOnPicture(e);
+    if (point) moveSenderRef.current?.sendNow(point.x, point.y);
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLVideoElement>) => {
@@ -295,7 +306,7 @@ export function ConnectionModal() {
     const button = agentMouseButton(e.button);
     if (button === null) return;
     // Press where the pointer is, even if no move was sent since it entered the picture.
-    handleMouseMove(e);
+    movePointerNow(e);
     // MouseDown = 0x02; agent buttons: 0=left, 1=right, 2=middle
     if (sendToInputChannel(new Uint8Array([0x02, button]).buffer)) {
       heldButtonsRef.current.add(button);
@@ -306,6 +317,8 @@ export function ConnectionModal() {
     const button = agentMouseButton(e.button);
     if (button === null) return;
     heldButtonsRef.current.delete(button);
+    // Release where the pointer is: a drag ends at the last position, not an older one.
+    movePointerNow(e);
     sendToInputChannel(new Uint8Array([0x03, button]).buffer); // MouseUp = 0x03
   };
 
@@ -465,6 +478,7 @@ export function ConnectionModal() {
           <div className="absolute bottom-2 left-2 z-10 rounded bg-black/60 px-2 py-1 font-mono text-xs text-white pointer-events-none">
             {receive.width}x{receive.height} · {receive.fps} fps · {receive.kbps} kbps · kayıp {receive.lostPackets} (%{receive.lostPercent}) ·
             kare isteği {receive.pli} · tam kare {receive.keyFrames} · donma {receive.freezes} ({receive.freezeSeconds} sn)
+            {receive.rttMs > 0 && <> · gidiş-dönüş {receive.rttMs} ms</>} · tampon {receive.bufferMs} ms · çözme {receive.decodeMs} ms
             {audioReceive && <> · ses {audioReceive.kbps} kbps{audioReceive.lostPackets > 0 && ` (kayıp ${audioReceive.lostPackets})`}</>}
           </div>
         )}

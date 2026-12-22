@@ -638,10 +638,15 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             _logger.LogInformation("Data channel opened: {Label}", channel.label);
             // Repeat "Send to" offers made while no panel was connected.
             if (channel.label == "file") _fileTransfer?.PeerConnected();
+            if (channel.label == FastMoveLabel) GreetOnMoveChannel(channel);
         };
         if (channel.label == "file" && channel.readyState == RTCDataChannelState.open)
         {
             _fileTransfer?.PeerConnected();
+        }
+        if (channel.label == FastMoveLabel && channel.readyState == RTCDataChannelState.open)
+        {
+            GreetOnMoveChannel(channel);
         }
 
         // Handle messages (both text and binary via the same delegate)
@@ -697,6 +702,27 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         }
     }
 
+    /// <summary>
+    /// Mouse moves from the panel, unordered and never resent: on a lossy link a lost move on
+    /// the ordered "input" channel held every later one back. The panel uses it once the
+    /// agent greets on it, so a panel talking to an older agent keeps using "input".
+    /// </summary>
+    private const string FastMoveLabel = "input-move";
+    private readonly MoveSequence _moveSequence = new();
+
+    private void GreetOnMoveChannel(RTCDataChannel channel)
+    {
+        _moveSequence.Reset();
+        try
+        {
+            channel.send(new byte[] { 0 });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not greet on {Label}", channel.label);
+        }
+    }
+
     private void HandleBinaryMessage(string label, byte[] data)
     {
         try
@@ -708,13 +734,27 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             var payload = data.Length > 1 ? data[1..] : Array.Empty<byte>();
 
             // Input arrives with every mouse move; logging each one at Debug fills the log.
-            _logger.Log(label == "input" ? LogLevel.Trace : LogLevel.Debug,
+            _logger.Log(label is "input" or FastMoveLabel ? LogLevel.Trace : LogLevel.Debug,
                 "HandleBinaryMessage: label={Label}, msgType={MsgType}, payload.Length={Length}", label, msgType, payload.Length);
 
             switch (label)
             {
                 case "input":
+                    // A move with a sequence number (13 bytes) is sent ahead of a click.
+                    if (msgType == DataChannelMessageType.MouseMove && payload.Length >= 12 &&
+                        !_moveSequence.Accept(BitConverter.ToUInt32(payload, 8)))
+                    {
+                        break;
+                    }
                     HandleInputMessage(msgType, payload);
+                    break;
+                case FastMoveLabel:
+                    // Unordered and never resent: drop a move older than one already applied.
+                    if (msgType == DataChannelMessageType.MouseMove && payload.Length >= 12 &&
+                        _moveSequence.Accept(BitConverter.ToUInt32(payload, 8)))
+                    {
+                        HandleInputMessage(msgType, payload);
+                    }
                     break;
                 case "file":
                     // Protocol v1 (0x40-0x4B) goes to FileTransferService; 0x10-0x14 is the
@@ -2084,18 +2124,19 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     private readonly VideoSendStats _sendStats = new();
 
     /// <summary>
-    /// A keyframe at least this often. The browser recovers from a lost packet only with a
-    /// keyframe, and its requests (PLI) did not reach the agent in field tests, so without
-    /// this a loss froze the picture until libvpx's own keyframe (every ~20 s at 15 fps).
-    /// A 720p screen keyframe is ~35 KB: about 100 kbps at this interval.
+    /// A keyframe at least this often, in case a request for one is lost. The browser's
+    /// requests (PLI/FIR) reach the agent since the RTCP feedback was wired up (PR 36), so this
+    /// is only a safety net. It used to be 3 s: a 720p screen keyframe is 30-120 KB, ten times
+    /// a normal frame, and on a weak Wi-Fi each one arrived late enough that the browser's
+    /// jitter buffer grew to cover it, holding back every frame (and the mouse on it).
     /// </summary>
-    public const long KeyframeRefreshMs = 3000;
+    public const long KeyframeRefreshMs = 10000;
 
     /// <summary>
     /// On a slow CPU (field: Celeron J4125, software VP8) a keyframe costs 100+ ms and a
     /// forced one every 3 s stalled the picture and starved the audio. The refresh interval
     /// therefore stretches to this many times the recent keyframe encode time, up to
-    /// <see cref="MaxKeyframeRefreshMs"/>; a fast PC (keyframe &lt; 30 ms) keeps 3 s.
+    /// <see cref="MaxKeyframeRefreshMs"/>; a fast PC (keyframe &lt; 100 ms) keeps 10 s.
     /// </summary>
     public const double KeyframeCostFactor = 100;
     public const long MaxKeyframeRefreshMs = 15000;

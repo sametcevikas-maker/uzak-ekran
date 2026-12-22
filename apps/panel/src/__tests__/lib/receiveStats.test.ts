@@ -10,6 +10,7 @@ const base: InboundVideoCounters = {
   timestamp: 1000, packetsReceived: 1000, packetsLost: 0, bytesReceived: 1_000_000,
   framesDecoded: 100, keyFramesDecoded: 2, framesDropped: 0, freezeCount: 0, totalFreezesDuration: 0,
   pliCount: 1, firCount: 0, nackCount: 0, frameWidth: 1280, frameHeight: 720,
+  jitterBufferDelay: 2, jitterBufferEmittedCount: 100, totalDecodeTime: 0.5, roundTripTime: 0,
 };
 
 describe('inboundVideoCounters', () => {
@@ -25,6 +26,17 @@ describe('inboundVideoCounters', () => {
     expect(c.pliCount).toBe(0); // missing counters read as 0
   });
 
+  it('takes the round trip of the selected candidate pair', () => {
+    const stats = [
+      { type: 'candidate-pair', id: 'a', nominated: true, state: 'succeeded', currentRoundTripTime: 0.5 },
+      { type: 'candidate-pair', id: 'b', currentRoundTripTime: 0.08 },
+      { type: 'transport', selectedCandidatePairId: 'b' },
+      { type: 'inbound-rtp', kind: 'video' },
+    ];
+    expect(inboundVideoCounters(stats)!.roundTripTime).toBe(0.08);
+    expect(inboundVideoCounters(stats.filter((s) => s.type !== 'transport'))!.roundTripTime).toBe(0.5);
+  });
+
   it('is null before video arrives', () => {
     expect(inboundVideoCounters([{ type: 'candidate-pair' }])).toBeNull();
   });
@@ -35,10 +47,12 @@ describe('summarizeReceive', () => {
     const cur = {
       ...base, timestamp: 3000, packetsReceived: 1900, packetsLost: 100, bytesReceived: 2_000_000,
       framesDecoded: 126, keyFramesDecoded: 3, freezeCount: 2, totalFreezesDuration: 9.04, pliCount: 4, firCount: 1,
+      jitterBufferDelay: 2 + 26 * 0.15, jitterBufferEmittedCount: 126, totalDecodeTime: 0.5 + 26 * 0.004, roundTripTime: 0.078,
     };
     expect(summarizeReceive(base, cur)).toEqual({
       fps: 13, kbps: 4000, lostPackets: 100, lostPercent: 10, pli: 5,
       freezes: 2, freezeSeconds: 9, keyFrames: 3, width: 1280, height: 720,
+      bufferMs: 150, decodeMs: 4, rttMs: 78,
     });
   });
 

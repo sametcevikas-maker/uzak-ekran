@@ -116,10 +116,10 @@ public class CapturerVideoSourceTests
     }
 
     [Theory]
-    [InlineData(0, 3000)]       // no keyframe measured yet
-    [InlineData(15, 3000)]      // fast PC keeps the 3 s refresh
-    [InlineData(60, 6000)]
-    [InlineData(170, 15000)]    // Celeron J4125 in the field: capped
+    [InlineData(0, 10000)]      // no keyframe measured yet
+    [InlineData(15, 10000)]     // hardware H.264 keeps the 10 s refresh
+    [InlineData(120, 12000)]
+    [InlineData(170, 15000)]    // Celeron J4125 with software VP8 in the field: capped
     [InlineData(7000, 15000)]
     public void KeyframeRefresh_StretchesWithKeyframeCost(double keyframeEncodeMs, long expectedMs)
     {
@@ -140,7 +140,7 @@ public class CapturerVideoSourceTests
     [Fact]
     public async Task StillScreen_GetsAKeyframeEveryFewSeconds()
     {
-        // A lost packet is only repaired by a keyframe; browsers' PLI did not reach the agent.
+        // Safety net in case a keyframe request (PLI/FIR) is lost: one every KeyframeRefreshMs.
         var capturer = new FakeCapturer();
         var encoder = new FakeEncoder();
         using var source = await StartedSource(capturer, encoder);
@@ -150,7 +150,8 @@ public class CapturerVideoSourceTests
         Assert.True(encoder.Calls.First().ForceKeyframe);
 
         // Idle refreshes (every second) are delta frames until the keyframe interval passes.
-        await WaitUntil(() => encoder.Calls.Skip(1).Any(c => c.ForceKeyframe), timeoutMs: 5000);
+        await WaitUntil(() => encoder.Calls.Skip(1).Any(c => c.ForceKeyframe),
+            timeoutMs: (int)CapturerVideoSource.KeyframeRefreshMs + 3000);
         var calls = encoder.Calls.ToArray();
         var refresh = Array.FindIndex(calls, 1, c => c.ForceKeyframe);
         Assert.True(refresh >= 2, $"expected delta refreshes before the periodic keyframe, got it at call {refresh}");
