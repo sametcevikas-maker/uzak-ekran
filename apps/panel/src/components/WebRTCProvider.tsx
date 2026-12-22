@@ -206,6 +206,9 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     // Mouse moves, unordered and never resent; used once the agent greets on it.
     const moveChannel = pc.createDataChannel(FAST_MOVE_LABEL, FAST_MOVE_OPTIONS);
     setupDataChannel(computerId, moveChannel);
+    // The agent opens the other channels itself and ondatachannel registers those. This one
+    // only the panel opens: unregistered, no move would ever take it.
+    dataChannelsRef.current.get(computerId)?.set(FAST_MOVE_LABEL, moveChannel);
 
     const fileChannel = pc.createDataChannel('file', { ordered: true });
     setupDataChannel(computerId, fileChannel);

@@ -2,6 +2,7 @@ import './textEncoding';
 import { act, render } from '@testing-library/react';
 import { io } from 'socket.io-client';
 import { WebRTCProvider, useWebRTC } from '@/components/WebRTCProvider';
+import { FAST_MOVE_LABEL, MouseMoveSender } from '@/lib/mouseMoves';
 import { normalizeRemoteCandidate, offerActionOnSignalingConnect } from '@/lib/signaling';
 import { useAppStore } from '@/store';
 import { FakeSocket } from './fakeSocket';
@@ -482,6 +483,33 @@ describe('WebRTCProvider ICE candidates', () => {
       candidate: 'candidate:2318853706 1 udp 2113937663 100.79.207.62 54208 typ host generation 0',
     }));
     expect(added(pc)).toEqual(['100.79.207.62']);
+  });
+});
+
+describe('WebRTCProvider mouse moves', () => {
+  // Regression: only channels the agent opened were registered, so the panel's own
+  // "input-move" was never found and every move took the reliable channel.
+  it('uses the fast channel once the agent greets on it', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+    const opened = pc.createDataChannel.mock.results.map((r) => r.value as FakeDataChannel);
+    const fast = opened.find((c) => c.label === FAST_MOVE_LABEL)!;
+    const reliable = pc.remoteChannel('input');
+
+    const channels = ctx.dataChannels.get(COMPUTER)!;
+    const sender = new MouseMoveSender(
+      () => ({ reliable: channels.get('input'), fast: channels.get(FAST_MOVE_LABEL) }),
+      (send) => send(),
+    );
+    sender.move(1, 2);
+    expect(reliable.send).toHaveBeenCalledTimes(1);
+    expect(fast.send).not.toHaveBeenCalled();
+
+    fast.onmessage?.({ data: new ArrayBuffer(1) });
+    sender.move(3, 4);
+    expect(fast.send).toHaveBeenCalledTimes(1);
+    expect(reliable.send).toHaveBeenCalledTimes(1);
   });
 });
 
