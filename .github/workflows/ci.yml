@@ -308,9 +308,25 @@ jobs:
           if ($b.NodeId -ne $a.NodeId -or $b.PrivateKey -ne $a.PrivateKey) { throw "güncellemede kimlik değişti" }
           if ($b.EnrollmentKey -ne "ci-ikinci-anahtar-0123456789") { throw "anahtar dosyasından okunmadı" }
           if ($b.Network.MaxVideoHeight -ne 720) { throw "güncellemede MaxVideoHeight kayboldu" }
+          # Özel anahtar içeren ayar dosyası ve her kopyası yalnız SYSTEM ve Administrators'a açık olmalı
+          # (eski kur.ps1 appsettings.json.onceki'yi Users okuyabilecek izinle bırakıyordu).
+          function Assert-Kilitli($yol) {
+            if (-not (Test-Path $yol)) { throw "$yol yok" }
+            $acl = Get-Acl $yol
+            if (-not $acl.AreAccessRulesProtected) { throw "$yol klasörden izin devralıyor" }
+            foreach ($r in $acl.Access) {
+              $sid = $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+              if ($sid -ne "S-1-5-18" -and $sid -ne "S-1-5-32-544") { throw "$yol için beklenmeyen izin: $($r.IdentityReference)" }
+            }
+          }
+          Assert-Kilitli $ayar
+          Assert-Kilitli "$ayar.onceki"
           # Kaldırma
           & (Join-Path $hedef "kur.ps1") -Kaldir
           if (Test-Path $hedef) { throw "$hedef silinmedi" }
+          $kaldirilan = @(Get-ChildItem (Join-Path $env:ProgramData "UzakEkran") -File -Filter "appsettings-kaldirilan-*.json")
+          if ($kaldirilan.Count -lt 1) { throw "kaldırmada ayar kopyası saklanmadı" }
+          foreach ($k in $kaldirilan) { Assert-Kilitli $k.FullName; Remove-Item $k.FullName -Force }
           if (Get-ScheduledTask -TaskName "UzakEkran Ajan" -ErrorAction SilentlyContinue) { throw "görev silinmedi" }
           "kur.ps1 testi geçti"
 
