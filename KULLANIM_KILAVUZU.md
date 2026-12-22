@@ -461,6 +461,16 @@ eden yerel imleç kalır, tıklama aynı yere düşer:
 }
 ```
 
+Ajan, tarayıcı destekliyorsa her kareyi beklemeden göstermesini ister (RTP playout-delay uzantısı,
+en az 0 en çok 0). Logda `Zero playout delay: on` yazar. Hareketli görüntü bozuk ya da kesik akarsa
+kapatın:
+
+```json
+"Network": {
+  "ZeroPlayoutDelay": false
+}
+```
+
 ### 4. TURN Sunucusu ile NAT Traversal
 
 Korporat ağlarda/NAT arkasında doğrudan P2P bağlantı kurulamıyorsa:

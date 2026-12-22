@@ -278,6 +278,13 @@ public class NetworkConfig
     /// and the panel's browser takes it, VP8 otherwise; "vp8" always sends VP8.
     /// </summary>
     public string PreferredCodec { get; set; } = "h264";
+
+    /// <summary>
+    /// Ask the browser to show each video frame as soon as it is decoded (RTP playout-delay
+    /// header extension, min 0 max 0), instead of buffering and smoothing it for playback.
+    /// Used only when the browser offers the extension. Off = the browser's own buffering.
+    /// </summary>
+    public bool ZeroPlayoutDelay { get; set; } = true;
 }
 
 /// <summary>
