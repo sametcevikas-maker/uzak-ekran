@@ -821,6 +821,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                         (x, y) = RemoteInput.FrameToDesktop(x, y, geometry.Left, geometry.Top, geometry.Width, geometry.Height);
                     }
                     _inputInjector.InjectMouseMove(x, y);
+                    _videoSource?.NoteInput();
                 }
                 break;
             case DataChannelMessageType.MouseDown:
@@ -2122,6 +2123,14 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     private volatile int _targetFrameRate = 30;
     private int _targetBitrateKbps = 2000;
     private readonly VideoSendStats _sendStats = new();
+    // UTC ticks of the oldest panel input not yet followed by a sent frame; 0 = none.
+    private long _pendingInputTicks;
+
+    /// <summary>
+    /// A panel input was injected; the next frame captured after it is timed to its send
+    /// (the "input" figures of the Video 10s log).
+    /// </summary>
+    public void NoteInput() => Interlocked.CompareExchange(ref _pendingInputTicks, DateTime.UtcNow.Ticks, 0);
 
     /// <summary>
     /// A keyframe at least this often, in case a request for one is lost. The browser's
@@ -2307,6 +2316,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
         if (connected)
         {
             _keyframeRequested = true;
+            Interlocked.Exchange(ref _pendingInputTicks, 0);
             lock (_encodeLock) _sendStats.Reset();
             WakeEncoder();
             _logger.LogInformation("Video: peer connected, sending screen");
@@ -2509,6 +2519,14 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
                     ? encodeMs
                     : _keyframeEncodeMsAvg * 0.7 + encodeMs * 0.3;
             }
+            var sentAt = DateTime.UtcNow;
+            _sendStats.RecordLatency((sentAt - frame.Timestamp).TotalMilliseconds);
+            var inputTicks = Interlocked.Read(ref _pendingInputTicks);
+            if (inputTicks != 0 && frame.Timestamp.Ticks >= inputTicks &&
+                Interlocked.CompareExchange(ref _pendingInputTicks, 0, inputTicks) == inputTicks)
+            {
+                _sendStats.RecordInputLatency((sentAt.Ticks - inputTicks) / (double)TimeSpan.TicksPerMillisecond);
+            }
             var report = _sendStats.Record(now, data.Length, encodeMs, encoded.IsKeyFrame);
             if (report is { } r)
             {
@@ -2557,8 +2575,9 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     private void LogSendReport(VideoSendStats.Report r)
     {
         _logger.LogInformation(
-            "Video {Seconds:0}s: {Frames} frames ({Fps} fps), {Kbps} kbps, {Keyframes} keyframes, {Requests} keyframe requests, encode avg {EncodeAvg} ms max {EncodeMax} ms, longest gap {Gap} ms",
+            "Video {Seconds:0}s: {Frames} frames ({Fps} fps), {Kbps} kbps, {Keyframes} keyframes, {Requests} keyframe requests, encode avg {EncodeAvg} ms max {EncodeMax} ms, longest gap {Gap} ms, capture to send avg {LatencyAvg} ms max {LatencyMax} ms, input to send avg {InputAvg} ms max {InputMax} ms ({InputSamples} moves)",
             r.Seconds, r.Frames, r.Fps, r.Kbps, r.Keyframes, Interlocked.Exchange(ref _keyframeRequests, 0),
-            r.EncodeMsAverage, r.EncodeMsMax, r.MaxGapMs);
+            r.EncodeMsAverage, r.EncodeMsMax, r.MaxGapMs, r.LatencyMsAverage, r.LatencyMsMax,
+            r.InputMsAverage, r.InputMsMax, r.InputSamples);
     }
 }
