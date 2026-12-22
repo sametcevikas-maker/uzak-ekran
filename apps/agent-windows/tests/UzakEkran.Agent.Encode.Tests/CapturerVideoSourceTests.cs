@@ -63,6 +63,24 @@ public class CapturerVideoSourceTests
     }
 
     [Fact]
+    public async Task StillScreen_ANewSessionStartsFromTheSeededFrame()
+    {
+        // Each session gets a new source; the capturer sends nothing while the screen is
+        // still, so the frame captured before the session must be handed over.
+        var capturer = new FakeCapturer();
+        var encoder = new FakeEncoder();
+        using var source = await StartedSource(capturer, encoder);
+        var samples = Collect(source);
+
+        source.Seed(Frame(9));
+        source.SetPeerConnected(true);
+
+        await WaitUntil(() => samples.Count >= 1);
+        Assert.Equal(9, encoder.Calls.First().FrameNumber);
+        Assert.True(encoder.Calls.First().ForceKeyframe);
+    }
+
+    [Fact]
     public async Task FrameHeldBackByTheRateLimit_IsSentLater()
     {
         var capturer = new FakeCapturer();
