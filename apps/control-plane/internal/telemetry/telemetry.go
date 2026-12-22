@@ -73,18 +73,18 @@ var (
 )
 
 type Config struct {
-	Enabled        bool
-	ServiceName    string
-	OTLPEndpoint   string
-	MetricsPort    int
-	SamplingRate   float64
+	Enabled      bool
+	ServiceName  string
+	OTLPEndpoint string
+	MetricsPort  int
+	SamplingRate float64
 }
 
 type Telemetry struct {
-	meterProvider *metric.MeterProvider
+	meterProvider  *metric.MeterProvider
 	tracerProvider *trace.TracerProvider
-	httpServer    *http.Server
-	log           *zap.SugaredLogger
+	httpServer     *http.Server
+	log            *zap.SugaredLogger
 }
 
 func New(cfg Config, log *zap.SugaredLogger) (*Telemetry, error) {
