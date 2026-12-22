@@ -345,6 +345,30 @@ Write-Host "Public:  $publicKey"
 | `Ctrl+Shift+F` | Dosya aktarımı paneli |
 | `Ctrl+Shift+C` | Pano senkronizasyonu |
 
+### 5. Telefondan Kullanım
+
+Ayrı bir uygulama yok: panel telefonun tarayıcısında (Safari, Chrome) açılır.
+
+1. Telefon sunucuya ulaşabilmeli: aynı ağda değilse Tailscale uygulamasını kurup aynı hesapla girin.
+2. Tarayıcıda panel adresini açın (`http://<sunucu-adresi>:3000`) ve bilgisayardaki e-posta/parola ile girin.
+3. İsteğe bağlı: paylaş/menüden **Ana Ekrana Ekle**. Panel tarayıcı çubukları olmadan açılır.
+   iPhone'da tam ekranın tek yolu budur. İlk açılışta yeniden giriş ister.
+4. Bilgisayara dokunun. Telefonu yatay tutmak görüntüyü büyütür.
+
+| Hareket | İmleç (varsayılan) | Dokunma | Yalnız izle |
+|---------|--------------------|---------|-------------|
+| Dokun | İmlecin yerine sol tık | Dokunulan yere sol tık | — (iki kez: yakınlaştır) |
+| Sürükle | İmleci oynatır | Sayfayı kaydırır; yakınken görüntüyü gezdirir | Görüntüyü gezdirir |
+| Basılı tut | Sağ tık | Sağ tık | — |
+| Basılı tutup sürükle | Sol tuş basılı sürükler (pencere, dosya, seçim) | Aynı | Görüntüyü gezdirir |
+| İki parmakla dokun | Sağ tık | Sağ tık | — |
+| İki parmakla sürükle | Kaydırır | Kaydırır | Görüntüyü gezdirir |
+| İki parmağı aç/kapat | Yakınlaştırır/uzaklaştırır | Aynı | Aynı |
+
+Üstteki çubukta hareket biçimi, klavye, yakınlaştırma ve ses düğmeleri var; ok düğmesi çubuğu
+gizler. Klavye açıkken alttaki sırada `Ctrl`, `Alt`, `Shift`, `Win`, `Esc`, `Tab`, oklar ve F tuşları
+bulunur: `Ctrl`'ye dokunup `c` yazmak `Ctrl+C` gönderir, `Win`'e iki kez dokunmak Başlat'ı açar.
+
 ---
 
 ## 🔧 Gelişmiş Özellikler

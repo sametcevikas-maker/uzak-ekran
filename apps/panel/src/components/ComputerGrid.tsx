@@ -62,6 +62,13 @@ export function ComputerGrid() {
     }
   };
 
+  /** A tap on the card itself, not on its button: opens the remote screen. */
+  const handleOpen = (computer: any) => {
+    const status = connections.get(computer.id)?.status;
+    if (status === 'connected' || status === 'connecting') setSelectedComputerId(computer.id);
+    else void handleConnect(computer);
+  };
+
   const handleAddComputer = () => {
     // This will open the invite modal
     const event = new CustomEvent('open-invite-modal');
@@ -103,15 +110,15 @@ export function ComputerGrid() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative w-full sm:w-64">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <input
               type="text"
               placeholder="Ara..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-64 pl-10 pr-4 py-2 border border-input rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+              className="w-full pl-10 pr-4 py-2 border border-input rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring"
             />
           </div>
 
@@ -149,7 +156,7 @@ export function ComputerGrid() {
               connected={connections.get(computer.id)?.status === 'connected'}
               connecting={connections.get(computer.id)?.status === 'connecting'}
               onConnect={() => handleConnect(computer)}
-              onSelect={() => setSelectedComputerId(computer.id)}
+              onSelect={() => handleOpen(computer)}
               selected={selectedComputerId === computer.id}
             />
           ))}

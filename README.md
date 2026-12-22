@@ -235,6 +235,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [x] Panelden diğer PC'ye uçtan uca görüntü ve girdi testi (12 Ara; düzeltmeler PR #17, #19, #20)
 - [x] Panel sayfası yenilenince yeniden bağlanma (PR #21)
 - [x] 3 PC'de günlük kullanım: kurulum betiği (`kur.cmd`), Tailscale üzerinden bağlantı düzeltmeleri (PR #28, #32, #34)
+- [x] Panel telefonda: dokunma hareketleri, ekran klavyesi, küçük ekran düzeni, ana ekrana ekleme (22 Ara; taklit telefonla test edildi, gerçek telefonda denenmedi)
 - [ ] Latency Optimization (ABR var; gecikme ölçümü, FEC yok)
 
 ### ✅ Faz 3: KVM & Clipboard Sync (plan: Hafta 11-13 · gerçek: 10-11 Ara 2026)
@@ -276,7 +277,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 ### ⬜ Faz 7: Mobil & Web (plan: Hafta 26-30)
 - [ ] iOS/iPadOS app (Swift + NetworkExtension)
 - [ ] Android app (Kotlin + MediaProjection)
-- [ ] Web PWA (WebRTC + WebCodecs + WebGPU)
+- [ ] Web PWA (WebRTC + WebCodecs + WebGPU); panel telefon tarayıcısında kullanılabiliyor (Faz 2)
 
 ## 🐳 Docker ile Dağıtım
 

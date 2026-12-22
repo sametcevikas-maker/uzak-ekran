@@ -15,16 +15,24 @@ const NAV_ITEMS = [
   { id: 'settings', label: 'Ayarlar', icon: Settings },
 ] as const;
 
-export function Sidebar() {
-  const { sidebarOpen, setSidebarOpen, activeView, setActiveView } = useAppStore();
+interface SidebarProps {
+  /** On a phone: a drawer that slides over the page. Without it, a fixed column. */
+  drawer?: { open: boolean; onClose: () => void };
+}
+
+export function Sidebar({ drawer }: SidebarProps) {
+  const { sidebarOpen: columnOpen, setSidebarOpen, activeView, setActiveView } = useAppStore();
+  const sidebarOpen = drawer ? true : columnOpen;
   // Nodes waiting for approval, shown as a badge on "Mesh Ağı".
   const meshPending = pendingMeshNodes(useAppStore((s) => s.meshAccess)).length;
 
   return (
+    <>
+    {drawer?.open && <div className="fixed inset-0 z-40 bg-black/50" onClick={drawer.onClose} aria-hidden="true" />}
     <aside
-      className={`fixed left-0 top-0 z-40 h-screen bg-card border-r border-border transition-all duration-300 ${
+      className={`fixed left-0 top-0 z-40 app-height bg-card border-r border-border transition-all duration-300 ${
         sidebarOpen ? 'w-64' : 'w-20'
-      }`}
+      } ${drawer && !drawer.open ? '-translate-x-full invisible' : ''}`}
     >
       <div className="flex h-full flex-col">
         {/* Logo */}
@@ -40,7 +48,7 @@ export function Sidebar() {
             )}
           </div>
           <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
+            onClick={() => (drawer ? drawer.onClose() : setSidebarOpen(!sidebarOpen))}
             className="p-1.5 rounded-lg hover:bg-accent transition-colors"
             aria-label={sidebarOpen ? 'Kapat' : 'Aç'}
           >
@@ -57,7 +65,10 @@ export function Sidebar() {
             return (
               <button
                 key={item.id}
-                onClick={() => setActiveView(item.id as any)}
+                onClick={() => {
+                  setActiveView(item.id as any);
+                  drawer?.onClose();
+                }}
                 className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-lg transition-all ${
                   isActive
                     ? 'bg-primary text-primary-foreground'
@@ -96,5 +107,6 @@ export function Sidebar() {
         </div>
       </div>
     </aside>
+    </>
   );
 }

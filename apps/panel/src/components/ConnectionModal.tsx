@@ -16,14 +16,28 @@ import {
 } from '@/lib/receiveStats';
 import { playWithoutBuffering } from '@/lib/lowLatency';
 import { FAST_MOVE_LABEL, MouseMoveSender, type MoveChannels } from '@/lib/mouseMoves';
-import { X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity } from 'lucide-react';
+import { TOUCH_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
+import { useTouchControl, type TouchMode } from '@/hooks/useTouchControl';
+import { useVisibleArea } from '@/hooks/useVisibleArea';
+import { SoftKeyboard, type SoftKeyboardHandle } from './SoftKeyboard';
+import { TouchBar } from './TouchBar';
+import { ChevronDown, X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity } from 'lucide-react';
 
 interface ConnectionModalProps {
   // Controlled by store
 }
 
 export function ConnectionModal() {
-  const { selectedComputerId, setSelectedComputerId, getComputer, addNotification } = useAppStore();
+  const {
+    selectedComputerId,
+    setSelectedComputerId,
+    getComputer,
+    addNotification,
+    touchMode,
+    setTouchMode,
+    touchHintSeen,
+    setTouchHintSeen,
+  } = useAppStore();
   const { peerConnections, dataChannels, connections, disconnect, sendInput, requestScreenshot, toggleFullscreen, setQuality } = useWebRTC();
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [quality, setQualityState] = useState<'low' | 'medium' | 'high'>('high');
@@ -33,6 +47,14 @@ export function ConnectionModal() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Phones and tablets: one small bar, gestures and the on-screen keyboard.
+  const touchDevice = useMediaQuery(TOUCH_QUERY);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const cursorRef = useRef<HTMLDivElement>(null);
+  const keyboardRef = useRef<SoftKeyboardHandle>(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [barHidden, setBarHidden] = useState(false);
 
   const computer = selectedComputerId ? getComputer(selectedComputerId) : null;
   // Live connection state lives in WebRTCProvider, not in the store.
@@ -115,7 +137,9 @@ export function ConnectionModal() {
 
   // What the browser receives: shows whether a freeze is lost packets waiting for a
   // keyframe, or no packets at all.
-  const [showStats, setShowStats] = useState(true);
+  const [showStatsChoice, setShowStats] = useState<boolean | null>(null);
+  // On a phone the line would cover a good part of the picture.
+  const showStats = showStatsChoice ?? !touchDevice;
   const [receive, setReceive] = useState<ReceiveSummary | null>(null);
   const [audioReceive, setAudioReceive] = useState<AudioReceiveSummary | null>(null);
   useEffect(() => {
@@ -287,6 +311,61 @@ export function ConnectionModal() {
     return pointerToVideo(e.clientX, e.clientY, video.getBoundingClientRect(), video.videoWidth, video.videoHeight);
   };
 
+  const pressButton = (button: number) => {
+    // MouseDown = 0x02; agent buttons: 0=left, 1=right, 2=middle
+    if (sendToInputChannel(new Uint8Array([0x02, button]).buffer)) {
+      heldButtonsRef.current.add(button);
+    }
+  };
+
+  const releaseButton = (button: number) => {
+    heldButtonsRef.current.delete(button);
+    sendToInputChannel(new Uint8Array([0x03, button]).buffer); // MouseUp = 0x03
+  };
+
+  /** Agent expects pixels (about 100 per wheel notch). */
+  const sendWheel = (deltaX: number, deltaY: number) => {
+    const data = new ArrayBuffer(9);
+    const view = new DataView(data);
+    view.setUint8(0, 4); // MouseWheel = 0x04
+    view.setInt32(1, Math.round(deltaX), true);
+    view.setInt32(5, Math.round(deltaY), true);
+    sendToInputChannel(data);
+  };
+
+  // A laptop with a touchscreen has no bar to pick a mode on: a tap clicks where it lands.
+  const mode: TouchMode = touchDevice ? touchMode : 'touch';
+  const { zoomed, toggleZoom } = useTouchControl({
+    surfaceRef,
+    videoRef,
+    cursorRef,
+    mode,
+    session: selectedComputerId ? pc ?? selectedComputerId : null,
+    output: {
+      move: (x, y) => moveSenderRef.current?.move(x, y),
+      moveNow: (x, y) => moveSenderRef.current?.sendNow(x, y),
+      button: (down, button) => (down ? pressButton(button) : releaseButton(button)),
+      wheel: (deltaY) => sendWheel(0, deltaY),
+    },
+    onTouchEnd: () => {
+      // As with a click: the browser lets sound start now.
+      if (audioBlocked && audioEnabled) playAudio();
+    },
+  });
+  const visibleArea = useVisibleArea(touchDevice && !!selectedComputerId);
+
+  // Real full screen, where the browser offers it to pages (Android, not iPhone).
+  const [browserFullscreen, setBrowserFullscreen] = useState(false);
+  useEffect(() => {
+    const update = () => setBrowserFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', update);
+    return () => document.removeEventListener('fullscreenchange', update);
+  }, []);
+  const toggleBrowserFullscreen = () => {
+    const request = document.fullscreenElement ? document.exitFullscreen() : rootRef.current?.requestFullscreen();
+    request?.catch((error: unknown) => console.warn('Full screen refused', error));
+  };
+
   const handleMouseMove = (e: React.MouseEvent<HTMLVideoElement>) => {
     const point = pointerOnPicture(e);
     if (point) moveSenderRef.current?.move(point.x, point.y);
@@ -307,30 +386,21 @@ export function ConnectionModal() {
     if (button === null) return;
     // Press where the pointer is, even if no move was sent since it entered the picture.
     movePointerNow(e);
-    // MouseDown = 0x02; agent buttons: 0=left, 1=right, 2=middle
-    if (sendToInputChannel(new Uint8Array([0x02, button]).buffer)) {
-      heldButtonsRef.current.add(button);
-    }
+    pressButton(button);
   };
 
   const handleMouseUp = (e: React.MouseEvent<HTMLVideoElement>) => {
     const button = agentMouseButton(e.button);
     if (button === null) return;
-    heldButtonsRef.current.delete(button);
     // Release where the pointer is: a drag ends at the last position, not an older one.
     movePointerNow(e);
-    sendToInputChannel(new Uint8Array([0x03, button]).buffer); // MouseUp = 0x03
+    releaseButton(button);
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLVideoElement>) => {
-    const data = new ArrayBuffer(9);
-    const view = new DataView(data);
-    view.setUint8(0, 4); // MouseWheel = 0x04
-    // Agent expects pixels (about 100 per wheel notch); Firefox may report lines or pages.
+    // Firefox may report lines or pages instead of pixels.
     const scale = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1;
-    view.setInt32(1, Math.round(e.deltaX * scale), true);
-    view.setInt32(5, Math.round(e.deltaY * scale), true);
-    sendToInputChannel(data);
+    sendWheel(e.deltaX * scale, e.deltaY * scale);
   };
 
   const handleContextMenu = (e: React.MouseEvent) => {
@@ -348,8 +418,32 @@ export function ConnectionModal() {
   };
 
   return (
-    <div className={`fixed inset-0 z-50 flex flex-col ${isFullscreen ? 'fullscreen' : ''}`}>
+    <div
+      ref={rootRef}
+      className={`fixed inset-0 z-50 flex flex-col ${isFullscreen ? 'fullscreen' : ''}`}
+      // Above the on-screen keyboard, which covers the page instead of resizing it.
+      style={visibleArea ? { top: visibleArea.top, height: visibleArea.height, bottom: 'auto' } : undefined}
+    >
       {/* Header Bar */}
+      {touchDevice ? !barHidden && (
+        <TouchBar
+          name={computer.name}
+          mode={mode}
+          onModeChange={setTouchMode}
+          keyboardOpen={keyboardOpen}
+          onKeyboard={() => keyboardRef.current?.toggle()}
+          zoomed={zoomed}
+          onZoom={toggleZoom}
+          audioOn={audioOn}
+          onAudio={toggleAudio}
+          onFullscreen={typeof document.documentElement.requestFullscreen === 'function' ? toggleBrowserFullscreen : undefined}
+          fullscreen={browserFullscreen}
+          showStats={showStats}
+          onStats={() => setShowStats(!showStats)}
+          onHide={() => setBarHidden(true)}
+          onClose={handleClose}
+        />
+      ) : (
       <div className="h-14 bg-card/95 backdrop-blur-sm border-b border-border flex items-center justify-between px-4 z-10">
         <div className="flex items-center gap-4">
           <button
@@ -452,9 +546,10 @@ export function ConnectionModal() {
           </button>
         </div>
       </div>
+      )}
 
       {/* Video Area */}
-      <div className="flex-1 relative bg-black overflow-hidden">
+      <div ref={surfaceRef} className="flex-1 min-h-0 relative bg-black overflow-hidden touch-none select-none">
         <canvas ref={canvasRef} className="hidden" />
 
         <video
@@ -462,6 +557,8 @@ export function ConnectionModal() {
           className="video-element"
           autoPlay
           playsInline
+          // Its sound plays in the <audio> below. Phones refuse to autoplay a video that is not muted.
+          muted
           onMouseMove={handleMouseMove}
           onMouseDown={handleMouseDown}
           onMouseUp={handleMouseUp}
@@ -473,6 +570,37 @@ export function ConnectionModal() {
           tabIndex={0}
           style={{ cursor: 'crosshair' }}
         />
+
+        {/* The pointer a finger moves; its tip is at the top left corner. */}
+        <div ref={cursorRef} data-testid="touch-cursor" className="touch-cursor" style={{ display: 'none' }} aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 22 22">
+            <path d="M1 1v16l4.2-4 2.8 6.6 3-1.3-2.8-6.4H14z" fill="white" stroke="black" strokeWidth="1.4" strokeLinejoin="round" />
+          </svg>
+        </div>
+
+        {touchDevice && barHidden && (
+          <button
+            type="button"
+            onClick={() => setBarHidden(false)}
+            className="absolute right-2 top-0 z-20 flex h-9 w-14 items-start justify-center rounded-b-lg bg-black/40 pt-1 text-white touch-manipulation"
+            aria-label="Çubuğu göster"
+          >
+            <ChevronDown className="h-5 w-5" />
+          </button>
+        )}
+
+        {touchDevice && !touchHintSeen && connection?.status === 'connected' && (
+          <button
+            type="button"
+            onClick={() => setTouchHintSeen(true)}
+            className="absolute inset-x-3 bottom-3 z-20 mx-auto max-w-sm rounded-lg bg-black/80 p-3 text-left text-sm text-white touch-manipulation"
+          >
+            <span className="block">Parmağını sürükle: imleci oynat</span>
+            <span className="block">Dokun: tıkla · Basılı tut: sağ tık</span>
+            <span className="block">İki parmak: kaydır, aç/kapa: yakınlaştır</span>
+            <span className="mt-2 block font-semibold">Anladım</span>
+          </button>
+        )}
 
         {showStats && receive && connection?.status === 'connected' && (
           <div className="absolute bottom-2 left-2 z-10 rounded bg-black/60 px-2 py-1 font-mono text-xs text-white pointer-events-none">
@@ -515,8 +643,17 @@ export function ConnectionModal() {
 
       </div>
 
+      {touchDevice && (
+        <SoftKeyboard
+          ref={keyboardRef}
+          onOpenChange={setKeyboardOpen}
+          visible={visibleArea?.keyboard ?? false}
+          send={(messages) => messages.forEach((m) => sendToInputChannel(m))}
+        />
+      )}
+
       {/* Toolbar (Bottom) */}
-      <div className="h-14 bg-card/95 backdrop-blur-sm border-t border-border flex items-center justify-center gap-2 px-4 z-10">
+      {!touchDevice && <div className="h-14 bg-card/95 backdrop-blur-sm border-t border-border flex items-center justify-center gap-2 px-4 z-10">
         <div className="flex items-center gap-1">
           <kbd className="px-2 py-1 text-xs bg-muted rounded border border-border font-mono">Ctrl</kbd>
           <span className="px-1 text-muted-foreground">+</span>
@@ -560,7 +697,7 @@ export function ConnectionModal() {
         >
           {audioEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

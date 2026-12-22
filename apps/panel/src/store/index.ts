@@ -3,6 +3,7 @@ import { persist, devtools } from 'zustand/middleware';
 import type { Computer, ConnectionState, FileTransfer, ClipboardItem, Screenshot, Notification, Settings, AuthState } from '@/types';
 import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
 import type { MeshAccess } from '@/lib/meshAccess';
+import type { TouchMode } from '@/hooks/useTouchControl';
 
 // Polyfill for crypto.randomUUID (Node.js < 14.17 / older browsers)
 if (typeof globalThis.crypto === 'undefined') {
@@ -83,6 +84,12 @@ interface AppState {
   setActiveView: (view: AppState['activeView']) => void;
   selectedComputerId: string | null;
   setSelectedComputerId: (id: string | null) => void;
+  /** What fingers do on the remote screen; see hooks/useTouchControl. */
+  touchMode: TouchMode;
+  setTouchMode: (mode: TouchMode) => void;
+  /** The gestures were explained once on this device. */
+  touchHintSeen: boolean;
+  setTouchHintSeen: (seen: boolean) => void;
 }
 
 const defaultSettings: Settings = {
@@ -233,6 +240,10 @@ export const useAppStore = create<AppState>()(
         setActiveView: (view) => set({ activeView: view }),
         selectedComputerId: null,
         setSelectedComputerId: (id) => set({ selectedComputerId: id }),
+        touchMode: 'pointer',
+        setTouchMode: (mode) => set({ touchMode: mode }),
+        touchHintSeen: false,
+        setTouchHintSeen: (seen) => set({ touchHintSeen: seen }),
       }),
       {
         name: 'uzek-panel-storage',
@@ -244,6 +255,8 @@ export const useAppStore = create<AppState>()(
           screenshots: state.screenshots.slice(0, 10),
           synergyLayout: state.synergyLayout,
           synergyConfig: state.synergyConfig,
+          touchMode: state.touchMode,
+          touchHintSeen: state.touchHintSeen,
         }),
       }
     ),

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '@/store';
 import { useWebRTC } from './WebRTCProvider';
+import { TOUCH_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { Monitor, Camera, Download, Clipboard, Maximize2, Minimize2, Volume2, VolumeX, Settings, X, MousePointer2, Keyboard, Wifi, WifiOff } from 'lucide-react';
 
 export function Toolbar() {
@@ -20,7 +21,10 @@ export function Toolbar() {
     setVisible(!!selectedComputerId && connection?.status === 'connected');
   }, [selectedComputerId, connection]);
 
-  if (!visible) return null;
+  // On a phone it would cover the picture; the remote screen has its own bar there.
+  const touchDevice = useMediaQuery(TOUCH_QUERY);
+
+  if (!visible || touchDevice) return null;
 
   const handleClose = () => {
     if (selectedComputerId) {
