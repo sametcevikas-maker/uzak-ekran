@@ -232,15 +232,24 @@ func (e *Enroller) enrollLocked(ctx context.Context) error {
 }
 
 // enrollHint says what to change when the control plane refuses the
-// enrollment key, or has none and so takes no registrations.
+// enrollment key or this node, or has no key and so takes no registrations.
 func enrollHint(err error, sentKey bool) string {
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Code == "enrollment_key" {
+		switch ae.Reason {
+		case "used", "expired", "revoked":
+			return " (create a new one-time key in the panel and set it as enrollment_key in meshd.json)"
+		}
+	}
 	switch {
+	case IsCode(err, "node_blocked"):
+		return " (unblock it on the panel's Cihaz Kaydı page, or set a new one-time key as enrollment_key in meshd.json)"
 	case IsCode(err, "enrollment_closed"):
 		return " (the control plane has no enrollment key: its administrator must set UZEK_ENROLLMENT_KEY)"
 	case IsCode(err, "enrollment_key") && !sentKey:
-		return " (set enrollment_key in meshd.json, or UZEK_ENROLLMENT_KEY, to the control plane's key)"
+		return " (set enrollment_key in meshd.json, or UZEK_ENROLLMENT_KEY, to a one-time key from the panel or the control plane's key)"
 	case IsCode(err, "enrollment_key"):
-		return " (enrollment_key / UZEK_ENROLLMENT_KEY does not match the control plane's key)"
+		return " (enrollment_key / UZEK_ENROLLMENT_KEY does not match the control plane's key and is not a one-time key from the panel)"
 	}
 	return ""
 }
@@ -274,6 +283,7 @@ func (e *Enroller) postLocked(ctx context.Context, path string, body any, hdr ma
 type APIError struct {
 	Status  int
 	Code    string
+	Reason  string // with code enrollment_key: used, expired, revoked, ...
 	Message string
 }
 
@@ -297,11 +307,12 @@ func decodeResponse(resp *http.Response, out any) error {
 	}
 	if resp.StatusCode != http.StatusOK {
 		var e struct {
-			Error string `json:"error"`
-			Code  string `json:"code"`
+			Error  string `json:"error"`
+			Code   string `json:"code"`
+			Reason string `json:"reason"`
 		}
 		_ = json.Unmarshal(data, &e)
-		return &APIError{Status: resp.StatusCode, Code: e.Code, Message: e.Error}
+		return &APIError{Status: resp.StatusCode, Code: e.Code, Reason: e.Reason, Message: e.Error}
 	}
 	if out == nil {
 		return nil

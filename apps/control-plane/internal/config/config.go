@@ -25,8 +25,9 @@ type Config struct {
 // StorageConfig says where the control plane keeps its state (ADR-005).
 type StorageConfig struct {
 	// Path is the SQLite file: the node registry (identities, public keys,
-	// tags) and the policy saved from the panel. Overridden by UZEK_DB_PATH.
-	// Empty keeps everything in memory, as before (lost on a restart).
+	// tags), one-time enrollment keys and the policy saved from the panel.
+	// Overridden by UZEK_DB_PATH. Empty keeps everything in memory, as before
+	// (lost on a restart), and turns one-time keys off.
 	Path string `yaml:"path"`
 }
 
@@ -49,10 +50,11 @@ type AuthConfig struct {
 	TokenExpiry   time.Duration `yaml:"token_expiry"`
 	RefreshExpiry time.Duration `yaml:"refresh_expiry"`
 	Issuer        string        `yaml:"issuer"`
-	// EnrollmentKey must be sent by agents to /api/v1/register
+	// EnrollmentKey is the shared key new agents may send to /api/v1/register
 	// (X-Enrollment-Key header). Overridden by UZEK_ENROLLMENT_KEY. At least
-	// MinEnrollmentKeyLength characters. Empty: registration is closed,
-	// unless AllowOpenEnrollment.
+	// MinEnrollmentKeyLength characters. Empty: only one-time keys from the
+	// panel work, and without storage.path registration is closed, unless
+	// AllowOpenEnrollment.
 	EnrollmentKey string `yaml:"enrollment_key"`
 	// AllowOpenEnrollment accepts registrations without a key while
 	// EnrollmentKey is empty. Development only: anyone who reaches
@@ -72,22 +74,27 @@ type AuthConfig struct {
 // accepts (openssl rand -hex 24 gives 48 characters).
 const MinEnrollmentKeyLength = 16
 
-// Enrollment modes, see AuthConfig.EnrollmentMode.
+// Enrollment modes, see Config.EnrollmentMode.
 const (
 	EnrollmentKeyRequired = "key"
+	EnrollmentOneTime     = "one_time"
 	EnrollmentOpen        = "open"
 	EnrollmentClosed      = "closed"
 )
 
-// EnrollmentMode says how /api/v1/register treats a request: "key" (the
-// enrollment key is required), "open" (no key, development mode) or
-// "closed" (no key configured: every registration is refused).
-func (a AuthConfig) EnrollmentMode() string {
+// EnrollmentMode says how a new node gets in through /api/v1/register: "key"
+// (the shared enrollment key or, with storage, a one-time key from the
+// panel), "one_time" (no shared key: only one-time keys), "open" (no key,
+// development mode) or "closed" (no shared key and no storage for one-time
+// keys: every registration is refused).
+func (c *Config) EnrollmentMode() string {
 	switch {
-	case a.EnrollmentKey != "":
+	case c.Auth.EnrollmentKey != "":
 		return EnrollmentKeyRequired
-	case a.AllowOpenEnrollment:
+	case c.Auth.AllowOpenEnrollment:
 		return EnrollmentOpen
+	case c.Storage.Path != "":
+		return EnrollmentOneTime
 	default:
 		return EnrollmentClosed
 	}
@@ -162,8 +169,8 @@ type MeshConfig struct {
 	// StateFile keeps mesh addresses and node keys across restarts
 	// (without it a restart lets nodes claim each other's old addresses).
 	StateFile string `yaml:"state_file"`
-	// AllowOpenEnrollment runs the mesh even without an enrollment key.
-	// Then anyone who reaches the control plane can enroll a node and join
+	// AllowOpenEnrollment runs the mesh even when enrollment is open
+	// (auth.allow_open_enrollment) or closed. Then anyone who reaches the control plane can enroll a node and join
 	// the mesh, so it is off by default.
 	AllowOpenEnrollment bool `yaml:"allow_open_enrollment"`
 	// AutoApprove lets every enrolled node into the mesh at once. Off (the

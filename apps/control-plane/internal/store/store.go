@@ -1,6 +1,6 @@
 // Package store keeps the control plane's state in an SQLite file (ADR-005).
 //
-// It implements node.Persister (the node registry) and the policy engine's
+// It implements node.Persister (the node registry, enrollment keys) and the policy engine's
 // settings store. Neither package knows SQLite: replacing this package with
 // one that talks to PostgreSQL does not touch them.
 package store
@@ -43,6 +43,25 @@ var migrations = []string{
 		key        TEXT PRIMARY KEY,
 		value      TEXT NOT NULL,
 		updated_at INTEGER NOT NULL
+	);`,
+	// 2: one-time enrollment keys (only their SHA-256) and deleted nodes (ADR-006).
+	`CREATE TABLE enrollment_keys (
+		id         TEXT PRIMARY KEY,
+		key_hash   TEXT NOT NULL UNIQUE,
+		label      TEXT NOT NULL DEFAULT '',
+		created_by TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL,
+		used_at    INTEGER,
+		used_by    TEXT NOT NULL DEFAULT '',
+		revoked_at INTEGER
+	);
+	CREATE TABLE blocked_nodes (
+		public_key TEXT PRIMARY KEY,
+		node_id    TEXT NOT NULL,
+		hostname   TEXT NOT NULL DEFAULT '',
+		blocked_by TEXT NOT NULL DEFAULT '',
+		blocked_at INTEGER NOT NULL
 	);`,
 }
 
@@ -176,8 +195,14 @@ func (d *DB) LoadNodes() ([]*node.Node, error) {
 }
 
 // SaveNode implements node.Persister.
-func (d *DB) SaveNode(n node.Node) error {
-	_, err := d.db.Exec(`INSERT INTO nodes (id, public_key, name, hostname, os, arch, version, endpoints,
+func (d *DB) SaveNode(n node.Node) error { return saveNode(d.db, n) }
+
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func saveNode(e execer, n node.Node) error {
+	_, err := e.Exec(`INSERT INTO nodes (id, public_key, name, hostname, os, arch, version, endpoints,
 			derp_region, tags, capabilities, metadata, registered_at, last_seen)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
@@ -188,12 +213,6 @@ func (d *DB) SaveNode(n node.Node) error {
 		n.ID, n.PublicKey, n.Name, n.Hostname, n.OS, n.Arch, n.Version, mustJSON(n.Endpoints),
 		n.DERPRegion, mustJSON(n.Tags), mustJSON(n.Capabilities), mustJSON(n.Metadata),
 		toMillis(n.RegisteredAt), toMillis(n.LastSeen))
-	return err
-}
-
-// DeleteNode implements node.Persister.
-func (d *DB) DeleteNode(id string) error {
-	_, err := d.db.Exec(`DELETE FROM nodes WHERE id = ?`, id)
 	return err
 }
 

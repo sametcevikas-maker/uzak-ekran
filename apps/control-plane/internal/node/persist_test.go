@@ -10,17 +10,20 @@ import (
 	"go.uber.org/zap"
 )
 
+// fakeStore keeps nodes in memory. The enrollment key methods come from the
+// nil Persister: they are tested on the real database (internal/store).
 type fakeStore struct {
+	Persister
 	mu       sync.Mutex
 	nodes    map[string]Node
 	seen     map[string]time.Time
 	failSave bool
 	failSeen bool
-	deleted  []string
+	blocked  map[string]BlockedNode
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{nodes: map[string]Node{}, seen: map[string]time.Time{}}
+	return &fakeStore{nodes: map[string]Node{}, seen: map[string]time.Time{}, blocked: map[string]BlockedNode{}}
 }
 
 func (f *fakeStore) LoadNodes() ([]*Node, error) {
@@ -44,12 +47,38 @@ func (f *fakeStore) SaveNode(n Node) error {
 	return nil
 }
 
-func (f *fakeStore) DeleteNode(id string) error {
+func (f *fakeStore) BlockNode(b BlockedNode) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	delete(f.nodes, id)
-	f.deleted = append(f.deleted, id)
+	if f.failSave {
+		return errors.New("disk full")
+	}
+	delete(f.nodes, b.NodeID)
+	f.blocked[b.PublicKey] = b
 	return nil
+}
+
+func (f *fakeStore) UnblockNode(publicKey string, restored *Node) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failSave {
+		return errors.New("disk full")
+	}
+	delete(f.blocked, publicKey)
+	if restored != nil {
+		f.nodes[restored.ID] = *restored
+	}
+	return nil
+}
+
+func (f *fakeStore) LoadBlockedNodes() ([]BlockedNode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []BlockedNode
+	for _, b := range f.blocked {
+		out = append(out, b)
+	}
+	return out, nil
 }
 
 func (f *fakeStore) SaveLastSeen(m map[string]time.Time) error {
@@ -95,11 +124,29 @@ func TestRegistryWritesThrough(t *testing.T) {
 		t.Errorf("tags not saved: %v", got)
 	}
 
-	if err := r.Delete("pc-1"); err != nil {
+	// A block that cannot be saved must not look done.
+	f.failSave = true
+	if err := r.Delete("pc-1", "admin@x"); err == nil {
+		t.Fatal("delete reported success although the store failed")
+	}
+	if _, ok := r.Get("pc-1"); !ok || r.Blocked("KEY-1") {
+		t.Fatal("failed delete changed the registry")
+	}
+	f.failSave = false
+	if err := r.Delete("pc-1", "admin@x"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := f.nodes["pc-1"]; ok || len(f.deleted) != 1 {
-		t.Errorf("delete not saved: %+v %v", f.nodes, f.deleted)
+	if _, ok := f.nodes["pc-1"]; ok || f.blocked["KEY-1"].NodeID != "pc-1" || f.blocked["KEY-1"].BlockedBy != "admin@x" {
+		t.Errorf("delete not saved: %+v %+v", f.nodes, f.blocked)
+	}
+
+	// The block is still there after a restart.
+	r2 := persistRegistry(f)
+	if _, err := r2.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r2.RegisterSimple("pc-1", "KEY-1", "host-1"); !errors.Is(err, ErrNodeBlocked) {
+		t.Errorf("blocked node registered after a restart: %v", err)
 	}
 }
 

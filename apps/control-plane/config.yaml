@@ -14,12 +14,14 @@ auth:
   token_expiry: "15m"
   refresh_expiry: "168h"
   issuer: "uzek-control-plane"
-  # Agents must send this key as the X-Enrollment-Key header to
+  # Shared key a new agent may send as the X-Enrollment-Key header to
   # /api/v1/register. Leave it empty here and set UZEK_ENROLLMENT_KEY instead
-  # (openssl rand -hex 24; at least 16 characters). With no key, registration
-  # is CLOSED: every agent is refused (503 enrollment_closed).
+  # (openssl rand -hex 24; at least 16 characters). With no shared key, new
+  # agents need a one-time key from the panel (docs/KAYIT_ANAHTARI.md); without
+  # storage.path there are none either and registration is CLOSED (503
+  # enrollment_closed).
   enrollment_key: ""
-  # Development only: with no enrollment key, accept agents without one
+  # Development only: with no shared key, accept agents without any key
   # (or UZEK_ALLOW_OPEN_ENROLLMENT=true). Anyone who can reach the control
   # plane can then enroll a node. Ignored when a key is set.
   allow_open_enrollment: false
@@ -93,8 +95,8 @@ policy:
   exit_nodes: []
 
 # Control plane state (ADR-005, docs/KALICI_DEPOLAMA.md): the node registry (who is
-# enrolled, under which public key, with which tags) and the policy saved from the
-# panel. Without a path everything stays in memory and is lost on a restart.
+# enrolled, under which public key, with which tags), one-time enrollment keys,
+# blocked computers and the policy saved from the panel. Without a path everything stays in memory and is lost on a restart.
 # UZEK_DB_PATH overrides it.
 storage:
   path: "data/uzek.db"
@@ -110,9 +112,9 @@ mesh:
   derp_verify_key: ""
   # Keeps mesh addresses and node keys across restarts.
   state_file: "data/mesh-state.json"
-  # The mesh only runs with an enrollment key (auth.enrollment_key or
-  # UZEK_ENROLLMENT_KEY): otherwise anyone could enroll and join it. true
-  # runs it anyway (only on a closed network).
+  # The mesh does not run when agents may enroll without a key
+  # (auth.allow_open_enrollment) or registration is closed. true runs it
+  # anyway (only on a closed network).
   allow_open_enrollment: false
   # false: each new node waits until a panel user approves it (panel page
   # "Mesh Ağı", or POST /api/v1/mesh/nodes/<id>/approve); until then it has

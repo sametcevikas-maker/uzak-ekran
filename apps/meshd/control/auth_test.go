@@ -15,12 +15,17 @@ func TestEnrollerExplainsEnrollmentKeyErrors(t *testing.T) {
 	cases := []struct {
 		name     string
 		closed   bool
+		blocked  bool
+		reason   string // sent with a refused key
 		sendKey  string
 		wantHint string
 	}{
 		{name: "closed server", closed: true, sendKey: key, wantHint: "administrator must set UZEK_ENROLLMENT_KEY"},
 		{name: "no key", sendKey: "", wantHint: "set enrollment_key in meshd.json"},
 		{name: "wrong key", sendKey: "yanlis-anahtar-0000", wantHint: "does not match"},
+		{name: "used one-time key", sendKey: "UZK-1", reason: "used", wantHint: "create a new one-time key"},
+		{name: "expired one-time key", sendKey: "UZK-1", reason: "expired", wantHint: "create a new one-time key"},
+		{name: "deleted in the panel", blocked: true, sendKey: key, wantHint: "unblock it"},
 		{name: "right key", sendKey: key},
 	}
 	for _, tc := range cases {
@@ -33,9 +38,12 @@ func TestEnrollerExplainsEnrollmentKeyErrors(t *testing.T) {
 				case tc.closed:
 					w.WriteHeader(http.StatusServiceUnavailable)
 					_ = json.NewEncoder(w).Encode(map[string]string{"error": "node registration is closed", "code": "enrollment_closed"})
+				case tc.blocked:
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(map[string]string{"error": "removed in the panel", "code": "node_blocked"})
 				case gotHeader != key:
 					w.WriteHeader(http.StatusUnauthorized)
-					_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid enrollment key", "code": "enrollment_key"})
+					_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid enrollment key", "code": "enrollment_key", "reason": tc.reason})
 				default:
 					_ = json.NewEncoder(w).Encode(map[string]any{"node_id": "n", "access_token": "tok", "refresh_token": "r", "expires_in": 900})
 				}

@@ -925,7 +925,6 @@ func main() {
 	if err != nil {
 		log.Fatalw("Invalid mesh configuration", "error", err)
 	}
-	registry.SetOnDelete(meshStore.Remove)
 	registry.SetOnTags(func(string) { meshStore.Changed() })
 	policyEngine.SetOnChange(meshStore.Changed)
 	if cfg.Mesh.AutoApprove {
@@ -945,8 +944,10 @@ func main() {
 		log.Fatalw("mesh.derp_verify_key / UZEK_DERP_VERIFY_KEY must be at least 16 characters (openssl rand -hex 32)")
 	}
 	meshDisabled := ""
-	if cfg.Auth.EnrollmentKey == "" && !cfg.Mesh.AllowOpenEnrollment {
-		meshDisabled = "set an enrollment key (UZEK_ENROLLMENT_KEY), or mesh.allow_open_enrollment"
+	enrollment := cfg.EnrollmentMode()
+	controlled := enrollment == config.EnrollmentKeyRequired || enrollment == config.EnrollmentOneTime
+	if !controlled && !cfg.Mesh.AllowOpenEnrollment {
+		meshDisabled = "set an enrollment key (UZEK_ENROLLMENT_KEY) or storage.path for one-time keys, or mesh.allow_open_enrollment"
 		log.Warnw("Mesh VPN is disabled: without an enrollment key anyone could enroll a node and join the mesh. Set UZEK_ENROLLMENT_KEY.")
 	}
 	if cfg.Mesh.StateFile == "" {
@@ -962,9 +963,11 @@ func main() {
 	if err := cfg.Auth.CheckEnrollmentKey(); err != nil {
 		log.Fatalw("Invalid enrollment key", "error", err)
 	}
-	switch cfg.Auth.EnrollmentMode() {
+	switch enrollment {
 	case config.EnrollmentKeyRequired:
-		log.Infow("Node registration requires the enrollment key (X-Enrollment-Key)")
+		log.Infow("Node registration requires the enrollment key (X-Enrollment-Key)", "one_time_keys", cfg.Storage.Path != "")
+	case config.EnrollmentOneTime:
+		log.Infow("Node registration requires a one-time enrollment key from the panel (no UZEK_ENROLLMENT_KEY is set)")
 	case config.EnrollmentOpen:
 		log.Warnw("OPEN node registration (auth.allow_open_enrollment / UZEK_ALLOW_OPEN_ENROLLMENT): " +
 			"anyone who can reach /api/v1/register can enroll a node. Use only for development; set UZEK_ENROLLMENT_KEY instead.")
@@ -1012,7 +1015,7 @@ func main() {
 
 	// Health endpoint (no auth)
 	router.GET("/healthz", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok", "version": version, "enrollment": cfg.Auth.EnrollmentMode()})
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "version": version, "enrollment": enrollment})
 	})
 
 	// Signaling bridge: maps nodeID to both Socket.IO socket and legacy WebSocket connection
@@ -1030,6 +1033,21 @@ func main() {
 		wsNodeIDs:       make(map[*legacyConn]string),
 		socketIONodeIDs: make(map[*socket.Socket]string),
 	}
+
+	// A deleted node leaves the mesh and loses its signaling connection now,
+	// not when its token expires.
+	registry.SetOnDelete(func(id string) {
+		meshStore.Remove(id)
+		bridge.mu.RLock()
+		ws, sio := bridge.legacyWSConns[id], bridge.socketIOConns[id]
+		bridge.mu.RUnlock()
+		if ws != nil {
+			ws.Close()
+		}
+		if sio != nil {
+			sio.Disconnect(true)
+		}
+	})
 
 	// Initialize Socket.IO server for signaling
 	ioServer := socket.NewServer(nil, nil)
@@ -1337,6 +1355,12 @@ func main() {
 		}
 	}()
 
+	// Deleted while this connection was being set up: SetOnDelete's callback
+	// did not see it.
+	if _, ok := registry.Get(nodeID); !ok {
+		return
+	}
+
 	// Handle WebSocket messages - bridge between legacy WS and Socket.IO
 	for {
 		_, msg, err := ws.ReadMessage()
@@ -1462,6 +1486,7 @@ func main() {
 		admin.GET("/nodes/:id", node.GetNodeHandler(registry))
 		admin.DELETE("/nodes/:id", node.DeleteNodeHandler(registry, authMgr))
 		admin.PUT("/nodes/:id/tags", node.SetTagsHandler(registry))
+		node.RegisterEnrollmentRoutes(admin, registry, enrollment)
 
 		admin.GET("/policy", policy.GetPolicyHandler(policyEngine))
 		admin.POST("/policy", policy.UpdatePolicyHandler(policyEngine, authMgr))

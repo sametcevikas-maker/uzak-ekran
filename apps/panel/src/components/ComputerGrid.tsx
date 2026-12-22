@@ -165,7 +165,7 @@ export function ComputerGrid() {
             <span className="text-muted-foreground group-hover:text-foreground transition-colors font-medium">
               Yeni Bilgisayar Ekle
             </span>
-            <span className="text-xs text-muted-foreground">Davet kodu oluştur</span>
+            <span className="text-xs text-muted-foreground">Tek kullanımlık anahtar oluştur</span>
           </button>
         </div>
 

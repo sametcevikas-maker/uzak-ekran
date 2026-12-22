@@ -101,6 +101,16 @@ else
   failures=$((failures + 1))
 fi
 
+# Tek kullanımlık anahtar (ADR-006): kalıcı depolama açık olmalı
+one_time() { http -H "Authorization: Bearer $token" -H 'Content-Type: application/json' "$@"; }
+keys_url="$PANEL_URL/api/control-plane/enrollment-keys"
+check "tek kullanımlık anahtar üretme, panel üzerinden" 201 "$(one_time -X POST -d '{"label":"e2e","expires_in":600}' "$keys_url")"
+one_time_key=$(json_field key)
+key_id=$(json_field id)
+check "tek kullanımlık anahtarı iptal, panel üzerinden" 200 "$(one_time -X DELETE "$keys_url/$key_id")"
+node_id="$node_id-2"
+check "ajan kaydı, iptal edilmiş anahtarla" 401 "$(register -H "X-Enrollment-Key: $one_time_key")"
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures kontrol başarısız"
   exit 1

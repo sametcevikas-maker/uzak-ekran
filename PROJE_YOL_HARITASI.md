@@ -46,8 +46,9 @@
   ev ağı ile telefon hotspot'u arasında NAT delinerek doğrudan yol kuruldu (~115 ms), UDP
   engellenince 1,6 sn'de DERP'e geçti, açılınca 1 sn'de doğrudan yola döndü
   ([sonuçlar](#saha-testi-sonuçları-12-aralık-2026)). Yeni düğüm mesh'e ancak panelde
-  ("Mesh Ağı") onaylanınca katılır ve boş ACL hiçbir şeye izin vermez; kayıt anahtarı hâlâ
-  tek kullanımlık değil.
+  ("Mesh Ağı") onaylanınca katılır ve boş ACL hiçbir şeye izin vermez. 22 Aralık'ta tek
+  kullanımlık, süreli kayıt anahtarı ve silinen bilgisayarın engellenmesi eklendi
+  ([ADR-006](docs/adr/006-tek-kullanimlik-kayit-anahtari.md)).
 - **Video:** 10 Aralık'ta taslak sınıflarla bozulan görüntü kodlama 12 Aralık'ta (PR #12)
   düzeltildi; ajan yeniden libvpx ile gerçek VP8 kodluyor. Aynı gün panelden diğer PC'ye
   uçtan uca görüntü testi yapıldı: görüntü geliyor; testte çıkan control plane çökmesi,
@@ -74,7 +75,7 @@
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan iş (tahmin) |
 |-----|----------|-------------|-------|-------------------|
 | **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme PR #13-#16; saha testi PR #18) | 🟡 Windows ve Linux'ta uçtan uca ve paketli, iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı ve boş ACL=reddet var; tek kullanımlık kayıt anahtarı yok, macOS denenmedi | 1-2 gün (+ Mac'te deneme) |
+| **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme PR #13-#16; saha testi PR #18) | 🟡 Windows ve Linux'ta uçtan uca ve paketli, iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı ve boş ACL=reddet var; tek kullanımlık kayıt anahtarı var (22 Ara), macOS denenmedi | 1-2 gün (+ Mac'te deneme) |
 | **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 ve panelden uçtan uca test düzeltmeleri, PR #12, #17, #19, #20, #21; 13-19 Ara 3 PC'de günlük kullanım düzeltmeleri, PR #26-#35) | 🟡 Windows, VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); H.264 donanım kodlayıcı PR #38'de (sahada denenmedi), ABR sahada denenmedi | ~1 hafta (Windows) |
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -159,9 +160,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 2. **Mesh VPN: güvenlik varsayılanları ve saha testinde kalan bulgular.** İki PC arası saha
    testi (12 Ara, [sonuçlar](#saha-testi-sonuçları-12-aralık-2026)) doğrudan yolu ve DERP
    yedeğini gerçek ağda doğruladı. Açık kalanlar:
-   - Kayıt anahtarı tek kullanımlık değil (süresi de yok). Yeni düğüm panelde onaylanmadan
-     mesh'e giremediği için anahtarın sızması artık yalnız onay bekleyen düğüm listesini
-     doldurabilir.
+   - Tek kullanımlık, süreli kayıt anahtarı eklendi, ama ortak anahtar (`UZEK_ENROLLMENT_KEY`)
+     geçiş için hâlâ açık: bilen biri yeni bilgisayar kaydedebilir ve engellenen bilgisayar yeni
+     bir kimlikle dönebilir. Kapatma adımları: [KAYIT_ANAHTARI.md](docs/KAYIT_ANAHTARI.md#ortak-anahtarı-değiştirmek-ya-da-kapatmak).
    - (14 Ara'da giderildi: Docker/WSL/Hyper-V sanal bağdaştırıcılarının adresleri artık aday
      olarak ilan edilmiyor, meshd `exclude_interfaces`; `UZEK_DERP_URL` STUN portunu ezmiyor,
      STUN adresi `UZEK_DERP_STUN` ile ayrıca verilebiliyor.)
@@ -183,9 +184,8 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    [KALICI_DEPOLAMA.md](docs/KALICI_DEPOLAMA.md)); ayarlı değilse hepsi bellekte ve her
    yeniden başlatmada kayboluyor. Kullanıcılar config'ten okunuyor. Mesh adres ve anahtar
    eşlemeleri hâlâ ayrı bir JSON dosyasında (`mesh.state_file`). docker-compose'daki
-   PostgreSQL ve Redis kullanılmıyor. Canlı sunucuda `storage.path` henüz açık değil (yeni
-   control plane imajına geçince açılır). Panelden silinen ama çalışan ajan kendini yeniden
-   kaydediyor (iptal listesi yok).
+   PostgreSQL ve Redis kullanılmıyor. Canlı sunucuda `storage.path` 20 Aralık'ta açıldı.
+   Panelden silinen ajan artık engelleniyor (ADR-006); bu sürümün canlı kurulumu bekliyor.
 5. **Git geçmişinde özel anahtar.** `apps/deploy-single/appsettings.json` içindeki gerçek ajan
    özel anahtarı PR #36'da depodan çıkarıldı (yerine anahtarsız `appsettings.example.json`),
    ama depo herkese açık ve anahtar geçmişte duruyor: ele geçmiş sayılmalı. Bu anahtarı
@@ -194,9 +194,8 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    kendileri üretiyor.
 6. ~~**CI'da ara sıra düşen test.**~~ meshd'nin `TestNodeRotatesExpiredKeyAndAppliesMap`
    testindeki bekleme yarışı PR #27'de düzeltildi; sonraki master çalışmaları yeşil.
-7. **Kayıt anahtarı artık zorunlu.** Control plane `UZEK_ENROLLMENT_KEY` olmadan hiçbir
-   ajanı kaydetmez (503 `enrollment_closed`; yalnız geliştirmede
-   `UZEK_ALLOW_OPEN_ENROLLMENT=true`). Anahtarsız çalışan bir kurulum bu sürüme
+7. **Kayıt anahtarı zorunlu.** Yeni bilgisayar tek kullanımlık ya da ortak anahtar olmadan
+   kaydolamaz (yalnız geliştirmede `UZEK_ALLOW_OPEN_ENROLLMENT=true`). Anahtarsız çalışan bir kurulum bu sürüme
    yükseltilmeden önce [docs/KAYIT_ANAHTARI.md](docs/KAYIT_ANAHTARI.md)'deki geçiş adımları
    uygulanmalı.
 
@@ -213,11 +212,11 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 4. **Güvenlik temizliği:** `apps/deploy-single` anahtarı PR #36 ile depodan çıktı; o anahtarı
    kullanan ajan varsa yenile, isteğe bağlı olarak git geçmişini temizle.
 5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18); yeni düğüme yönetici onayı ve "boş
-   ACL = reddet" eklendi. Sıradakiler: tek kullanımlık/süreli kayıt anahtarı, mesh üzerinden hız
+   ACL = reddet" ve tek kullanımlık kayıt anahtarı eklendi. Sıradakiler: mesh üzerinden hız
    ölçümü ve hotspot'taki ping kaybının sebebi, ağ değişimindeki ~6 sn kesintiyi kısaltmak.
-6. **Kalıcı depolama** (ADR-005): kod hazır, canlı sunucuya geçiş kullanıcı onayıyla. Ardından
-   tek kullanımlık/süreli kayıt anahtarı ve iptal listesi yapılabilir (düğüm kimliği ↔ açık
-   anahtar bağı artık yeniden başlatmada silinmiyor). Mesh durumunu da SQLite'a taşımak isteğe bağlı.
+6. **Kayıt anahtarı** (ADR-006): tek kullanımlık anahtar ve engelleme sürümünü canlı sunucuya
+   kurmak (önce veritabanı yedeği), birkaç gün sonra ortak anahtarı kapatmak. Mesh durumunu da
+   SQLite'a taşımak isteğe bağlı.
 7. **Ajan güncellemesi:** ajanlar şimdilik elle güncelleniyor (`kur.ps1 -Kaynak <yeni paket>`);
    otomatik güncelleme Faz 6'da.
 

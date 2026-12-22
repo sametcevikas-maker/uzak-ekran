@@ -11,9 +11,10 @@ auth:
   token_expiry: "15m"
   refresh_expiry: "168h"
   issuer: "uzek-control-plane"
-  # Kayıt anahtarı .env'deki UZEK_ENROLLMENT_KEY'den gelir. Anahtar yoksa ajan
-  # kaydı KAPALIDIR (503 enrollment_closed); yalnız geliştirmede
-  # UZEK_ALLOW_OPEN_ENROLLMENT=true anahtarsız kayda izin verir.
+  # Ortak kayıt anahtarı .env'deki UZEK_ENROLLMENT_KEY'den gelir. Boşsa yeni
+  # ajan yalnız panelden üretilen tek kullanımlık anahtarla kaydolur
+  # (docs/KAYIT_ANAHTARI.md); UZEK_ALLOW_OPEN_ENROLLMENT=true (yalnız
+  # geliştirme) anahtarsız kayda izin verir.
   enrollment_key: ""
   allow_open_enrollment: false
 
@@ -76,8 +77,8 @@ policy:
   exit_nodes: []
 
 # Control plane state (ADR-005, docs/KALICI_DEPOLAMA.md): the node registry (who is
-# enrolled, under which public key, with which tags) and the policy saved from the
-# panel. Without a path everything stays in memory and is lost on a restart.
+# enrolled, under which public key, with which tags), one-time enrollment keys,
+# blocked computers and the policy saved from the panel. Without a path everything stays in memory and is lost on a restart.
 # UZEK_DB_PATH overrides it.
 storage:
   path: "/app/data/uzek.db"
@@ -93,9 +94,9 @@ mesh:
   derp_verify_key: ""
   # Keeps mesh addresses and node keys across restarts.
   state_file: "/app/data/mesh-state.json"
-  # The mesh only runs with an enrollment key (auth.enrollment_key or
-  # UZEK_ENROLLMENT_KEY): otherwise anyone could enroll and join it. true
-  # runs it anyway (only on a closed network).
+  # The mesh does not run when agents may enroll without a key
+  # (auth.allow_open_enrollment) or registration is closed. true runs it
+  # anyway (only on a closed network).
   allow_open_enrollment: false
   # false: each new node waits until a panel user approves it (panel page
   # "Mesh Ağı", or POST /api/v1/mesh/nodes/<id>/approve); until then it has
