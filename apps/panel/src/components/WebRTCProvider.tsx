@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { useAppStore } from '@/store';
+import { FAST_MOVE_LABEL, FAST_MOVE_OPTIONS, markFastChannelReady } from '@/lib/mouseMoves';
 import type { ConnectionState, FileTransfer, ClipboardItem } from '@/types';
 import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
 import { deserialize, serialize, SynergyMessageType } from '@/lib/synergy/protocol';
@@ -201,6 +202,10 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     // Create data channels
     const inputChannel = pc.createDataChannel('input', { ordered: true });
     setupDataChannel(computerId, inputChannel);
+
+    // Mouse moves, unordered and never resent; used once the agent greets on it.
+    const moveChannel = pc.createDataChannel(FAST_MOVE_LABEL, FAST_MOVE_OPTIONS);
+    setupDataChannel(computerId, moveChannel);
 
     const fileChannel = pc.createDataChannel('file', { ordered: true });
     setupDataChannel(computerId, fileChannel);
@@ -474,6 +479,11 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     };
 
     channel.onmessage = (event) => {
+      if (channel.label === FAST_MOVE_LABEL) {
+        // The agent's greeting: it reads moves from this channel.
+        markFastChannelReady(channel);
+        return;
+      }
       handleDataChannelMessage(computerId, channel.label, event.data);
     };
 

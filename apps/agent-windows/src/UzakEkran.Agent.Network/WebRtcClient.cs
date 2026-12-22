@@ -638,10 +638,15 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             _logger.LogInformation("Data channel opened: {Label}", channel.label);
             // Repeat "Send to" offers made while no panel was connected.
             if (channel.label == "file") _fileTransfer?.PeerConnected();
+            if (channel.label == FastMoveLabel) GreetOnMoveChannel(channel);
         };
         if (channel.label == "file" && channel.readyState == RTCDataChannelState.open)
         {
             _fileTransfer?.PeerConnected();
+        }
+        if (channel.label == FastMoveLabel && channel.readyState == RTCDataChannelState.open)
+        {
+            GreetOnMoveChannel(channel);
         }
 
         // Handle messages (both text and binary via the same delegate)
@@ -697,6 +702,27 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         }
     }
 
+    /// <summary>
+    /// Mouse moves from the panel, unordered and never resent: on a lossy link a lost move on
+    /// the ordered "input" channel held every later one back. The panel uses it once the
+    /// agent greets on it, so a panel talking to an older agent keeps using "input".
+    /// </summary>
+    private const string FastMoveLabel = "input-move";
+    private readonly MoveSequence _moveSequence = new();
+
+    private void GreetOnMoveChannel(RTCDataChannel channel)
+    {
+        _moveSequence.Reset();
+        try
+        {
+            channel.send(new byte[] { 0 });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not greet on {Label}", channel.label);
+        }
+    }
+
     private void HandleBinaryMessage(string label, byte[] data)
     {
         try
@@ -708,13 +734,27 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             var payload = data.Length > 1 ? data[1..] : Array.Empty<byte>();
 
             // Input arrives with every mouse move; logging each one at Debug fills the log.
-            _logger.Log(label == "input" ? LogLevel.Trace : LogLevel.Debug,
+            _logger.Log(label is "input" or FastMoveLabel ? LogLevel.Trace : LogLevel.Debug,
                 "HandleBinaryMessage: label={Label}, msgType={MsgType}, payload.Length={Length}", label, msgType, payload.Length);
 
             switch (label)
             {
                 case "input":
+                    // A move with a sequence number (13 bytes) is sent ahead of a click.
+                    if (msgType == DataChannelMessageType.MouseMove && payload.Length >= 12 &&
+                        !_moveSequence.Accept(BitConverter.ToUInt32(payload, 8)))
+                    {
+                        break;
+                    }
                     HandleInputMessage(msgType, payload);
+                    break;
+                case FastMoveLabel:
+                    // Unordered and never resent: drop a move older than one already applied.
+                    if (msgType == DataChannelMessageType.MouseMove && payload.Length >= 12 &&
+                        _moveSequence.Accept(BitConverter.ToUInt32(payload, 8)))
+                    {
+                        HandleInputMessage(msgType, payload);
+                    }
                     break;
                 case "file":
                     // Protocol v1 (0x40-0x4B) goes to FileTransferService; 0x10-0x14 is the
