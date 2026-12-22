@@ -1,6 +1,8 @@
 package derp
 
 import (
+	"slices"
+
 	"go.uber.org/zap"
 	"uzek.local/control-plane/internal/config"
 )
@@ -37,10 +39,15 @@ func (m *MapManager) GetMap() *Map {
 			Nodes:      nodes,
 		}
 	}
+	// Clone STUNServers to avoid returning a reference to the internal config slice
+	stunServers := slices.Clone(m.config.STUNServers)
+	if stunServers == nil {
+		stunServers = []string{}
+	}
 	return &Map{
 		Regions:       regions,
 		DefaultRegion: m.config.DefaultRegion,
-		STUNServers:   m.config.STUNServers,
+		STUNServers:   stunServers,
 	}
 }
 
