@@ -8,7 +8,7 @@ import (
 )
 
 // After a restart the control plane saw an agent's good connection first and
-// then an older one, delivered late by Docker's proxy, that closed at once.
+// then a late one that closed at once.
 // The agent must stay reachable over the good one.
 func TestLateConnectionDoesNotHideTheGoodOne(t *testing.T) {
 	conns := newAgentConns()

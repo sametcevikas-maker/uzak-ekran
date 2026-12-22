@@ -8,9 +8,9 @@ import (
 // agentConns holds the open signaling WebSockets of every agent.
 //
 // An agent uses one connection, but the server can see several at once, and
-// not in the order the agent made them: while the control plane restarts, a
-// proxy in front of it (Docker's) may accept a connection the agent soon gives
-// up on, and deliver it after the agent's next, good one. So the newest
+// not in the order the agent made them: after a restart, connections the agents
+// had given up on arrived 27 seconds after their good ones and closed at once
+// (probably held back by Docker's port forwarding). So the newest
 // connection is only a guess. When it closes, the one before it takes over;
 // forgetting the agent instead left it listed as online but unreachable.
 type agentConns struct {

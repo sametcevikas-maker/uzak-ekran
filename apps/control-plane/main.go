@@ -1292,11 +1292,19 @@ func main() {
 		return ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
 	})
 
+	done := make(chan struct{}) // closed with the connection
+	defer close(done)
+
 	// Send periodic pings to keep connection alive (every 10 seconds)
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+			}
 			if err := ws.WriteControl(websocket.PingMessage, []byte{}, time.Now().Add(15*time.Second)); err != nil {
 				log.Debugw("Failed to send ping", "error", err)
 				return
@@ -1308,12 +1316,17 @@ func main() {
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+			}
 			activityMu.Lock()
 			idle := time.Since(lastActivity)
 			activityMu.Unlock()
 			if idle > 60*time.Second {
-				log.Infow("Closing idle WebSocket", "nodeID", nodeID, "idle", idle)
+				log.Infow("Closing idle WebSocket", "nodeID", nodeID, "remote", rawWS.RemoteAddr().String(), "idle", idle)
 				ws.Close()
 				return
 			}
@@ -1322,7 +1335,9 @@ func main() {
 
 	defer ws.Close()
 
-	log.Infof("WebSocket connected for node: %s", nodeID)
+	// The remote address tells an agent's overlapping connections apart.
+	remote := rawWS.RemoteAddr().String()
+	log.Infow("WebSocket connected for node: "+nodeID, "remote", remote, "userAgent", c.Request.UserAgent())
 
 	// The node is offline only when its last connection is gone: a reconnect
 	// may overlap with this one, in either order.
@@ -1343,7 +1358,7 @@ func main() {
 	for {
 		_, msg, err := ws.ReadMessage()
 		if err != nil {
-			log.Infow("Legacy WebSocket closed", "nodeID", nodeID, "error", err)
+			log.Infow("Legacy WebSocket closed", "nodeID", nodeID, "remote", remote, "error", err)
 			break
 		}
 		updateActivity()
