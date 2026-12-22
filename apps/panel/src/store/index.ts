@@ -79,7 +79,7 @@ interface AppState {
   // UI State
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
-  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy' | 'mesh';
+  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy' | 'mesh' | 'enrollment';
   setActiveView: (view: AppState['activeView']) => void;
   selectedComputerId: string | null;
   setSelectedComputerId: (id: string | null) => void;

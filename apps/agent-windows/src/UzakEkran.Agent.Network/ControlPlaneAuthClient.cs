@@ -33,6 +33,11 @@ public enum RegistrationStatus
     /// (503, code enrollment_closed). Its administrator has to set UZEK_ENROLLMENT_KEY.
     /// </summary>
     EnrollmentClosed,
+    /// <summary>
+    /// This computer was deleted in the panel (403, code node_blocked). It gets back in when
+    /// it is unblocked there, or with a new one-time key.
+    /// </summary>
+    NodeBlocked,
     /// <summary>The server refused the signature (wrong key pair or clock skew).</summary>
     SignatureRejected,
     /// <summary>Local and server clocks differ by more than the allowed skew.</summary>
@@ -48,15 +53,26 @@ public enum RegistrationStatus
 /// <summary>
 /// Result of <see cref="ControlPlaneAuthClient.RegisterAsync"/>.
 /// </summary>
-public sealed record RegistrationResult(RegistrationStatus Status, string Message)
+/// <param name="Status">What happened.</param>
+/// <param name="Message">The server's (English) message.</param>
+/// <param name="KeyReason">
+/// Why the server refused the enrollment key: "used", "expired" or "revoked" for a one-time
+/// key, "unknown" or "missing" otherwise. Null from a server that does not say.
+/// </param>
+public sealed record RegistrationResult(RegistrationStatus Status, string Message, string? KeyReason = null)
 {
     /// <summary>
     /// True when retrying later can succeed without changing this agent's configuration
-    /// (the server may come back, or get its enrollment key).
+    /// (the server may come back, get its enrollment key, or unblock this computer).
     /// </summary>
     public bool IsTransient => Status is RegistrationStatus.Unreachable
         or RegistrationStatus.ClockSkew
-        or RegistrationStatus.EnrollmentClosed;
+        or RegistrationStatus.EnrollmentClosed
+        or RegistrationStatus.NodeBlocked;
+
+    private const string NewKeyHint =
+        "Panelde \"Cihaz Kaydı\" sayfasından yeni bir anahtar oluşturun ve girin " +
+        "(`UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save`).";
 
     /// <summary>Turkish, user-facing explanation of the result.</summary>
     public string Describe() => Status switch
@@ -64,12 +80,17 @@ public sealed record RegistrationResult(RegistrationStatus Status, string Messag
         RegistrationStatus.Success => "✓ Kayıt başarılı. Cihaz panelde görünecek.",
         RegistrationStatus.Unreachable => $"✗ Sunucuya ulaşılamadı ({Message}). Adresi ve ağı kontrol edin.",
         RegistrationStatus.EnrollmentKeyMissing =>
-            "✗ Kayıt anahtarı girilmemiş. Sunucu kayıt anahtarı istiyor: sunucudaki UZEK_ENROLLMENT_KEY değerini " +
-            "sunucu yöneticisinden alıp appsettings.json içinde Agent:EnrollmentKey olarak girin " +
-            "(veya `UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save`).",
-        RegistrationStatus.EnrollmentKeyRejected =>
-            "✗ Kayıt anahtarı yanlış: Agent:EnrollmentKey sunucudaki UZEK_ENROLLMENT_KEY ile aynı değil. " +
-            "Doğru anahtarı appsettings.json'a yazın (veya `UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save`).",
+            "✗ Kayıt anahtarı girilmemiş (appsettings.json, Agent:EnrollmentKey). " + NewKeyHint,
+        RegistrationStatus.EnrollmentKeyRejected => KeyReason switch
+        {
+            "used" => "✗ Bu tek kullanımlık kayıt anahtarı daha önce kullanılmış. " + NewKeyHint,
+            "expired" => "✗ Bu kayıt anahtarının süresi dolmuş. " + NewKeyHint,
+            "revoked" => "✗ Bu kayıt anahtarı panelden iptal edilmiş. " + NewKeyHint,
+            _ => "✗ Kayıt anahtarı yanlış: ne panelden alınmış bir anahtar ne de sunucudaki UZEK_ENROLLMENT_KEY. " + NewKeyHint,
+        },
+        RegistrationStatus.NodeBlocked =>
+            "✗ Bu bilgisayar panelden silinmiş. Geri almak için panelde \"Cihaz Kaydı\" sayfasında engelini kaldırın " +
+            "ya da yeni bir tek kullanımlık anahtar girin (`UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save`).",
         RegistrationStatus.EnrollmentClosed =>
             "✗ Sunucu yeni cihaz kaydı almıyor: control plane'de kayıt anahtarı (UZEK_ENROLLMENT_KEY) tanımlı değil. " +
             "Sunucu yöneticisi anahtarı tanımlayınca ajan kendiliğinden yeniden dener.",
@@ -90,8 +111,9 @@ public sealed record RegistrationResult(RegistrationStatus Status, string Messag
 /// key, so the server can tell that the caller owns the node's public key. The signed
 /// message is "uzak-ekran-register\n{node_id}\n{public_key}\n{unix_seconds}" (SHA-256,
 /// DER signature), matching apps/control-plane/internal/node/enroll.go. The enrollment key
-/// (Agent:EnrollmentKey, the server's UZEK_ENROLLMENT_KEY) is sent as the X-Enrollment-Key
-/// header; the server refuses registrations without it.
+/// (Agent:EnrollmentKey: a one-time key from the panel, or the server's UZEK_ENROLLMENT_KEY)
+/// is sent as the X-Enrollment-Key header. The server needs it only the first time; later it
+/// knows the node by its signature, so a used-up key in appsettings.json does no harm.
 ///
 /// Tokens are renewed with POST /api/v1/auth/refresh before they expire; if the refresh
 /// token is refused (for example the node was deleted, or the server restarted with a
@@ -325,6 +347,7 @@ public sealed class ControlPlaneAuthClient : IDisposable
                 (HttpStatusCode.Unauthorized, "enrollment_key") => HasEnrollmentKey
                     ? RegistrationStatus.EnrollmentKeyRejected
                     : RegistrationStatus.EnrollmentKeyMissing,
+                (HttpStatusCode.Forbidden, "node_blocked") => RegistrationStatus.NodeBlocked,
                 (HttpStatusCode.Unauthorized, "clock_skew") => RegistrationStatus.ClockSkew,
                 (HttpStatusCode.Unauthorized, _) => RegistrationStatus.SignatureRejected,
                 (HttpStatusCode.Conflict, _) => RegistrationStatus.Conflict,
@@ -332,7 +355,7 @@ public sealed class ControlPlaneAuthClient : IDisposable
                 _ => RegistrationStatus.Rejected,
             };
             _logger.LogError("Node registration refused: {Status} {Code} {Message}", (int)response.StatusCode, code, message);
-            return new RegistrationResult(status, message);
+            return new RegistrationResult(status, message, error?.Reason);
         }
     }
 
@@ -430,5 +453,6 @@ public sealed class ControlPlaneAuthClient : IDisposable
         [JsonPropertyName("expires_in")] public long ExpiresIn { get; set; }
         [JsonPropertyName("error")] public string? Error { get; set; }
         [JsonPropertyName("code")] public string? Code { get; set; }
+        [JsonPropertyName("reason")] public string? Reason { get; set; }
     }
 }

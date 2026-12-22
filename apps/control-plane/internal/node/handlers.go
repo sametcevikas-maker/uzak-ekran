@@ -42,12 +42,18 @@ func GetNodeHandler(registry *Registry) gin.HandlerFunc {
 	}
 }
 
+// DeleteNodeHandler serves DELETE /api/v1/nodes/:id. The node is also blocked
+// from enrolling again (see block.go).
 func DeleteNodeHandler(registry *Registry, authMgr *auth.Manager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id := c.Param("id")
-		err := registry.Delete(id)
-		if err != nil {
+		err := registry.Delete(c.Param("id"), userEmail(c))
+		if errors.Is(err, ErrNodeNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+			return
+		}
+		if err != nil {
+			registry.log.Errorw("Deleting a node failed", "id", c.Param("id"), "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "database error", "code": "storage"})
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "deleted"})

@@ -56,7 +56,8 @@ type Config struct {
 	// https://control.example.com). With it, addresses and peers come from
 	// the control plane and Addresses/Peers must be empty.
 	ControlURL string `json:"control_url"`
-	// EnrollmentKey is sent when meshd registers itself
+	// EnrollmentKey is sent when meshd registers itself: a one-time key
+	// from the panel, or the control plane's shared key
 	// (UZEK_ENROLLMENT_KEY overrides it).
 	EnrollmentKey string `json:"enrollment_key"`
 	// TokenFile, when set, holds a node token written by the Windows agent;

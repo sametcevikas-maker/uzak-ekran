@@ -135,11 +135,12 @@ internal sealed class FirstRunWizard
         Console.WriteLine($"🌐 Control Plane URL: {controlPlaneUrl}");
 
         // Enrollment key - the control plane refuses registrations without it.
-        // Taken from UZEK_ENROLLMENT_KEY, else asked when a console is attached.
+        // A one-time key from the panel, or the server's shared key. Taken from
+        // UZEK_ENROLLMENT_KEY, else asked when a console is attached.
         string enrollmentKey = (Environment.GetEnvironmentVariable("UZEK_ENROLLMENT_KEY") ?? string.Empty).Trim();
         if (enrollmentKey.Length == 0 && CanPrompt)
         {
-            Console.WriteLine("🔑 Kayıt anahtarı gerekli: sunucu yöneticisinden alın (sunucudaki UZEK_ENROLLMENT_KEY).");
+            Console.WriteLine("🔑 Kayıt anahtarı gerekli: panelde \"Cihaz Kaydı\" sayfasından tek kullanımlık bir anahtar oluşturun (UZK-...).");
             enrollmentKey = AskEnrollmentKey("🔑 Kayıt anahtarı: ");
         }
         if (enrollmentKey.Length == 0)
@@ -230,7 +231,7 @@ internal sealed class FirstRunWizard
             var keyProblem = result.Status is RegistrationStatus.EnrollmentKeyMissing or RegistrationStatus.EnrollmentKeyRejected;
             if (!keyProblem)
             {
-                if (result.Status is RegistrationStatus.Unreachable or RegistrationStatus.EnrollmentClosed)
+                if (result.IsTransient)
                 {
                     Console.WriteLine("  Kurulum sürüyor; ajan başlayınca kaydı yeniden dener.");
                 }

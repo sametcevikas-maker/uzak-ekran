@@ -23,7 +23,8 @@
 
 .EXAMPLE
   .\kur.ps1 -ControlPlaneUrl http://sunucu:8080 -KayitAnahtari <anahtar>
-  İlk kurulum.
+  İlk kurulum. <anahtar>: panelde "Cihaz Kaydı" sayfasından alınan tek kullanımlık anahtar
+  (UZK-...) ya da sunucudaki UZEK_ENROLLMENT_KEY.
 
 .EXAMPLE
   .\kur.ps1 -ControlPlaneUrl http://sunucu:8080 -AnahtarDosyasi \\sunucu\paylasim\.env -MaxVideoHeight 720
@@ -328,7 +329,7 @@ if (-not $url -or $url -cmatch '^https?://(localhost|127\.0\.0\.1)(:|/|$)') {
 }
 if ($KayitAnahtari) { Set-Alan $ajan "EnrollmentKey" $KayitAnahtari.Trim() }
 if (-not [string](Get-Alan $ajan "EnrollmentKey")) {
-    Write-Warning "Kayıt anahtarı yok: sunucu kaydı reddeder. -KayitAnahtari ya da -AnahtarDosyasi verin."
+    Write-Warning "Kayıt anahtarı yok: bu bilgisayar sunucuda kayıtlı değilse kayıt reddedilir. Panelde 'Cihaz Kaydı' sayfasından anahtar alıp -KayitAnahtari ile verin."
 }
 if ($MaxVideoHeight -gt 0) { Set-Alan (Get-AltNesne $ajan "Network") "MaxVideoHeight" $MaxVideoHeight }
 

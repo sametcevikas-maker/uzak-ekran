@@ -546,8 +546,8 @@ internal sealed class Program
     {
         // Deleting a node is a panel (user) operation: DELETE /api/v1/nodes/{id}
         // needs a signed-in user's token, which the agent does not have.
-        Console.WriteLine("Cihaz kaydını silmek için panelde Cihazlar sayfasından silin.");
-        Console.WriteLine("Silinen cihaz yeniden çalıştırılırsa kendini tekrar kaydeder; önce servisi durdurun (`uninstall`).");
+        Console.WriteLine("Cihaz kaydını silmek için panelde \"Cihaz Kaydı\" sayfasından silin.");
+        Console.WriteLine("Silinen cihaz, engeli panelden kaldırılana ya da yeni bir tek kullanımlık anahtar girilene kadar yeniden kaydolamaz.");
         return Task.FromResult(0);
     }
 
@@ -698,9 +698,9 @@ internal sealed class AgentHostedService : IHostedService
         var maxDelay = TimeSpan.FromMinutes(2);
         if (!_auth.HasEnrollmentKey)
         {
-            _logger.LogWarning(
-                "Agent:EnrollmentKey boş. Control plane kayıt anahtarı olmadan kayıt kabul etmez " +
-                "(yalnız geliştirme sunucusu, UZEK_ALLOW_OPEN_ENROLLMENT=true). Anahtarı eklemek için: " +
+            // Fine for a computer the server already knows; a new one is refused.
+            _logger.LogInformation(
+                "Agent:EnrollmentKey boş. Bu bilgisayar sunucuda kayıtlı değilse panelden alınan bir anahtar gerekir: " +
                 "UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save");
         }
         try

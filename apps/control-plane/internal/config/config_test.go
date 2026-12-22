@@ -11,17 +11,23 @@ import (
 func TestEnrollmentMode(t *testing.T) {
 	cases := []struct {
 		auth AuthConfig
+		db   string
 		want string
 	}{
-		{AuthConfig{}, EnrollmentClosed},
-		{AuthConfig{AllowOpenEnrollment: true}, EnrollmentOpen},
-		{AuthConfig{EnrollmentKey: "0123456789abcdef"}, EnrollmentKeyRequired},
+		{AuthConfig{}, "", EnrollmentClosed},
+		{AuthConfig{AllowOpenEnrollment: true}, "", EnrollmentOpen},
+		{AuthConfig{EnrollmentKey: "0123456789abcdef"}, "", EnrollmentKeyRequired},
 		// A key always wins over the development flag.
-		{AuthConfig{EnrollmentKey: "0123456789abcdef", AllowOpenEnrollment: true}, EnrollmentKeyRequired},
+		{AuthConfig{EnrollmentKey: "0123456789abcdef", AllowOpenEnrollment: true}, "", EnrollmentKeyRequired},
+		// Storage makes one-time keys possible.
+		{AuthConfig{}, "uzek.db", EnrollmentOneTime},
+		{AuthConfig{AllowOpenEnrollment: true}, "uzek.db", EnrollmentOpen},
+		{AuthConfig{EnrollmentKey: "0123456789abcdef"}, "uzek.db", EnrollmentKeyRequired},
 	}
 	for _, tc := range cases {
-		if got := tc.auth.EnrollmentMode(); got != tc.want {
-			t.Errorf("%+v: mode %q, want %q", tc.auth, got, tc.want)
+		cfg := Config{Auth: tc.auth, Storage: StorageConfig{Path: tc.db}}
+		if got := cfg.EnrollmentMode(); got != tc.want {
+			t.Errorf("%+v, storage %q: mode %q, want %q", tc.auth, tc.db, got, tc.want)
 		}
 	}
 }
@@ -57,7 +63,7 @@ func TestDefaultIsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Auth.EnrollmentMode(); got != EnrollmentClosed {
+	if got := cfg.EnrollmentMode(); got != EnrollmentClosed {
 		t.Fatalf("default mode %q, want closed", got)
 	}
 }
@@ -74,14 +80,14 @@ func TestEnrollmentEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Auth.AllowOpenEnrollment || cfg.Auth.EnrollmentMode() != EnrollmentOpen {
+	if !cfg.Auth.AllowOpenEnrollment || cfg.EnrollmentMode() != EnrollmentOpen {
 		t.Fatalf("config file flag not read: %+v", cfg.Auth)
 	}
 
 	// The environment turns the file's flag off again.
 	t.Setenv("UZEK_ALLOW_OPEN_ENROLLMENT", "false")
-	if cfg, _ = Load(path); cfg.Auth.EnrollmentMode() != EnrollmentClosed {
-		t.Fatalf("UZEK_ALLOW_OPEN_ENROLLMENT=false: mode %q", cfg.Auth.EnrollmentMode())
+	if cfg, _ = Load(path); cfg.EnrollmentMode() != EnrollmentClosed {
+		t.Fatalf("UZEK_ALLOW_OPEN_ENROLLMENT=false: mode %q", cfg.EnrollmentMode())
 	}
 
 	// A key from the environment (with a stray newline from a .env file)
@@ -92,8 +98,8 @@ func TestEnrollmentEnv(t *testing.T) {
 	if cfg.Auth.EnrollmentKey != "0123456789abcdef0123" {
 		t.Fatalf("key %q not trimmed", cfg.Auth.EnrollmentKey)
 	}
-	if cfg.Auth.EnrollmentMode() != EnrollmentKeyRequired {
-		t.Fatalf("mode %q, want key", cfg.Auth.EnrollmentMode())
+	if cfg.EnrollmentMode() != EnrollmentKeyRequired {
+		t.Fatalf("mode %q, want key", cfg.EnrollmentMode())
 	}
 	if err := cfg.Auth.CheckEnrollmentKey(); err != nil {
 		t.Fatal(err)

@@ -217,10 +217,10 @@ func TestDelete(t *testing.T) {
 	var deleted []string
 	r.SetOnDelete(func(id string) { deleted = append(deleted, id) })
 
-	if err := r.Delete("nobody"); err == nil {
-		t.Fatal("deleting an unknown node succeeded")
+	if err := r.Delete("nobody", "admin@x"); !errors.Is(err, ErrNodeNotFound) {
+		t.Fatalf("deleting an unknown node: %v", err)
 	}
-	if err := r.Delete("a"); err != nil {
+	if err := r.Delete("a", "admin@x"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.Get("a"); ok {
@@ -232,8 +232,31 @@ func TestDelete(t *testing.T) {
 	if !slices.Equal(deleted, []string{"a"}) {
 		t.Fatalf("onDelete calls %v", deleted)
 	}
-	// The key is free again for a new registration.
-	if _, err := r.RegisterSimple("b", keyA, "h"); err != nil {
+
+	// The key stays blocked under any ID; the ID is free for another key.
+	for _, id := range []string{"a", "b"} {
+		if _, err := r.RegisterSimple(id, keyA, "h"); !errors.Is(err, ErrNodeBlocked) {
+			t.Fatalf("deleted node registered as %s: %v", id, err)
+		}
+	}
+	if _, err := r.Register(context.Background(), req("a", keyA)); !errors.Is(err, ErrNodeBlocked) {
+		t.Fatalf("deleted node registered over gRPC: %v", err)
+	}
+	if _, err := r.RegisterSimple("a", keyB, "h"); err != nil {
+		t.Fatalf("reinstalled computer under the old ID: %v", err)
+	}
+
+	blocked := r.BlockedNodes()
+	if len(blocked) != 1 || blocked[0].NodeID != "a" || blocked[0].BlockedBy != "admin@x" || blocked[0].ID != BlockID(keyA) {
+		t.Fatalf("blocked nodes %+v", blocked)
+	}
+	if err := r.Unblock("nobody", "admin@x"); !errors.Is(err, ErrNodeNotFound) {
+		t.Fatalf("unblocking an unknown node: %v", err)
+	}
+	if err := r.Unblock(blocked[0].ID, "admin@x"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := r.RegisterSimple("b", keyA, "h"); err != nil {
+		t.Fatalf("unblocked node: %v", err)
 	}
 }

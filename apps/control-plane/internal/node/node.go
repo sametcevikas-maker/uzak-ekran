@@ -59,6 +59,7 @@ type Registry struct {
 	mu       sync.RWMutex
 	nodes    map[string]*Node
 	byPubKey map[string]*Node
+	blocked  map[string]BlockedNode // by public key (see block.go)
 	log      *zap.SugaredLogger
 	limiter  *rate.Limiter
 	onDelete func(nodeID string)
@@ -151,6 +152,7 @@ func NewRegistry(log *zap.SugaredLogger) *Registry {
 	return &Registry{
 		nodes:    make(map[string]*Node),
 		byPubKey: make(map[string]*Node),
+		blocked:  make(map[string]BlockedNode),
 		log:      log,
 		limiter:  rate.NewLimiter(rate.Every(time.Second), 100),
 		now:      time.Now,
@@ -207,6 +209,9 @@ func (r *Registry) Register(ctx context.Context, req *pb.RegisterNodeRequest) (*
 		r.saveLocked(existing)
 		r.log.Infow("Node re-registered", "id", existing.ID, "pubkey", getPubKeyPreview(node.PublicKey)+"...")
 		return existing, nil
+	}
+	if _, blocked := r.blocked[node.PublicKey]; blocked {
+		return nil, ErrNodeBlocked
 	}
 
 	r.nodes[node.ID] = node
@@ -268,31 +273,6 @@ func (r *Registry) ListOnline() []*Node {
 	return nodes
 }
 
-func (r *Registry) Delete(nodeID string) error {
-	r.mu.Lock()
-	node, ok := r.nodes[nodeID]
-	if !ok {
-		r.mu.Unlock()
-		return fmt.Errorf("node not found: %s", nodeID)
-	}
-
-	delete(r.nodes, nodeID)
-	delete(r.byPubKey, node.PublicKey)
-	delete(r.seenDirty, nodeID)
-	if r.store != nil {
-		if err := r.store.DeleteNode(nodeID); err != nil {
-			r.log.Errorw("Deleting node from the store failed; it may come back after a restart", "id", nodeID, "error", err)
-		}
-	}
-	onDelete := r.onDelete
-	r.mu.Unlock()
-	r.log.Infow("Node deleted", "id", nodeID)
-	if onDelete != nil {
-		onDelete(nodeID)
-	}
-	return nil
-}
-
 // Touch marks a node as online and seen now, keeping its endpoints. Agents
 // connected over the signaling WebSocket call it instead of Heartbeat.
 func (r *Registry) Touch(nodeID string) {
@@ -323,8 +303,22 @@ var ErrNodeIDTaken = errors.New("node id already registered with a different pub
 // a different node ID.
 var ErrPublicKeyTaken = errors.New("public key already registered under a different node id")
 
+// admission says on what grounds enroll lets a node in. The zero value: the
+// caller checked the shared enrollment key (or runs in open mode).
+type admission struct {
+	// known: a registered node proved its identity and no key was checked,
+	// so it must still be registered.
+	known bool
+	// keyHash is the one-time key to use up, keyID its ID for the log.
+	keyHash, keyID string
+}
+
 // RegisterSimple registers a node without proto request
 func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) (*Node, error) {
+	return r.enroll(nodeID, publicKey, hostname, admission{})
+}
+
+func (r *Registry) enroll(nodeID, publicKey, hostname string, adm admission) (*Node, error) {
 	node := &Node{
 		ID:           nodeID,
 		PublicKey:    publicKey,
@@ -367,9 +361,28 @@ func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) (*Node, er
 		return existing, nil
 	}
 
+	if _, blocked := r.blocked[publicKey]; blocked && adm.keyHash == "" {
+		return nil, ErrNodeBlocked
+	}
+	if adm.known {
+		return nil, ErrNodeNotFound // deleted since the caller looked
+	}
+	if adm.keyHash != "" {
+		if r.store == nil {
+			return nil, ErrStorageRequired
+		}
+		// One transaction: the key is used up only if the node is saved, and
+		// the node is known (and needs no key) after a restart.
+		if err := r.store.EnrollNode(*node, adm.keyHash, r.now()); err != nil {
+			return nil, err
+		}
+		delete(r.blocked, publicKey)
+		r.log.Infow("One-time enrollment key used", "keyID", adm.keyID, "id", nodeID)
+	} else {
+		r.saveLocked(node)
+	}
 	r.nodes[node.ID] = node
 	r.byPubKey[node.PublicKey] = node
-	r.saveLocked(node)
 	pubkeyPreview := getPubKeyPreview(node.PublicKey)
 	r.log.Infow("Node registered", "id", node.ID, "name", node.Name, "pubkey", pubkeyPreview+"...")
 	return node, nil

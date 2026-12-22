@@ -7,17 +7,44 @@ import (
 )
 
 // Persister keeps the registry across restarts (see ADR-005). The registry
-// stays the source of truth while the process runs; it writes through and
-// reads once, at start.
+// stays the source of truth for nodes while the process runs; it writes
+// through and reads once, at start. One-time enrollment keys (ADR-006) live
+// only in the store.
 type Persister interface {
 	// LoadNodes returns every saved node.
 	LoadNodes() ([]*Node, error)
 	// SaveNode inserts or replaces a node (identity, names, tags, ...).
 	SaveNode(n Node) error
-	// DeleteNode removes a node.
-	DeleteNode(id string) error
 	// SaveLastSeen stores the last-seen times of the given nodes.
 	SaveLastSeen(seen map[string]time.Time) error
+
+	// BlockNode removes the node b.NodeID and saves the block, atomically.
+	BlockNode(b BlockedNode) error
+	// UnblockNode removes the block on a public key.
+	UnblockNode(publicKey string) error
+	// LoadBlockedNodes returns every blocked node.
+	LoadBlockedNodes() ([]BlockedNode, error)
+
+	// CreateEnrollmentKey saves a new one-time key under its hash.
+	CreateEnrollmentKey(k EnrollmentKey, hash string) error
+	// EnrollmentKeys lists the one-time keys, newest first.
+	EnrollmentKeys() ([]EnrollmentKey, error)
+	// FindEnrollmentKey looks a key up by its hash; ErrKeyNotFound when there
+	// is none.
+	FindEnrollmentKey(hash string) (EnrollmentKey, error)
+	// RevokeEnrollmentKey revokes a key unless it was used or revoked before,
+	// and returns it; ErrKeyNotFound when there is none.
+	RevokeEnrollmentKey(id string, at time.Time) (EnrollmentKey, error)
+	// EnrollNode marks the key used by n, saves n and lifts a block on its
+	// public key, all or nothing. ErrKeyNotUsable when the key is not active.
+	EnrollNode(n Node, keyHash string, now time.Time) error
+}
+
+// persister returns the store, or nil without persistent storage.
+func (r *Registry) persister() Persister {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.store
 }
 
 // DefaultLastSeenFlush is how often RunPersistence writes last-seen times.
@@ -31,8 +58,9 @@ func (r *Registry) SetPersister(p Persister) {
 	r.store = p
 }
 
-// Load reads the saved nodes. They start offline: an agent shows as online
-// again when it connects. It returns the number of nodes loaded.
+// Load reads the saved nodes and blocks. The nodes start offline: an agent
+// shows as online again when it connects. It returns the number of nodes
+// loaded.
 func (r *Registry) Load() (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -62,6 +90,13 @@ func (r *Registry) Load() (int, error) {
 		}
 		r.nodes[n.ID] = n
 		r.byPubKey[n.PublicKey] = n
+	}
+	blocked, err := r.store.LoadBlockedNodes()
+	if err != nil {
+		return 0, fmt.Errorf("loading blocked nodes: %w", err)
+	}
+	for _, b := range blocked {
+		r.blocked[b.PublicKey] = b
 	}
 	return len(r.nodes), nil
 }

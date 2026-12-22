@@ -11,10 +11,14 @@
 #      API'si (/mesh/paths) meshd raporundan A'nın B'ye giden yolunu gösterir.
 #      Boş ACL hiçbir şeye izin vermez; B'nin onayı geri alınınca A onu görmez.
 #   4. DERP, control plane'in tanımadığı bir anahtarı reddeder.
-#   5. (Linux, parolasız sudo varsa) Üçüncü meshd sistem TUN aygıtıyla çalışır:
+#   5. Tek kullanımlık kayıt anahtarı (ADR-006): panelden üretilen anahtarla
+#      bir meshd kaydolur, anahtarsız yeniden başlar; aynı anahtar ikinci
+#      düğümü kaydetmez. Panelden silinen düğüm ortak anahtarla da dönemez,
+#      engeli kalkınca döner.
+#   6. (Linux, parolasız sudo varsa) Üçüncü meshd sistem TUN aygıtıyla çalışır:
 #      çekirdeğin kendi ping'i tünelden B'ye gider, B de C'nin adresine ulaşır.
 #      E2E_TUN=1 bu adımı zorunlu, E2E_TUN=0 kapalı yapar.
-#   6. (E2E_SYSTEMD=1 ve E2E_PAKET=<uzakmesh-*-linux-amd64.tar.gz>) Paketlenmiş
+#   7. (E2E_SYSTEMD=1 ve E2E_PAKET=<uzakmesh-*-linux-amd64.tar.gz>) Paketlenmiş
 #      meshd kur.sh ile systemd servisi olarak kurulur (uzakmesh.service'in
 #      kısıtlamalarıyla); çekirdek ping'i tünelden B'ye gider, sonra kaldırılır.
 #      Makinede uzakmesh zaten kuruluysa adım durur. Yalnız CI gibi atılacak
@@ -85,6 +89,8 @@ policy:
       dst: ["*"]
 mesh:
   state_file: "${WORK}/mesh-state.json"
+storage:
+  path: "${WORK}/uzek.db"
 telemetry:
   enabled: false
 YAML
@@ -270,6 +276,57 @@ allowed=$(curl -s -X POST "http://127.0.0.1:${CP_PORT}/api/v1/mesh/derp/verify" 
 derp_clients=$(curl -s "http://127.0.0.1:${DERP_PORT}/healthz" | jqf "d['clients']")
 [ "$derp_clients" -ge 2 ] || fail "meshd'ler doğrulamalı DERP'e bağlanamadı ($derp_clients)"
 echo "DERP'te $derp_clients doğrulanmış istemci"
+
+echo "== Tek kullanımlık kayıt anahtarı: bir düğüm kaydeder, ikinciyi kaydetmez"
+AUTHZ="Authorization: Bearer $TOKEN"
+T_API=127.0.0.1:18185
+for n in t u; do
+  api=$T_API; [ $n = u ] && api=127.0.0.1:18186
+  cat > "$WORK/$n.json" <<JSON
+{
+  "state_dir": "${WORK}/state-$n",
+  "hostname": "e2e-$n",
+  "control_url": "$CP",
+  "status_addr": "$api"
+}
+JSON
+done
+# $1: düğüm, $2: kayıt anahtarı (boş olabilir). Kimliği LAST_PID'e yazar.
+start_meshd() {
+  UZEK_ENROLLMENT_KEY=$2 "$WORK/meshd" -config "$WORK/$1.json" >"$WORK/meshd-$1.log" 2>&1 &
+  LAST_PID=$!
+  PIDS+=("$LAST_PID")
+}
+wait_log() { # $1: düğüm, $2: aranan metin
+  for _ in $(seq 100); do grep -q "$2" "$WORK/meshd-$1.log" && return 0; sleep 0.2; done
+  fail "meshd-$1 günlüğünde \"$2\" yok"
+}
+one_time=$(curl -fsS -X POST "$CP/api/v1/enrollment-keys" -H "$AUTHZ" -H 'Content-Type: application/json' \
+  -d '{"label":"e2e-t","expires_in":600}' | jqf "d['key']") || fail "tek kullanımlık anahtar üretilemedi"
+start_meshd t "$one_time"; T_PID=$LAST_PID
+T_ID=$(pending_id $T_API)
+start_meshd u "$one_time"; U_PID=$LAST_PID
+wait_log u "create a new one-time key"
+kill "$U_PID"; wait "$U_PID" 2>/dev/null || true
+used_by=$(curl -fsS "$CP/api/v1/enrollment-keys" -H "$AUTHZ" | jqf "[k['used_by'] for k in d['keys'] if k['label']=='e2e-t'][0]")
+[ "$used_by" = "$T_ID" ] || fail "anahtarı kullanan düğüm yanlış: $used_by"
+curl -fsS "$CP/api/v1/enrollment-keys" -H "$AUTHZ" | grep -q "$one_time" && fail "anahtar listesi anahtarın kendisini gösteriyor"
+kill "$T_PID"; wait "$T_PID" 2>/dev/null || true
+start_meshd t ""; T_PID=$LAST_PID
+[ "$(pending_id $T_API)" = "$T_ID" ] || fail "kayıtlı düğüm anahtarsız yeniden kaydolamadı"
+
+echo "== Panelden silinen düğüm ortak anahtarla da dönememeli, engeli kalkınca dönmeli"
+curl -fsS -X DELETE "$CP/api/v1/nodes/$T_ID" -H "$AUTHZ" >/dev/null || fail "düğüm silinemedi"
+kill "$T_PID"; wait "$T_PID" 2>/dev/null || true
+start_meshd t "$ENROLL_KEY"; T_PID=$LAST_PID
+wait_log t "unblock it"
+curl -fsS "$CP/api/v1/nodes" -H "$AUTHZ" | grep -q "$T_ID" && fail "silinen düğüm kendini geri kaydetti"
+block=$(curl -fsS "$CP/api/v1/blocked-nodes" -H "$AUTHZ" | jqf "[b['id'] for b in d['nodes'] if b['node_id']=='$T_ID'][0]")
+curl -fsS -X DELETE "$CP/api/v1/blocked-nodes/$block" -H "$AUTHZ" >/dev/null || fail "engel kaldırılamadı"
+[ "$(pending_id $T_API)" = "$T_ID" ] || fail "engeli kalkan düğüm geri dönmedi"
+kill "$T_PID"; wait "$T_PID" 2>/dev/null || true
+curl -fsS -X DELETE "$CP/api/v1/nodes/$T_ID" -H "$AUTHZ" >/dev/null || fail "düğüm silinemedi"
+echo "tek kullanımlık anahtar, anahtarsız yeniden kayıt, engelleme ve geri alma tamam"
 
 tun_possible() { [ "$(uname)" = Linux ] && [ -c /dev/net/tun ] && command -v ip >/dev/null && command -v ping >/dev/null && sudo -n true 2>/dev/null; }
 if [ "${E2E_TUN:-auto}" = 0 ]; then

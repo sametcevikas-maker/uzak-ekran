@@ -232,7 +232,8 @@ func TestEnrollmentKey(t *testing.T) {
 }
 
 // A closed server must not let a known node re-register either (for
-// example after a restart that dropped the key from the environment).
+// example after a restart that dropped the key from the environment, without
+// storage). With storage the mode is one_time instead and known nodes go on.
 func TestClosedRegistrationRefusesKnownNode(t *testing.T) {
 	k := newKey(t)
 	r, reg, _ := setup(t, EnrollOptions{AllowOpen: true})
@@ -257,10 +258,76 @@ func TestDeletedNodeCannotRefresh(t *testing.T) {
 	if _, _, err := m.RefreshToken(refresh); err != nil {
 		t.Fatalf("refresh before delete: %v", err)
 	}
-	if err := reg.Delete("pc-1"); err != nil {
+	if err := reg.Delete("pc-1", "admin@x"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := m.RefreshToken(refresh); err == nil {
 		t.Fatal("deleted node refreshed its token")
+	}
+}
+
+// A registered node that signs needs no key: after a rotation or a used-up
+// one-time key, what its appsettings.json still holds is outdated.
+func TestKnownSignedNodeNeedsNoKey(t *testing.T) {
+	const key = "s3cret-enrollment-key"
+	r, _, _ := setup(t, EnrollOptions{EnrollmentKey: key})
+	k, ts := newKey(t), testNow.Unix()
+	if w, _ := post(r, k.body(t, "pc-1", ts), map[string]string{"X-Enrollment-Key": key}); w.Code != http.StatusOK {
+		t.Fatalf("first registration: %d", w.Code)
+	}
+	for _, hdr := range []map[string]string{nil, {"X-Enrollment-Key": "an-old-shared-key"}} {
+		if w, out := post(r, k.body(t, "pc-1", ts), hdr); w.Code != http.StatusOK {
+			t.Fatalf("known node with key %v: %d %v", hdr, w.Code, out)
+		}
+	}
+	// Unsigned, or as another identity, the key still decides.
+	if w, out := post(r, map[string]any{"node_id": "pc-1", "public_key": k.pub}, nil); w.Code != http.StatusUnauthorized || out["code"] != "enrollment_key" {
+		t.Fatalf("unsigned: %d %v", w.Code, out)
+	}
+	if w, out := post(r, newKey(t).body(t, "pc-1", ts), nil); w.Code != http.StatusUnauthorized || out["code"] != "enrollment_key" {
+		t.Fatalf("other key pair: %d %v", w.Code, out)
+	}
+	if w, out := post(r, k.body(t, "pc-2", ts), nil); w.Code != http.StatusUnauthorized || out["code"] != "enrollment_key" {
+		t.Fatalf("other node ID: %d %v", w.Code, out)
+	}
+	// A wrong clock is reported as such, not as a key problem.
+	if w, out := post(r, k.body(t, "pc-1", testNow.Add(-time.Hour).Unix()), nil); w.Code != http.StatusUnauthorized || out["code"] != "clock_skew" {
+		t.Fatalf("known node with a wrong clock: %d %v", w.Code, out)
+	}
+}
+
+func TestDeletedNodeIsBlocked(t *testing.T) {
+	const key = "s3cret-enrollment-key"
+	r, reg, _ := setup(t, EnrollOptions{EnrollmentKey: key})
+	k, ts, hdr := newKey(t), testNow.Unix(), map[string]string{"X-Enrollment-Key": key}
+	post(r, k.body(t, "pc-1", ts), hdr)
+	if err := reg.Delete("pc-1", "admin@x"); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]map[string]any{
+		"same ID":  k.body(t, "pc-1", ts),
+		"new ID":   k.body(t, "pc-2", ts),
+		"unsigned": {"node_id": "pc-1", "public_key": k.pub},
+	} {
+		if w, out := post(r, body, hdr); w.Code != http.StatusForbidden || out["code"] != "node_blocked" {
+			t.Fatalf("%s: %d %v", name, w.Code, out)
+		}
+	}
+	// The owner learns the reason even if its key is wrong by now; a stranger
+	// without the key pair does not.
+	if w, out := post(r, k.body(t, "pc-1", ts), nil); out["code"] != "node_blocked" {
+		t.Fatalf("signed, no key: %d %v", w.Code, out)
+	}
+	if w, out := post(r, map[string]any{"node_id": "pc-1", "public_key": k.pub}, nil); out["code"] != "enrollment_key" {
+		t.Fatalf("unsigned, no key: %d %v", w.Code, out)
+	}
+	if err := reg.Unblock(BlockID(k.pub), "admin@x"); err != nil {
+		t.Fatal(err)
+	}
+	if w, out := post(r, k.body(t, "pc-1", ts), nil); out["code"] != "enrollment_key" {
+		t.Fatalf("an unblocked node is a new node and needs a key: %d %v", w.Code, out)
+	}
+	if w, out := post(r, k.body(t, "pc-1", ts), hdr); w.Code != http.StatusOK {
+		t.Fatalf("after unblocking: %d %v", w.Code, out)
 	}
 }

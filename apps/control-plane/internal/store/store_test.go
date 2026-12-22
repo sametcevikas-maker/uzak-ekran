@@ -107,7 +107,7 @@ func TestNodesRoundTrip(t *testing.T) {
 		t.Fatalf("last seen = %v", got[1].LastSeen)
 	}
 
-	if err := db.DeleteNode("pc-a"); err != nil {
+	if err := db.BlockNode(node.BlockedNode{NodeID: "pc-a", PublicKey: "KEY-A"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ = db.LoadNodes(); len(got) != 1 || got[0].ID != "pc-b" {
@@ -229,7 +229,7 @@ func TestRegistryAndPolicySurviveARestart(t *testing.T) {
 	}
 
 	// Deleting removes the row for good.
-	if err := reg2.Delete("pc-1"); err != nil {
+	if err := reg2.Delete("pc-1", "admin@x"); err != nil {
 		t.Fatal(err)
 	}
 	db2.Close()

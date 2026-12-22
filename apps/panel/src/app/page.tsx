@@ -18,6 +18,7 @@ import { InviteModal } from '@/components/InviteModal';
 import { SynergyView } from '@/components/SynergyView';
 import { MeshAccessPanel } from '@/components/MeshAccessPanel';
 import { MeshView } from '@/components/MeshView';
+import { EnrollmentPanel } from '@/components/EnrollmentPanel';
 import { Loader2, LogOut } from 'lucide-react';
 
 export default function Dashboard() {
@@ -99,6 +100,7 @@ export default function Dashboard() {
           {activeView === 'clipboard' && <ClipboardPanel />}
           {activeView === 'screenshots' && <ScreenshotPanel />}
           {activeView === 'synergy' && <SynergyView />}
+          {activeView === 'enrollment' && <EnrollmentPanel />}
           {activeView === 'mesh' && (
             <div className="space-y-6">
               <MeshAccessPanel />

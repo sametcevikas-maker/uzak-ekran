@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
@@ -85,9 +86,15 @@ func (s *GRPCServer) ListNodes(ctx context.Context, req *controlpb.ListNodesRequ
 }
 
 func (s *GRPCServer) DeleteNode(ctx context.Context, req *controlpb.DeleteNodeRequest) (*emptypb.Empty, error) {
-	err := s.registry.Delete(req.NodeId)
-	if err != nil {
+	// Deleting blocks the node from enrolling again: panel users only.
+	claims, ok := auth.ClaimsFromContext(ctx)
+	if !ok || claims.Kind != auth.KindUser {
+		return nil, status.Error(codes.PermissionDenied, "DeleteNode needs a panel user token")
+	}
+	if err := s.registry.Delete(req.NodeId, claims.Email); errors.Is(err, ErrNodeNotFound) {
 		return nil, status.Errorf(codes.NotFound, "node not found")
+	} else if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to delete node: %v", err)
 	}
 	return &emptypb.Empty{}, nil
 }

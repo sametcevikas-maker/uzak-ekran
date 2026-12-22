@@ -1,6 +1,6 @@
 # ADR-006: Tek kullanımlık, süreli kayıt anahtarı ve silinen cihazın engellenmesi
 
-**Durum**: Önerildi — 22 Aralık 2026
+**Durum**: Kabul edildi — 22 Aralık 2026 (ortak anahtar şimdilik açık kalıyor: kullanıcı kararı)
 **Kod**: `apps/control-plane/internal/node` (`enroll.go`, `enrollkeys.go`), `apps/control-plane/internal/store`
 **Dayandığı karar**: [ADR-005](005-control-plane-kalici-depolama.md) (düğüm kimliği ↔ açık anahtar bağı artık kalıcı)
 
@@ -74,6 +74,6 @@ Geri alma: eski imaj + 1. adımdaki yedek.
 
 ## Elenen seçenekler
 
-- **Ortak anahtarı hemen kaldırmak**: daha sıkı, ama veritabanı kaybolduğunda üç ajan da elle kurtarılır. Karar kullanıcıya bırakıldı, geçişten ayrıldı.
+- **Ortak anahtarı hemen kaldırmak**: daha sıkı, ama veritabanı kaybolduğunda üç ajan da elle kurtarılır. Kullanıcı şimdilik açık bırakmayı seçti; sonradan `.env`'den tek satır silinerek kapatılır.
 - **Çok kullanımlık, süreli anahtar**: üç bilgisayarlık kurulumda gereği yok; tablo sonradan bir sayaç sütunuyla genişler.
 - **İmzalı anahtar (JWT)**: "kullanıldı" bilgisi yine veritabanı ister, üstelik elle yazılamayacak kadar uzun.

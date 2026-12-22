@@ -119,15 +119,6 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       useAppStore.getState().updateComputer(update.id, { online: update.online, stats: update.stats });
     });
 
-    // Invite code events
-    socket.on('invite:created', (data: { code: string; expiresAt: string }) => {
-      useAppStore.getState().addNotification({
-        type: 'success',
-        title: 'Davet Kodu Oluşturuldu',
-        message: `Kod: ${data.code} (${new Date(data.expiresAt).toLocaleTimeString()} kadar geçerli)`,
-      });
-    });
-
     // Error events
     socket.on('error', (error: { code: string; message: string }) => {
       useAppStore.getState().addNotification({

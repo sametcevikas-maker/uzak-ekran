@@ -131,6 +131,39 @@ public class ControlPlaneAuthClientTests
         Assert.Null(await client.GetAccessTokenAsync());
     }
 
+    [Theory]
+    [InlineData("used", "daha önce kullanılmış")]
+    [InlineData("expired", "süresi dolmuş")]
+    [InlineData("revoked", "iptal edilmiş")]
+    [InlineData("unknown", "yanlış")]
+    [InlineData(null, "yanlış")] // a control plane from before one-time keys
+    public async Task RefusedOneTimeKey_SaysWhy(string? reason, string expected)
+    {
+        var server = new FakeControlPlane { RequiredKey = ServerKey, KeyReason = reason };
+        using var client = CreateClient(server, enrollmentKey: "UZK-00000-00000-00000-00000-00000");
+
+        var result = await client.RegisterAsync();
+
+        Assert.Equal(RegistrationStatus.EnrollmentKeyRejected, result.Status);
+        Assert.False(result.IsTransient);
+        Assert.Contains(expected, result.Describe());
+        Assert.Contains("Cihaz Kaydı", result.Describe());
+    }
+
+    [Fact]
+    public async Task DeletedInThePanel_IsReported_AndRetried()
+    {
+        var server = new FakeControlPlane { Blocked = true };
+        using var client = CreateClient(server, enrollmentKey: ServerKey);
+
+        var result = await client.RegisterAsync();
+
+        Assert.Equal(RegistrationStatus.NodeBlocked, result.Status);
+        Assert.True(result.IsTransient); // comes back by itself once unblocked in the panel
+        Assert.Contains("panelden silinmiş", result.Describe());
+        Assert.Null(await client.GetAccessTokenAsync());
+    }
+
     [Fact]
     public async Task ServerWithoutKey_IsClosed_AndRetried()
     {
@@ -183,6 +216,12 @@ public class ControlPlaneAuthClientTests
         /// <summary>Key that /register requires (UZEK_ENROLLMENT_KEY); null: no check.</summary>
         public string? RequiredKey { get; init; }
 
+        /// <summary>"reason" sent with a refused key; null: a server that does not send it.</summary>
+        public string? KeyReason { get; init; }
+
+        /// <summary>The node was deleted in the panel: /register answers 403 node_blocked.</summary>
+        public bool Blocked { get; init; }
+
         /// <summary>No enrollment key on the server: /register answers 503 enrollment_closed.</summary>
         public bool Closed { get; init; }
 
@@ -210,12 +249,18 @@ public class ControlPlaneAuthClientTests
                     return Task.FromResult(Json(HttpStatusCode.ServiceUnavailable,
                         new { error = "node registration is closed", code = "enrollment_closed" }));
                 }
+                if (Blocked)
+                {
+                    return Task.FromResult(Json(HttpStatusCode.Forbidden,
+                        new { error = "this computer was removed in the panel", code = "node_blocked" }));
+                }
                 if (RequiredKey != null && LastEnrollmentKey != RequiredKey)
                 {
                     return Task.FromResult(Json(HttpStatusCode.Unauthorized, new
                     {
                         error = LastEnrollmentKey == null ? "enrollment key required" : "invalid enrollment key",
                         code = "enrollment_key",
+                        reason = KeyReason,
                     }));
                 }
                 return Task.FromResult(Tokens());
