@@ -116,10 +116,10 @@ public class CapturerVideoSourceTests
     }
 
     [Theory]
-    [InlineData(0, 3000)]       // no keyframe measured yet
-    [InlineData(15, 3000)]      // fast PC keeps the 3 s refresh
-    [InlineData(60, 6000)]
-    [InlineData(170, 15000)]    // Celeron J4125 in the field: capped
+    [InlineData(0, 10000)]      // no keyframe measured yet
+    [InlineData(15, 10000)]     // hardware H.264 keeps the 10 s refresh
+    [InlineData(120, 12000)]
+    [InlineData(170, 15000)]    // Celeron J4125 with software VP8 in the field: capped
     [InlineData(7000, 15000)]
     public void KeyframeRefresh_StretchesWithKeyframeCost(double keyframeEncodeMs, long expectedMs)
     {

@@ -18,6 +18,10 @@ export interface InboundVideoCounters {
   nackCount: number;
   frameWidth: number;
   frameHeight: number;
+  jitterBufferDelay: number; // s, summed over emitted frames
+  jitterBufferEmittedCount: number;
+  totalDecodeTime: number; // s
+  roundTripTime: number; // s, of the selected candidate pair; 0 if unknown
 }
 
 /** Rates over the last interval and totals since the connection started. */
@@ -32,12 +36,19 @@ export interface ReceiveSummary {
   keyFrames: number; // total decoded
   width: number;
   height: number;
+  /** Average time a frame waited in the browser's jitter buffer over the interval, ms. */
+  bufferMs: number;
+  /** Average decode time over the interval, ms. */
+  decodeMs: number;
+  /** Network round trip, ms (0 if the browser does not report it). */
+  rttMs: number;
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** The inbound video counters from an RTCStatsReport-like list, or null if none yet. */
 export function inboundVideoCounters(stats: ReadonlyArray<Record<string, unknown>>): InboundVideoCounters | null {
+  const roundTripTime = selectedRoundTrip(stats);
   for (const s of stats) {
     if (s.type === 'inbound-rtp' && (s.kind === 'video' || s.mediaType === 'video')) {
       return {
@@ -55,10 +66,23 @@ export function inboundVideoCounters(stats: ReadonlyArray<Record<string, unknown
         nackCount: num(s.nackCount),
         frameWidth: num(s.frameWidth),
         frameHeight: num(s.frameHeight),
+        jitterBufferDelay: num(s.jitterBufferDelay),
+        jitterBufferEmittedCount: num(s.jitterBufferEmittedCount),
+        totalDecodeTime: num(s.totalDecodeTime),
+        roundTripTime,
       };
     }
   }
   return null;
+}
+
+/** currentRoundTripTime of the candidate pair in use (transport's selected pair, else the nominated one). */
+function selectedRoundTrip(stats: ReadonlyArray<Record<string, unknown>>): number {
+  const transport = stats.find((s) => s.type === 'transport' && typeof s.selectedCandidatePairId === 'string');
+  const pair =
+    (transport && stats.find((s) => s.type === 'candidate-pair' && s.id === transport.selectedCandidatePairId)) ||
+    stats.find((s) => s.type === 'candidate-pair' && s.nominated === true && s.state === 'succeeded');
+  return pair ? num(pair.currentRoundTripTime) : 0;
 }
 
 /** Summary of the interval between two samples (prev null: totals only). */
@@ -78,6 +102,9 @@ export function summarizeReceive(prev: InboundVideoCounters | null, cur: Inbound
     keyFrames: cur.keyFramesDecoded,
     width: cur.frameWidth,
     height: cur.frameHeight,
+    bufferMs: delta('jitterBufferEmittedCount') > 0 ? Math.round((delta('jitterBufferDelay') / delta('jitterBufferEmittedCount')) * 1000) : 0,
+    decodeMs: delta('framesDecoded') > 0 ? Math.round((delta('totalDecodeTime') / delta('framesDecoded')) * 1000) : 0,
+    rttMs: Math.round(cur.roundTripTime * 1000),
   };
 }
 

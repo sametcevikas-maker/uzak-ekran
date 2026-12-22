@@ -2124,18 +2124,19 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     private readonly VideoSendStats _sendStats = new();
 
     /// <summary>
-    /// A keyframe at least this often. The browser recovers from a lost packet only with a
-    /// keyframe, and its requests (PLI) did not reach the agent in field tests, so without
-    /// this a loss froze the picture until libvpx's own keyframe (every ~20 s at 15 fps).
-    /// A 720p screen keyframe is ~35 KB: about 100 kbps at this interval.
+    /// A keyframe at least this often, in case a request for one is lost. The browser's
+    /// requests (PLI/FIR) reach the agent since the RTCP feedback was wired up (PR 36), so this
+    /// is only a safety net. It used to be 3 s: a 720p screen keyframe is 30-120 KB, ten times
+    /// a normal frame, and on a weak Wi-Fi each one arrived late enough that the browser's
+    /// jitter buffer grew to cover it, holding back every frame (and the mouse on it).
     /// </summary>
-    public const long KeyframeRefreshMs = 3000;
+    public const long KeyframeRefreshMs = 10000;
 
     /// <summary>
     /// On a slow CPU (field: Celeron J4125, software VP8) a keyframe costs 100+ ms and a
     /// forced one every 3 s stalled the picture and starved the audio. The refresh interval
     /// therefore stretches to this many times the recent keyframe encode time, up to
-    /// <see cref="MaxKeyframeRefreshMs"/>; a fast PC (keyframe &lt; 30 ms) keeps 3 s.
+    /// <see cref="MaxKeyframeRefreshMs"/>; a fast PC (keyframe &lt; 100 ms) keeps 10 s.
     /// </summary>
     public const double KeyframeCostFactor = 100;
     public const long MaxKeyframeRefreshMs = 15000;
