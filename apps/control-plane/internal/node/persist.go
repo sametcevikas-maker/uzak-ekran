@@ -20,8 +20,9 @@ type Persister interface {
 
 	// BlockNode removes the node b.NodeID and saves the block, atomically.
 	BlockNode(b BlockedNode) error
-	// UnblockNode removes the block on a public key.
-	UnblockNode(publicKey string) error
+	// UnblockNode removes the block on a public key and saves restored, unless
+	// it is nil, atomically.
+	UnblockNode(publicKey string, restored *Node) error
 	// LoadBlockedNodes returns every blocked node.
 	LoadBlockedNodes() ([]BlockedNode, error)
 

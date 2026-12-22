@@ -40,9 +40,16 @@ func (d *DB) BlockNode(b node.BlockedNode) error {
 }
 
 // UnblockNode implements node.Persister.
-func (d *DB) UnblockNode(publicKey string) error {
-	_, err := d.db.Exec(`DELETE FROM blocked_nodes WHERE public_key = ?`, publicKey)
-	return err
+func (d *DB) UnblockNode(publicKey string, restored *node.Node) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM blocked_nodes WHERE public_key = ?`, publicKey); err != nil {
+			return err
+		}
+		if restored == nil {
+			return nil
+		}
+		return saveNode(tx, *restored)
+	})
 }
 
 // LoadBlockedNodes implements node.Persister.

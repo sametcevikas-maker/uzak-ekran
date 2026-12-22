@@ -58,10 +58,16 @@ func (f *fakeStore) BlockNode(b BlockedNode) error {
 	return nil
 }
 
-func (f *fakeStore) UnblockNode(publicKey string) error {
+func (f *fakeStore) UnblockNode(publicKey string, restored *Node) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failSave {
+		return errors.New("disk full")
+	}
 	delete(f.blocked, publicKey)
+	if restored != nil {
+		f.nodes[restored.ID] = *restored
+	}
 	return nil
 }
 

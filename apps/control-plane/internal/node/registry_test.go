@@ -253,8 +253,12 @@ func TestDelete(t *testing.T) {
 	if err := r.Unblock("nobody", "admin@x"); !errors.Is(err, ErrNodeNotFound) {
 		t.Fatalf("unblocking an unknown node: %v", err)
 	}
+	// The ID belongs to keyB now: only the block goes.
 	if err := r.Unblock(blocked[0].ID, "admin@x"); err != nil {
 		t.Fatal(err)
+	}
+	if n, ok := r.Get("a"); !ok || n.PublicKey != keyB || len(r.List()) != 1 {
+		t.Fatalf("unblocking replaced the reinstalled computer: %+v", r.List())
 	}
 	if _, err := r.RegisterSimple("b", keyA, "h"); err != nil {
 		t.Fatalf("unblocked node: %v", err)

@@ -110,6 +110,7 @@ npm run dev
 
 ### 2. PC2/PC3...'ye Ajanı Kurun
 ```powershell
+# Panelde "Cihaz Kaydı" > "Yeni anahtar": tek kullanımlık ANAHTAR (UZK-...) ve hazır komut verir.
 # Ajan paketini (UzakEkran-Agent-<sürüm>-win-x64.zip) açın ve klasöründe:
 .\kur.cmd -ControlPlaneUrl http://SUNUCU:8080 -KayitAnahtari ANAHTAR
 ```
@@ -137,7 +138,7 @@ Paket (`UzakEkran-Agent-<sürüm>-win-x64.zip`, CI'da "uzakekran-agent-win-x64" 
 ```powershell
 # Yönetici izni ister (kendini yükseltir)
 .\kur.cmd -ControlPlaneUrl http://SUNUCU:8080 -KayitAnahtari ANAHTAR
-# ya da anahtarı control plane'in .env dosyasından okuyun; zayıf işlemcide 720p:
+# ya da ortak anahtarı control plane'in .env dosyasından okuyun; zayıf işlemcide 720p:
 .\kur.cmd -ControlPlaneUrl http://SUNUCU:8080 -AnahtarDosyasi \\SUNUCU\paylasim\.env -MaxVideoHeight 720
 ```
 
@@ -161,8 +162,8 @@ Paket (`UzakEkran-Agent-<sürüm>-win-x64.zip`, CI'da "uzakekran-agent-win-x64" 
 .\UzakEkran.Agent.exe
 ```
 **İlk çalışmada otomatik:**
-- ✅ Kayıt anahtarı sorulur ve sunucuda denenir (sunucudaki `UZEK_ENROLLMENT_KEY`; zorunlu,
-  sunucu yöneticisinden alın). Sonradan eklemek/değiştirmek için:
+- ✅ Kayıt anahtarı sorulur ve sunucuda denenir (zorunlu; panelde **Cihaz Kaydı** > **Yeni
+  anahtar** ile tek kullanımlık bir anahtar alın). Sonradan eklemek/değiştirmek için:
   `.\UzakEkran.Agent.exe register --enrollment-key ANAHTAR --save`
   ([ayrıntı](docs/KAYIT_ANAHTARI.md))
 - ✅ ECDSA P-256 anahtar çifti üretilir
@@ -445,15 +446,15 @@ Mesh, bilgisayarlara `100.64.x.y` adresleri verir; bilgisayarlar birbirine bu ad
 doğrudan (NAT delerek) ya da DERP rölesi üzerinden ulaşır. Ayrıntı:
 [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), [apps/meshd/README.md](apps/meshd/README.md).
 
-1. Control plane'de kayıt anahtarı (`UZEK_ENROLLMENT_KEY`) ve DERP doğrulama anahtarı
-   (`UZEK_DERP_VERIFY_KEY`, en az 16 karakter) tanımlı olmalı; kayıt anahtarı yoksa mesh
-   kapalıdır (meshd 10 dakikada bir yeniden dener).
+1. Control plane'de DERP doğrulama anahtarı (`UZEK_DERP_VERIFY_KEY`, en az 16 karakter)
+   tanımlı olmalı. Kayıt kapalıysa ya da herkese açıksa mesh kapalıdır (meshd 10 dakikada bir
+   yeniden dener; [kayıt modları](docs/KAYIT_ANAHTARI.md#kayıt-modları)).
 2. **Windows:** ek kurulum yok. `paketle.ps1` ile üretilen ajan meshd.exe ve wintun.dll'i
    içinde taşır ve mesh varsayılan açıktır. Ajan servis olarak (SYSTEM) ya da yönetici
    olarak çalışmalıdır; değilse logda "Mesh VPN needs administrator rights" yazar ve mesh
    kapalı kalır. Kapatmak için `appsettings.json`'da `"Mesh": { "Enabled": false }`.
 3. **Linux:** `uzakmesh-<sürüm>-linux-amd64.tar.gz` arşivini açın, `sudo ./kur.sh`,
-   `/etc/uzakmesh/meshd.json`'da `control_url` ve `enrollment_key`'i yazın,
+   `/etc/uzakmesh/meshd.json`'da `control_url` ve `enrollment_key`'i (panelden alınan anahtar) yazın,
    `sudo systemctl enable --now uzakmesh`.
 4. **Onay:** yeni bilgisayar panelin **Mesh Ağı** sayfasında "Onay bekleyenler" altında
    görünür (kenar çubuğunda kırmızı sayı). **Onayla**'ya basana kadar mesh adresi olur ama
@@ -490,6 +491,8 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 | Cihaz panelde çevrim içi ama ekran gelmiyor, ~15 sn sonra kopuyor (ajan logunda `WebRTC connection state: failed`) | Panelin açıldığı PC ajana yalnız Tailscale ya da başka bir ağ üzerinden ulaşabiliyor (ör. aynı modemde ama istemci yalıtımlı ayrı Wi-Fi ağları) ve ajan yalnız varsayılan ağ arayüzünün adresini sunuyor | `IceIncludeAllInterfaces` açık olmalı (varsayılan `true`); bu ayardan önceki ajanı güncelleyin. Geçici çözüm: iki PC'yi aynı Wi-Fi'a bağlayın |
 | Cihaz panelde çevrim içi ama bağlantı "Bağlanıyor..."da kalıyor; ajan logunda isteğe dair hiçbir satır yok, daha önce `Signaling connection lost` ve `Signaling loop ended` var | Eski ajan, sunucuyla bağlantısı kopup yeniden kurulunca gelen mesajları okumayı bırakıyordu: kendini çevrim içi bildirir ama teklifleri görmez | Ajanı yeniden başlatın (`kur.cmd -Durdur`, sonra `-Baslat`) ve bu düzeltmeyi içeren sürüme güncelleyin |
 | `Authentication failed` | JWT/anahtar uyuşmazlığı | Private/Public key eşleşmesini, ECDSA P-256 formatını kontrol edin |
+| `Kayıt anahtarı daha önce kullanılmış` / `süresi dolmuş` | Tek kullanımlık anahtar bir bilgisayarı kaydeder ve süresi dolar | Panelde **Cihaz Kaydı** > **Yeni anahtar** |
+| `Bu bilgisayar panelden silinmiş` | Panelden silinen bilgisayar engellenir | Panelde **Cihaz Kaydı** > **Engeli kaldır** |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
 | `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |
 | Ses gelmiyor | Tarayıcı otomatik oynatmayı engelledi, ajan RDP oturumunda ya da çıkış aygıtı yok | Görüntüye bir kez tıklayın; ajan logunda `Audio: capture` satırlarına bakın; RDP yerine konsol oturumu kullanın |
@@ -557,6 +560,8 @@ turnutils_uclient -u user -w pass turn.example.com
 3. **TURN Kimlik Bilgileri**: Güçlü şifreler, düzenli rotasyon
 4. **Ağ İzolasyonu**: Control plane'i DMZ'de, agent'ları iç ağda
 5. **Loglama**: Hassas verileri (token, key) loglamayın
+6. **Kayıt**: Yeni bilgisayarı tek kullanımlık anahtarla ekleyin; kaybolan ya da artık kullanılmayan
+   bilgisayarı panelde **Cihaz Kaydı** > **Sil** ile engelleyin ([ayrıntı](docs/KAYIT_ANAHTARI.md))
 
 ### Portlar
 
@@ -584,7 +589,8 @@ turnutils_uclient -u user -w pass turn.example.com
 
 1. ZIP'i kopyalayın
 2. Açın → `UzakEkran.Agent.exe` **sağ tık → Yönetici olarak çalıştır**
-3. "KURULUM TAMAMLANDI!" gelene kadar bekleyin
+3. Sorulunca panelden alınan kayıt anahtarını yapıştırın (**Cihaz Kaydı** > **Yeni anahtar**);
+   "KURULUM TAMAMLANDI!" gelene kadar bekleyin
 4. Panel'de (`http://100.79.207.62:3001`) yeni cihaz çıkacak
 
 ---
@@ -605,6 +611,7 @@ Henüz sürüm etiketi yok; geliştirme master dalında sürüyor.
 
 | Tarih | Değişiklikler |
 |-------|---------------|
+| 22 Ara 2026 | Tek kullanımlık, süreli kayıt anahtarı ve panelde "Cihaz Kaydı" sayfası; panelden silinen bilgisayar engellenir; kayıtlı bilgisayar anahtarsız yeniden kaydolur |
 | 12 Ara 2026 | Mesh VPN: Go `meshd` + wireguard-go, gerçek DERP, control plane mesh API'si ve ACL, Windows Wintun, meshd ajanın içinde ve varsayılan açık, `meshctl`, `/metrics`, Linux paketi; iki PC arası mesh saha testi; video VP8 geri bağlandı; panelden uçtan uca testte bulunan control plane çökmesi, panel bağlantı sızıntısı, fare/klavye ve görüntü donması düzeltildi |
 | 11 Ara 2026 | Faz 3 ve 4 master'a girdi; dosya transferi BLAKE3'e geçti; ses, çoklu monitör, kayıt, WOL, yazıcı için ajan kodu; CI ve dal koruması |
 | 10 Ara 2026 | Gerçek kimlik doğrulama, imzalı ajan kaydı, pano senkronu, KVM düzen editörü, dosya transferi, Mesh VPN iskeleti |

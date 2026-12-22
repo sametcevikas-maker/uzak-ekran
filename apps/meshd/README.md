@@ -28,7 +28,6 @@ Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içind
 - Linux'ta Tailscale de çalışıyorsa onun 100.64.0.0/10 politika yönlendirmesi bizim eş
   rotalarımızın önüne geçebilir; o durumda control plane'de başka bir mesh aralığı seçin.
 - deb/rpm paketi ve macOS launchd servisi yok; Linux için tar.gz + systemd servisi var.
-- Kayıt anahtarı tek kullanımlık değil ve süresi dolmaz; Linux düğümünün yapılandırmasında kalır.
 - Varsayılan ACL (`*→*`) onaylı düğümlerin hepsini birbirine açar; daraltmak için
   `policy` kullanın. Boş kural listesi hiçbir şeye izin vermez.
 - Ağ değişiminde (ör. Wi-Fi'dan hotspot'a) kesinti saha testinde ~6 sn sürdü.
@@ -140,7 +139,7 @@ içindir; bu ucu bilmeyen eski bir control plane'e meshd 30 dakikada bir yeniden
   sistem çağrısı ve aygıt kısıtlamalarıyla çalışır; durum `/var/lib/uzakmesh`'te. Ayrıntı:
   `packaging/BENIOKU.md`. CI her PR'da arşivleri artifact olarak yükler.
 
-Control plane mesh'i kapatırsa (kayıt anahtarı yok, `mesh_disabled`) meshd mesh'ten çıkar,
+Control plane mesh'i kapatırsa (kayıt kapalı ya da herkese açık, `mesh_disabled`) meshd mesh'ten çıkar,
 bağdaştırıcıyı kapatır ve 10 dakikada bir yeniden dener.
 
 ## Control plane ile çalıştırma
@@ -151,14 +150,16 @@ Normal kullanım budur: adres, eşler, DERP haritası ve ACL control plane'den g
 {
   "state_dir": "/var/lib/meshd",
   "control_url": "https://control.example.com",
-  "enrollment_key": "<control plane'deki UZEK_ENROLLMENT_KEY>",
+  "enrollment_key": "<panelden alınan UZK-... ya da UZEK_ENROLLMENT_KEY>",
   "status_addr": "127.0.0.1:8181"
 }
 ```
 
 meshd ilk açılışta `state_dir` içine düğüm kimliğini (`node_id`, `machine.key`) ve
 anahtarlarını yazar, kendini kaydeder, mesh adresini alır ve eşlerini uzun yoklamayla takip
-eder. Control plane'de kayıt anahtarı tanımlı değilse mesh kapalıdır.
+eder. `enrollment_key` yalnız ilk kayıtta gerekir: panelin "Cihaz Kaydı" sayfasından alınan tek
+kullanımlık anahtar ya da sunucunun ortak anahtarı ([docs/KAYIT_ANAHTARI.md](../../docs/KAYIT_ANAHTARI.md)).
+Panelden silinen düğüm 403 `node_blocked` alır ve engeli kalkana kadar yeniden dener.
 
 Yeni düğüm, bir panel kullanıcısı onu onaylayana kadar bekler: mesh adresini alır ama eş
 görmez, kimse onu görmez, DERP sunucuları onu reddeder. meshd bu sırada motoru başlatmaz;
@@ -241,7 +242,7 @@ olur. DERP yolunu görmek için B'nin UDP portunu güvenlik duvarında kapatın.
 | `stun_servers` | Dış adresi öğrenmek için STUN sunucuları |
 | `status_addr` | Yerel API (`/status`, `/metrics`, `/ping?ip=`); boşsa kapalı, port doluysa meshd onsuz çalışır |
 | `control_url` | Control plane adresi; verilirse `addresses` ve `peers` yazılmaz |
-| `enrollment_key` | Kendi kaydı için anahtar (`UZEK_ENROLLMENT_KEY` ortam değişkeni de olur) |
+| `enrollment_key` | Kendi kaydı için anahtar: tek kullanımlık (`UZK-...`) ya da ortak (`UZEK_ENROLLMENT_KEY` ortam değişkeni de olur) |
 | `token_file` | Windows ajanının yazdığı düğüm token'ı; verilirse meshd kendini kaydetmez |
 | `hostname` | Control plane'e bildirilen ad (varsayılan: işletim sisteminin adı) |
 | `exclude_interfaces` | Arayüz adı desenlerinin listesi (büyük/küçük harf duyarsız, `*` joker). Bu arayüzlerin adresleri aday olarak ilan edilmez. `nil` (yoksa): işletim sistemine göre varsayılanlar (Linux: `docker*`, `br-*`, `veth*`, `virbr*`, `cni*`, `flannel*`; Windows: `vEthernet (WSL*`, `vEthernet (Default Switch)`, `vEthernet (DockerNAT)`). Boş liste `[]`: dışlama kapalı. Dolu liste: varsayılanların yerine geçer. |

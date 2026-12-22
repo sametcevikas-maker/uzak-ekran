@@ -37,7 +37,7 @@ function Notice({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
       <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-      <p>{children}</p>
+      <p className="min-w-0 break-words">{children}</p>
     </div>
   );
 }
@@ -210,8 +210,9 @@ export function EnrollmentPanel() {
       {enrollment?.mode === 'key' && enrollment.available && (
         <Notice>
           Ortak anahtar da açık: sunucunun <code>.env</code> dosyasındaki <code>UZEK_ENROLLMENT_KEY</code>&apos;i bilen herkes yeni
-          bilgisayar kaydedebilir. Bütün bilgisayarlarınız aşağıda görünüyorsa o satırı silip control plane&apos;i yeniden
-          başlatabilirsiniz; kayıtlı bilgisayarlar çalışmaya devam eder.
+          bilgisayar kaydedebilir. Bütün bilgisayarlarınız aşağıda görünüyorsa o satırı boşaltıp{' '}
+          <code>docker compose up -d control-plane</code> çalıştırarak kapatabilirsiniz; kayıtlı bilgisayarlar çalışmaya devam
+          eder.
         </Notice>
       )}
 

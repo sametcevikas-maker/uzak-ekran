@@ -8,11 +8,13 @@ Ek servis gerekmez.
 | Saklanır | Nerede |
 |----------|--------|
 | Düğüm kaydı: kimlik, açık anahtar, ad, ana makine adı, işletim sistemi, sürüm, **panelden verilen etiketler**, yetenekler, son görülme | `nodes` tablosu |
+| Tek kullanımlık kayıt anahtarları: SHA-256 özeti, etiketi, süresi, kimin ürettiği ve kullandığı (anahtarın kendisi **saklanmaz**) | `enrollment_keys` tablosu |
+| Panelden silinip engellenen bilgisayarların açık anahtarları | `blocked_nodes` tablosu |
 | Panelden kaydedilen politika (ACL kuralları, `tag_owners`, subnet router, exit node) | `settings` tablosu, `policy` anahtarı |
 
 | Saklanmaz | Neden |
 |-----------|-------|
-| Kullanıcılar, JWT sırrı, kayıt anahtarı | config.yaml / ortam değişkenleri |
+| Kullanıcılar, JWT sırrı, ortak kayıt anahtarı | config.yaml / ortam değişkenleri |
 | Mesh adresleri, düğüm anahtarları, mesh onayları | `mesh.state_file` (kendi JSON dosyası; değişmedi) |
 | Çevrim içi durumu, uç noktalar | geçici; ajan bağlanınca yeniden dolar |
 
@@ -71,13 +73,16 @@ docker compose start control-plane
 ```
 
 (Birim adındaki önek compose proje adına bağlıdır; `docker volume ls` ile bakın.) Geri yüklemek
-için aynı komutun tersi. Dosya silinirse hiçbir şey bozulmaz: control plane boş bir veritabanıyla
-açılır, ajanlar yeniden kaydolur (kayıt anahtarı gerekir), panel etiketleri ve panelden kaydedilen
-politika gider.
+için aynı komutun tersi. Dosya silinirse control plane boş bir veritabanıyla açılır: panel
+etiketleri, panelden kaydedilen politika, bekleyen tek kullanımlık anahtarlar ve **engellenen
+bilgisayarlar listesi** gider. Ortak anahtar (`UZEK_ENROLLMENT_KEY`) açıksa ve ajanların ayarında
+varsa ajanlar kendiliğinden yeniden kaydolur; kapalıysa her bilgisayara yeni bir tek kullanımlık
+anahtar girmek gerekir, bu yüzden ortak anahtarı kapatmadan önce düzenli yedek alın.
 
 ## Sürüm ve geri alma
 
-Şema sürümü dosyanın içinde (`PRAGMA user_version`). Yeni bir control plane eski dosyayı kendisi
+Şema sürümü dosyanın içinde (`PRAGMA user_version`; şu an 2: tek kullanımlık anahtarlar ve
+engellenen bilgisayarlar eklendi, ADR-006). Yeni bir control plane eski dosyayı kendisi
 yükseltir. **Eski** bir control plane sürümü daha yeni şemalı dosyayı açmaz
 (`database schema is newer than this control plane`); geri dönmek gerekirse yükseltmeden önce
 alınmış yedeği geri koyun ya da `storage.path`'i boşaltıp bellek kipinde açın.

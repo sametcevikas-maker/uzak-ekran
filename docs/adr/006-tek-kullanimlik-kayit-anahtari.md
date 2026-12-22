@@ -36,7 +36,7 @@ Tek kullanımlık anahtar `storage.path` ister. Depolama yoksa yeniden başlatma
 
 ### 3. Silinen cihaz engellenir
 
-Panelden silmek, cihazın **açık anahtarını** engel listesine yazar ve sinyal bağlantısını hemen kapatır. O cihaz yeniden kaydolmak isterse 403 `node_blocked` alır. Geri almanın iki yolu var: panelde "engeli kaldır" ya da o cihazda yeni bir tek kullanımlık anahtar kullanmak.
+Panelden silmek, cihazın **açık anahtarını** engel listesine yazar ve sinyal bağlantısını hemen kapatır. O cihaz yeniden kaydolmak isterse 403 `node_blocked` alır. Geri almanın iki yolu var: panelde "engeli kaldır" ya da o cihazda yeni bir tek kullanımlık anahtar kullanmak. Engeli kaldırılan cihaz eski kimliği ve açık anahtarıyla yeniden kayıtlı sayılır: ajanın ayarında hangi anahtar kalmış olursa olsun imzasıyla döner. Etiketleri ve mesh onayı geri gelmez.
 
 Engel düğüm kimliğine değil açık anahtara bağlıdır: Windows'u yeniden kurulan bir bilgisayar aynı adla, yeni anahtar çiftiyle kaydolabilir.
 

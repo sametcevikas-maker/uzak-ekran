@@ -262,8 +262,10 @@ IMPERSONATE NODE
 
 Joining the mesh takes three steps, each checked by the control plane:
 
-1. **Enrollment** (`POST /api/v1/register`): the enrollment key, and an ECDSA
-   signature that proves the node holds its enrollment private key.
+1. **Enrollment** (`POST /api/v1/register`): an ECDSA signature that proves the
+   node holds its enrollment private key and, for a node the control plane does
+   not know yet, a one-time key from the panel or the shared enrollment key
+   (ADR-006). A node deleted in the panel has its public key blocked.
 2. **Approval**: a panel user approves the node (panel "Mesh Ağı" page,
    `POST /api/v1/mesh/nodes/:id/approve`). Until then the node gets its mesh
    address and nothing else: no peers, no packet filter entries on other
@@ -275,13 +277,20 @@ Joining the mesh takes three steps, each checked by the control plane:
    node), and an empty ACL allows nothing.
 
 An approval is stored in the mesh state file together with the node's
-enrollment public key. The node registry is in memory, so after a control
-plane restart anyone with the enrollment key could enroll a known node ID
-with a key of their own; that node does not inherit the approval, it waits
-again and the panel marks it "identity changed". A leaked enrollment key
-therefore only lets an attacker add entries to the approval queue.
+enrollment public key. With `storage.path` set (the Docker default) the node
+registry survives restarts, so a known node ID can only come back with its own
+key. Without it, after a restart anyone with the enrollment key could enroll a
+known node ID with a key of their own; that node does not inherit the
+approval, it waits again and the panel marks it "identity changed".
 
-Open: the enrollment key is reusable and does not expire.
+One-time keys (`UZK-...`, 125 random bits, stored only as SHA-256) enroll one
+node and expire (24 hours by default, at most 30 days). A leaked one that was
+already used is worthless.
+
+Open: while the shared key (`UZEK_ENROLLMENT_KEY`) is set, whoever knows it can
+enroll new nodes, and a blocked computer can come back under a new key pair and
+node ID. Such a node still waits for approval before it reaches the mesh.
+Leave `UZEK_ENROLLMENT_KEY` empty to accept one-time keys only.
 
 ### Goal: Denial of Service
 

@@ -95,8 +95,11 @@ func (r *Registry) BlockedNodes() []BlockedNode {
 	return out
 }
 
-// Unblock lets a blocked computer (BlockedNode.ID) enroll again. It still
-// needs an enrollment key: it is no longer a known node.
+// Unblock lets a blocked computer (BlockedNode.ID) back in: it is registered
+// again under its old node ID and key, so its agent returns with its
+// signature alone, whatever enrollment key it still has. Tags and the mesh
+// approval are not restored. If another key took the node ID meanwhile (a
+// reinstalled computer), only the block is lifted.
 func (r *Registry) Unblock(id, by string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -104,13 +107,23 @@ func (r *Registry) Unblock(id, by string) error {
 		if b.ID != id {
 			continue
 		}
+		var restored *Node
+		if _, taken := r.nodes[b.NodeID]; !taken {
+			restored = r.newNode(b.NodeID, key, b.Hostname)
+			restored.Online = false
+			restored.LastSeen = b.BlockedAt
+		}
 		if r.store != nil {
-			if err := r.store.UnblockNode(key); err != nil {
+			if err := r.store.UnblockNode(key, restored); err != nil {
 				return err
 			}
 		}
 		delete(r.blocked, key)
-		r.log.Infow("Node unblocked", "id", b.NodeID, "by", by)
+		if restored != nil {
+			r.nodes[restored.ID] = restored
+			r.byPubKey[key] = restored
+		}
+		r.log.Infow("Node unblocked", "id", b.NodeID, "by", by, "restored", restored != nil)
 		return nil
 	}
 	return ErrNodeNotFound

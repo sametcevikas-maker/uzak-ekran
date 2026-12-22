@@ -8,7 +8,7 @@ meshd ajanın içinde gelir; bu arşivler Linux ve macOS içindir.
 1. `sudo ./kur.sh`: ikili dosyaları `/usr/local/bin`'e, örnek yapılandırmayı
    `/etc/uzakmesh/meshd.json`'a (yalnız root okur), servisi `uzakmesh` adıyla kurar.
 2. `/etc/uzakmesh/meshd.json`'da `control_url` ve `enrollment_key`'i yazın. Kayıt
-   anahtarı, control plane'deki `UZEK_ENROLLMENT_KEY`'dir.
+   anahtarı panelin "Cihaz Kaydı" sayfasından alınır (`UZK-...`, tek kullanımlık).
 3. `sudo systemctl enable --now uzakmesh`
 4. `meshctl status`: eşler, yol (doğrudan ya da DERP), gecikme. `meshctl ping <100.x adresi>`.
 

@@ -324,10 +324,15 @@ func TestDeletedNodeIsBlocked(t *testing.T) {
 	if err := reg.Unblock(BlockID(k.pub), "admin@x"); err != nil {
 		t.Fatal(err)
 	}
-	if w, out := post(r, k.body(t, "pc-1", ts), nil); out["code"] != "enrollment_key" {
-		t.Fatalf("an unblocked node is a new node and needs a key: %d %v", w.Code, out)
+	// Unblocked, it is a known node again: its signature is enough, and
+	// nothing less is.
+	if w, out := post(r, map[string]any{"node_id": "pc-1", "public_key": k.pub}, hdr); out["code"] != "signature_required" {
+		t.Fatalf("unblocked, unsigned: %d %v", w.Code, out)
 	}
-	if w, out := post(r, k.body(t, "pc-1", ts), hdr); w.Code != http.StatusOK {
+	if n, ok := reg.Get("pc-1"); !ok || n.Online {
+		t.Fatalf("unblocked node %+v (found %v), want it listed as offline", n, ok)
+	}
+	if w, out := post(r, k.body(t, "pc-1", ts), nil); w.Code != http.StatusOK {
 		t.Fatalf("after unblocking: %d %v", w.Code, out)
 	}
 }

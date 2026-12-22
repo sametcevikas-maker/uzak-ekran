@@ -13,7 +13,7 @@ tarihler ve kalan süre tahminleri için:
 | Faz | İlk plan | Gerçekleşen | Durum | Kalan (tahmin) |
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
-| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı var, tek kullanımlık kayıt anahtarı yok | 1-2 gün (+ Mac'te deneme) |
+| 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı ve tek kullanımlık kayıt anahtarı var | 1-2 gün (+ Mac'te deneme) |
 | 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12-19 Ara düzeltmeler) | 🟡 Windows, VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); H.264 donanım kodlayıcı PR #38'de, ABR sahada denenmedi | ~1 hafta |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
@@ -164,9 +164,9 @@ oluşturur ve control plane'e kaydolur. Ayrıntılar: [Kullanım Kılavuzu](KULL
 Önemli ortam değişkenleri: `UZEK_ADMIN_EMAIL`, `UZEK_ADMIN_PASSWORD`, `UZEK_JWT_SECRET`,
 `UZEK_ENROLLMENT_KEY`, `UZEK_REQUIRE_NODE_SIGNATURE`, `UZEK_CONTROL_PLANE_URL` (ajan).
 
-Ajan kaydı kayıt anahtarı ister: `UZEK_ENROLLMENT_KEY` boşsa control plane hiçbir ajanı
-kaydetmez (yalnız geliştirmede `UZEK_ALLOW_OPEN_ENROLLMENT=true`). Aynı anahtar ajanda
-`Agent:EnrollmentKey` olur. Ayrıntı ve anahtarsız kurulumdan geçiş:
+Yeni bilgisayar kayıt anahtarı ister: panelde "Cihaz Kaydı" sayfasında üretilen tek kullanımlık
+anahtar (`UZK-...`) ya da tanımlıysa sunucunun ortak anahtarı (`UZEK_ENROLLMENT_KEY`). Kayıtlı
+bilgisayar imzasıyla tanınır, anahtar gerekmez. Ayrıntı, kayıt modları ve yükseltme:
 [docs/KAYIT_ANAHTARI.md](docs/KAYIT_ANAHTARI.md).
 
 ## 📋 Geliştirme Aşamaları
@@ -183,7 +183,7 @@ Ayrıntılı görev tablosu ve kalan süre tahminleri [PROJE_YOL_HARITASI.md](PR
 - [x] Web Panel (Next.js + React + Tailwind)
 - [x] Docker Compose + CI (4 zorunlu kontrol, dal koruması)
 - [x] `meshctl` CLI: `status`, `ping`, `metrics` (`apps/meshd/cmd/meshctl`; login/yönetim komutları yok)
-- [x] Kalıcı depolama: node kaydı, panel etiketleri ve panelden kaydedilen politika SQLite'ta ([ADR-005](docs/adr/005-control-plane-kalici-depolama.md)); mesh durumu ayrı JSON dosyasında
+- [x] Kalıcı depolama: node kaydı, kayıt anahtarları, panel etiketleri ve panelden kaydedilen politika SQLite'ta ([ADR-005](docs/adr/005-control-plane-kalici-depolama.md)); mesh durumu ayrı JSON dosyasında
 
 ### 🟡 Faz 1: Core Mesh VPN (plan: Hafta 3-5 · gerçek: 10-12 Ara 2026)
 Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wireguard-go.
@@ -198,7 +198,7 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [x] Paketleme: Windows tek dosya ajan zip'i (`apps/agent-windows/paketle.ps1`), Linux/macOS tar.gz + systemd servisi (`apps/meshd/scripts/paketle.sh`); msi/deb/rpm ve imzalama yok
 - [x] İki gerçek PC arası NAT arkasından saha testi (12 Ara, PR #18; sonuçlar aşağıda)
 - [x] Yeni düğüme yönetici onayı (panelde "Mesh Ağı" sayfası), boş ACL = reddet
-- [ ] Tek kullanımlık / süreli kayıt anahtarı
+- [x] Tek kullanımlık, süreli kayıt anahtarı; panelden silinen bilgisayarı engelleme ([ADR-006](docs/adr/006-tek-kullanimlik-kayit-anahtari.md), 22 Ara)
 - [x] Docker/WSL sanal bağdaştırıcı adreslerini aday dışı bırakma (`exclude_interfaces`); DERP STUN portunu ayarlanabilir yapma (`UZEK_DERP_STUN`) (14 Ara)
 - [ ] Mesh üzerinden hız ölçümü; ağ değişiminde kesintiyi ~6 sn'den 500 ms'nin altına indirme
 - [ ] macOS cihazda deneme

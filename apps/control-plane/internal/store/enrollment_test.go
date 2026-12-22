@@ -304,7 +304,9 @@ func TestDeletedComputerStaysOutUntilLetBackIn(t *testing.T) {
 	if code, _ := s.panel(http.MethodDelete, "/blocked-nodes/"+b["id"].(string), nil); code != 404 {
 		t.Fatalf("unblock twice: %d", code)
 	}
-	s.wantRegister("unblocked, shared key", pc, sharedKey, 200, "", "")
+	// Its configuration still holds the used key: the signature lets it in.
+	s.restart()
+	s.wantRegister("unblocked, used key", pc, key, 200, "", "")
 }
 
 func TestEnrollmentAPIInput(t *testing.T) {

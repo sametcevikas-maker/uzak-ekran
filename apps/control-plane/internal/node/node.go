@@ -303,23 +303,9 @@ var ErrNodeIDTaken = errors.New("node id already registered with a different pub
 // a different node ID.
 var ErrPublicKeyTaken = errors.New("public key already registered under a different node id")
 
-// admission says on what grounds enroll lets a node in. The zero value: the
-// caller checked the shared enrollment key (or runs in open mode).
-type admission struct {
-	// known: a registered node proved its identity and no key was checked,
-	// so it must still be registered.
-	known bool
-	// keyHash is the one-time key to use up, keyID its ID for the log.
-	keyHash, keyID string
-}
-
-// RegisterSimple registers a node without proto request
-func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) (*Node, error) {
-	return r.enroll(nodeID, publicKey, hostname, admission{})
-}
-
-func (r *Registry) enroll(nodeID, publicKey, hostname string, adm admission) (*Node, error) {
-	node := &Node{
+// newNode returns the record of a node that registers now.
+func (r *Registry) newNode(nodeID, publicKey, hostname string) *Node {
+	return &Node{
 		ID:           nodeID,
 		PublicKey:    publicKey,
 		Name:         nodeID,
@@ -336,6 +322,25 @@ func (r *Registry) enroll(nodeID, publicKey, hostname string, adm admission) (*N
 		LastSeen:     r.now(),
 		Online:       true,
 	}
+}
+
+// admission says on what grounds enroll lets a node in. The zero value: the
+// caller checked the shared enrollment key (or runs in open mode).
+type admission struct {
+	// known: a registered node proved its identity and no key was checked,
+	// so it must still be registered.
+	known bool
+	// keyHash is the one-time key to use up, keyID its ID for the log.
+	keyHash, keyID string
+}
+
+// RegisterSimple registers a node without proto request
+func (r *Registry) RegisterSimple(nodeID, publicKey, hostname string) (*Node, error) {
+	return r.enroll(nodeID, publicKey, hostname, admission{})
+}
+
+func (r *Registry) enroll(nodeID, publicKey, hostname string, adm admission) (*Node, error) {
+	node := r.newNode(nodeID, publicKey, hostname)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()

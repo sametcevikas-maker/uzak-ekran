@@ -325,6 +325,9 @@ block=$(curl -fsS "$CP/api/v1/blocked-nodes" -H "$AUTHZ" | jqf "[b['id'] for b i
 curl -fsS -X DELETE "$CP/api/v1/blocked-nodes/$block" -H "$AUTHZ" >/dev/null || fail "engel kaldırılamadı"
 [ "$(pending_id $T_API)" = "$T_ID" ] || fail "engeli kalkan düğüm geri dönmedi"
 kill "$T_PID"; wait "$T_PID" 2>/dev/null || true
+start_meshd t "$one_time"; T_PID=$LAST_PID
+[ "$(pending_id $T_API)" = "$T_ID" ] || fail "engeli kalkan düğüm kullanılmış anahtarla dönemedi"
+kill "$T_PID"; wait "$T_PID" 2>/dev/null || true
 curl -fsS -X DELETE "$CP/api/v1/nodes/$T_ID" -H "$AUTHZ" >/dev/null || fail "düğüm silinemedi"
 echo "tek kullanımlık anahtar, anahtarsız yeniden kayıt, engelleme ve geri alma tamam"
 
