@@ -424,6 +424,19 @@ Ajan varsayılan olarak normalin üstü öncelikle çalışır (`Agent.AboveNorm
 çalışır. Panel, bağlantı birkaç saniye koptuğunda ekranı kapatmaz, "yeniden bağlanıyor" gösterir;
 tarayıcı bağlantıdan vazgeçerse (yaklaşık 30 sn) oturum kapanır.
 
+**Fare gecikmesi.** Panelin görüntünün altındaki satırı gidiş-dönüş (ağ), tampon (tarayıcının
+bekletmesi) ve çözme sürelerini gösterir. Ajan logundaki `Video 10s` satırı ajan payını verir:
+`capture to send` (yakalanan karenin kodlanıp gönderilmesine kadar) ve `input to send` (panelden
+gelen fare hareketinden sonra yakalanan ilk karenin gönderilmesine kadar). Uzak imlecin görüntüyle
+birlikte geç gelmesi göze ağır gelirse imleci videoya çizmeyi kapatın; panelde yalnız anında hareket
+eden yerel imleç kalır, tıklama aynı yere düşer:
+
+```json
+"Capture": {
+  "CursorCapture": false
+}
+```
+
 ### 4. TURN Sunucusu ile NAT Traversal
 
 Korporat ağlarda/NAT arkasında doğrudan P2P bağlantı kurulamıyorsa:

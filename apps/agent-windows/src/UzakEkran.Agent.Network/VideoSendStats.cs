@@ -19,6 +19,12 @@ public sealed class VideoSendStats
     private double _encodeMsTotal;
     private double _encodeMsMax;
     private long _maxGapMs;
+    private double _latencyMsTotal;
+    private double _latencyMsMax;
+    private int _latencySamples;
+    private double _inputMsTotal;
+    private double _inputMsMax;
+    private int _inputSamples;
 
     /// <summary>Reports every <paramref name="periodMs"/> milliseconds.</summary>
     public VideoSendStats(long periodMs = 10_000)
@@ -29,7 +35,32 @@ public sealed class VideoSendStats
     /// <summary>One period's numbers.</summary>
     public readonly record struct Report(
         double Seconds, int Frames, double Fps, double Kbps, int Keyframes,
-        double EncodeMsAverage, double EncodeMsMax, long MaxGapMs);
+        double EncodeMsAverage, double EncodeMsMax, long MaxGapMs,
+        double LatencyMsAverage = 0, double LatencyMsMax = 0,
+        double InputMsAverage = 0, double InputMsMax = 0, int InputSamples = 0);
+
+    /// <summary>
+    /// Time from capture to the frame leaving the encoder (queue + encode), for each sent frame.
+    /// </summary>
+    public void RecordLatency(double captureToSendMs)
+    {
+        if (captureToSendMs < 0) return;
+        _latencyMsTotal += captureToSendMs;
+        _latencyMsMax = Math.Max(_latencyMsMax, captureToSendMs);
+        _latencySamples++;
+    }
+
+    /// <summary>
+    /// Time from a panel mouse move reaching the agent to the first frame captured after it
+    /// being sent: the agent's share of the delay the user sees on the remote cursor.
+    /// </summary>
+    public void RecordInputLatency(double inputToSendMs)
+    {
+        if (inputToSendMs < 0) return;
+        _inputMsTotal += inputToSendMs;
+        _inputMsMax = Math.Max(_inputMsMax, inputToSendMs);
+        _inputSamples++;
+    }
 
     /// <summary>Records a sent frame; returns the period's report when it is over.</summary>
     public Report? Record(long nowMs, int bytes, double encodeMs, bool keyframe)
@@ -64,7 +95,12 @@ public sealed class VideoSendStats
             _keyframes,
             Math.Round(_encodeMsTotal / _frames, 1),
             Math.Round(_encodeMsMax, 1),
-            _maxGapMs);
+            _maxGapMs,
+            _latencySamples > 0 ? Math.Round(_latencyMsTotal / _latencySamples, 1) : 0,
+            Math.Round(_latencyMsMax, 1),
+            _inputSamples > 0 ? Math.Round(_inputMsTotal / _inputSamples, 1) : 0,
+            Math.Round(_inputMsMax, 1),
+            _inputSamples);
         Reset(nowMs);
         return report;
     }
@@ -79,6 +115,10 @@ public sealed class VideoSendStats
         _encodeMsTotal = 0;
         _encodeMsMax = 0;
         _maxGapMs = 0;
+        _latencyMsTotal = _latencyMsMax = 0;
+        _latencySamples = 0;
+        _inputMsTotal = _inputMsMax = 0;
+        _inputSamples = 0;
         if (nowMs < 0) _lastFrameAtMs = -1;
     }
 }

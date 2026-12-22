@@ -52,4 +52,27 @@ public class VideoSendStatsTests
         var r = stats.Record(61_000, 1, 1, keyframe: false)!.Value;
         Assert.Equal(1000, r.MaxGapMs);
     }
+
+    [Fact]
+    public void ReportsCaptureAndInputDelay()
+    {
+        var stats = new VideoSendStats(periodMs: 1000);
+        stats.RecordLatency(20);
+        stats.Record(0, 1_000, 10, keyframe: true);
+        stats.RecordLatency(40);
+        stats.RecordInputLatency(70);
+        stats.RecordInputLatency(-1); // ignored
+        var r = stats.Record(1000, 1_000, 10, keyframe: false)!.Value;
+
+        Assert.Equal(30.0, r.LatencyMsAverage);
+        Assert.Equal(40.0, r.LatencyMsMax);
+        Assert.Equal(70.0, r.InputMsAverage);
+        Assert.Equal(70.0, r.InputMsMax);
+        Assert.Equal(1, r.InputSamples);
+
+        stats.Record(1100, 1_000, 10, keyframe: false);
+        var next = stats.Record(2000, 1_000, 10, keyframe: false)!.Value;
+        Assert.Equal(0, next.InputSamples);
+        Assert.Equal(0.0, next.LatencyMsAverage);
+    }
 }
