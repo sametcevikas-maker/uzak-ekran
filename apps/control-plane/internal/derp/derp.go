@@ -58,9 +58,9 @@ type Map struct {
 }
 
 type Region struct {
-	RegionID   int    `json:"region_id"`
-	RegionCode string `json:"region_code"`
-	RegionName string `json:"region_name"`
+	RegionID   int     `json:"region_id"`
+	RegionCode string  `json:"region_code"`
+	RegionName string  `json:"region_name"`
 	Nodes      []*Node `json:"nodes"`
 }
 
