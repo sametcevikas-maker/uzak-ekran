@@ -501,6 +501,12 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         _videoSource?.Dispose();
         var videoSource = new CapturerVideoSource(_capturer, _logger, _videoEncoder);
         _videoSource = videoSource;
+        // Desktop Duplication gives a frame only when the screen changes. A new session's
+        // source would otherwise wait, black, for the next change: start it from the last one.
+        if (Volatile.Read(ref _lastCapturedFrame) is { } lastFrame)
+        {
+            videoSource.Seed(lastFrame);
+        }
         videoSource.SetFrameRate(_config.TargetFrameRate, _config.TargetBitrateKbps);
         var videoTrack = new MediaStreamTrack(videoSource.GetVideoSourceFormats(), MediaStreamStatusEnum.SendOnly);
         _videoTrack = videoTrack;
@@ -1716,8 +1722,15 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         }
     }
 
+    private CapturedFrame? _lastCapturedFrame;
+
     private void OnFrameCaptured(CapturedFrame frame)
     {
+        if (frame.PixelData != null)
+        {
+            Volatile.Write(ref _lastCapturedFrame, frame);
+        }
+
         // Frames are sent by CapturerVideoSource. Remember where the captured monitor is,
         // so remote mouse positions (frame pixels) can be put on the desktop.
         var current = _inputGeometry;
@@ -2366,6 +2379,12 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             TryEncode(fromTimer: !signalled);
         }
     }
+
+    /// <summary>
+    /// Gives the source a frame captured before it existed (the screen as it is now). On a
+    /// still screen the capturer sends nothing new, and a new session would stay black.
+    /// </summary>
+    public void Seed(CapturedFrame frame) => OnCapturerFrameCaptured(frame);
 
     private void OnCapturerFrameCaptured(CapturedFrame frame)
     {
