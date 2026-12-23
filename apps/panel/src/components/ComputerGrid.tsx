@@ -5,11 +5,12 @@ import { useWebRTC } from './WebRTCProvider';
 import { ComputerCard } from './ComputerCard';
 import { Plus, Loader2, WifiOff, Search, Filter } from 'lucide-react';
 import { useState } from 'react';
-import { getValidAccessToken } from '@/lib/auth';
+import { useOpenComputer } from '@/hooks/useOpenComputer';
 
 export function ComputerGrid() {
-  const { computers, selectedComputerId, setSelectedComputerId, addNotification } = useAppStore();
-  const { connect, disconnect, connections } = useWebRTC();
+  const { computers, selectedComputerId, setSelectedComputerId, setPrivateComputerId, addNotification } = useAppStore();
+  const { disconnect, connections } = useWebRTC();
+  const openComputer = useOpenComputer();
   const [searchQuery, setSearchQuery] = useState('');
   const [showOffline, setShowOffline] = useState(true);
 
@@ -39,27 +40,7 @@ export function ComputerGrid() {
       return;
     }
 
-    try {
-      const signalingUrl = process.env.NEXT_PUBLIC_SOCKET_URL?.replace('http', 'ws') || 'ws://localhost:8080';
-      const authToken = await getValidAccessToken();
-      if (!authToken) {
-        addNotification({
-          type: 'warning',
-          title: 'Oturum Sona Erdi',
-          message: 'Lütfen tekrar giriş yapın.',
-        });
-        return;
-      }
-      await connect(computer.id, signalingUrl, authToken);
-      // Open the remote screen view for this computer.
-      setSelectedComputerId(computer.id);
-    } catch (error) {
-      addNotification({
-        type: 'error',
-        title: 'Bağlantı Hatası',
-        message: `${computer.name} ile bağlantı kurulamadı.`,
-      });
-    }
+    await openComputer(computer);
   };
 
   /** A tap on the card itself, not on its button: opens the remote screen. */
@@ -156,6 +137,7 @@ export function ComputerGrid() {
               connected={connections.get(computer.id)?.status === 'connected'}
               connecting={connections.get(computer.id)?.status === 'connecting'}
               onConnect={() => handleConnect(computer)}
+              onPrivateConnect={() => setPrivateComputerId(computer.id)}
               onSelect={() => handleOpen(computer)}
               selected={selectedComputerId === computer.id}
             />

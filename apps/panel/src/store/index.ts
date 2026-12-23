@@ -84,6 +84,9 @@ interface AppState {
   setActiveView: (view: AppState['activeView']) => void;
   selectedComputerId: string | null;
   setSelectedComputerId: (id: string | null) => void;
+  /** The computer open in the private mode (Windows Remote Desktop, ADR-007). */
+  privateComputerId: string | null;
+  setPrivateComputerId: (id: string | null) => void;
   /** What fingers do on the remote screen; see hooks/useTouchControl. */
   touchMode: TouchMode;
   setTouchMode: (mode: TouchMode) => void;
@@ -240,6 +243,8 @@ export const useAppStore = create<AppState>()(
         setActiveView: (view) => set({ activeView: view }),
         selectedComputerId: null,
         setSelectedComputerId: (id) => set({ selectedComputerId: id }),
+        privateComputerId: null,
+        setPrivateComputerId: (id) => set({ privateComputerId: id }),
         touchMode: 'pointer',
         setTouchMode: (mode) => set({ touchMode: mode }),
         touchHintSeen: false,
