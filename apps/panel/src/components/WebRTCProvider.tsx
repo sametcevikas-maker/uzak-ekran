@@ -562,7 +562,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     ClipboardSync = 0x24,
     ClipboardChunk = 0x25,
 
-    // From the agent: whether the picture is the screen, or Windows does not show it now
+    // From the agent: whether the picture is the screen, or Windows does not show it now;
+    // then whether Remote Desktop shows that screen (the private mode)
     ScreenState = 0x31,
   }
 
@@ -589,7 +590,10 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     switch (label) {
       case 'input':
         if (msgType === DataChannelMessageType.ScreenState && buffer.byteLength > 1) {
-          updateConnection(computerId, { screenAvailable: view.getUint8(1) !== 0 });
+          updateConnection(computerId, {
+            screenAvailable: view.getUint8(1) !== 0,
+            inRemoteDesktop: buffer.byteLength > 2 && view.getUint8(2) !== 0,
+          });
           break;
         }
         // Handle input acknowledgment or response
@@ -1022,7 +1026,13 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     closeSession(computerId);
     // How the previous session ended is history: the window opens now, and closes itself when
     // it finds "disconnected" here.
-    updateConnection(computerId, { status: 'connecting', reconnecting: false, error: undefined, screenAvailable: undefined });
+    updateConnection(computerId, {
+      status: 'connecting',
+      reconnecting: false,
+      error: undefined,
+      screenAvailable: undefined,
+      inRemoteDesktop: undefined,
+    });
     await createPeerConnection(computerId, signalingUrl, authToken);
   };
 

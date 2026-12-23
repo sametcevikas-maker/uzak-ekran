@@ -23,7 +23,7 @@ Normal bağlantı bilgisayarın kendi ekranını yakalar: başındaki kişi her 
 | Başındaki kişinin klavye/faresi | Kilit ekranına gider, parola ister | `BlockInput`: Ctrl+Alt+Del kaldırır, ajan çökerse açılır |
 | Giriş ekranında bağlanma | Var | SYSTEM servisi, güvenli masaüstünü yakalama ve kimlik bilgisi sağlayıcısı yazmak gerekir |
 | Windows Home | **Yok** | Olurdu |
-| Görüntü | Sunucudan geçer, normal moddan daha az akıcı | Normal modla aynı |
+| Görüntü | Sunucudan geçer, normal moddan daha az akıcı (sonradan: [ajan varsa normal modun videosu](#akıcı-görüntü-normal-modun-videosu)) | Normal modla aynı |
 
 **Karar:** Windows Uzak Masaüstü (RDP). Gizliliği ve kilidi Windows sağlar; yanlış yapılırsa ekranı açığa çıkaracak bir parçayı biz yazmayız.
 
@@ -31,10 +31,12 @@ Normal bağlantı bilgisayarın kendi ekranını yakalar: başındaki kişi her 
 
 ```
 tarayıcı ──WebSocket (Guacamole)──► control plane ──TCP──► guacd ──RDP (NLA)──► Windows
+   ▲                                                                                │
+   └──────────── WebRTC (H.264), varsa: ajanın aynı oturumdan yakaladığı görüntü ───┘
 ```
 
 - Tarayıcı RDP konuşamaz. [Apache Guacamole](https://guacamole.apache.org/)'nin `guacd` vekili RDP'yi tarayıcının çizebildiği bir protokole çevirir; panel `guacamole-common-js` ile çizer. Guacamole'nin Java web uygulaması kullanılmaz: onun yaptığı el sıkışma ve tünel control plane'dedir, böylece tek giriş ve tek yetki denetimi kalır.
-- Ajan araya girmez. Bu yüzden ajanın çalışmadığı giriş ekranında da bağlanılır.
+- Oturumu açan, kilidi tutan ve girdiyi taşıyan yol RDP'dir; ajan gerekmez. Bu yüzden ajanın çalışmadığı giriş ekranında da bağlanılır. Ajan varsa yalnız görüntüyü iyileştirir ([Akıcı görüntü](#akıcı-görüntü-normal-modun-videosu)).
 
 ### Bağlantı
 
@@ -51,7 +53,7 @@ Ajan her bağlantısında `desktop-info` gönderir: Uzak Masaüstü açık mı, 
 
 - Panel oturum kapanırken **Kilitli bırak** ile **Normal bağlantıya geç** arasında seçtirir.
 - **Kilitli bırak** ya da bağlantının kopması: Windows oturumu açık ama bağlantısız kalır, bilgisayar **kilitli kalır**. Programlar çalışmaya devam eder.
-- Ajan o oturumda çalıştığı için, biri bilgisayarda oturum açana kadar normal mod görüntü alamaz. Ajan bunu `input` kanalından bildirir (`0x31 0`, ekran gelince `0x31 1`); panel yerine geçen desen yerine "Bilgisayarın ekranı kilitli" der ve **Özel bağlan** düğmesini gösterir. **Normal bağlantıya geç** bunun içindir: sunucu ajana `desktop-release` gönderir, ajan oturumu `tscon <oturum> /dest:console` ile ekrana geri verir. Ekran o anda **kilitsiz** açılır; panel önce bunu söyleyip onay ister.
+- Ajan o oturumda çalıştığı için, biri bilgisayarda oturum açana kadar normal mod görüntü alamaz. Ajan bunu `input` kanalından bildirir (`0x31`, ekran var mı, oturum Uzak Masaüstü'nde mi); panel yerine geçen desen yerine "Bilgisayarın ekranı kilitli" der ve **Özel bağlan** düğmesini gösterir. **Normal bağlantıya geç** bunun içindir: sunucu ajana `desktop-release` gönderir, ajan oturumu `tscon <oturum> /dest:console` ile ekrana geri verir. Ekran o anda **kilitsiz** açılır; panel önce bunu söyleyip onay ister.
 
 ## Güvenlik
 
@@ -64,7 +66,18 @@ Ajan her bağlantısında `desktop-info` gönderir: Uzak Masaüstü açık mı, 
 | Ekranın yanlışlıkla kilitsiz açılması | Sunucu `desktop-release`'i yalnız o kullanıcının açık özel oturumu varken gönderir; ajan da oturumunun o anda gerçekten Uzak Masaüstü'nde açık olduğuna bakar. Bağlantısız (kilitli) oturum asla ekrana verilmez |
 | Panel http ile açılıyor | Tailscale dışında kullanılmamalı: parola tarayıcıdan sunucuya bu bağlantıyla gider. İnternete açılacaksa önce TLS gerekir |
 
-## Hız: JPEG, WebP değil
+## Akıcı görüntü: normal modun videosu
+
+guacd'nin görüntüsü işlemcide, tek çekirdekte resim resim sıkıştırılır ve sunucudan geçer. Oysa ajan, özel mod kendi Windows oturumunu devraldığında o oturumun ekranını yakalayabilir (sahada 1280×720'de 30 fps ölçüldü). Panel bu yüzden özel oturum açılınca arkada normal modun WebRTC bağlantısını da kurar ve videosunu guacd'nin resminin **üstüne** koyar. Fare, klavye, ses ve pano RDP'den gider.
+
+- Video yalnız ajan `0x31 1 1` bildirirken görünür: ekranı yakalayabiliyor **ve** oturumu o anda Uzak Masaüstü'nde açık. Giriş ekranında, yönetici izni penceresinde (UAC), bağlantı koptuğunda ya da eski ajanda alttaki guacd resmi kalır. 20 saniye sonra ajan hâlâ bu oturumda değilse bağlantı kapatılır, boşuna yakalamasın.
+- Video görünürken panel guacd'nin her resmini 500 ms geç onaylar. guacd bunu yavaş istemci sayıp hızını düşürür. Konteynerde aynı videoyla: 63 → 4 güncelleme/sn, 30,7 → 0,7 Mbps, guacd %75 → %32 çekirdek. Video gidince onaylar hemen gönderilir, resim kaldığı yerden sürer.
+- Fare imlecini tarayıcı çizer; ajan bu sırada kareye imleç koymaz.
+- **Normal bağlantıya geç** açık bağlantıyı devralır, yeniden kurmaz.
+- Ajanın video sınırı (ör. 720p) burada da geçerlidir; daha büyük masaüstünde yazılar guacd'nin resminden yumuşak görünür. Araç çubuğundaki **Akıcı görüntü** düğmesi bunun için kapatılabilir.
+- Yetki normal modla aynıdır: videoyu, o bilgisayara normal bağlanabilen panel kullanıcısı alır.
+
+## guacd'nin resmi: JPEG, WebP değil
 
 guacd her görüntü güncellemesini tek çekirdekte sıkıştırır; hangi biçimi kullanacağını panelin desteklediğini söylediği listeden seçer. Aynı videoyu (1280×720 oturumda 960×540, xrdp) konteynerde ölçtük:
 
@@ -73,9 +86,13 @@ guacd her görüntü güncellemesini tek çekirdekte sıkıştırır; hangi biç
 | WebP, JPEG, PNG | 27 | 37 ms | 12,9 Mbps |
 | **JPEG, PNG** | **53** | **17 ms** | 28,6 Mbps |
 
-Bu yüzden panel WebP istemez. Güncelleme başına veri yaklaşık %15 artar; hat yetmezse guacd kendisi yavaşlar. guacd'nin H.264 yolu olmadığından video yine normal moddaki kadar akıcı olmaz.
+Bu yüzden panel WebP istemez. Güncelleme başına veri yaklaşık %15 artar; hat yetmezse guacd kendisi yavaşlar. guacd'nin H.264 yolu yoktur.
 
-Hedef ile sunucu aynı bilgisayarsa ajan da işlemciyi paylaşır. Ajan izleyen yokken ekranı saniyede 30 kez değil **bir kez** kopyalar.
+## Açılış süresi
+
+Sahada dört oturumda guacd'nin bağlanmasından Windows'un oturumu devretmesine kadar 3,7-6,7 saniye geçti; bunun sunucu ve guacd payı 10-15 ms'dir. Süre Windows'un işidir: parola denetimi, geçici oturum, asıl oturumun devri. Ajan ekranı kaybettikten sonraki 15 saniye boyunca yarım saniyede bir (sonra 3 saniyede bir) yeniden dener, böylece video devirden hemen sonra gelir.
+
+Ajan izleyen yokken ekranı saniyede 30 kez değil **bir kez** kopyalar.
 
 ## guacd sürümü: 1.5.5
 

@@ -182,7 +182,8 @@ public class SignalingReconnectTests
     {
         using var server = new SignalingServer();
         var capturer = new FakeCapturer();
-        var client = CreateClient(capturer: capturer);
+        var remote = false;
+        var client = CreateClient(capturer: capturer, inRemoteDesktop: () => Volatile.Read(ref remote));
         try
         {
             var accepted = server.AcceptAsync();
@@ -211,13 +212,18 @@ public class SignalingReconnectTests
             }));
 
             using var cts = new CancellationTokenSource(Timeout);
-            Assert.Equal(new byte[] { 0x31, 0 }, await states.Reader.ReadAsync(cts.Token));
-
+            Assert.Equal(new byte[] { 0x31, 0, 0 }, await states.Reader.ReadAsync(cts.Token));
             capturer.Raise(placeholder: false);
             byte[] state;
-            do state = await states.Reader.ReadAsync(cts.Token); while (state[1] == 0); // told once per channel
-            Assert.Equal(new byte[] { 0x31, 1 }, state);
+            do state = await states.Reader.ReadAsync(cts.Token); while (state[1] == 0); // both sides open an "input"
+            Assert.Equal(new byte[] { 0x31, 1, 0 }, state);
             Assert.True(capturer.Watched);
+            Assert.False(capturer.PointerDrawnByViewer);
+
+            // A private session takes this Windows session over: nothing in the frames says so.
+            Volatile.Write(ref remote, true);
+            Assert.Equal(new byte[] { 0x31, 1, 1 }, await states.Reader.ReadAsync(cts.Token));
+            Assert.True(capturer.PointerDrawnByViewer);
         }
         finally
         {
@@ -247,7 +253,7 @@ public class SignalingReconnectTests
         Assert.Contains("a=candidate:", firstSection);
     }
 
-    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null, ICapturer? capturer = null)
+    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null, ICapturer? capturer = null, Func<bool>? inRemoteDesktop = null)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var agent = new AgentConfig
@@ -264,7 +270,8 @@ public class SignalingReconnectTests
             capturer ?? new FakeCapturer(),
             DispatchProxy.Create<IInputInjection, NoInput>(),
             new HttpClient(),
-            authClient: auth);
+            authClient: auth,
+            inRemoteDesktop: inRemoteDesktop);
     }
 
     /// <summary>Counts the peer connections the agent closes.</summary>
@@ -426,6 +433,7 @@ public class SignalingReconnectTests
         public event Action<CapturedFrame>? FrameCaptured;
         public bool IsCapturing => false;
         public bool Watched { get; set; }
+        public bool PointerDrawnByViewer { get; set; }
         public void Raise(bool placeholder) => FrameCaptured?.Invoke(new CapturedFrame
         {
             Width = 64,

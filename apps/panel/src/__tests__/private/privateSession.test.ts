@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom';
 import { PrivateSession, type Guacamole, type SessionEvents } from '@/lib/privateSession';
 
 /** Stands in for guacamole-common-js: records what the session sends. */
@@ -9,10 +10,13 @@ class FakeClient {
   onerror: ((status: { code: number }) => void) | null = null;
   onaudio: ((stream: any, mimetype: string) => unknown) | null = null;
   onclipboard: ((stream: any, mimetype: string) => void) | null = null;
-  display = { showCursor: jest.fn(), getElement: jest.fn(), scale: jest.fn(), onresize: null, oncursor: null };
-  constructor() {
+  element = document.createElement('div');
+  display = { showCursor: jest.fn(), getElement: () => this.element, scale: jest.fn(), onresize: null, oncursor: null };
+  constructor(private tunnel: FakeTunnel) {
     FakeClient.last = this;
   }
+  /** A picture from guacd was drawn. */
+  drew = (timestamp: number) => this.tunnel.sendMessage('sync', timestamp);
   getDisplay = () => this.display;
   connect = (data: string) => void this.sent.push(`connect ${data}`);
   disconnect = () => {
@@ -28,6 +32,9 @@ class FakeTunnel {
   static State = { CLOSED: 2 };
   onerror = null;
   onstatechange = null;
+  sendMessage(...message: unknown[]) {
+    FakeClient.last.sent.push(message.join(' '));
+  }
 }
 const guac = {
   Client: FakeClient,
@@ -195,5 +202,43 @@ describe('the end', () => {
     session.close();
     expect(client.sent).toEqual(['up ffe3', 'disconnect']);
     expect(events.ended).toHaveBeenCalledWith({ code: 0, reason: null });
+  });
+});
+
+describe('the normal mode\'s video over the picture', () => {
+  it('lies in the display, unseen until it shows this desktop', () => {
+    const video = document.createElement('video');
+    session.setVideo(video);
+    expect(client.element).toContainElement(video);
+    expect(video.style).toMatchObject({ opacity: '0', pointerEvents: 'none' });
+    session.showVideo(true);
+    expect(video.style.opacity).toBe('1');
+    session.showVideo(false);
+    expect(video.style.opacity).toBe('0');
+    session.setVideo(null);
+    expect(client.element).toBeEmptyDOMElement();
+  });
+
+  it('confirms each picture late while it is covered, and at once when it is needed again', () => {
+    client.drew(1);
+    expect(client.sent).toEqual(['sync 1']);
+
+    session.showVideo(true);
+    client.drew(2);
+    jest.advanceTimersByTime(300);
+    client.drew(3);
+    jest.advanceTimersByTime(200);
+    expect(client.sent).toEqual(['sync 1', 'sync 2']);
+    session.key(true, V); // everything else goes out as before
+    expect(client.sent.at(-1)).toBe('down 76');
+
+    client.drew(4);
+    session.showVideo(false);
+    expect(client.sent.slice(-2)).toEqual(['sync 3', 'sync 4']);
+    client.drew(5);
+    expect(client.sent.at(-1)).toBe('sync 5');
+    const count = client.sent.length;
+    jest.runAllTimers();
+    expect(client.sent).toHaveLength(count);
   });
 });

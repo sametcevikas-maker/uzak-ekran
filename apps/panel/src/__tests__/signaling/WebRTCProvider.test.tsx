@@ -657,12 +657,14 @@ describe('WebRTCProvider screen state', () => {
     act(() => input.onmessage?.({ data: new Uint8Array([0x31, 0]).buffer }));
     expect(ctx.connections.get(COMPUTER)).toMatchObject({ status: 'connected', screenAvailable: false });
     act(() => input.onmessage?.({ data: new Uint8Array([0x31, 1]).buffer }));
-    expect(ctx.connections.get(COMPUTER)?.screenAvailable).toBe(true);
+    expect(ctx.connections.get(COMPUTER)).toMatchObject({ screenAvailable: true, inRemoteDesktop: false });
+    act(() => input.onmessage?.({ data: new Uint8Array([0x31, 1, 1]).buffer }));
+    expect(ctx.connections.get(COMPUTER)).toMatchObject({ screenAvailable: true, inRemoteDesktop: true });
 
-    act(() => input.onmessage?.({ data: new Uint8Array([0x31, 0]).buffer }));
     act(() => ctx.disconnect(COMPUTER));
     await connect();
     expect(ctx.connections.get(COMPUTER)?.screenAvailable).toBeUndefined();
+    expect(ctx.connections.get(COMPUTER)?.inRemoteDesktop).toBeUndefined();
   });
 });
 

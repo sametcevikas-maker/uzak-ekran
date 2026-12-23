@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle, Loader2, Lock, X } from 'lucide-react';
 import { TOUCH_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { useOpenComputer } from '@/hooks/useOpenComputer';
+import { useSessionVideo } from '@/hooks/useSessionVideo';
 import {
   PrivateDesktopError,
   WRONG_LOGIN,
@@ -42,7 +43,7 @@ const messageOf = (error: unknown) =>
   error instanceof PrivateDesktopError ? error.message : 'Beklenmedik bir hata oluştu.';
 
 function PrivateComputer({ computer, onClose }: { computer: Computer; onClose: () => void }) {
-  const { addNotification } = useAppStore();
+  const { addNotification, privateVideo } = useAppStore();
   const { connections, disconnect } = useWebRTC();
   const openComputer = useOpenComputer();
   const touchDevice = useMediaQuery(TOUCH_QUERY);
@@ -53,8 +54,10 @@ function PrivateComputer({ computer, onClose }: { computer: Computer; onClose: (
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [ticket, setTicket] = useState<string | null>(null);
+  const [connected, setConnected] = useState(false);
   const [switching, setSwitching] = useState(false);
   const switchingRef = useRef(false);
+  const { video, live, handOver } = useSessionVideo(computer, privateVideo && connected);
 
   const loadTarget = useCallback(async () => {
     try {
@@ -65,6 +68,8 @@ function PrivateComputer({ computer, onClose }: { computer: Computer; onClose: (
     }
   }, [computer.id]);
   useEffect(() => void loadTarget(), [loadTarget]);
+  // Ready by the time the password is typed.
+  useEffect(() => void loadGuacamole().catch(() => {}), []);
 
   const open = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,6 +100,7 @@ function PrivateComputer({ computer, onClose }: { computer: Computer; onClose: (
   const handleEnd = ({ code, reason }: SessionEnd) => {
     // Giving the screen back ends the session too; switchToNormal goes on from there.
     if (switchingRef.current) return;
+    setConnected(false);
     if (reason === null) {
       onClose();
       return;
@@ -115,7 +121,8 @@ function PrivateComputer({ computer, onClose }: { computer: Computer; onClose: (
       addNotification({ type: 'error', title: 'Ekran geri verilemedi', message: messageOf(e) });
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, SCREEN_BACK_MS));
+    // With the video already coming, the normal mode's window waits for the screen itself.
+    if (!handOver()) await new Promise((resolve) => setTimeout(resolve, SCREEN_BACK_MS));
     onClose();
     await openComputer(computer);
   };
@@ -125,6 +132,9 @@ function PrivateComputer({ computer, onClose }: { computer: Computer; onClose: (
       <PrivateScreen
         name={computer.name}
         ticket={ticket}
+        video={video}
+        videoLive={live}
+        onConnected={() => setConnected(true)}
         onEnd={handleEnd}
         onSwitchToNormal={() => void switchToNormal()}
         switching={switching}

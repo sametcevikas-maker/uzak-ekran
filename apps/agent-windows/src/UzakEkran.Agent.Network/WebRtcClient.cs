@@ -188,9 +188,11 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         ISessionRecorder? sessionRecorder = null,
         IAudioCapture? audioCapture = null,
         IAudioEncoder? audioEncoder = null,
-        AudioConfig? audioConfig = null)
+        AudioConfig? audioConfig = null,
+        Func<bool>? inRemoteDesktop = null)
     {
         _logger = logger;
+        _inRemoteDesktop = inRemoteDesktop ?? ConsoleReturn.InRemoteDesktop;
         _config = config.Value;
         _capturer = capturer;
         _inputInjector = inputInjector;
@@ -642,7 +644,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             // Repeat "Send to" offers made while no panel was connected.
             if (channel.label == "file") _fileTransfer?.PeerConnected();
             if (channel.label == FastMoveLabel) GreetOnMoveChannel(channel);
-            if (channel.label == InputLabel) SendScreenState(channel);
+            if (channel.label == InputLabel) _ = ReportScreenStateAsync(channel);
         };
         if (channel.label == "file" && channel.readyState == RTCDataChannelState.open)
         {
@@ -654,7 +656,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         }
         if (channel.label == InputLabel && channel.readyState == RTCDataChannelState.open)
         {
-            SendScreenState(channel);
+            _ = ReportScreenStateAsync(channel);
         }
 
         // Handle messages (both text and binary via the same delegate)
@@ -723,19 +725,49 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     /// <summary>False while the capturer sends a stand-in for a screen Windows does not show it.</summary>
     private volatile bool _screenAvailable = true;
 
+    private readonly Func<bool> _inRemoteDesktop;
+    private readonly SemaphoreSlim _screenStateChanged = new(0, 1);
+    private RTCDataChannel? _screenStateChannel;
+    private const int ScreenStateIntervalMs = 500;
+
     /// <summary>
     /// Tells the panel whether the picture is the screen, so that it can say "locked" in words
-    /// instead of showing the stand-in. A panel that does not know the message ignores it.
+    /// instead of showing the stand-in, and whether Remote Desktop shows this Windows session:
+    /// then this picture is also the private mode's, which takes it from here because it is
+    /// smoother (docs/adr/007). Told once and at every change. A panel that does not know the
+    /// message, or its last byte, ignores it.
     /// </summary>
-    private void SendScreenState(RTCDataChannel channel)
+    private async Task ReportScreenStateAsync(RTCDataChannel channel)
     {
+        if (Interlocked.Exchange(ref _screenStateChannel, channel) == channel)
+        {
+            return; // reported to already
+        }
         try
         {
-            channel.send(new[] { (byte)DataChannelMessageType.ScreenState, _screenAvailable ? (byte)1 : (byte)0 });
+            byte[]? told = null;
+            while (channel.readyState == RTCDataChannelState.open && _screenStateChannel == channel)
+            {
+                var remote = _inRemoteDesktop();
+                _capturer.PointerDrawnByViewer = remote; // the private mode's window does
+                var state = new[]
+                {
+                    (byte)DataChannelMessageType.ScreenState,
+                    _screenAvailable ? (byte)1 : (byte)0,
+                    remote ? (byte)1 : (byte)0,
+                };
+                if (told == null || !state.AsSpan().SequenceEqual(told))
+                {
+                    channel.send(state);
+                    told = state;
+                    _logger.LogInformation("Told the panel: screen available {Available}, shown in Remote Desktop {Remote}", state[1] == 1, remote);
+                }
+                await _screenStateChanged.WaitAsync(ScreenStateIntervalMs, _cts.Token);
+            }
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Could not send the screen state");
+            _logger.LogDebug(ex, "Stopped reporting the screen state");
         }
     }
 
@@ -1875,10 +1907,7 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         if (_screenAvailable == frame.IsPlaceholder)
         {
             _screenAvailable = !frame.IsPlaceholder;
-            if (_dataChannels.TryGetValue(InputLabel, out var input) && input.readyState == RTCDataChannelState.open)
-            {
-                SendScreenState(input);
-            }
+            if (_screenStateChanged.CurrentCount == 0) _screenStateChanged.Release();
         }
 
         // Frames are sent by CapturerVideoSource. Remember where the captured monitor is,
@@ -2161,7 +2190,10 @@ public enum DataChannelMessageType : byte
     // Mesh VPN messages
     MeshVpnControl = 0x30,
 
-    /// <summary>Agent to panel, on "input": one byte, 0 while Windows does not let the screen be captured.</summary>
+    /// <summary>
+    /// Agent to panel, on "input": a byte, 0 while Windows does not let the screen be captured;
+    /// then a byte, 1 while Remote Desktop shows this Windows session (the private mode).
+    /// </summary>
     ScreenState = 0x31,
 }
 

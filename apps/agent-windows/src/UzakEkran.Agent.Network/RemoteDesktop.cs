@@ -135,13 +135,30 @@ public static class ConsoleReturn
             : "the agent's Windows session is not open in Remote Desktop";
     }
 
+    private static readonly Lazy<int> Session = new(() => Process.GetCurrentProcess().SessionId);
+
+    private static string? RefusalNow() =>
+        Refusal(Query(Session.Value, WtsConnectState, 4), Query(Session.Value, WtsClientProtocolType, 2));
+
+    /// <summary>Whether Remote Desktop shows the session this agent runs in, so its own screen is locked.</summary>
+    public static bool InRemoteDesktop()
+    {
+        try
+        {
+            return RefusalNow() is null;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Moves the session this agent runs in to the computer's own screen.</summary>
     public static async Task<DesktopReleaseResult> RunAsync()
     {
         try
         {
-            var session = Process.GetCurrentProcess().SessionId;
-            var refusal = Refusal(Query(session, WtsConnectState, 4), Query(session, WtsClientProtocolType, 2));
+            var refusal = RefusalNow();
             if (refusal != null)
             {
                 return new DesktopReleaseResult(false, refusal);
@@ -151,7 +168,7 @@ public static class ConsoleReturn
             using var tscon = Process.Start(new ProcessStartInfo
             {
                 FileName = Path.Combine(Environment.SystemDirectory, "tscon.exe"),
-                ArgumentList = { session.ToString(), "/dest:console" },
+                ArgumentList = { Session.Value.ToString(), "/dest:console" },
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardError = true,

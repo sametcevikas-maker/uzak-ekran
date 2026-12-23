@@ -25,6 +25,11 @@ public interface ICapturer : IDisposable
     bool Watched { get => true; set { } }
 
     /// <summary>
+    /// The viewer draws the mouse pointer: leave it out of the frames, whatever the settings say.
+    /// </summary>
+    bool PointerDrawnByViewer { get => false; set { } }
+
+    /// <summary>
     /// Starts screen capture.
     /// </summary>
     /// <param name="windowHandle">Window handle to capture.</param>

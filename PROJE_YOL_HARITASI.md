@@ -65,8 +65,9 @@
   oturumunu yalnız panelde açar ve giriş ekranındaki bilgisayara da bağlanır. Windows Uzak
   Masaüstü'nü `guacd` üzerinden kullanır ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md)).
   Gerçek Windows'ta Microsoft hesabının parolasıyla giriş ve `tscon` ile ekranın geri verilmesi
-  çalıştı; paneldeki "Normal bağlantıya geç" ve giriş ekranından bağlanma sahada henüz denenmedi.
-  Video normal moddaki kadar akıcı değildir. Windows Home'da çalışmaz.
+  çalıştı, paneldeki "Normal bağlantıya geç" de. Görüntüyü, ajan varsa normal modun videosu
+  gösterir; bu konteynerde denendi, sahada henüz denenmedi. Giriş ekranından bağlanma da sahada
+  denenmedi. Windows Home'da çalışmaz.
 
 ### Durum işaretleri
 
