@@ -12,9 +12,8 @@ namespace UzakEkran.Agent.Encode.Tests;
 /// <summary>
 /// Encodes with the real libvpx (vpxmd.dll) and decodes the result again. libvpx ships for Windows
 /// only, so on other systems these tests return without checking anything; CI runs them on Windows.
-/// They run alone (<see cref="RealTimeCollection"/>): the bitrate test feeds frames at a real 30 fps
-/// and libvpx sizes frames by wall-clock time, so other test classes encoding at the same time
-/// (H.264 round trips) skewed its sizes on the CI runner (1.19x where 1.2x is required).
+/// They run alone (<see cref="RealTimeCollection"/>), so that their load cannot skew the tests that
+/// measure time.
 /// </summary>
 [Collection(RealTimeCollection.Name)]
 public class SoftwareVp8EncoderTests
@@ -273,14 +272,12 @@ public class SoftwareVp8EncoderTests
     /// <summary>
     /// The adaptive bitrate controller only helps if the encoder obeys a new bitrate while
     /// it runs: frames must shrink after a cut and grow after a raise, without a keyframe.
-    /// Frames are fed at a real 30 fps: the encoder takes frame times from the wall clock,
-    /// so frames fed as fast as possible would shrink the budget per frame and the encoder
-    /// would sit at its coarsest quantizer at both bitrates.
+    /// The frame times are an exact 30 fps and not the wall clock: libvpx spends less when
+    /// frames come unevenly. With wall-clock times some CI runs grew only 1.12-1.18x after the
+    /// raise; with libvpx 1.14 on Linux, frames up to 100 ms late gave 1.13x and even ones 1.95x.
     /// The thresholds check the direction of the change, not that the encoder reaches the
-    /// new bitrate: on the Windows CI runner (720p, 45 frames a part) the frames shrank only
-    /// to about half after a cut from 4000 to 500 kbps (about 2.2 Mbps instead of 0.5) and
-    /// grew 1.4x after the raise. If UpdateBitrate had no effect, both ratios would be
-    /// about 1.0. Making the encoder follow a cut faster is a known open issue (roadmap).
+    /// new bitrate: the grain cannot be coded in less than about 9 KB a frame (2.2 Mbps). If
+    /// UpdateBitrate had no effect, both ratios would be about 1.0.
     /// </summary>
     [Fact]
     public void BitrateChange_ActuallyChangesOutputSize()
@@ -292,22 +289,20 @@ public class SoftwareVp8EncoderTests
         const int settle = 45;   // rate control needs time after a change; measure the last 1.5 s
 
         var log = new WarningLog();
-        using var encoder = new SoftwareVp8Encoder(log);
+        var sent = 0;
+        using var encoder = new SoftwareVp8Encoder(log, () => sent * 1000L / 30);
         Assert.True(encoder.Initialize(w, h, 30, 4000, 300), "libvpx could not be initialized");
         var content = new GrainyDesktop(w, h);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        var sent = 0;
 
-        var high = EncodePart(encoder, content, clock, ref sent, frames, settle, out _);
+        var high = EncodePart(encoder, content, ref sent, frames, settle, out _);
 
         encoder.UpdateBitrate(500);
-        var low = EncodePart(encoder, content, clock, ref sent, frames, settle, out var keyframesAfterCut);
+        var low = EncodePart(encoder, content, ref sent, frames, settle, out var keyframesAfterCut);
 
         // Going up takes libvpx longer than going down: its buffer model is empty after the
-        // cut and it spends conservatively until it refills. In 3 s on a loaded CI runner
-        // the frames grew only 1.12x (22 Dec), so the raise gets 5 s and the last 2 s count.
+        // cut and it spends conservatively until it refills (about 3 s).
         encoder.UpdateBitrate(4000);
-        var highAgain = EncodePart(encoder, content, clock, ref sent, 150, 90, out _);
+        var highAgain = EncodePart(encoder, content, ref sent, 150, 90, out _);
 
         static string Kbps(double bytesPerFrame) => $"{bytesPerFrame * 8 * 30 / 1000:F0} kbps";
         var summary = $"4000 kbps: {high:F0} B/frame (~{Kbps(high)}), " +
@@ -324,22 +319,18 @@ public class SoftwareVp8EncoderTests
     }
 
     /// <summary>
-    /// Encodes <paramref name="count"/> frames at 30 fps and returns the average size of
+    /// Encodes <paramref name="count"/> frames and returns the average size of
     /// those after the first <paramref name="settle"/>; counts keyframes among the first ten.
     /// </summary>
-    private static double EncodePart(SoftwareVp8Encoder encoder, GrainyDesktop content, System.Diagnostics.Stopwatch clock,
-        ref int sent, int count, int settle, out int earlyKeyframes)
+    private static double EncodePart(SoftwareVp8Encoder encoder, GrainyDesktop content, ref int sent,
+        int count, int settle, out int earlyKeyframes)
     {
         long bytes = 0;
         earlyKeyframes = 0;
         for (var i = 0; i < count; i++)
         {
             var frame = content.Next();
-            var due = TimeSpan.FromMilliseconds(sent * 1000.0 / 30);
-            var wait = due - clock.Elapsed;
-            if (wait > TimeSpan.Zero) Thread.Sleep(wait);
             sent++;
-
             var encoded = encoder.EncodeFrame(frame);
             Assert.NotNull(encoded);
             if (i < 10 && encoded!.IsKeyFrame) earlyKeyframes++;
