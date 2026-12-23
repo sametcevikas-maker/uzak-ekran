@@ -197,6 +197,23 @@ public class CapturerVideoSourceTests
     }
 
     [Fact]
+    public async Task TheCapturerKnowsWhetherSomeoneIsWatching()
+    {
+        var capturer = new FakeCapturer();
+        var source = await StartedSource(capturer, new FakeEncoder());
+        Assert.False(capturer.Watched);
+
+        source.SetPeerConnected(true);
+        Assert.True(capturer.Watched);
+        source.SetPeerConnected(false);
+        Assert.False(capturer.Watched);
+
+        source.SetPeerConnected(true);
+        source.Dispose(); // the session ended without another state change
+        Assert.False(capturer.Watched);
+    }
+
+    [Fact]
     public async Task SlowEncoder_DoesNotHoldUpTheCaptureLoop()
     {
         // Field (Celeron J4125): the capture loop ran the encoder for every frame, so capture
@@ -304,6 +321,7 @@ public class CapturerVideoSourceTests
     {
         public event Action<CapturedFrame>? FrameCaptured;
         public bool IsCapturing => true;
+        public bool Watched { get; set; }
         public void Raise(CapturedFrame frame) => FrameCaptured?.Invoke(frame);
         public Task<bool> StartAsync(IntPtr windowHandle = default, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public Task StopAsync() => Task.CompletedTask;

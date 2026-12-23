@@ -404,10 +404,12 @@ Bilgisayar kartındaki **Özel bağlan**, Windows'un kendi Uzak Masaüstü'nü p
 
 **Oturumu bitirmek:**
 
-- **✕ (Bitir)**: programlar açık, bilgisayar kilitli kalır. Yeniden özel bağlanınca kaldığınız yerden sürer.
+**✕** bilgisayarın nasıl kalacağını sorar:
+
+- **Kilitli bırak**: programlar açık, bilgisayar kilitli kalır. Yeniden özel bağlanınca kaldığınız yerden sürer.
 - **Normal bağlantıya geç**: oturumu bilgisayarın kendi ekranına geri verir ve normal bağlantıyı açar.
-  Ekran o anda **kilitsiz** açılır; başında biri varsa görür. Panel önce sorar.
-- Bitirdikten sonra normal **Bağlan** görüntü alamaz (test deseni gösterir): ya özel bağlanıp "Normal
+  Ekran o anda **kilitsiz** açılır; başında biri varsa görür. Üstteki aynı adlı düğme de bunu yapar.
+- Kilitli bıraktıktan sonra normal **Bağlan** ekranı gösteremez ve "Bilgisayarın ekranı kilitli" der: ya özel bağlanıp "Normal
   bağlantıya geç"i seçin ya da bilgisayarın başında oturum açın.
 
 `Ctrl+V` bu cihazdaki metni karşı bilgisayara yapıştırır. Karşıda kopyalanan metin üstteki pano
@@ -591,7 +593,7 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 | `Bu bilgisayar panelden silinmiş` | Panelden silinen bilgisayar engellenir | Panelde **Cihaz Kaydı** > **Engeli kaldır** |
 | Özel mod: `Windows girişi reddetti` / `bağlantıyı kabul etmedi` | PIN yazıldı, parola yanlış ya da hesap yalnız Windows Hello'ya izin veriyor | Hesabın parolasını yazın; [Özel Mod](#6-özel-mod-karşı-ekran-kilitli) 3. adım |
 | Özel mod: `Bilgisayara ulaşılamıyor` | Kapalı, uykuda ya da giriş ekranında Tailscale bağlı değil | [Özel Mod](#6-özel-mod-karşı-ekran-kilitli) 4. adım; adres değiştiyse pencerede elle yazın |
-| Özel moddan sonra normal bağlantıda test deseni | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |
+| Normal bağlantıda `Bilgisayarın ekranı kilitli` | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
 | `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |
 | Ses gelmiyor | Tarayıcı otomatik oynatmayı engelledi, ajan RDP oturumunda ya da çıkış aygıtı yok | Görüntüye bir kez tıklayın; ajan logunda `Audio: capture` satırlarına bakın; RDP yerine konsol oturumu kullanın |

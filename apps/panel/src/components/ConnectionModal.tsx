@@ -21,7 +21,7 @@ import { useTouchControl, type TouchMode } from '@/hooks/useTouchControl';
 import { useVisibleArea } from '@/hooks/useVisibleArea';
 import { SoftKeyboard, type SoftKeyboardHandle } from './SoftKeyboard';
 import { TouchBar } from './TouchBar';
-import { ChevronDown, X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity } from 'lucide-react';
+import { ChevronDown, X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity, Lock } from 'lucide-react';
 
 interface ConnectionModalProps {
   // Controlled by store
@@ -37,6 +37,7 @@ export function ConnectionModal() {
     setTouchMode,
     touchHintSeen,
     setTouchHintSeen,
+    setPrivateComputerId,
   } = useAppStore();
   const { peerConnections, dataChannels, connections, disconnect, sendInput, requestScreenshot, toggleFullscreen, setQuality } = useWebRTC();
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -108,11 +109,10 @@ export function ConnectionModal() {
     const audio = audioRef.current;
     return () => {
       pc.removeEventListener('track', handleTrack);
+      // The tracks belong to the session, which may go on without this window. Stopping one is
+      // final: the window would show nothing but black when it is opened again.
       for (const element of [video, audio]) {
-        if (element?.srcObject) {
-          (element.srcObject as MediaStream).getTracks().forEach((t) => t.stop());
-          element.srcObject = null;
-        }
+        if (element) element.srcObject = null;
       }
     };
   }, [pc, playAudio]);
@@ -639,6 +639,13 @@ export function ConnectionModal() {
               )}
             </div>
           </div>
+        ) : connection.screenAvailable === false ? (
+          <LockedScreen
+            onPrivate={() => {
+              handleClose();
+              setPrivateComputerId(selectedComputerId);
+            }}
+          />
         ) : null}
 
       </div>
@@ -698,6 +705,47 @@ export function ConnectionModal() {
           {audioEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
         </button>
       </div>}
+    </div>
+  );
+}
+
+/** After a private session ends, or a permission prompt closes, the screen is back within this time. */
+const SCREEN_BACK_MS = 5000;
+
+/** Covers the stand-in picture the agent sends while Windows keeps the screen to itself. */
+function LockedScreen({ onPrivate }: { onPrivate: () => void }) {
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), SCREEN_BACK_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return (
+    <div className="absolute inset-0 z-10 flex items-center justify-center bg-black p-6">
+      <div className="max-w-sm text-center text-white" role="status">
+        {waited ? (
+          <>
+            <Lock className="mx-auto mb-4 h-12 w-12" />
+            <p className="text-lg font-semibold">Bilgisayarın ekranı kilitli</p>
+            <p className="mt-2 text-sm text-white/80">
+              Windows kilitliyken ya da yönetici izni sorarken normal bağlantı ekranı gösteremez. Özel bağlanıp &quot;Normal
+              bağlantıya geç&quot; seçeneğiyle ekranı açabilirsiniz.
+            </p>
+            <button
+              type="button"
+              onClick={onPrivate}
+              className="mt-5 rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground touch-manipulation hover:bg-primary/90"
+            >
+              Özel bağlan
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="mx-auto mb-4 h-14 w-14 animate-spin rounded-full border-4 border-primary/30 border-t-primary" />
+            <p className="text-lg">Bilgisayarın ekranı bekleniyor...</p>
+          </>
+        )}
+      </div>
     </div>
   );
 }

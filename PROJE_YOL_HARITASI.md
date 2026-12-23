@@ -64,8 +64,9 @@
 - **Özel mod (23 Aralık):** panelde "Özel bağlan", bilgisayarın kendi ekranı kilitliyken Windows
   oturumunu yalnız panelde açar ve giriş ekranındaki bilgisayara da bağlanır. Windows Uzak
   Masaüstü'nü `guacd` üzerinden kullanır ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md)).
-  Konteynerde NLA'lı bir RDP sunucusuyla uçtan uca denendi; gerçek Windows'ta giriş, `tscon` ile
-  ekranın geri verilmesi ve giriş ekranından bağlanma henüz denenmedi. Windows Home'da çalışmaz.
+  Gerçek Windows'ta Microsoft hesabının parolasıyla giriş ve `tscon` ile ekranın geri verilmesi
+  çalıştı; paneldeki "Normal bağlantıya geç" ve giriş ekranından bağlanma sahada henüz denenmedi.
+  Video normal moddaki kadar akıcı değildir. Windows Home'da çalışmaz.
 
 ### Durum işaretleri
 
@@ -160,8 +161,8 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    control plane yeniden başlayınca ~40 Socket.IO bağlantısı açması (PR #19), farenin sol
    üst köşede kalması, sağ tıkın sol tık gitmesi, klavyenin çalışmaması ve SDP'de
    `nack pli`/`ccm fir` olmadığı için kayıptan sonra 3-10 sn donma (PR #20).
-   Ekran kilitliyken ve UAC penceresi açıkken izleyici gerçek ekran yerine test desenini
-   görür; kilit açılınca ajan gerçek ekrana kendisi döner. Kilit ekranını göstermek için
+   Ekran kilitliyken ve UAC penceresi açıkken normal bağlantı ekranı gösteremez, panel bunu
+   yazar; kilit açılınca ajan gerçek ekrana kendisi döner. Kilit ekranını göstermek için
    ajanın SYSTEM servisi olarak çalışması gerekir; kilitli bilgisayara özel modla (ADR-007)
    bağlanılabilir.
 2. **Mesh VPN: güvenlik varsayılanları ve saha testinde kalan bulgular.** İki PC arası saha

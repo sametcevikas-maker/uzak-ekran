@@ -642,6 +642,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             // Repeat "Send to" offers made while no panel was connected.
             if (channel.label == "file") _fileTransfer?.PeerConnected();
             if (channel.label == FastMoveLabel) GreetOnMoveChannel(channel);
+            if (channel.label == InputLabel) SendScreenState(channel);
         };
         if (channel.label == "file" && channel.readyState == RTCDataChannelState.open)
         {
@@ -650,6 +651,10 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         if (channel.label == FastMoveLabel && channel.readyState == RTCDataChannelState.open)
         {
             GreetOnMoveChannel(channel);
+        }
+        if (channel.label == InputLabel && channel.readyState == RTCDataChannelState.open)
+        {
+            SendScreenState(channel);
         }
 
         // Handle messages (both text and binary via the same delegate)
@@ -712,6 +717,27 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     /// </summary>
     private const string FastMoveLabel = "input-move";
     private readonly MoveSequence _moveSequence = new();
+
+    private const string InputLabel = "input";
+
+    /// <summary>False while the capturer sends a stand-in for a screen Windows does not show it.</summary>
+    private volatile bool _screenAvailable = true;
+
+    /// <summary>
+    /// Tells the panel whether the picture is the screen, so that it can say "locked" in words
+    /// instead of showing the stand-in. A panel that does not know the message ignores it.
+    /// </summary>
+    private void SendScreenState(RTCDataChannel channel)
+    {
+        try
+        {
+            channel.send(new[] { (byte)DataChannelMessageType.ScreenState, _screenAvailable ? (byte)1 : (byte)0 });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not send the screen state");
+        }
+    }
 
     private void GreetOnMoveChannel(RTCDataChannel channel)
     {
@@ -1846,6 +1872,15 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
             Volatile.Write(ref _lastCapturedFrame, frame);
         }
 
+        if (_screenAvailable == frame.IsPlaceholder)
+        {
+            _screenAvailable = !frame.IsPlaceholder;
+            if (_dataChannels.TryGetValue(InputLabel, out var input) && input.readyState == RTCDataChannelState.open)
+            {
+                SendScreenState(input);
+            }
+        }
+
         // Frames are sent by CapturerVideoSource. Remember where the captured monitor is,
         // so remote mouse positions (frame pixels) can be put on the desktop.
         var current = _inputGeometry;
@@ -2125,6 +2160,9 @@ public enum DataChannelMessageType : byte
 
     // Mesh VPN messages
     MeshVpnControl = 0x30,
+
+    /// <summary>Agent to panel, on "input": one byte, 0 while Windows does not let the screen be captured.</summary>
+    ScreenState = 0x31,
 }
 
 /// <summary>
@@ -2410,6 +2448,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
         if (_disposed) return;
 
         _peerConnected = connected;
+        _capturer.Watched = connected;
         if (connected)
         {
             _keyframeRequested = true;
@@ -2496,6 +2535,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
         _disposed = true;
         _started = false;
         _capturer.FrameCaptured -= OnCapturerFrameCaptured;
+        if (_peerConnected) _capturer.Watched = false;
         _encodeSignal.Set();
         if (Thread.CurrentThread != _encodeThread && _encodeThread.Join(TimeSpan.FromSeconds(2)))
         {

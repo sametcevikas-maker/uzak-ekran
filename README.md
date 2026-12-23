@@ -266,7 +266,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] VPN Subnet Router / Exit Node
 - [ ] SSH/K8s Integration
 - [ ] Device Posture / Audit Log (yalnızca modeller)
-- [x] Özel mod: karşı ekran kilitliyken yalnız panelden görülen Windows oturumu, giriş ekranındaki bilgisayara da bağlanır; Windows Uzak Masaüstü + guacd ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md), 23 Ara; gerçek Windows'ta saha denemesi bekliyor, Windows Home'da yok)
+- [x] Özel mod: karşı ekran kilitliyken yalnız panelden görülen Windows oturumu, giriş ekranındaki bilgisayara da bağlanır; Windows Uzak Masaüstü + guacd ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md), 23 Ara; gerçek Windows'ta çalıştı, Windows Home'da yok)
 
 ### 🧱 Faz 6: Otomatik Güncelleme (plan: Hafta 23-25)
 - [ ] Code Signing Infrastructure (cosign/sigstore)

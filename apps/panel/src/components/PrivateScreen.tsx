@@ -61,7 +61,8 @@ export function PrivateScreen({ name, ticket, onEnd, onSwitchToNormal, switching
   const [fullscreen, setFullscreen] = useState(false);
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [remoteText, setRemoteText] = useState('');
-  const [confirmSwitch, setConfirmSwitch] = useState(false);
+  /** Asked before leaving: "end" also offers to leave the computer locked. */
+  const [leaving, setLeaving] = useState<'end' | 'switch' | null>(null);
 
   const onEndRef = useRef(onEnd);
   onEndRef.current = onEnd;
@@ -225,6 +226,8 @@ export function PrivateScreen({ name, ticket, onEnd, onSwitchToNormal, switching
     if (sessionRef.current) sessionRef.current.muted = !muted;
   };
   const end = () => sessionRef.current?.close() ?? onEnd({ code: 0, reason: null });
+  // Before the desktop is there, there is nothing to give back.
+  const askEnd = () => (connected ? setLeaving('end') : end());
   const signInKeys = () => sessionRef.current?.keys(shortcut(Keysym.ControlLeft, Keysym.AltLeft, Keysym.Delete));
   const startMenu = () => sessionRef.current?.keys(shortcut(Keysym.MetaLeft));
 
@@ -272,15 +275,15 @@ export function PrivateScreen({ name, ticket, onEnd, onSwitchToNormal, switching
           actions={[
             { label: 'Ctrl + Alt + Del gönder', icon: KeyboardIcon, onSelect: signInKeys },
             { label: 'Pano', icon: Clipboard, onSelect: () => setClipboardOpen(true) },
-            { label: 'Normal bağlantıya geç', icon: LockOpen, onSelect: () => setConfirmSwitch(true) },
+            { label: 'Normal bağlantıya geç', icon: LockOpen, onSelect: () => setLeaving('switch') },
           ]}
           onHide={() => setBarHidden(true)}
-          onClose={end}
+          onClose={askEnd}
         />
       ) : (
         <div className="z-10 flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-card px-2">
           <div className="flex min-w-0 items-center gap-2">
-            <button type="button" onClick={end} className={barButton} aria-label="Özel oturumu bitir" title="Bitir; bilgisayar kilitli kalır">
+            <button type="button" onClick={askEnd} className={barButton} aria-label="Özel oturumu bitir" title="Özel oturumu bitir">
               <X className="h-5 w-5" />
             </button>
             <span className="truncate font-semibold">{name}</span>
@@ -320,7 +323,7 @@ export function PrivateScreen({ name, ticket, onEnd, onSwitchToNormal, switching
             >
               {fullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
             </button>
-            <button type="button" onClick={() => setConfirmSwitch(true)} className={barButton} disabled={!connected}>
+            <button type="button" onClick={() => setLeaving('switch')} className={barButton} disabled={!connected}>
               <LockOpen className="h-4 w-4" />
               Normal bağlantıya geç
             </button>
@@ -393,27 +396,41 @@ export function PrivateScreen({ name, ticket, onEnd, onSwitchToNormal, switching
         />
       )}
 
-      {confirmSwitch && !switching && (
+      {leaving && !switching && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60 p-4">
-          <div role="alertdialog" aria-labelledby="switch-title" className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-xl">
-            <h3 id="switch-title" className="text-lg font-semibold">Normal bağlantıya geçilsin mi?</h3>
+          <div role="alertdialog" aria-labelledby="leave-title" className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-xl">
+            <h3 id="leave-title" className="text-lg font-semibold">
+              {leaving === 'end' ? 'Bilgisayar nasıl kalsın?' : 'Normal bağlantıya geçilsin mi?'}
+            </h3>
+            {leaving === 'end' && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                <strong className="text-foreground">Kilitli</strong> kalırsa normal bağlantı ekranını gösteremez; yeniden özel
+                bağlanmanız ya da başında kilidi açmanız gerekir.
+              </p>
+            )}
             <p className="mt-2 text-sm text-muted-foreground">
-              Bilgisayarın kendi ekranı <strong className="text-foreground">kilitsiz</strong> açılır. Başında biri varsa ekranı görür ve
-              bilgisayarı kullanabilir.
+              {leaving === 'end' ? 'Normal bağlantıya geçerseniz bilgisayarın' : 'Bilgisayarın'} kendi ekranı{' '}
+              <strong className="text-foreground">kilitsiz</strong> açılır. Başında biri varsa ekranı görür ve bilgisayarı
+              kullanabilir.
             </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setConfirmSwitch(false)} className="rounded-lg border border-border px-4 py-2 text-sm hover:bg-accent">
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setLeaving(null)} className="rounded-lg border border-border px-4 py-2 text-sm hover:bg-accent">
                 Vazgeç
               </button>
+              {leaving === 'end' && (
+                <button type="button" onClick={end} className="rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-accent">
+                  Kilitli bırak
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
-                  setConfirmSwitch(false);
+                  setLeaving(null);
                   onSwitchToNormal();
                 }}
                 className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
               >
-                Ekranı aç ve geç
+                {leaving === 'end' ? 'Normal bağlantıya geç' : 'Ekranı aç ve geç'}
               </button>
             </div>
           </div>

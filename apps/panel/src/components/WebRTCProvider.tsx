@@ -561,6 +561,9 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     ClipboardRequest = 0x23,
     ClipboardSync = 0x24,
     ClipboardChunk = 0x25,
+
+    // From the agent: whether the picture is the screen, or Windows does not show it now
+    ScreenState = 0x31,
   }
 
   const handleDataChannelMessage = (computerId: string, label: string, data: any) => {
@@ -585,6 +588,10 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
     switch (label) {
       case 'input':
+        if (msgType === DataChannelMessageType.ScreenState && buffer.byteLength > 1) {
+          updateConnection(computerId, { screenAvailable: view.getUint8(1) !== 0 });
+          break;
+        }
         // Handle input acknowledgment or response
         console.log(`Input response from ${computerId}:`, msgType);
         break;
@@ -1013,6 +1020,9 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
     // An unfinished earlier attempt is replaced, not left running next to the new one.
     closeSession(computerId);
+    // How the previous session ended is history: the window opens now, and closes itself when
+    // it finds "disconnected" here.
+    updateConnection(computerId, { status: 'connecting', reconnecting: false, error: undefined, screenAvailable: undefined });
     await createPeerConnection(computerId, signalingUrl, authToken);
   };
 

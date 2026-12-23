@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -172,6 +173,58 @@ public class SignalingReconnectTests
         }
     }
 
+    /// <summary>
+    /// Field (23 Dec 2026): after a private session was closed Windows stayed locked, and the
+    /// normal mode showed a colour pattern without a word about why.
+    /// </summary>
+    [Fact]
+    public async Task AScreenWindowsDoesNotShow_IsReportedToThePanel()
+    {
+        using var server = new SignalingServer();
+        var capturer = new FakeCapturer();
+        var client = CreateClient(capturer: capturer);
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            await connection.ReceiveAsync("join");
+            capturer.Raise(placeholder: true);
+
+            using var panel = CreatePanel();
+            var states = Channel.CreateUnbounded<byte[]>();
+            void Listen(RTCDataChannel channel)
+            {
+                if (channel.label == "input") channel.onmessage += (_, _, data) => states.Writer.TryWrite(data);
+            }
+            panel.ondatachannel += Listen;
+            Listen(await panel.createDataChannel("input"));
+
+            var offer = panel.createOffer();
+            await panel.setLocalDescription(offer);
+            await connection.SendAsync(JsonSerializer.Serialize(new { type = "offer", peerId = "user:a:1", payload = new { type = "offer", offer.sdp } }));
+            var answer = await connection.ReceiveAsync("answer");
+            Assert.Equal(SetDescriptionResultEnum.OK, panel.setRemoteDescription(new RTCSessionDescriptionInit
+            {
+                type = RTCSdpType.answer,
+                sdp = answer.GetProperty("payload").GetProperty("sdp").GetString(),
+            }));
+
+            using var cts = new CancellationTokenSource(Timeout);
+            Assert.Equal(new byte[] { 0x31, 0 }, await states.Reader.ReadAsync(cts.Token));
+
+            capturer.Raise(placeholder: false);
+            byte[] state;
+            do state = await states.Reader.ReadAsync(cts.Token); while (state[1] == 0); // told once per channel
+            Assert.Equal(new byte[] { 0x31, 1 }, state);
+            Assert.True(capturer.Watched);
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
     /// <summary>A connection that offers what the panel does: video first, then audio.</summary>
     private static RTCPeerConnection CreatePanel()
     {
@@ -194,7 +247,7 @@ public class SignalingReconnectTests
         Assert.Contains("a=candidate:", firstSection);
     }
 
-    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null)
+    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null, ICapturer? capturer = null)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var agent = new AgentConfig
@@ -208,7 +261,7 @@ public class SignalingReconnectTests
         return new WebRtcClient(
             logger ?? NullLogger<WebRtcClient>.Instance,
             Options.Create(new NetworkConfig { StunServers = string.Empty }),
-            new NoCapture(),
+            capturer ?? new FakeCapturer(),
             DispatchProxy.Create<IInputInjection, NoInput>(),
             new HttpClient(),
             authClient: auth);
@@ -367,10 +420,20 @@ public class SignalingReconnectTests
         }
     }
 
-    private sealed class NoCapture : ICapturer
+    /// <summary>Captures nothing but the frames a test raises.</summary>
+    private sealed class FakeCapturer : ICapturer
     {
-        public event Action<CapturedFrame>? FrameCaptured { add { } remove { } }
+        public event Action<CapturedFrame>? FrameCaptured;
         public bool IsCapturing => false;
+        public bool Watched { get; set; }
+        public void Raise(bool placeholder) => FrameCaptured?.Invoke(new CapturedFrame
+        {
+            Width = 64,
+            Height = 48,
+            PixelData = new byte[64 * 48 * 4],
+            Timestamp = DateTime.UtcNow,
+            IsPlaceholder = placeholder,
+        });
         public Task<bool> StartAsync(IntPtr windowHandle = default, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public Task StopAsync() => Task.CompletedTask;
         public void Dispose() { }
