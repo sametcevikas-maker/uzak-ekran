@@ -254,10 +254,10 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
       )}
 
       {/* Action Buttons */}
-      <div className="flex items-center gap-2 pt-3 border-t border-border">
+      <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-border">
         <button
           onClick={(e) => { e.stopPropagation(); onConnect(); }}
-          className={`flex-1 py-2 px-3 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 ${
+          className={`flex-1 whitespace-nowrap py-2 px-3 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 ${
             connected
               ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
               : computer.online
@@ -288,7 +288,7 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
         {computer.os.toLowerCase() === 'windows' && (
           <button
             onClick={(e) => { e.stopPropagation(); onPrivateConnect(); }}
-            className="py-2 px-3 rounded-lg border border-border font-medium transition-colors flex items-center justify-center gap-2 hover:bg-accent"
+            className="flex-1 whitespace-nowrap py-2 px-3 rounded-lg border border-border font-medium transition-colors flex items-center justify-center gap-2 hover:bg-accent"
             title="Bilgisayarın kendi ekranı kilitli kalır, yalnız siz görür ve kullanırsınız. Windows giriş ekranındayken de bağlanır."
           >
             <Lock className="w-4 h-4" />
