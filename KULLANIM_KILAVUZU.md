@@ -471,6 +471,10 @@ kapatın:
 }
 ```
 
+Telefon ve tabletten açılan panel bunu istemez (logda `Zero playout delay: not offered`): dalgalı
+Wi-Fi ya da mobil hatta geç gelen kareler takılma gibi görünürdü. Tarayıcı orada kareleri hattın
+dalgalanması kadar bekletip düzgün aralıkla gösterir; imleci panel kendisi çizdiği için gecikmez.
+
 ### 4. TURN Sunucusu ile NAT Traversal
 
 Korporat ağlarda/NAT arkasında doğrudan P2P bağlantı kurulamıyorsa:

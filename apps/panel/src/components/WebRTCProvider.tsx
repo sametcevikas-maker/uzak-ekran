@@ -24,6 +24,8 @@ import {
 import { FileTransferEngine, fileSource, type TransferInfo } from '@/lib/filetransfer/engine';
 import { isFileProtocolMessage, type DirectoryListing } from '@/lib/filetransfer/protocol';
 import { parseUriList } from '@/lib/filetransfer/uriList';
+import { TOUCH_QUERY } from '@/hooks/useMediaQuery';
+import { withSmoothPlayback } from '@/lib/lowLatency';
 import { preferStereoOpus } from '@/lib/opusSdp';
 import { closeSocket, normalizeRemoteCandidate, offerActionOnSignalingConnect } from '@/lib/signaling';
 
@@ -285,7 +287,10 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         if (!socket.connected || !description) return;
         socket.emit('offer', {
           target: computerId,
-          payload: { type: description.type, sdp: description.sdp },
+          payload: {
+            type: description.type,
+            sdp: window.matchMedia?.(TOUCH_QUERY)?.matches ? withSmoothPlayback(description.sdp) : description.sdp,
+          },
         });
       } catch (error) {
         console.error('Could not send WebRTC offer to', computerId, error);

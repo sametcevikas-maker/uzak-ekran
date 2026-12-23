@@ -190,6 +190,29 @@ describe('WebRTCProvider signaling', () => {
     expect(status()).toBe('connecting');
   });
 
+  // Shown at once, the frames of a phone's uneven path stutter; the browser smooths them only if
+  // the agent does not ask it for a zero playout delay.
+  it.each([
+    ['a phone does not offer', true, 'v=0\r\n'],
+    ['a PC offers', false, 'v=0\r\na=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay\r\n'],
+  ])('%s the zero playout delay', async (_who, touch, sent) => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: touch && query === '(pointer: coarse)' })) as typeof matchMedia;
+    try {
+      renderProvider();
+      const { socket, pc } = await connect();
+      pc.createOffer.mockResolvedValue({
+        type: 'offer',
+        sdp: 'v=0\r\na=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay\r\n',
+      });
+      act(() => socket.serverUp());
+      await flush();
+      expect(offersSent(socket)[0].data.payload.sdp).toBe(sent);
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+
   it('does not offer again, or drop the session, when the control plane restarts', async () => {
     renderProvider();
     const { socket, pc } = await connect();

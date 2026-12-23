@@ -32,3 +32,20 @@ export function playWithoutBuffering(receiver: RTCRtpReceiver): boolean {
   }
   return set;
 }
+
+/** RTP header extension with which the agent asks for each frame to be shown at once. */
+const PLAYOUT_DELAY = 'http://www.webrtc.org/experiments/rtp-hdrext/playout-delay';
+
+/**
+ * Returns the offer without the playout-delay extension. The agent sets a delay of zero when a
+ * browser offers it, which is right for a mouse on a PC: the picture answers it sooner. On a
+ * phone's uneven Wi-Fi or mobile path every late packet is then seen as a stutter, and nothing is
+ * gained: the pointer a finger moves is drawn by the panel itself. Without the extension the
+ * browser holds frames for as long as the path is uneven, and no longer.
+ */
+export function withSmoothPlayback(sdp: string): string {
+  return sdp
+    .split('\n')
+    .filter((line) => !(line.startsWith('a=extmap:') && line.includes(PLAYOUT_DELAY)))
+    .join('\n');
+}
