@@ -31,6 +31,7 @@ import (
 	"uzek.local/control-plane/internal/auth"
 	"uzek.local/control-plane/internal/config"
 	"uzek.local/control-plane/internal/derp"
+	"uzek.local/control-plane/internal/desktop"
 	"uzek.local/control-plane/internal/mesh"
 	"uzek.local/control-plane/internal/node"
 	"uzek.local/control-plane/internal/policy"
@@ -1032,6 +1033,18 @@ func main() {
 	}
 	agents := newAgentConns()
 
+	// Private mode: Windows Remote Desktop in the panel (internal/desktop).
+	desktops := desktop.New(registry, desktop.Options{
+		GuacdAddr:      cfg.Desktop.GuacdAddr,
+		Security:       cfg.Desktop.Security,
+		KeyboardLayout: cfg.Desktop.KeyboardLayout,
+		SendToAgent: func(nodeID string, message []byte) bool {
+			ws := agents.get(nodeID)
+			return ws != nil && ws.WriteMessage(websocket.TextMessage, message) == nil
+		},
+		Log: log,
+	})
+
 	// A deleted node leaves the mesh and loses its signaling connection now,
 	// not when its token expires.
 	registry.SetOnDelete(func(id string) {
@@ -1387,6 +1400,10 @@ func main() {
 		}
 
 
+		if desktops.HandleAgentMessage(nodeID, msgType, msg) {
+			continue
+		}
+
 			// Forward to target via Socket.IO bridge AND legacy WS bridge
 			if target, ok := signalMsg["target"].(string); ok && target != "" {
 				log.Infow("Bridging message from legacy WS", "from", nodeID, "target", target, "type", msgType)
@@ -1481,6 +1498,8 @@ func main() {
 
 		admin.GET("/policy", policy.GetPolicyHandler(policyEngine))
 		admin.POST("/policy", policy.UpdatePolicyHandler(policyEngine, authMgr))
+
+		desktops.RegisterRoutes(admin, router.Group("/api/v1"))
 	}
 
 	// Serve WebRTC test page at /test-webrtc-auto.html (same-origin, no CORS issues)

@@ -326,3 +326,28 @@ func TestStoragePath(t *testing.T) {
 		t.Errorf("default storage path = %q %v, want empty", cfg.Storage.Path, err)
 	}
 }
+
+func TestDesktopFromEnv(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "none.yaml")
+	cfg, err := Load(missing)
+	if err != nil || cfg.Desktop != (DesktopConfig{}) {
+		t.Fatalf("the private mode must be off by default: %+v, %v", cfg, err)
+	}
+	t.Setenv("UZEK_GUACD_ADDR", "guacd:4822")
+	t.Setenv("UZEK_DESKTOP_SECURITY", "tls")
+	t.Setenv("UZEK_DESKTOP_KEYBOARD", "en-us-qwerty")
+	cfg, err = Load(missing)
+	want := DesktopConfig{GuacdAddr: "guacd:4822", Security: "tls", KeyboardLayout: "en-us-qwerty"}
+	if err != nil || cfg.Desktop != want {
+		t.Fatalf("got %+v, %v", cfg, err)
+	}
+	t.Setenv("UZEK_DESKTOP_SECURITY", "none")
+	if _, err := Load(missing); err == nil {
+		t.Error("an unknown security mode was accepted")
+	}
+	t.Setenv("UZEK_DESKTOP_SECURITY", "")
+	t.Setenv("UZEK_GUACD_ADDR", "guacd")
+	if _, err := Load(missing); err == nil {
+		t.Error("an address without a port was accepted")
+	}
+}
