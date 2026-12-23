@@ -130,6 +130,8 @@ internal sealed class Program
             {
                 options.LogToStandardErrorThreshold = LogLevel.Trace;
             });
+            // The log is read next to the control plane's, which has times.
+            builder.Logging.AddSimpleConsole(options => options.TimestampFormat = "yyyy-MM-dd HH:mm:ss.fff ");
             builder.Logging.AddEventLog(settings =>
             {
                 settings.SourceName = "UzakEkran Agent";

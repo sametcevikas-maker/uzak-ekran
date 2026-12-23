@@ -148,7 +148,8 @@ Paket (`UzakEkran-Agent-<sürüm>-win-x64.zip`, CI'da "uzakekran-agent-win-x64" 
   yetkiyle (mesh için) kullanıcının masaüstünde başlar; kapanırsa yeniden açılır. Ekran
   yakalama ve pano kullanıcı oturumu ister, bu yüzden Windows servisi (session 0) yerine
   bu yol kullanılır. Uzaktan bağlanılacak bilgisayarda oturum açık olmalıdır.
-- Log: `%ProgramData%\UzakEkran\Logs\ajan.log` (bir önceki açılışınki `ajan-onceki.log`).
+- Log: `%ProgramData%\UzakEkran\Logs\ajan.log` (bir önceki açılışınki `ajan-onceki.log`, daha
+  eskileri `ajan-onceki-2.log` ... `ajan-onceki-5.log`).
 - Güncelleme: yeni paketi açıp `.\kur.cmd` (ayarlar ve kimlik korunur).
   Durdurma / başlatma / kaldırma: `.\kur.cmd -Durdur`, `-Baslat`, `-Kaldir`
   (kurulu kopya `%ProgramFiles%\UzakEkran\kur.cmd`).
@@ -540,6 +541,7 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 | `WebSocket connection failed` | Sunucuya ulaşılamıyor | Control plane URL/port (8080), firewall, Tailscale IP |
 | `ICE connection failed` | NAT traversal başarısız | TURN sunucusu ekleyin, `relay` modu deneyin |
 | Cihaz panelde çevrim içi ama ekran gelmiyor, ~15 sn sonra kopuyor (ajan logunda `WebRTC connection state: failed`) | Panelin açıldığı PC ajana yalnız Tailscale ya da başka bir ağ üzerinden ulaşabiliyor (ör. aynı modemde ama istemci yalıtımlı ayrı Wi-Fi ağları) ve ajan yalnız varsayılan ağ arayüzünün adresini sunuyor | `IceIncludeAllInterfaces` açık olmalı (varsayılan `true`); bu ayardan önceki ajanı güncelleyin. Geçici çözüm: iki PC'yi aynı Wi-Fi'a bağlayın |
+| Bağlantı birkaç denemede de kurulamıyor (panel yol bulunamazsa 5 sn sonra kendisi yeniden dener, toplam 3 kez); ajan logunda `ICE failed` ya da `The panel gave up before a path was found` | Satırın devamı nedeni gösterir: `checks from the panel: none` ise panelin paketleri bu PC'ye hiç ulaşmadı; `refused` varsa ulaştı ama reddedildi; adresler var, `answers: none` ise ajanın cevapları panele dönmüyor | İki uç aynı Tailscale ağında mı, PC'nin güvenlik duvarı ajana izin veriyor mu bakın; gerekirse TURN ekleyin |
 | Cihaz panelde çevrim içi ama bağlantı "Bağlanıyor..."da kalıyor; ajan logunda isteğe dair hiçbir satır yok, daha önce `Signaling connection lost` ve `Signaling loop ended` var | Eski ajan, sunucuyla bağlantısı kopup yeniden kurulunca gelen mesajları okumayı bırakıyordu: kendini çevrim içi bildirir ama teklifleri görmez | Ajanı yeniden başlatın (`kur.cmd -Durdur`, sonra `-Baslat`) ve bu düzeltmeyi içeren sürüme güncelleyin |
 | `Authentication failed` | JWT/anahtar uyuşmazlığı | Private/Public key eşleşmesini, ECDSA P-256 formatını kontrol edin |
 | `Kayıt anahtarı daha önce kullanılmış` / `süresi dolmuş` | Tek kullanımlık anahtar bir bilgisayarı kaydeder ve süresi dolar | Panelde **Cihaz Kaydı** > **Yeni anahtar** |

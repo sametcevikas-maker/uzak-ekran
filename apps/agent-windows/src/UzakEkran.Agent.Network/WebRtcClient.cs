@@ -57,7 +57,8 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private Task? _keepAliveTask;
 
     private readonly ConcurrentDictionary<string, RTCDataChannel> _dataChannels = new();
-    private readonly ConcurrentQueue<RTCIceCandidateInit> _pendingIceCandidates = new();
+    // Candidates that came before the offer (or answer) of the panel they are from.
+    private readonly ConcurrentQueue<(string? PeerId, RTCIceCandidateInit Candidate)> _pendingIceCandidates = new();
     // The current peer connection's own candidates, held until its answer (or offer) is sent.
     private LocalCandidateHold<RTCIceCandidate> _localCandidates = new();
     private volatile bool _remoteDescriptionSet;
@@ -400,23 +401,28 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         };
     }
 
-    private async Task InitializePeerConnectionAsync(bool clearPendingIceCandidates = true)
+    private async Task InitializePeerConnectionAsync()
     {
         var config = BuildRtcConfiguration(_config, _logger);
 
         _remoteDescriptionSet = false;
-        if (clearPendingIceCandidates)
-        {
-            while (_pendingIceCandidates.TryDequeue(out _)) { }
-        }
         var candidateHold = new LocalCandidateHold<RTCIceCandidate>();
         _localCandidates = candidateHold;
         var peerConnection = new RTCPeerConnection(config);
         _peerConnection = peerConnection;
 
+        var iceChecks = new IceCheckLog();
+        var iceChannel = peerConnection.GetRtpChannel();
+        iceChannel.OnStunMessageReceived += (message, remote, _) => iceChecks.Received(message.Header.MessageType, remote);
+        iceChannel.OnStunMessageSent += (message, remote, _) => iceChecks.Sent(message.Header.MessageType, remote);
+
         _peerConnection.onconnectionstatechange += state =>
         {
             _logger.LogInformation("WebRTC connection state: {State}", state);
+            if (state == RTCPeerConnectionState.closed && peerConnection.iceConnectionState == RTCIceConnectionState.checking)
+            {
+                _logger.LogWarning("The panel gave up before a path was found; {IceChecks}", iceChecks.Summary());
+            }
             if (!ReferenceEquals(peerConnection, _peerConnection))
             {
                 // A connection replaced by a new panel session: its late events must not
@@ -615,6 +621,10 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             else
             {
                 _logger.LogInformation("ICE connection state: {State}", state);
+                if (state == RTCIceConnectionState.failed)
+                {
+                    _logger.LogWarning("ICE failed; {IceChecks}", iceChecks.Summary());
+                }
             }
         };
         _peerConnection.onicecandidateerror += (candidate, error) =>
@@ -1317,37 +1327,41 @@ private void HandleFileEnd(byte[] payload)
                 return;
             }
 
-            // Every panel session (also a reloaded page) starts with a new offer. SIPSorcery
-            // cannot renegotiate ICE/DTLS on a connection that already had a session, so a
-            // second offer used to get an answer that never connected. Start a fresh
-            // connection; done before the first await, so the ICE candidates that follow the
-            // offer are queued for the new connection.
-            if (NeedsNewPeerConnection(_remoteDescriptionSet, _peerConnection.connectionState))
-            {
-                _logger.LogInformation("New session from {PeerId}: replacing the peer connection", _peerId);
-                _remoteDescriptionSet = false;
-                while (_pendingIceCandidates.TryDequeue(out _)) { }
-                ReleaseHeldInput("new panel session");
-                _audioSender?.Stop();
-                var previous = _peerConnection;
-                previous.close();
-                previous.Dispose();
-                await InitializePeerConnectionAsync(clearPendingIceCandidates: false);
-            }
+            // Every panel session (also a reloaded page) starts with a new offer and gets a
+            // connection of its own. SIPSorcery cannot renegotiate ICE/DTLS on a connection
+            // that already had a session, so a second offer used to get an answer that never
+            // connected. Nor is the connection made at the agent's start used: on 22 and 23 Dec
+            // 2026 the first session on it found no path in five of six cases (it was 46 s to
+            // 67 min old; the one that worked was 15 s old), and the next session, on a new
+            // connection, always did. Why is not known; IceCheckLog is there to tell. Done
+            // before the first await, so the ICE candidates that follow the offer are queued for
+            // the new connection.
+            _logger.LogInformation("New session from {PeerId}: starting a new peer connection", _peerId);
+            _remoteDescriptionSet = false;
+            ReleaseHeldInput("new panel session");
+            _audioSender?.Stop();
+            var previous = _peerConnection;
+            previous.close();
+            previous.Dispose();
+            await InitializePeerConnectionAsync();
 
             AddAudioTrackIfOffered(_peerConnection, offer.sdp);
             NarrowVideoCodecToOffer(offer.sdp);
             var playoutDelayId = UseZeroPlayoutDelay(offer.sdp);
 
             _logger.LogInformation("Applying WebRTC offer from {PeerId}", _peerId);
-            _peerConnection.setRemoteDescription(offer);
+            var applied = _peerConnection.setRemoteDescription(offer);
+            if (applied != SetDescriptionResultEnum.OK)
+            {
+                _logger.LogWarning("The offer was not accepted: {Result}", applied);
+            }
             _remoteDescriptionSet = true;
             ApplyPendingIceCandidates();
 
             var answer = _peerConnection.createAnswer(new RTCAnswerOptions());
             _peerConnection.setLocalDescription(answer);
             // The browser only asks for keyframes (PLI/FIR) if our SDP says we take them.
-            var answerSdp = SdpFeedback.AddKeyframeRequests(answer.sdp);
+            var answerSdp = SdpCandidates.MoveToFirstSection(SdpFeedback.AddKeyframeRequests(answer.sdp));
             if (playoutDelayId is int pdId)
             {
                 answerSdp = PlayoutDelay.AddToAnswer(answerSdp, pdId);
@@ -1580,10 +1594,11 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         // A browser without camera permission hides its host addresses behind .local names that
         // the agent cannot resolve; the agent then learns the panel's address from its checks.
         _logger.LogInformation("ICE remote candidate: {Candidate}", candidate?.candidate);
-        if (!_remoteDescriptionSet)
+        // A new panel's candidate may overtake its offer: it is not for the current session.
+        if (!_remoteDescriptionSet || !IsCurrentPeer(msg.PeerId))
         {
-            _pendingIceCandidates.Enqueue(candidate);
-            _logger.LogDebug("Queued ICE candidate until remote description is set");
+            _pendingIceCandidates.Enqueue((msg.PeerId, candidate));
+            _logger.LogDebug("Queued ICE candidate until its session description is set");
             return;
         }
 
@@ -1593,11 +1608,15 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
     private void ApplyPendingIceCandidates()
     {
         if (_peerConnection == null) return;
-        while (_pendingIceCandidates.TryDequeue(out var candidate))
+        while (_pendingIceCandidates.TryDequeue(out var pending))
         {
-            _peerConnection.addIceCandidate(candidate);
+            // The rest are late ones of an earlier panel.
+            if (IsCurrentPeer(pending.PeerId)) _peerConnection.addIceCandidate(pending.Candidate);
         }
     }
+
+    /// <summary>Each panel session signals from an address of its own; an old peer may send none.</summary>
+    private bool IsCurrentPeer(string? peerId) => string.IsNullOrEmpty(peerId) || peerId == _peerId;
 
     /// <summary>
     /// Starts the message reader and the keep-alive of one signaling socket. Both end with
@@ -1963,14 +1982,6 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
             _ => RTCIceTransportPolicy.all
         };
     }
-
-    /// <summary>
-    /// True when an offer must get a new RTCPeerConnection: the current one already
-    /// carried a session or is no longer usable.
-    /// </summary>
-    public static bool NeedsNewPeerConnection(bool remoteDescriptionSet, RTCPeerConnectionState state) =>
-        remoteDescriptionSet ||
-        state is RTCPeerConnectionState.closed or RTCPeerConnectionState.failed or RTCPeerConnectionState.disconnected;
 
     /// <summary>
     /// True for RTCP payload-specific feedback that asks for a new keyframe (PLI or FIR).

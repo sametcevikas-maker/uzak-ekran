@@ -3,7 +3,7 @@ import { act, render } from '@testing-library/react';
 import { io } from 'socket.io-client';
 import { WebRTCProvider, useWebRTC } from '@/components/WebRTCProvider';
 import { FAST_MOVE_LABEL, MouseMoveSender } from '@/lib/mouseMoves';
-import { normalizeRemoteCandidate, offerActionOnSignalingConnect } from '@/lib/signaling';
+import { MAX_CONNECT_ATTEMPTS, PATH_TIMEOUT_MS, normalizeRemoteCandidate, offerActionOnSignalingConnect } from '@/lib/signaling';
 import { useAppStore } from '@/store';
 import { FakeSocket } from './fakeSocket';
 
@@ -31,6 +31,7 @@ let offerCount = 0;
 class FakePeerConnection {
   static instances: FakePeerConnection[] = [];
   connectionState: RTCPeerConnectionState = 'new';
+  iceConnectionState: RTCIceConnectionState = 'new';
   signalingState: RTCSignalingState = 'stable';
   localDescription: RTCSessionDescriptionInit | null = null;
   remoteDescription: RTCSessionDescriptionInit | null = null;
@@ -417,6 +418,91 @@ describe('WebRTCProvider signaling', () => {
     unmount();
     expect(socket.closed).toBe(true);
     expect(pc.close).toHaveBeenCalled();
+  });
+});
+
+// The first session after an agent restart got its answer but no path to the agent.
+describe('WebRTCProvider retry', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const waitForPath = async () => {
+    act(() => {
+      jest.advanceTimersByTime(PATH_TIMEOUT_MS);
+    });
+    await flush();
+  };
+  const latest = () => ({ socket: sockets[sockets.length - 1], pc: pcs()[pcs().length - 1] });
+
+  it('starts over by itself when no path is found in time', async () => {
+    renderProvider();
+    const first = await connect();
+    await negotiate(first.socket);
+    first.pc.iceConnectionState = 'checking';
+
+    await waitForPath();
+
+    expect(pcs()).toHaveLength(2);
+    expect(first.pc.close).toHaveBeenCalled();
+    expect(liveSockets()).toEqual([latest().socket]);
+    expect(ctx.peerConnections.get(COMPUTER)).toBe(latest().pc);
+    expect(status()).toBe('connecting');
+
+    await negotiate(latest().socket);
+    expect(offersSent(latest().socket)).toHaveLength(1);
+    act(() => latest().pc.setConnectionState('connected'));
+    expect(status()).toBe('connected');
+  });
+
+  it('starts over at once when the browser gives up before the first connection', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+
+    act(() => pc.setConnectionState('failed'));
+
+    expect(pcs()).toHaveLength(2);
+    expect(status()).toBe('connecting');
+  });
+
+  it('leaves an attempt that has found a path alone', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+    pc.iceConnectionState = 'connected'; // DTLS is still under way
+
+    await waitForPath();
+
+    expect(pcs()).toHaveLength(1);
+    expect(pc.close).not.toHaveBeenCalled();
+  });
+
+  it('gives up after a few attempts, and lets the last one run its course', async () => {
+    renderProvider();
+    await connect();
+    for (let i = 1; i <= MAX_CONNECT_ATTEMPTS; i++) {
+      await negotiate(latest().socket);
+      await waitForPath();
+    }
+    expect(pcs()).toHaveLength(MAX_CONNECT_ATTEMPTS);
+    expect(status()).toBe('connecting');
+
+    act(() => latest().pc.setConnectionState('failed'));
+    expect(pcs()).toHaveLength(MAX_CONNECT_ATTEMPTS);
+    expect(status()).toBe('disconnected');
+    expect(liveSockets()).toHaveLength(0);
+  });
+
+  it('does not come back after the user closed the session', async () => {
+    renderProvider();
+    const { socket } = await connect();
+    await negotiate(socket);
+    act(() => ctx.disconnect(COMPUTER));
+
+    await waitForPath();
+
+    expect(pcs()).toHaveLength(1);
+    expect(status()).toBe('disconnected');
   });
 });
 
