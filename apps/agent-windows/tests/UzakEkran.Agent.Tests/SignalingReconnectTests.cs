@@ -211,18 +211,23 @@ public class SignalingReconnectTests
                 sdp = answer.GetProperty("payload").GetProperty("sdp").GetString(),
             }));
 
+            // Both sides open an "input" channel and each is told, so a state may come twice.
             using var cts = new CancellationTokenSource(Timeout);
+            async Task ToldAsync(params byte[] expected)
+            {
+                byte[] state;
+                do state = await states.Reader.ReadAsync(cts.Token); while (!state.SequenceEqual(expected));
+            }
+
             Assert.Equal(new byte[] { 0x31, 0, 0 }, await states.Reader.ReadAsync(cts.Token));
             capturer.Raise(placeholder: false);
-            byte[] state;
-            do state = await states.Reader.ReadAsync(cts.Token); while (state[1] == 0); // both sides open an "input"
-            Assert.Equal(new byte[] { 0x31, 1, 0 }, state);
+            await ToldAsync(0x31, 1, 0);
             Assert.True(capturer.Watched);
             Assert.False(capturer.PointerDrawnByViewer);
 
             // A private session takes this Windows session over: nothing in the frames says so.
             Volatile.Write(ref remote, true);
-            Assert.Equal(new byte[] { 0x31, 1, 1 }, await states.Reader.ReadAsync(cts.Token));
+            await ToldAsync(0x31, 1, 1);
             Assert.True(capturer.PointerDrawnByViewer);
         }
         finally
