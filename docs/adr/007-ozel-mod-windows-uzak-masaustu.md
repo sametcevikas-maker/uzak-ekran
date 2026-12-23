@@ -1,0 +1,84 @@
+# ADR-007: Özel mod, Windows Uzak Masaüstü üzerinden
+
+**Durum**: Kabul edildi — 23 Aralık 2026 (yöntem: kullanıcı kararı)
+**Kod**: `apps/control-plane/internal/desktop`, `apps/panel/src/components/PrivateDesktop.tsx` ve `PrivateScreen.tsx`, `apps/panel/src/lib/private*.ts`, `apps/agent-windows/src/UzakEkran.Agent.Network/RemoteDesktop.cs`
+
+---
+
+## Bağlam
+
+Normal bağlantı bilgisayarın kendi ekranını yakalar: başındaki kişi her şeyi görür, fareyi ve klavyeyi kullanabilir. Ajan kullanıcının oturumunda çalıştığı için Windows giriş ekranındaki bir bilgisayara da bağlanılamaz.
+
+İstenen, bağlanırken seçilen ikinci bir mod:
+
+- Bilgisayarın kendi ekranı açılış (kilit) ekranında kalsın; başındaki kişi izleyemesin, karışamasın.
+- Bilgisayar giriş ekranındayken de bağlanılsın.
+- Normal bağlantı hiç değişmesin.
+
+## Seçenekler
+
+| | Windows Uzak Masaüstü | Kendi ekran karartmamız |
+|---|---|---|
+| Karşı ekran | Windows'un kendi kilit ekranı | Üstte siyah pencere ya da sanal ekran; hata olursa görüntü açığa çıkar |
+| Başındaki kişinin klavye/faresi | Kilit ekranına gider, parola ister | `BlockInput`: Ctrl+Alt+Del kaldırır, ajan çökerse açılır |
+| Giriş ekranında bağlanma | Var | SYSTEM servisi, güvenli masaüstünü yakalama ve kimlik bilgisi sağlayıcısı yazmak gerekir |
+| Windows Home | **Yok** | Olurdu |
+| Görüntü | Sunucudan geçer, normal moddan daha az akıcı | Normal modla aynı |
+
+**Karar:** Windows Uzak Masaüstü (RDP). Gizliliği ve kilidi Windows sağlar; yanlış yapılırsa ekranı açığa çıkaracak bir parçayı biz yazmayız.
+
+## Mimari
+
+```
+tarayıcı ──WebSocket (Guacamole)──► control plane ──TCP──► guacd ──RDP (NLA)──► Windows
+```
+
+- Tarayıcı RDP konuşamaz. [Apache Guacamole](https://guacamole.apache.org/)'nin `guacd` vekili RDP'yi tarayıcının çizebildiği bir protokole çevirir; panel `guacamole-common-js` ile çizer. Guacamole'nin Java web uygulaması kullanılmaz: onun yaptığı el sıkışma ve tünel control plane'dedir, böylece tek giriş ve tek yetki denetimi kalır.
+- Ajan araya girmez. Bu yüzden ajanın çalışmadığı giriş ekranında da bağlanılır.
+
+### Bağlantı
+
+1. Panel `POST /api/v1/nodes/:id/desktop/sessions` ile Windows kullanıcısını ve parolasını gövdede gönderir.
+2. Sunucu bilgisayarın adreslerini dener ve **30 saniyelik, tek kullanımlık bilet** verir.
+3. Panel tüneli biletle açar: `GET /api/v1/desktop/tunnel?ticket=…`. Parola adreste ve logda görünmez; tarayıcı WebSocket'e başlık ekleyemediği için bilet gerekir.
+4. Sunucu guacd ile el sıkışır, parolayı ona verir ve sonra iki yönü olduğu gibi aktarır.
+
+### Bilgisayarın adresi
+
+Ajan her bağlantısında `desktop-info` gönderir: Uzak Masaüstü açık mı, Windows sürümü destekliyor mu, port ve adresler (Tailscale önce; ağ geçidi olmayan sanal ağlar atlanır). Yalnız okur, **Uzak Masaüstü'nü ajan açmaz**. Bilgi düğüm kaydında (SQLite `metadata`) kalır; giriş ekranındaki, ajanı çalışmayan bilgisayar da bununla bulunur. Panelden elle adres de yazılabilir (`PUT /nodes/:id/desktop`).
+
+### Oturumun sonu
+
+- **Bitir** ya da bağlantının kopması: Windows oturumu açık ama bağlantısız kalır, bilgisayar **kilitli kalır**. Programlar çalışmaya devam eder.
+- Ajan o oturumda çalıştığı için, biri bilgisayarda oturum açana kadar normal mod görüntü alamaz (test deseni gösterir). **Normal bağlantıya geç** bunun içindir: sunucu ajana `desktop-release` gönderir, ajan oturumu `tscon <oturum> /dest:console` ile ekrana geri verir. Ekran o anda **kilitsiz** açılır; panel önce bunu söyleyip onay ister.
+
+## Güvenlik
+
+| Risk | Önlem |
+|------|-------|
+| guacd'de kimlik doğrulama yok; ulaşan herkes ağdaki her yere bağlantı açtırabilir | Portu yayınlanmaz, yalnız control plane'in bulunduğu ayrı bir Docker ağındadır (`guacd-network`), yetkileri düşürülmüştür |
+| Windows'un RDP sertifikası kendinden imzalı, doğrulanamaz (`ignore-cert`) | NLA zorunlu: parola gönderilmeden önce iki taraf birbirini parolayı bildiğini kanıtlayarak, sertifikaya bağlı biçimde doğrular (CredSSP). `security: any` bu korumayı kaldırır |
+| Panel üzerinden rastgele adrese bağlanma | Hedef istekten değil düğüm kaydından gelir; adresi yalnız panel kullanıcısı ya da imzayla kayıtlı ajan yazar. Döngü (elle yazılan hariç), çok noktaya yayın ve link-local adresler ajandan kabul edilmez |
+| Parolanın sızması | Veritabanına, loga, adrese yazılmaz; bilet kullanılınca ya da süresi dolunca bellekten düşer. Tarayıcı yalnız kullanıcı adını hatırlar |
+| Ekranın yanlışlıkla kilitsiz açılması | Sunucu `desktop-release`'i yalnız o kullanıcının açık özel oturumu varken gönderir; ajan da oturumunun o anda gerçekten Uzak Masaüstü'nde açık olduğuna bakar. Bağlantısız (kilitli) oturum asla ekrana verilmez |
+| Panel http ile açılıyor | Tailscale dışında kullanılmamalı: parola tarayıcıdan sunucuya bu bağlantıyla gider. İnternete açılacaksa önce TLS gerekir |
+
+## guacd sürümü: 1.5.5
+
+1.6.0'da imleç katmanı bir kare gönderilmeden serbest bırakılırsa `guac_display_remove_layer` içindeki denetim süreci durdurur ve oturum düşer ([GUACAMOLE-2321](http://www.mail-archive.com/issues@guacamole.apache.org/msg12675.html), [GUACAMOLE-2118](https://issues.apache.org/jira/browse/GUACAMOLE-2118)). Test düzenimizde imleç her değiştiğinde oluyordu; 1.5.5'te olmuyor. Docker Hub'da düzeltilmiş bir sürüm henüz yok (23 Aralık 2026). Yükseltmeden önce imlecin sık değiştiği bir oturumla deneyin.
+
+## Sınırlar
+
+- **Windows Home** uzak masaüstü bağlantısı kabul etmez; panel bunu söyler.
+- Windows **PIN** kabul etmez, hesabın parolası gerekir. Microsoft hesabı "parolasız" ise ya da Ayarlar'da "yalnız Windows Hello" açıksa parola ile giriş çalışmayabilir.
+- Bilgisayar yeniden başlayıp giriş ekranında beklerken ona ulaşılabilmesi için ağ oturum açılmadan gelmelidir. Tailscale'de bunun adı "unattended"dır ve kapalı gelir.
+- Sunucunun kendisi giriş ekranında bekliyorsa (Docker Desktop oturum açılınca başlar) panel de açılmaz.
+- Dosya aktarımı normal moddadır; özel modda yalnız metin panosu ve ses vardır.
+- Aynı Windows hesabıyla bilgisayarın başında oturum açılırsa oturum oraya geçer ve özel bağlantı kapanır. Bunun için parola ya da PIN gerekir.
+
+## Doğrulama
+
+- Sunucu: sahte guacd ile el sıkışma, tek kullanımlık bilet, yetki, adres seçimi, geri verme (`internal/desktop/desktop_test.go`).
+- Panel: anahtar ve pano sırası, oturum sonu, moddan çıkış (`src/__tests__/private`).
+- Uçtan uca (konteyner): gerçek guacd 1.5.5, NLA isteyen FreeRDP sunucusu ve xrdp ile Chromium'dan giriş, yanlış parola, fare, Türkçe Q klavye, iki yönlü metin panosu, pencereyle yeniden boyutlandırma ve telefon görünümü. Tuşa basınca görüntünün değişmesi ortanca 38 ms (aynı makinede, ağ gecikmesi yok).
+- **Denenmedi:** gerçek Windows bilgisayarda giriş, `tscon` ile ekranın geri verilmesi, giriş ekranından bağlanma.

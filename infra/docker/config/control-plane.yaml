@@ -105,6 +105,17 @@ mesh:
   # true: every enrolled node joins at once (UZEK_MESH_AUTO_APPROVE).
   auto_approve: false
 
+# The panel's private mode: Windows Remote Desktop through guacd (docs/adr/007).
+desktop:
+  # host:port of guacd; empty turns the mode off (or UZEK_GUACD_ADDR). guacd has
+  # no authentication: nothing but the control plane may reach it.
+  guacd_addr: ""
+  # nla (default), tls, rdp or any (or UZEK_DESKTOP_SECURITY). Windows takes the
+  # password over an unproven connection with anything but nla.
+  security: "nla"
+  # guacd's name for the user's keyboard (or UZEK_DESKTOP_KEYBOARD).
+  keyboard_layout: "tr-tr-qwerty"
+
 telemetry:
   enabled: false
   service_name: "uzek-control-plane"

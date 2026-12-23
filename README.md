@@ -266,6 +266,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] VPN Subnet Router / Exit Node
 - [ ] SSH/K8s Integration
 - [ ] Device Posture / Audit Log (yalnızca modeller)
+- [x] Özel mod: karşı ekran kilitliyken yalnız panelden görülen Windows oturumu, giriş ekranındaki bilgisayara da bağlanır; Windows Uzak Masaüstü + guacd ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md), 23 Ara; gerçek Windows'ta saha denemesi bekliyor, Windows Home'da yok)
 
 ### 🧱 Faz 6: Otomatik Güncelleme (plan: Hafta 23-25)
 - [ ] Code Signing Infrastructure (cosign/sigstore)
@@ -356,6 +357,7 @@ master korumalıdır: doğrudan push ve force-push kapalı, değişiklikler PR i
 - [Proje Yol Haritası](PROJE_YOL_HARITASI.md) - Faz durumları, süreler, bilinen sorunlar
 - [Kullanım Kılavuzu](KULLANIM_KILAVUZU.md) - Kurulum ve kullanım
 - [ADR-004: Mesh VPN veri düzlemi, Go `meshd` + wireguard-go](docs/adr/004-mesh-vpn-wireguard-go.md) · [meshd](apps/meshd/README.md) · [Mesh saha testi](apps/meshd/scripts/saha/BENIOKU.md)
+- [ADR-007: Özel mod, Windows Uzak Masaüstü üzerinden](docs/adr/007-ozel-mod-windows-uzak-masaustu.md)
 - [ADR 003: Mesh VPN ilk tasarımı](docs/adr/003-mesh-vpn-design.md) (veri düzlemi kararlarının yerini ADR-004 aldı)
 - [Mesh VPN güvenliği](docs/SECURITY_MESH_VPN.md) · [Çapraz platform Mesh VPN](docs/CROSS_PLATFORM_MESH_VPN.md)
 - [Donanım kodlayıcı test rehberi](HARDWARE_TEST_GUIDE.md)

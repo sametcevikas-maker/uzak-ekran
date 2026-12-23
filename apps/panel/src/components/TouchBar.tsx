@@ -42,8 +42,11 @@ interface TouchBarProps {
   /** Undefined where the browser has no full screen for pages (iPhone). */
   onFullscreen?: () => void;
   fullscreen: boolean;
-  showStats: boolean;
-  onStats: () => void;
+  /** Undefined where there are no figures to show (the private mode). */
+  showStats?: boolean;
+  onStats?: () => void;
+  /** More entries for the menu. */
+  actions?: { label: string; icon: typeof Eye; onSelect: () => void }[];
   onHide: () => void;
   onClose: () => void;
 }
@@ -134,16 +137,36 @@ export function TouchBar(props: TouchBarProps) {
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={props.showStats}
-              onClick={props.onStats}
-              className="mt-1 flex w-full items-center gap-3 border-t border-border px-3 py-2.5 text-left text-sm"
-            >
-              <Activity className={`h-5 w-5 shrink-0 ${props.showStats ? 'text-primary' : ''}`} />
-              Bağlantı bilgisi
-            </button>
+            {props.onStats && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={!!props.showStats}
+                onClick={props.onStats}
+                className="mt-1 flex w-full items-center gap-3 border-t border-border px-3 py-2.5 text-left text-sm"
+              >
+                <Activity className={`h-5 w-5 shrink-0 ${props.showStats ? 'text-primary' : ''}`} />
+                Bağlantı bilgisi
+              </button>
+            )}
+            {props.actions && (
+              <div className="mt-1 border-t border-border pt-1">
+                {props.actions.map(({ label, icon: Icon, onSelect }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onSelect();
+                    }}
+                    className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm active:bg-accent"
+                  >
+                    <Icon className="h-5 w-5 shrink-0" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </>
       )}

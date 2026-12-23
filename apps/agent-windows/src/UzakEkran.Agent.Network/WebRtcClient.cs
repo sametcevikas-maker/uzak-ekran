@@ -306,6 +306,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
 
             // Send initial join message to announce presence
             await SendSignalingMessage(new SignalingMessage { Type = "join", Target = "panel" });
+            await SendRemoteDesktopInfoAsync();
 
             // Initialize WebRTC peer connection
             await InitializePeerConnectionAsync();
@@ -1283,6 +1284,9 @@ private void HandleFileEnd(byte[] payload)
             case "ice-candidate":
                 _ = HandleIceCandidate(msg);
                 break;
+            case "desktop-release":
+                _ = HandleDesktopRelease();
+                break;
             case "peer-connected":
                 _peerId = msg.PeerId;
                 Connected?.Invoke(_peerId);
@@ -1815,6 +1819,7 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
 
                     // Re-send join message
                     await SendSignalingMessage(new SignalingMessage { Type = "join", Target = "panel" });
+                    await SendRemoteDesktopInfoAsync();
 
                     // Reset reconnect delay on successful reconnect
                     reconnectDelay = TimeSpan.FromMilliseconds(100);
@@ -1885,7 +1890,37 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         }
     }
 
-    private async Task SendSignalingMessage(SignalingMessage msg)
+    /// <summary>Tells the control plane where the panel's private mode finds this computer.</summary>
+    private async Task SendRemoteDesktopInfoAsync()
+    {
+        try
+        {
+            var info = RemoteDesktopInfo.Read();
+            _logger.LogInformation("Remote Desktop (private mode): {State}, port {Port}", info.State, info.Port);
+            await SendSignalingMessage(info);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the Remote Desktop settings");
+        }
+    }
+
+    /// <summary>The panel leaves the private mode for the normal one; see <see cref="ConsoleReturn"/>.</summary>
+    private async Task HandleDesktopRelease()
+    {
+        var result = await ConsoleReturn.RunAsync();
+        if (result.Ok)
+        {
+            _logger.LogInformation("Windows session given back from Remote Desktop to this computer's screen");
+        }
+        else
+        {
+            _logger.LogWarning("Windows session not given back to this computer's screen: {Reason}", result.Error);
+        }
+        await SendSignalingMessage(result);
+    }
+
+    private async Task SendSignalingMessage<T>(T msg)
     {
         if (_signalingSocket?.State != WebSocketState.Open) return;
 

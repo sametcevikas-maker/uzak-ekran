@@ -25,6 +25,9 @@ services:
       - UZEK_DERP_URL=${UZEK_PUBLIC_DERP_URL:-wss://localhost:8081/derp}
       # Boşsa STUN, UZEK_DERP_URL'deki sunucunun 3478 portu
       - UZEK_DERP_STUN=${UZEK_PUBLIC_DERP_STUN:-}
+      # Panelin özel modu (docs/adr/007). .env'de boş tanımlanırsa mod kapanır.
+      - UZEK_GUACD_ADDR=${UZEK_GUACD_ADDR-guacd:4822}
+      - UZEK_DESKTOP_KEYBOARD=${UZEK_DESKTOP_KEYBOARD:-}
     volumes:
       - ./config/control-plane.yaml:/app/config.yaml:ro
       - control-plane-data:/app/data
@@ -37,6 +40,23 @@ services:
       start_period: 10s
     networks:
       - uzek-network
+      - guacd-network
+
+  # Özel mod: Windows Uzak Masaüstü'ne bağlanan Apache Guacamole vekili.
+  # guacd'de kimlik doğrulama YOKTUR: port yayınlamayın ve bu ağa control
+  # plane'den başka servis eklemeyin.
+  guacd:
+    # 1.6.0 değil: imleç şekli değişince oturumu düşüren bir hatası var
+    # (GUACAMOLE-2118, GUACAMOLE-2321).
+    image: guacamole/guacd:1.5.5
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    restart: unless-stopped
+    networks:
+      - guacd-network
 
   # DERP Relay
   derp:
@@ -208,4 +228,6 @@ volumes:
 
 networks:
   uzek-network:
+    driver: bridge
+  guacd-network:
     driver: bridge

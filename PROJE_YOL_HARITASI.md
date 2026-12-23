@@ -61,6 +61,12 @@
   yazılım kodlayıcısıyla kodla/çöz doğrulandı; gerçek Intel donanımında henüz denenmedi
   ([Bilinen sorunlar](#bilinen-sorunlar)).
 
+- **Özel mod (23 Aralık):** panelde "Özel bağlan", bilgisayarın kendi ekranı kilitliyken Windows
+  oturumunu yalnız panelde açar ve giriş ekranındaki bilgisayara da bağlanır. Windows Uzak
+  Masaüstü'nü `guacd` üzerinden kullanır ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md)).
+  Konteynerde NLA'lı bir RDP sunucusuyla uçtan uca denendi; gerçek Windows'ta giriş, `tscon` ile
+  ekranın geri verilmesi ve giriş ekranından bağlanma henüz denenmedi. Windows Home'da çalışmaz.
+
 ### Durum işaretleri
 
 | İşaret | Anlamı |
@@ -156,7 +162,8 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    `nack pli`/`ccm fir` olmadığı için kayıptan sonra 3-10 sn donma (PR #20).
    Ekran kilitliyken ve UAC penceresi açıkken izleyici gerçek ekran yerine test desenini
    görür; kilit açılınca ajan gerçek ekrana kendisi döner. Kilit ekranını göstermek için
-   ajanın SYSTEM servisi olarak çalışması gerekir.
+   ajanın SYSTEM servisi olarak çalışması gerekir; kilitli bilgisayara özel modla (ADR-007)
+   bağlanılabilir.
 2. **Mesh VPN: güvenlik varsayılanları ve saha testinde kalan bulgular.** İki PC arası saha
    testi (12 Ara, [sonuçlar](#saha-testi-sonuçları-12-aralık-2026)) doğrudan yolu ve DERP
    yedeğini gerçek ağda doğruladı. Açık kalanlar:

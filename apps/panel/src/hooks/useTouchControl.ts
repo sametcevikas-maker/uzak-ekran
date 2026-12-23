@@ -36,10 +36,17 @@ export interface PointerOutput {
   wheel(deltaY: number): void;
 }
 
+/**
+ * The remote picture: a video, or an element that says how large its picture is the way a
+ * video does (and fires `resize` when that changes). The picture is centered in it, as
+ * large as fits.
+ */
+export type RemotePicture = HTMLElement & { videoWidth: number; videoHeight: number };
+
 interface TouchControlOptions {
   /** The box around the video; touches on it, black bars included, are gestures. */
   surfaceRef: RefObject<HTMLElement>;
-  videoRef: RefObject<HTMLVideoElement>;
+  videoRef: RefObject<RemotePicture>;
   /** The pointer drawn here, above the video. */
   cursorRef: RefObject<HTMLElement>;
   mode: TouchMode;
