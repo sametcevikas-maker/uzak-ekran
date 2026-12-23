@@ -41,3 +41,17 @@ export function normalizeRemoteCandidate(init: RTCIceCandidateInit): RTCIceCandi
   if (!candidate || candidate.startsWith('candidate:')) return init;
   return { ...init, candidate: `candidate:${candidate}` };
 }
+
+/** How many times one click on a computer tries to reach it. */
+export const MAX_CONNECT_ATTEMPTS = 3;
+
+/**
+ * How long an attempt may look for a path once the agent has answered. A working one is found
+ * in well under two seconds; the browser itself gives up only after 15 or more.
+ */
+export const PATH_TIMEOUT_MS = 5000;
+
+/** The browser has not reached the agent on any of its addresses yet. */
+export function hasNoPathYet(pc: Pick<RTCPeerConnection, 'iceConnectionState'>): boolean {
+  return pc.iceConnectionState === 'new' || pc.iceConnectionState === 'checking';
+}

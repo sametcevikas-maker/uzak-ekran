@@ -5,8 +5,11 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using SIPSorcery.Net;
+using SIPSorceryMedia.Abstractions;
 using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Network;
@@ -94,7 +97,104 @@ public class SignalingReconnectTests
         }
     }
 
-    private static WebRtcClient CreateClient()
+    /// <summary>
+    /// Regression (23 Dec 2026): the first session after an agent start ran on the connection
+    /// made at the start, minutes before, and found no path; the user had to try again. An
+    /// offer after a session (a reloaded page) needs a new connection too: the old one cannot
+    /// be negotiated again.
+    /// </summary>
+    [Fact]
+    public async Task EveryOffer_GetsAConnectionOfItsOwn()
+    {
+        using var server = new SignalingServer();
+        var log = new RecordingLogger();
+        var client = CreateClient(log);
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            await connection.ReceiveAsync("join");
+
+            // Counted in closed connections, not in ports: Windows gives a new connection the
+            // port that the closed one just released.
+            using var panel = CreatePanel();
+            await OfferAsync(connection, "user:a:1", panel);
+            Assert.Equal(1, log.ConnectionsClosed);
+            await OfferAsync(connection, "user:a:2", panel);
+            Assert.Equal(2, log.ConnectionsClosed);
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// A panel's candidate can reach the agent before its offer. It belongs to that offer's
+    /// session, not to the one still running.
+    /// </summary>
+    [Fact]
+    public async Task ACandidateThatOvertakesItsOffer_IsUsedInItsSession()
+    {
+        using var server = new SignalingServer();
+        var client = CreateClient();
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            await connection.ReceiveAsync("join");
+            using var earlier = CreatePanel();
+            await OfferAsync(connection, "user:a:1", earlier);
+
+            // The agent sends its checks to every address it was given.
+            using var address = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            var port = ((IPEndPoint)address.Client.LocalEndPoint!).Port;
+            await connection.SendAsync(JsonSerializer.Serialize(new
+            {
+                type = "ice-candidate",
+                peerId = "user:a:2",
+                payload = new { candidate = $"candidate:1 1 udp 2113937151 127.0.0.1 {port} typ host", sdpMid = "0", sdpMLineIndex = 0 },
+            }));
+            using var panel = CreatePanel();
+            await OfferAsync(connection, "user:a:2", panel);
+
+            using var cts = new CancellationTokenSource(Timeout);
+            var packet = (await address.ReceiveAsync(cts.Token)).Buffer;
+            var user = STUNMessage.ParseSTUNMessage(packet, packet.Length).Attributes
+                .Single(a => a.AttributeType == STUNAttributeTypesEnum.Username);
+            Assert.StartsWith(panel.GetRtpChannel().LocalIceUser + ":", Encoding.UTF8.GetString(user.Value));
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    /// <summary>A connection that offers what the panel does: video first, then audio.</summary>
+    private static RTCPeerConnection CreatePanel()
+    {
+        var panel = new RTCPeerConnection(null);
+        panel.addTrack(new MediaStreamTrack(new VideoFormat(VideoCodecsEnum.VP8, 96), MediaStreamStatusEnum.RecvOnly));
+        panel.addTrack(new MediaStreamTrack(new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2), MediaStreamStatusEnum.RecvOnly));
+        return panel;
+    }
+
+    /// <summary>
+    /// Sends the panel's offer and waits for the agent's answer. Its first media section must
+    /// have the agent's addresses: a browser reads them from no other.
+    /// </summary>
+    private static async Task OfferAsync(PanelSide connection, string peerId, RTCPeerConnection panel)
+    {
+        var offer = new { type = "offer", sdp = panel.createOffer().sdp };
+        await connection.SendAsync(JsonSerializer.Serialize(new { type = "offer", peerId, payload = offer }));
+        var answer = await connection.ReceiveAsync("answer");
+        var firstSection = answer.GetProperty("payload").GetProperty("sdp").GetString()!.Split("m=")[1];
+        Assert.Contains("a=candidate:", firstSection);
+    }
+
+    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var agent = new AgentConfig
@@ -106,12 +206,27 @@ public class SignalingReconnectTests
         var auth = new ControlPlaneAuthClient(agent, new HttpClient(new TokenIssuer()), NullLogger.Instance);
 
         return new WebRtcClient(
-            NullLogger<WebRtcClient>.Instance,
+            logger ?? NullLogger<WebRtcClient>.Instance,
             Options.Create(new NetworkConfig { StunServers = string.Empty }),
             new NoCapture(),
             DispatchProxy.Create<IInputInjection, NoInput>(),
             new HttpClient(),
             authClient: auth);
+    }
+
+    /// <summary>Counts the peer connections the agent closes.</summary>
+    private sealed class RecordingLogger : ILogger<WebRtcClient>
+    {
+        private int _connectionsClosed;
+
+        public int ConnectionsClosed => Volatile.Read(ref _connectionsClosed);
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (formatter(state, exception) == "WebRTC connection state: closed") Interlocked.Increment(ref _connectionsClosed);
+        }
     }
 
     /// <summary>A WebSocket server on loopback that accepts the agent like /api/v1/ws does.</summary>

@@ -27,7 +27,14 @@ import { parseUriList } from '@/lib/filetransfer/uriList';
 import { TOUCH_QUERY } from '@/hooks/useMediaQuery';
 import { withSmoothPlayback } from '@/lib/lowLatency';
 import { preferStereoOpus } from '@/lib/opusSdp';
-import { closeSocket, normalizeRemoteCandidate, offerActionOnSignalingConnect } from '@/lib/signaling';
+import {
+  MAX_CONNECT_ATTEMPTS,
+  PATH_TIMEOUT_MS,
+  closeSocket,
+  hasNoPathYet,
+  normalizeRemoteCandidate,
+  offerActionOnSignalingConnect,
+} from '@/lib/signaling';
 
 /** Largest clipboard payload sent or accepted (matches the agent default). */
 const CLIPBOARD_MAX_BYTES = 16 * 1024 * 1024;
@@ -129,7 +136,7 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const createPeerConnection = async (computerId: string, signalingUrl: string, authToken: string) => {
+  const createPeerConnection = async (computerId: string, signalingUrl: string, authToken: string, attempt = 1) => {
     const pc = new RTCPeerConnection({
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
@@ -141,11 +148,28 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     peerConnectionsRef.current.set(computerId, pc);
     dataChannelsRef.current.set(computerId, new Map());
 
+    // In the field the first session after an agent restart got its answer but never found a
+    // path, while the next one connected at once. So an attempt that finds none is replaced by
+    // a new one here, instead of leaving that to the user. A session that was up is not: it
+    // ended for another reason.
+    let wasUp = false;
+    const tryAgain = (reason: string): boolean => {
+      if (wasUp || attempt >= MAX_CONNECT_ATTEMPTS || peerConnectionsRef.current.get(computerId) !== pc) {
+        return false;
+      }
+      console.warn(`No path to ${computerId} on attempt ${attempt} (${reason}); trying again`);
+      closeSession(computerId, pc);
+      void createPeerConnection(computerId, signalingUrl, authToken, attempt + 1);
+      updateConnection(computerId, { status: 'connecting', reconnecting: false });
+      return true;
+    };
+
     pc.onconnectionstatechange = () => {
       const state = pc.connectionState;
       console.log(`WebRTC connection state for ${computerId}:`, state);
 
       if (state === 'connected') {
+        wasUp = true;
         updateConnection(computerId, { status: 'connected', reconnecting: false });
       } else if (state === 'disconnected') {
         // Consent checks missed (a busy remote PC, a Wi-Fi hiccup): this often comes back
@@ -153,6 +177,7 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         // 'failed' when it gives up, and that one closes the session.
         updateConnection(computerId, { status: 'connecting', reconnecting: true });
       } else if (state === 'failed') {
+        if (tryAgain('the browser gave up')) return;
         updateConnection(computerId, { status: 'disconnected', reconnecting: false });
         // A failed session does not come back: close its signaling socket too.
         closeSession(computerId, pc);
@@ -332,6 +357,9 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         console.error('Could not apply WebRTC answer from', computerId, error);
         return;
       }
+      setTimeout(() => {
+        if (hasNoPathYet(pc)) tryAgain(`none in ${PATH_TIMEOUT_MS / 1000} s`);
+      }, PATH_TIMEOUT_MS);
       await addPendingCandidates();
     });
 

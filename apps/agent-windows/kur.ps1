@@ -19,7 +19,8 @@
      Ajan kapanırsa başlatıcı onu yeniden açar.
   4. Ajan hemen başlatılır ve sunucuya kaydı denenir.
 
-  Loglar: %ProgramData%\UzakEkran\Logs\ajan.log (her açılışta öncekisi ajan-onceki.log olur).
+  Loglar: %ProgramData%\UzakEkran\Logs\ajan.log (her açılışta öncekisi ajan-onceki.log
+  olur; ajan-onceki-2.log ... ajan-onceki-5.log daha eskileridir).
 
 .EXAMPLE
   .\kur.ps1 -ControlPlaneUrl http://sunucu:8080 -KayitAnahtari <anahtar>
@@ -387,7 +388,15 @@ $cikis = Join-Path $logDir "ajan-cikis.log"
 $olay = Join-Path $logDir "baslatici.log"
 $hizliHata = 0
 while ($true) {
-    if (Test-Path $log) { Move-Item -Force $log (Join-Path $logDir "ajan-onceki.log") }
+    if (Test-Path $log) {
+        # Son beş açılışın logu durur: ajan-onceki.log en yenisi, ajan-onceki-5.log en eskisi.
+        $adlar = @("ajan-onceki.log") + (2..5 | ForEach-Object { "ajan-onceki-$_.log" })
+        for ($i = 4; $i -gt 0; $i--) {
+            $yeni = Join-Path $logDir $adlar[$i - 1]
+            if (Test-Path $yeni) { Move-Item -Force $yeni (Join-Path $logDir $adlar[$i]) }
+        }
+        Move-Item -Force $log (Join-Path $logDir $adlar[0])
+    }
     if (Test-Path $cikis) { Move-Item -Force $cikis (Join-Path $logDir "ajan-cikis-onceki.log") }
     $basla = Get-Date
     Add-Content -Path $olay -Value ("{0} ajan başlıyor" -f (Get-Date -Format s))

@@ -321,6 +321,36 @@ jobs:
           }
           Assert-Kilitli $ayar
           Assert-Kilitli "$ayar.onceki"
+          # Başlatıcı: kurulan baslat.ps1, ajan yerine açılış numarasını yazıp "başka kopya var" diyen
+          # bir programla yedi kez çalışır (o yanıtta başlatıcı çıkar). Son beş eski log sırayla durmalı.
+          $deneme = Join-Path $env:RUNNER_TEMP "baslatici"
+          $loglar = Join-Path $deneme "veri\UzakEkran\Logs"
+          New-Item -ItemType Directory -Force $loglar | Out-Null
+          Copy-Item (Join-Path $hedef "baslat.ps1") $deneme
+          Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $deneme "UzakEkran.Agent.exe") -TypeDefinition @"
+          using System;
+          static class SahteAjan
+          {
+              static void Main()
+              {
+                  Console.Error.Write(Environment.GetEnvironmentVariable("ACILIS"));
+                  Console.Out.Write("Another instance is already running");
+              }
+          }
+          "@
+          $programData = $env:ProgramData
+          $env:ProgramData = Join-Path $deneme "veri"
+          foreach ($n in 1..7) {
+            $env:ACILIS = "$n"
+            powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $deneme "baslat.ps1")
+          }
+          $env:ProgramData = $programData
+          $beklenen = [ordered]@{ "ajan.log" = "7"; "ajan-onceki.log" = "6"; "ajan-onceki-2.log" = "5"; "ajan-onceki-3.log" = "4"; "ajan-onceki-4.log" = "3"; "ajan-onceki-5.log" = "2" }
+          foreach ($ad in $beklenen.Keys) {
+            $icerik = "$(Get-Content -Raw (Join-Path $loglar $ad))".Trim()
+            if ($icerik -ne $beklenen[$ad]) { throw "${ad}: '$icerik' (beklenen $($beklenen[$ad]))" }
+          }
+          "başlatıcı testi geçti"
           # Kaldırma
           & (Join-Path $hedef "kur.ps1") -Kaldir
           if (Test-Path $hedef) { throw "$hedef silinmedi" }
