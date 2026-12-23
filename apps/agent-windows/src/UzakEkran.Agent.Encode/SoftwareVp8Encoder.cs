@@ -26,7 +26,7 @@ public sealed class SoftwareVp8Encoder : IVideoEncoder
 
     private readonly ILogger _logger;
     private readonly object _sync = new();
-    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly Func<long> _clockMs;
     private readonly Stopwatch _encodeStopwatch = new();
 
     private VpxCodecCtx? _context;
@@ -77,9 +77,24 @@ public sealed class SoftwareVp8Encoder : IVideoEncoder
 
     private byte[]? _scaled;
 
-    public SoftwareVp8Encoder(ILogger logger)
+    public SoftwareVp8Encoder(ILogger logger) : this(logger, null)
+    {
+    }
+
+    /// <summary>
+    /// <paramref name="clockMs"/> gives the time of each frame in milliseconds (default: the wall
+    /// clock). libvpx divides the bitrate over frames by these times, so a test that checks frame
+    /// sizes needs even ones whatever the load on the machine.
+    /// </summary>
+    internal SoftwareVp8Encoder(ILogger logger, Func<long>? clockMs)
     {
         _logger = logger;
+        if (clockMs == null)
+        {
+            var clock = Stopwatch.StartNew();
+            clockMs = () => clock.ElapsedMilliseconds;
+        }
+        _clockMs = clockMs;
     }
 
     /// <summary>
@@ -447,7 +462,7 @@ public sealed class SoftwareVp8Encoder : IVideoEncoder
         _keyframeRequested = false;
 
         var duration = (uint)Math.Max(1, 1000 / _frameRate);
-        var pts = Math.Max(_clock.ElapsedMilliseconds, _lastPts + 1);
+        var pts = Math.Max(_clockMs(), _lastPts + 1);
         _lastPts = pts;
 
         _encodeStopwatch.Restart();
