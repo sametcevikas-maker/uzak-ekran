@@ -15,11 +15,11 @@ func GetMapHandler(mapManager *MapManager) gin.HandlerFunc {
 			nodes := make([]gin.H, len(r.Nodes))
 			for j, n := range r.Nodes {
 				nodes[j] = gin.H{
-					"name":      n.Name,
-					"hostname":  n.HostName,
-					"ipv4":      n.IPv4,
-					"ipv6":      n.IPv6,
-					"insecure":  n.Insecure,
+					"name":     n.Name,
+					"hostname": n.HostName,
+					"ipv4":     n.IPv4,
+					"ipv6":     n.IPv6,
+					"insecure": n.Insecure,
 				}
 			}
 			regions[i] = gin.H{
