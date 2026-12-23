@@ -85,9 +85,14 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
 
     // Desktop Duplication is refused while the session is locked, on the secure desktop
     // (UAC, Ctrl+Alt+Del) or in a disconnected RDP session. We then publish the test pattern
-    // and keep trying to get the real desktop back, quietly, every few seconds.
+    // and keep trying to get the real desktop back, quietly, every few seconds. Often it is a
+    // change that is over within seconds (a permission prompt, a private session that begins or
+    // ends), and someone may be waiting for the picture: after a loss, and when a viewer comes,
+    // the tries follow each other quickly for a while.
     private static readonly TimeSpan DuplicationRetryInterval = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan FirstDuplicationRetryDelay = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan QuickDuplicationRetryInterval = TimeSpan.FromMilliseconds(500);
+    private const int QuickRetriesMs = 15_000;
+    private long _quickRetriesUntil; // Environment.TickCount64
 
     // Serialises the capture loop with Start/Stop, which create and release the same
     // DXGI/D3D objects.
@@ -130,10 +135,15 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         get => _watched.IsSet;
         set
         {
+            if (value && !_watched.IsSet) RetryQuickly();
             if (value) _watched.Set();
             else _watched.Reset();
         }
     }
+
+    public bool PointerDrawnByViewer { get; set; }
+
+    private void RetryQuickly() => Volatile.Write(ref _quickRetriesUntil, Environment.TickCount64 + QuickRetriesMs);
 
     public int MonitorIndex
     {
@@ -529,15 +539,13 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                     "Retrying every {Seconds}s (the session may be locked, on the secure desktop or a disconnected RDP session)",
                     _width, _height, DuplicationRetryInterval.TotalSeconds);
 
-                // A UAC prompt or a mode change is usually over quickly: retry soon once.
                 _testPatternMode = true;
                 _duplicationRetryCount = 0;
-                _nextDuplicationRetryUtc = DateTime.UtcNow + FirstDuplicationRetryDelay;
+                RetryQuickly();
             }
-            else
-            {
-                _nextDuplicationRetryUtc = DateTime.UtcNow + DuplicationRetryInterval;
-            }
+
+            _nextDuplicationRetryUtc = DateTime.UtcNow +
+                (Environment.TickCount64 < Volatile.Read(ref _quickRetriesUntil) ? QuickDuplicationRetryInterval : DuplicationRetryInterval);
 
             return true;
         }
@@ -654,7 +662,7 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                     }
 
                     // Capture cursor if enabled
-                    if (_captureCursor)
+                    if (_captureCursor && !PointerDrawnByViewer)
                     {
                         if (pixelFormat == VideoPixelFormat.NV12)
                         {

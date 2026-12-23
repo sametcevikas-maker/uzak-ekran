@@ -46,6 +46,13 @@ export interface SessionEvents {
   copied(text: string): void;
 }
 
+/**
+ * While the video covers the gateway's pictures, each of them is confirmed this much later.
+ * guacd then sends about two a second instead of up to fifty, and has the time to spare for
+ * the rest. The pictures still come, so that the desktop is there at once when the video goes.
+ */
+const COVERED_CONFIRM_MS = 500;
+
 /** Windows needs this long to take new clipboard text before the Ctrl+V that wants it. */
 const CLIPBOARD_SETTLE_MS = 150;
 
@@ -61,11 +68,21 @@ export class PrivateSession {
   private remoteTextIsNewer = false;
   private over = false;
   private isConnected = false;
+  private covered = false;
+  private video: HTMLVideoElement | null = null;
+  /** Confirmations on hold, oldest first, each with the timer that sends it. */
+  private readonly held: { confirm: () => void; timer: ReturnType<typeof setTimeout> }[] = [];
   muted = false;
 
   constructor(private readonly guac: Guacamole, private readonly events: SessionEvents) {
     const tunnel = new guac.WebSocketTunnel(tunnelUrl());
     const client = (this.client = new guac.Client(tunnel));
+    const send = tunnel.sendMessage;
+    tunnel.sendMessage = (...message: Parameters<typeof send>) => {
+      const now = () => send.apply(tunnel, message);
+      if (message[0] === 'sync' && this.covered) this.confirmLater(now);
+      else now();
+    };
     const display = client.getDisplay();
     // The browser draws the pointer itself, without waiting for the network.
     display.showCursor(false);
@@ -111,6 +128,50 @@ export class PrivateSession {
     return this.client.getDisplay().getElement();
   }
 
+  // Every one of them is late: guacd goes by how old a picture is when it is confirmed.
+  private confirmLater(confirm: () => void): void {
+    const timer = setTimeout(() => {
+      this.held.shift();
+      confirm();
+    }, COVERED_CONFIRM_MS);
+    this.held.push({ confirm, timer });
+  }
+
+  private confirmHeld(): void {
+    for (const { confirm, timer } of this.held.splice(0)) {
+      clearTimeout(timer);
+      confirm();
+    }
+  }
+
+  /** The normal mode's video of the same desktop, to lie over the picture; see showVideo. */
+  setVideo(video: HTMLVideoElement | null): void {
+    if (video === this.video) return;
+    this.video?.remove();
+    this.video = video;
+    if (!video) return;
+    // Inside the display it has the desktop's size and scale without further ado.
+    Object.assign(video.style, {
+      position: 'absolute',
+      inset: '0',
+      width: '100%',
+      height: '100%',
+      maxWidth: 'none',
+      objectFit: 'fill',
+      pointerEvents: 'none',
+      zIndex: '1',
+      // Not hidden: a phone may stop a video that is not on the page.
+      opacity: this.covered ? '1' : '0',
+    });
+    this.element.appendChild(video);
+  }
+
+  showVideo(show: boolean): void {
+    this.covered = show;
+    if (this.video) this.video.style.opacity = show ? '1' : '0';
+    if (!show) this.confirmHeld();
+  }
+
   get connected(): boolean {
     return this.isConnected && !this.over;
   }
@@ -129,6 +190,8 @@ export class PrivateSession {
     if (this.over) return;
     this.over = true;
     clearTimeout(this.holdTimer);
+    this.held.splice(0).forEach(({ timer }) => clearTimeout(timer));
+    this.setVideo(null);
     this.client.disconnect();
     this.events.ended({ code, reason });
   }

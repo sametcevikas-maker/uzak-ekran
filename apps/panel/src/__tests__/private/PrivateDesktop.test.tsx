@@ -13,6 +13,14 @@ jest.mock('@/lib/privateSession', () => ({
   loadGuacamole: async () => ({}),
   supportedMedia: () => ({ audio: ['audio/L16'], video: [], image: ['image/png'] }),
 }));
+const mockHandOver = jest.fn(() => false);
+const mockVideoWanted = jest.fn();
+jest.mock('@/hooks/useSessionVideo', () => ({
+  useSessionVideo: (_: unknown, wanted: boolean) => {
+    mockVideoWanted(wanted);
+    return { video: null, live: false, handOver: mockHandOver };
+  },
+}));
 let screenProps: any;
 jest.mock('@/components/PrivateScreen', () => ({
   PRIVATE_BAR_HEIGHT: 48,
@@ -152,6 +160,18 @@ describe('going back to the normal mode', () => {
     expect(requests.some((r) => r.method === 'POST' && r.path.endsWith('/release'))).toBe(true);
     expect(connect).toHaveBeenCalledWith(COMPUTER, expect.any(String), 'token');
     expect(useAppStore.getState()).toMatchObject({ privateComputerId: null, selectedComputerId: COMPUTER });
+  });
+
+  it('goes on with the video that is already coming, without a wait', async () => {
+    await start();
+    expect(mockVideoWanted).toHaveBeenLastCalledWith(false);
+    act(() => screenProps.onConnected());
+    expect(mockVideoWanted).toHaveBeenLastCalledWith(true);
+    mockHandOver.mockReturnValueOnce(true);
+    await act(async () => screenProps.onSwitchToNormal());
+    await waitFor(() =>
+      expect(useAppStore.getState()).toMatchObject({ privateComputerId: null, selectedComputerId: COMPUTER }),
+    );
   });
 
   it('stays in the private session when the agent cannot do it', async () => {

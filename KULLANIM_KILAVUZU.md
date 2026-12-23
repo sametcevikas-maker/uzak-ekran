@@ -382,7 +382,7 @@ Bilgisayar kartındaki **Özel bağlan**, Windows'un kendi Uzak Masaüstü'nü p
 | Başındaki kişi | Görür, fareyi/klavyeyi kullanır | Göremez, karışamaz |
 | Windows giriş ekranındayken | Bağlanmaz | Bağlanır |
 | Giriş | Panel girişi yeter | Windows kullanıcısı ve parolası da istenir |
-| Görüntü | En akıcı | Sunucudan geçer, video ve oyun için uygun değil |
+| Görüntü | En akıcı | Uzak Ekran ajanı çalışıyorsa normalle aynı video; giriş ekranında ve izin pencerelerinde daha yavaş |
 | Dosya aktarımı | Var | Yok (metin panosu ve ses var) |
 
 **Karşı bilgisayarda bir kez:**
@@ -411,6 +411,10 @@ Bilgisayar kartındaki **Özel bağlan**, Windows'un kendi Uzak Masaüstü'nü p
   Ekran o anda **kilitsiz** açılır; başında biri varsa görür. Üstteki aynı adlı düğme de bunu yapar.
 - Kilitli bıraktıktan sonra normal **Bağlan** ekranı gösteremez ve "Bilgisayarın ekranı kilitli" der: ya özel bağlanıp "Normal
   bağlantıya geç"i seçin ya da bilgisayarın başında oturum açın.
+
+**Açılış** birkaç saniye sürer: Windows parolayı denetler ve oturumu devreder. Önce daha yavaş olan ilk
+görüntü, hemen ardından akıcı video gelir. Yazılar yumuşak görünürse **Akıcı görüntü** düğmesini (telefonda
+menüde) kapatın: görüntü keskinleşir, hareket yavaşlar.
 
 `Ctrl+V` bu cihazdaki metni karşı bilgisayara yapıştırır. Karşıda kopyalanan metin üstteki pano
 düğmesindedir. Tasarım ve güvenlik: [ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md).

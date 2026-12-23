@@ -51,6 +51,8 @@ export interface ConnectionState {
   status: 'connecting' | 'connected' | 'disconnected' | 'failed';
   /** False while Windows does not let the agent capture the screen (locked); older agents do not tell. */
   screenAvailable?: boolean;
+  /** Remote Desktop shows the agent's Windows session: the private mode is open. */
+  inRemoteDesktop?: boolean;
   /** The media path dropped for a moment and the browser is trying to get it back. */
   reconnecting?: boolean;
   peerId?: string;

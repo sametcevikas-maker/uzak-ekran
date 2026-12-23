@@ -24,16 +24,28 @@ jest.mock('@/lib/privateSession', () => ({
     scale() {}
     resize() {}
     releaseButtons() {}
+    setVideo() {}
+    showVideo() {}
   },
 }));
 
+const onConnected = jest.fn();
 const onEnd = jest.fn();
 const onSwitchToNormal = jest.fn();
 
 beforeEach(async () => {
   jest.clearAllMocks();
   await act(async () => void render(
-    <PrivateScreen name="Ofis" ticket="bilet" onEnd={onEnd} onSwitchToNormal={onSwitchToNormal} switching={false} />,
+    <PrivateScreen
+      name="Ofis"
+      ticket="bilet"
+      video={null}
+      videoLive={false}
+      onConnected={onConnected}
+      onEnd={onEnd}
+      onSwitchToNormal={onSwitchToNormal}
+      switching={false}
+    />,
   ));
 });
 

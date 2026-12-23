@@ -6,6 +6,9 @@ import { getValidAccessToken } from '@/lib/auth';
 import { useAppStore } from '@/store';
 import type { Computer } from '@/types';
 
+/** Where the normal mode's signaling runs. */
+export const signalingUrl = () => process.env.NEXT_PUBLIC_SOCKET_URL?.replace('http', 'ws') || 'ws://localhost:8080';
+
 /** Connects in the normal mode and opens the remote screen. */
 export function useOpenComputer() {
   const { setSelectedComputerId, addNotification } = useAppStore();
@@ -14,7 +17,6 @@ export function useOpenComputer() {
   return useCallback(
     async (computer: Computer) => {
       try {
-        const signalingUrl = process.env.NEXT_PUBLIC_SOCKET_URL?.replace('http', 'ws') || 'ws://localhost:8080';
         const authToken = await getValidAccessToken();
         if (!authToken) {
           addNotification({
@@ -24,7 +26,7 @@ export function useOpenComputer() {
           });
           return;
         }
-        await connect(computer.id, signalingUrl, authToken);
+        await connect(computer.id, signalingUrl(), authToken);
         // Open the remote screen view for this computer.
         setSelectedComputerId(computer.id);
       } catch {

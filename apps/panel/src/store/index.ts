@@ -87,6 +87,9 @@ interface AppState {
   /** The computer open in the private mode (Windows Remote Desktop, ADR-007). */
   privateComputerId: string | null;
   setPrivateComputerId: (id: string | null) => void;
+  /** The private mode shows the normal mode's video where it can; see hooks/useSessionVideo. */
+  privateVideo: boolean;
+  setPrivateVideo: (on: boolean) => void;
   /** What fingers do on the remote screen; see hooks/useTouchControl. */
   touchMode: TouchMode;
   setTouchMode: (mode: TouchMode) => void;
@@ -245,6 +248,8 @@ export const useAppStore = create<AppState>()(
         setSelectedComputerId: (id) => set({ selectedComputerId: id }),
         privateComputerId: null,
         setPrivateComputerId: (id) => set({ privateComputerId: id }),
+        privateVideo: true,
+        setPrivateVideo: (on) => set({ privateVideo: on }),
         touchMode: 'pointer',
         setTouchMode: (mode) => set({ touchMode: mode }),
         touchHintSeen: false,
@@ -260,6 +265,7 @@ export const useAppStore = create<AppState>()(
           screenshots: state.screenshots.slice(0, 10),
           synergyLayout: state.synergyLayout,
           synergyConfig: state.synergyConfig,
+          privateVideo: state.privateVideo,
           touchMode: state.touchMode,
           touchHintSeen: state.touchHintSeen,
         }),

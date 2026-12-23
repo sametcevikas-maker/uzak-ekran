@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Clipboard,
   Copy,
+  Film,
   Keyboard as KeyboardIcon,
   Lock,
   LockOpen,
@@ -37,6 +38,11 @@ const PASTE_EVENT_MS = 60;
 interface PrivateScreenProps {
   name: string;
   ticket: string;
+  /** The normal mode's video of this desktop, and whether it shows it now; see useSessionVideo. */
+  video: HTMLVideoElement | null;
+  videoLive: boolean;
+  /** The remote desktop is on the screen. */
+  onConnected: () => void;
   /** The session is over, whoever ended it. */
   onEnd: (end: SessionEnd) => void;
   /** Gives the computer its own screen back and connects in the normal mode. */
@@ -45,8 +51,17 @@ interface PrivateScreenProps {
 }
 
 /** The remote computer's Windows session, shown only here: its own screen stays locked. */
-export function PrivateScreen({ name, ticket, onEnd, onSwitchToNormal, switching }: PrivateScreenProps) {
-  const { touchMode, setTouchMode } = useAppStore();
+export function PrivateScreen({
+  name,
+  ticket,
+  video,
+  videoLive,
+  onConnected,
+  onEnd,
+  onSwitchToNormal,
+  switching,
+}: PrivateScreenProps) {
+  const { touchMode, setTouchMode, privateVideo, setPrivateVideo } = useAppStore();
   const touchDevice = useMediaQuery(TOUCH_QUERY);
   const rootRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -66,6 +81,8 @@ export function PrivateScreen({ name, ticket, onEnd, onSwitchToNormal, switching
 
   const onEndRef = useRef(onEnd);
   onEndRef.current = onEnd;
+  const onConnectedRef = useRef(onConnected);
+  onConnectedRef.current = onConnected;
   const touchDeviceRef = useRef(touchDevice);
   touchDeviceRef.current = touchDevice;
 
@@ -105,6 +122,7 @@ export function PrivateScreen({ name, ticket, onEnd, onSwitchToNormal, switching
       const session = new PrivateSession(guac, {
         connected: () => {
           setConnected(true);
+          onConnectedRef.current();
           askSize();
           if (!touchDeviceRef.current) picture.focus();
         },
@@ -195,6 +213,9 @@ export function PrivateScreen({ name, ticket, onEnd, onSwitchToNormal, switching
     };
   }, [ticket]);
 
+  useEffect(() => sessionRef.current?.setVideo(video), [video]);
+  useEffect(() => sessionRef.current?.showVideo(videoLive), [videoLive]);
+
   const mode: TouchMode = touchDevice ? touchMode : 'touch';
   const { zoomed, toggleZoom } = useTouchControl({
     surfaceRef,
@@ -275,6 +296,11 @@ export function PrivateScreen({ name, ticket, onEnd, onSwitchToNormal, switching
           actions={[
             { label: 'Ctrl + Alt + Del gönder', icon: KeyboardIcon, onSelect: signInKeys },
             { label: 'Pano', icon: Clipboard, onSelect: () => setClipboardOpen(true) },
+            {
+              label: privateVideo ? 'Akıcı görüntüyü kapat' : 'Akıcı görüntüyü aç',
+              icon: Film,
+              onSelect: () => setPrivateVideo(!privateVideo),
+            },
             { label: 'Normal bağlantıya geç', icon: LockOpen, onSelect: () => setLeaving('switch') },
           ]}
           onHide={() => setBarHidden(true)}
@@ -313,6 +339,17 @@ export function PrivateScreen({ name, ticket, onEnd, onSwitchToNormal, switching
               aria-label={muted ? 'Sesi aç' : 'Sesi kapat'}
             >
               {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+            </button>
+            <button
+              type="button"
+              onMouseDown={keepFocus}
+              onClick={() => setPrivateVideo(!privateVideo)}
+              className={`${barButton} ${privateVideo ? 'text-primary' : ''}`}
+              aria-label="Akıcı görüntü"
+              aria-pressed={privateVideo}
+              title={privateVideo ? 'Akıcı görüntü açık. Yazıların daha keskin olması için kapatın.' : 'Akıcı görüntü kapalı'}
+            >
+              <Film className="h-5 w-5" />
             </button>
             <button
               type="button"
