@@ -115,13 +115,14 @@ public class SignalingReconnectTests
             Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
             using var connection = await accepted;
             await connection.ReceiveAsync("join");
-            var madeAtStart = await log.HostCandidate.WaitAsync(Timeout);
 
+            // Counted in closed connections, not in ports: Windows gives a new connection the
+            // port that the closed one just released.
             using var panel = CreatePanel();
-            var first = await OfferAsync(connection, "user:a:1", panel);
-            var second = await OfferAsync(connection, "user:a:2", panel);
-
-            Assert.Equal(3, new[] { Port(madeAtStart), Port(first), Port(second) }.Distinct().Count());
+            await OfferAsync(connection, "user:a:1", panel);
+            Assert.Equal(1, log.ConnectionsClosed);
+            await OfferAsync(connection, "user:a:2", panel);
+            Assert.Equal(2, log.ConnectionsClosed);
         }
         finally
         {
@@ -181,20 +182,17 @@ public class SignalingReconnectTests
     }
 
     /// <summary>
-    /// Sends the panel's offer; returns the agent's first address in the first media section of
-    /// its answer, the only one a browser reads them from.
+    /// Sends the panel's offer and waits for the agent's answer. Its first media section must
+    /// have the agent's addresses: a browser reads them from no other.
     /// </summary>
-    private static async Task<string> OfferAsync(PanelSide connection, string peerId, RTCPeerConnection panel)
+    private static async Task OfferAsync(PanelSide connection, string peerId, RTCPeerConnection panel)
     {
         var offer = new { type = "offer", sdp = panel.createOffer().sdp };
         await connection.SendAsync(JsonSerializer.Serialize(new { type = "offer", peerId, payload = offer }));
         var answer = await connection.ReceiveAsync("answer");
         var firstSection = answer.GetProperty("payload").GetProperty("sdp").GetString()!.Split("m=")[1];
-        return firstSection.Split("\r\n").First(line => line.StartsWith("a=candidate:", StringComparison.Ordinal));
+        Assert.Contains("a=candidate:", firstSection);
     }
-
-    /// <summary>The port in "a=candidate:1 1 udp 2113937663 192.0.2.2 54822 typ host".</summary>
-    private static string Port(string candidate) => candidate.Split(' ')[5];
 
     private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null)
     {
@@ -216,20 +214,18 @@ public class SignalingReconnectTests
             authClient: auth);
     }
 
-    /// <summary>Gives the first address the agent logs.</summary>
+    /// <summary>Counts the peer connections the agent closes.</summary>
     private sealed class RecordingLogger : ILogger<WebRtcClient>
     {
-        private const string Prefix = "ICE local candidate: ";
-        private readonly TaskCompletionSource<string> _hostCandidate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _connectionsClosed;
 
-        public Task<string> HostCandidate => _hostCandidate.Task;
+        public int ConnectionsClosed => Volatile.Read(ref _connectionsClosed);
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            var line = formatter(state, exception);
-            if (line.StartsWith(Prefix, StringComparison.Ordinal)) _hostCandidate.TrySetResult(line[Prefix.Length..]);
+            if (formatter(state, exception) == "WebRTC connection state: closed") Interlocked.Increment(ref _connectionsClosed);
         }
     }
 
