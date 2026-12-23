@@ -554,15 +554,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
 
             try
             {
-                // SIPSorcery stamps a frame with the track's RTP clock and advances that clock by the
-                // duration passed with it. Advance it first by the real time since the previous frame
-                // (an empty sample sends nothing), so timestamps match the capture times even when the
-                // screen is still for a while.
-                if (elapsedRtpUnits > 0)
-                {
-                    peerConnection.SendVideo(elapsedRtpUnits, Array.Empty<byte>());
-                }
-                peerConnection.SendVideo(0, sample);
+                SendVideoFrame(peerConnection, elapsedRtpUnits, sample);
                 _rtpTimestamp += elapsedRtpUnits;
 
                 var sent = Interlocked.Increment(ref sentVideoFrames);
@@ -1428,6 +1420,28 @@ private void HandleFileEnd(byte[] payload)
         track.HeaderExtensions[value] = new PlayoutDelay.Extension(value);
         _logger.LogInformation("Zero playout delay: on (RTP header extension id {Id})", value);
         return value;
+    }
+
+    /// <summary>
+    /// Sends an encoded frame, stamped <paramref name="elapsedRtpUnits"/> (90 kHz) after the
+    /// previous one.
+    /// <para>
+    /// SIPSorcery stamps a frame with the track's RTP clock and only then advances that clock, by
+    /// the duration passed with the frame. The time since the previous frame has to be added first,
+    /// so that timestamps match the capture times even when the screen is still for a while. The
+    /// clock has no public setter; sending an empty VP8 frame advances it and sends no packet,
+    /// whatever the codec of the session. SendVideo with an empty sample does the same in a VP8
+    /// session only: in an H.264 session it does nothing, so every frame had the same timestamp
+    /// and the browser decoded all of them but showed only a few a second.
+    /// </para>
+    /// </summary>
+    public static void SendVideoFrame(RTPSession session, uint elapsedRtpUnits, byte[] sample)
+    {
+        if (elapsedRtpUnits > 0)
+        {
+            session.VideoStream?.SendVp8Frame(elapsedRtpUnits, 0, Array.Empty<byte>());
+        }
+        session.SendVideo(0, sample);
     }
 
     /// <summary>True when an encoded frame of <paramref name="codec"/> is a keyframe.</summary>
