@@ -2167,6 +2167,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
     private CapturedFrame? _latestFrame;
     private int _latestFrameDirty;
     private long _lastEncodeAtMs = -IdleRefreshMs;
+    private readonly FrameRateLimit _rateLimit = new();
     private long _lastSentAtMs = -1;
     private long _framesSent;
     private int _encodeErrorLogged;
@@ -2532,10 +2533,9 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             var sinceLastEncode = now - _lastEncodeAtMs;
             var dirty = Volatile.Read(ref _latestFrameDirty) != 0;
             var keyframe = _keyframeRequested || now - _lastKeyframeAtMs >= KeyframeRefreshInterval(_keyframeEncodeMsAvg);
-            var minIntervalMs = 1000.0 / _targetFrameRate * 0.9;
 
             var due = dirty || keyframe
-                ? sinceLastEncode >= minIntervalMs
+                ? _rateLimit.IsDue(now, _targetFrameRate)
                 : fromTimer && sinceLastEncode >= IdleRefreshMs;
             if (!due)
             {
@@ -2545,6 +2545,7 @@ public sealed class CapturerVideoSource : IVideoSource, IDisposable
             Interlocked.Exchange(ref _latestFrameDirty, 0);
             _keyframeRequested = false;
             _lastEncodeAtMs = now;
+            _rateLimit.Sent(now, _targetFrameRate);
 
             var encodeStart = Stopwatch.GetTimestamp();
             var encoded = encoder.EncodeFrame(frame, keyframe);

@@ -68,10 +68,14 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     // copy = GPU copy (+ scaling and NV12 conversion when the GPU does them) + readback,
     // extras = dirty regions + cursor,
     // handlers = the FrameCaptured subscribers (they run on this loop).
+    // changes = desktop updates Windows reported; when that is no higher than the fps, the
+    // screen itself (a 24 fps film) is the limit and not the capture.
     private const long StatsIntervalMs = 10_000;
+    private const int IdlePollMs = 33;
     private readonly Stopwatch _statsClock = Stopwatch.StartNew();
     private long _statsStartMs;
     private int _statsFrames;
+    private long _statsChanges;
     private double _statsCopyMs, _statsCopyMaxMs, _statsExtrasMs, _statsHandlersMs, _statsHandlersMaxMs;
 
     // Desktop Duplication is refused while the session is locked, on the secure desktop
@@ -674,7 +678,7 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                     var extrasMs = Stopwatch.GetElapsedTime(extrasStart).TotalMilliseconds;
                     var handlersStart = Stopwatch.GetTimestamp();
                     PublishFrame(capturedFrame);
-                    RecordCaptureStats(copyMs, extrasMs, Stopwatch.GetElapsedTime(handlersStart).TotalMilliseconds);
+                    RecordCaptureStats(frameInfo.AccumulatedFrames, copyMs, extrasMs, Stopwatch.GetElapsedTime(handlersStart).TotalMilliseconds);
                 }
             }
             finally
@@ -1191,7 +1195,7 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         return new Device(adapter, DeviceCreationFlags.BgraSupport);
     }
 
-    private void RecordCaptureStats(double copyMs, double extrasMs, double handlersMs)
+    private void RecordCaptureStats(int changes, double copyMs, double extrasMs, double handlersMs)
     {
         var now = _statsClock.ElapsedMilliseconds;
         if (_statsFrames == 0)
@@ -1199,6 +1203,7 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
             _statsStartMs = now;
         }
         _statsFrames++;
+        _statsChanges += changes;
         _statsCopyMs += copyMs;
         _statsCopyMaxMs = Math.Max(_statsCopyMaxMs, copyMs);
         _statsExtrasMs += extrasMs;
@@ -1212,12 +1217,13 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         }
 
         _logger.LogInformation(
-            "Capture {Seconds:0}s: {Frames} frames ({Fps:0.0} fps) {Width}x{Height} -> {Output}, copy avg {Copy:0.0} ms max {CopyMax:0} ms, dirty regions + cursor avg {Extras:0.0} ms, frame handlers avg {Handlers:0.0} ms max {HandlersMax:0} ms",
-            elapsed / 1000.0, _statsFrames, _statsFrames * 1000.0 / Math.Max(1, elapsed), _width, _height,
+            "Capture {Seconds:0}s: {Frames} frames ({Fps:0.0} fps, screen changes {Changes:0.0}/s) {Width}x{Height} -> {Output}, copy avg {Copy:0.0} ms max {CopyMax:0} ms, dirty regions + cursor avg {Extras:0.0} ms, frame handlers avg {Handlers:0.0} ms max {HandlersMax:0} ms",
+            elapsed / 1000.0, _statsFrames, _statsFrames * 1000.0 / Math.Max(1, elapsed), _statsChanges * 1000.0 / Math.Max(1, elapsed), _width, _height,
             _gpuConverter is { } gpu ? $"{gpu.OutputWidth}x{gpu.OutputHeight} NV12 (GPU)" : "BGRA",
             _statsCopyMs / _statsFrames, _statsCopyMaxMs, _statsExtrasMs / _statsFrames,
             _statsHandlersMs / _statsFrames, _statsHandlersMaxMs);
         _statsFrames = 0;
+        _statsChanges = 0;
         _statsCopyMs = _statsCopyMaxMs = _statsExtrasMs = _statsHandlersMs = _statsHandlersMaxMs = 0;
     }
 
@@ -1241,26 +1247,29 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
 
     private async Task ProcessFramesAsync()
     {
-        var frameInterval = 1000.0 / _config.TargetFps;
-        var stopwatch = Stopwatch.StartNew();
+        using var pacer = new FramePacer(_config.TargetFps);
+        if (!pacer.IsHighResolution)
+        {
+            _logger.LogWarning("No high-resolution timer on this Windows; the capture rate can stay below {Fps} fps", _config.TargetFps);
+        }
 
         while (!_cts.Token.IsCancellationRequested)
         {
-            var frameStart = stopwatch.ElapsedMilliseconds;
-
-            if (IsCapturing)
+            if (!IsCapturing)
             {
-                await CaptureFrameAsync();
+                try
+                {
+                    await Task.Delay(IdlePollMs, _cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                continue;
             }
 
-            var elapsed = stopwatch.ElapsedMilliseconds - frameStart;
-            var delay = Math.Max(1, (int)(frameInterval - elapsed));
-
-            try
-            {
-                await Task.Delay(delay, _cts.Token);
-            }
-            catch (OperationCanceledException)
+            await CaptureFrameAsync();
+            if (!pacer.Wait(_cts.Token))
             {
                 break;
             }
