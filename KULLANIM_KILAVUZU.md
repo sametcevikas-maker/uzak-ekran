@@ -37,6 +37,7 @@
 | ⌨️ **Klavye/Fare Kontrolü** | Tam fare, klavye ve metin girişi desteği |
 | 📁 **Dosya Aktarımı** | Kaldığı yerden devam eden, BLAKE3 doğrulamalı transfer; uzak dosya gezgini, Explorer "Gönder" menüsü |
 | 📋 **Ortak Pano** | Metin, HTML, RTF ve görsel; ajandan kopyalanan dosyalar panelde liste olarak |
+| 🔒 **Özel Mod** | Karşı ekran kilitliyken yalnız sizin gördüğünüz Windows oturumu; giriş ekranındaki bilgisayara da bağlanır (Windows Pro) |
 | 🖱️ **Çoklu Ekran (KVM)** | Tek klavye/fare ile ekran kenarından diğer bilgisayara geçiş, sürükle-bırak düzen |
 | 🔐 **Güvenli Bağlantı** | Panelde kullanıcı girişi; ajan kaydı **ECDSA P-256** imzalı; JWT erişim/yenileme token'ları |
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
@@ -369,6 +370,48 @@ Ayrı bir uygulama yok: panel telefonun tarayıcısında (Safari, Chrome) açıl
 gizler. Klavye açıkken alttaki sırada `Ctrl`, `Alt`, `Shift`, `Win`, `Esc`, `Tab`, oklar ve F tuşları
 bulunur: `Ctrl`'ye dokunup `c` yazmak `Ctrl+C` gönderir, `Win`'e iki kez dokunmak Başlat'ı açar.
 
+### 6. Özel Mod (karşı ekran kilitli)
+
+Bilgisayar kartındaki **Özel bağlan**, Windows'un kendi Uzak Masaüstü'nü panelin içinde açar.
+**Bağlan** düğmesi ve normal bağlantı değişmez.
+
+| | Bağlan (normal) | Özel bağlan |
+|---|---|---|
+| Karşı bilgisayarın ekranı | Aynı görüntüyü gösterir | Windows kilit ekranında kalır |
+| Başındaki kişi | Görür, fareyi/klavyeyi kullanır | Göremez, karışamaz |
+| Windows giriş ekranındayken | Bağlanmaz | Bağlanır |
+| Giriş | Panel girişi yeter | Windows kullanıcısı ve parolası da istenir |
+| Görüntü | En akıcı | Sunucudan geçer, video ve oyun için uygun değil |
+| Dosya aktarımı | Var | Yok (metin panosu ve ses var) |
+
+**Karşı bilgisayarda bir kez:**
+
+1. Windows **Pro** (ya da Enterprise/Education) olmalı. Windows Home bağlantı kabul etmez.
+2. **Ayarlar > Sistem > Uzak Masaüstü** açık olmalı. "Ağ Düzeyinde Kimlik Doğrulaması" açık kalsın.
+3. Hesabın parolası olmalı, **PIN kabul edilmez**. Microsoft hesabında kullanıcı adı e-posta adresidir.
+   Parola kabul edilmezse **Ayarlar > Hesaplar > Oturum açma seçenekleri** altında "yalnızca Windows
+   Hello ile oturum açmaya izin ver" ayarını kapatın, bilgisayarı kilitleyip bir kez parolayla açın.
+4. Yeniden başlayıp giriş ekranında bekleyen bilgisayara Tailscale ile ulaşmak için o bilgisayarda
+   yönetici olarak bir kez `tailscale set --unattended=true` çalıştırın.
+5. Önerilir: Uzak Masaüstü'nü yalnız Tailscale'den gelen bağlantılara açın (yönetici PowerShell; ev
+   ağından doğrudan bağlanıyorsanız o ağı da ekleyin):
+
+   ```powershell
+   Get-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP, RemoteDesktop-UserMode-In-UDP |
+     Set-NetFirewallRule -RemoteAddress 100.64.0.0/10
+   ```
+
+**Oturumu bitirmek:**
+
+- **✕ (Bitir)**: programlar açık, bilgisayar kilitli kalır. Yeniden özel bağlanınca kaldığınız yerden sürer.
+- **Normal bağlantıya geç**: oturumu bilgisayarın kendi ekranına geri verir ve normal bağlantıyı açar.
+  Ekran o anda **kilitsiz** açılır; başında biri varsa görür. Panel önce sorar.
+- Bitirdikten sonra normal **Bağlan** görüntü alamaz (test deseni gösterir): ya özel bağlanıp "Normal
+  bağlantıya geç"i seçin ya da bilgisayarın başında oturum açın.
+
+`Ctrl+V` bu cihazdaki metni karşı bilgisayara yapıştırır. Karşıda kopyalanan metin üstteki pano
+düğmesindedir. Tasarım ve güvenlik: [ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md).
+
 ---
 
 ## 🔧 Gelişmiş Özellikler
@@ -544,6 +587,9 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 | `Authentication failed` | JWT/anahtar uyuşmazlığı | Private/Public key eşleşmesini, ECDSA P-256 formatını kontrol edin |
 | `Kayıt anahtarı daha önce kullanılmış` / `süresi dolmuş` | Tek kullanımlık anahtar bir bilgisayarı kaydeder ve süresi dolar | Panelde **Cihaz Kaydı** > **Yeni anahtar** |
 | `Bu bilgisayar panelden silinmiş` | Panelden silinen bilgisayar engellenir | Panelde **Cihaz Kaydı** > **Engeli kaldır** |
+| Özel mod: `Windows girişi reddetti` / `bağlantıyı kabul etmedi` | PIN yazıldı, parola yanlış ya da hesap yalnız Windows Hello'ya izin veriyor | Hesabın parolasını yazın; [Özel Mod](#6-özel-mod-karşı-ekran-kilitli) 3. adım |
+| Özel mod: `Bilgisayara ulaşılamıyor` | Kapalı, uykuda ya da giriş ekranında Tailscale bağlı değil | [Özel Mod](#6-özel-mod-karşı-ekran-kilitli) 4. adım; adres değiştiyse pencerede elle yazın |
+| Özel moddan sonra normal bağlantıda test deseni | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
 | `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |
 | Ses gelmiyor | Tarayıcı otomatik oynatmayı engelledi, ajan RDP oturumunda ya da çıkış aygıtı yok | Görüntüye bir kez tıklayın; ajan logunda `Audio: capture` satırlarına bakın; RDP yerine konsol oturumu kullanın |
@@ -621,6 +667,8 @@ turnutils_uclient -u user -w pass turn.example.com
 | 8080 | TCP/WS | Control Plane API + Legacy WS | Gelen |
 | 50051 | TCP/gRPC | Control Plane gRPC | Gelen |
 | 3001 | TCP/HTTP | Panel (Next.js; `npm run dev` varsayılanı 3000) | Gelen |
+| 3389 | TCP | Özel mod: sunucudan uzak bilgisayara RDP | Uzak bilgisayarda gelen |
+| 4822 | TCP | guacd (yalnız Docker ağı içinde; **yayınlamayın**, kimlik doğrulaması yok) | — |
 | 3478 | UDP/TCP | STUN | Gelen/Giden |
 | 3478 | UDP/TCP | TURN | Gelen/Giden |
 | 5349 | TCP/TLS | TURNS | Gelen/Giden |

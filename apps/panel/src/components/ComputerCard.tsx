@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, Download, Camera, Trash2, MoreVertical, AlertTriangle, CheckCircle, Loader2 } from 'lucide-react';
+import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, Download, Camera, Trash2, MoreVertical, AlertTriangle, CheckCircle, Loader2, Lock } from 'lucide-react';
 import type { Computer } from '@/types';
 
 interface ComputerCardProps {
@@ -9,11 +9,12 @@ interface ComputerCardProps {
   connected: boolean;
   connecting: boolean;
   onConnect: () => void;
+  onPrivateConnect: () => void;
   onSelect: () => void;
   selected: boolean;
 }
 
-export function ComputerCard({ computer, connected, connecting, onConnect, onSelect, selected }: ComputerCardProps) {
+export function ComputerCard({ computer, connected, connecting, onConnect, onPrivateConnect, onSelect, selected }: ComputerCardProps) {
   const [showMenu, setShowMenu] = useState(false);
   const [stats, setStats] = useState<Computer['stats']>();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -253,10 +254,10 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onSel
       )}
 
       {/* Action Buttons */}
-      <div className="flex items-center gap-2 pt-3 border-t border-border">
+      <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-border">
         <button
           onClick={(e) => { e.stopPropagation(); onConnect(); }}
-          className={`flex-1 py-2 px-3 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 ${
+          className={`flex-1 whitespace-nowrap py-2 px-3 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 ${
             connected
               ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
               : computer.online
@@ -283,6 +284,17 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onSel
             </>
           )}
         </button>
+        {/* Works without the agent, so also at the Windows sign-in screen. */}
+        {computer.os.toLowerCase() === 'windows' && (
+          <button
+            onClick={(e) => { e.stopPropagation(); onPrivateConnect(); }}
+            className="flex-1 whitespace-nowrap py-2 px-3 rounded-lg border border-border font-medium transition-colors flex items-center justify-center gap-2 hover:bg-accent"
+            title="Bilgisayarın kendi ekranı kilitli kalır, yalnız siz görür ve kullanırsınız. Windows giriş ekranındayken de bağlanır."
+          >
+            <Lock className="w-4 h-4" />
+            Özel bağlan
+          </button>
+        )}
       </div>
     </div>
   );

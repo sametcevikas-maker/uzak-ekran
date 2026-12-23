@@ -19,6 +19,7 @@ type Config struct {
 	Policy    PolicyConfig    `yaml:"policy"`
 	Mesh      MeshConfig      `yaml:"mesh"`
 	Storage   StorageConfig   `yaml:"storage"`
+	Desktop   DesktopConfig   `yaml:"desktop"`
 	Telemetry TelemetryConfig `yaml:"telemetry"`
 }
 
@@ -29,6 +30,22 @@ type StorageConfig struct {
 	// Overridden by UZEK_DB_PATH. Empty keeps everything in memory, as before
 	// (lost on a restart), and turns one-time keys off.
 	Path string `yaml:"path"`
+}
+
+// DesktopConfig configures the panel's private mode, which connects through
+// Windows Remote Desktop (ADR-007).
+type DesktopConfig struct {
+	// GuacdAddr is the host:port of guacd, the Apache Guacamole proxy that
+	// speaks RDP. Overridden by UZEK_GUACD_ADDR. Empty turns the mode off.
+	// guacd has no authentication: only the control plane may reach it.
+	GuacdAddr string `yaml:"guacd_addr"`
+	// Security is how guacd signs in to Windows: nla (default), tls, rdp or
+	// any. Overridden by UZEK_DESKTOP_SECURITY.
+	Security string `yaml:"security"`
+	// KeyboardLayout is the keyboard Windows is told the user has, as guacd
+	// names it: tr-tr-qwerty (default), en-us-qwerty, ... Overridden by
+	// UZEK_DESKTOP_KEYBOARD.
+	KeyboardLayout string `yaml:"keyboard_layout"`
 }
 
 type ServerConfig struct {
@@ -277,6 +294,18 @@ func (c *Config) applyEnv() error {
 			n.STUN = stunEnv
 		}
 	}
+	if v := strings.TrimSpace(os.Getenv("UZEK_GUACD_ADDR")); v != "" {
+		c.Desktop.GuacdAddr = v
+	}
+	if v := strings.TrimSpace(os.Getenv("UZEK_DESKTOP_SECURITY")); v != "" {
+		c.Desktop.Security = v
+	}
+	if v := strings.TrimSpace(os.Getenv("UZEK_DESKTOP_KEYBOARD")); v != "" {
+		c.Desktop.KeyboardLayout = v
+	}
+	if err := c.Desktop.check(); err != nil {
+		return err
+	}
 	if v := os.Getenv("UZEK_MESH_AUTO_APPROVE"); v != "" {
 		c.Mesh.AutoApprove = v == "1" || strings.EqualFold(v, "true")
 	}
@@ -291,6 +320,19 @@ func (c *Config) defaultDERPNode() *DERPNode {
 		}
 	}
 	return nil
+}
+
+func (d DesktopConfig) check() error {
+	if d.GuacdAddr != "" {
+		if err := checkHostPort(d.GuacdAddr); err != nil {
+			return fmt.Errorf("desktop.guacd_addr / UZEK_GUACD_ADDR: %w", err)
+		}
+	}
+	switch d.Security {
+	case "", "nla", "nla-ext", "tls", "rdp", "any":
+		return nil
+	}
+	return fmt.Errorf("desktop.security / UZEK_DESKTOP_SECURITY: %q is not nla, nla-ext, tls, rdp or any", d.Security)
 }
 
 // checkHostPort accepts host:port with a non-empty host and a port in 1-65535.

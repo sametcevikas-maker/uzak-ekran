@@ -10,6 +10,7 @@ import { useMeshAccess } from '@/hooks/useMeshAccess';
 import { Sidebar } from '@/components/Sidebar';
 import { ComputerGrid } from '@/components/ComputerGrid';
 import { ConnectionModal } from '@/components/ConnectionModal';
+import { PrivateDesktop } from '@/components/PrivateDesktop';
 import { SettingsPanel } from '@/components/SettingsPanel';
 import { FileTransferPanel } from '@/components/FileTransferPanel';
 import { ClipboardPanel } from '@/components/ClipboardPanel';
@@ -116,6 +117,7 @@ export default function Dashboard() {
 
       {/* Modals */}
       <ConnectionModal />
+      <PrivateDesktop />
       <InviteModal />
 
       {/* Global Toolbar (shown when connected) */}
