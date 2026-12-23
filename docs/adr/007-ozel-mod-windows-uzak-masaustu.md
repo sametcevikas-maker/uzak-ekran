@@ -49,8 +49,9 @@ Ajan her bağlantısında `desktop-info` gönderir: Uzak Masaüstü açık mı, 
 
 ### Oturumun sonu
 
-- **Bitir** ya da bağlantının kopması: Windows oturumu açık ama bağlantısız kalır, bilgisayar **kilitli kalır**. Programlar çalışmaya devam eder.
-- Ajan o oturumda çalıştığı için, biri bilgisayarda oturum açana kadar normal mod görüntü alamaz (test deseni gösterir). **Normal bağlantıya geç** bunun içindir: sunucu ajana `desktop-release` gönderir, ajan oturumu `tscon <oturum> /dest:console` ile ekrana geri verir. Ekran o anda **kilitsiz** açılır; panel önce bunu söyleyip onay ister.
+- Panel oturum kapanırken **Kilitli bırak** ile **Normal bağlantıya geç** arasında seçtirir.
+- **Kilitli bırak** ya da bağlantının kopması: Windows oturumu açık ama bağlantısız kalır, bilgisayar **kilitli kalır**. Programlar çalışmaya devam eder.
+- Ajan o oturumda çalıştığı için, biri bilgisayarda oturum açana kadar normal mod görüntü alamaz. Ajan bunu `input` kanalından bildirir (`0x31 0`, ekran gelince `0x31 1`); panel yerine geçen desen yerine "Bilgisayarın ekranı kilitli" der ve **Özel bağlan** düğmesini gösterir. **Normal bağlantıya geç** bunun içindir: sunucu ajana `desktop-release` gönderir, ajan oturumu `tscon <oturum> /dest:console` ile ekrana geri verir. Ekran o anda **kilitsiz** açılır; panel önce bunu söyleyip onay ister.
 
 ## Güvenlik
 
@@ -62,6 +63,19 @@ Ajan her bağlantısında `desktop-info` gönderir: Uzak Masaüstü açık mı, 
 | Parolanın sızması | Veritabanına, loga, adrese yazılmaz; bilet kullanılınca ya da süresi dolunca bellekten düşer. Tarayıcı yalnız kullanıcı adını hatırlar |
 | Ekranın yanlışlıkla kilitsiz açılması | Sunucu `desktop-release`'i yalnız o kullanıcının açık özel oturumu varken gönderir; ajan da oturumunun o anda gerçekten Uzak Masaüstü'nde açık olduğuna bakar. Bağlantısız (kilitli) oturum asla ekrana verilmez |
 | Panel http ile açılıyor | Tailscale dışında kullanılmamalı: parola tarayıcıdan sunucuya bu bağlantıyla gider. İnternete açılacaksa önce TLS gerekir |
+
+## Hız: JPEG, WebP değil
+
+guacd her görüntü güncellemesini tek çekirdekte sıkıştırır; hangi biçimi kullanacağını panelin desteklediğini söylediği listeden seçer. Aynı videoyu (1280×720 oturumda 960×540, xrdp) konteynerde ölçtük:
+
+| Panelin listesi | Güncelleme/sn | Güncelleme başına guacd | Hat |
+|---|---|---|---|
+| WebP, JPEG, PNG | 27 | 37 ms | 12,9 Mbps |
+| **JPEG, PNG** | **53** | **17 ms** | 28,6 Mbps |
+
+Bu yüzden panel WebP istemez. Güncelleme başına veri yaklaşık %15 artar; hat yetmezse guacd kendisi yavaşlar. guacd'nin H.264 yolu olmadığından video yine normal moddaki kadar akıcı olmaz.
+
+Hedef ile sunucu aynı bilgisayarsa ajan da işlemciyi paylaşır. Ajan izleyen yokken ekranı saniyede 30 kez değil **bir kez** kopyalar.
 
 ## guacd sürümü: 1.5.5
 

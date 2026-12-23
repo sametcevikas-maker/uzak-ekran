@@ -13,12 +13,16 @@ export async function loadGuacamole(): Promise<Guacamole> {
   return ((await import('guacamole-common-js')) as unknown as { default: Guacamole }).default;
 }
 
-/** What this browser can play, for the server to choose from. */
+/**
+ * What this browser can play, for the server to choose from. Not WebP: guacd encodes on one
+ * core, WebP takes it more than twice as long as JPEG, and with a video on the remote screen
+ * that halved the pictures per second (measured: 27 against 53).
+ */
 export function supportedMedia(guac: Guacamole) {
   return {
     audio: guac.AudioPlayer.getSupportedTypes(),
     video: guac.VideoPlayer.getSupportedTypes(),
-    image: ['image/webp', 'image/jpeg', 'image/png'],
+    image: ['image/jpeg', 'image/png'],
   };
 }
 

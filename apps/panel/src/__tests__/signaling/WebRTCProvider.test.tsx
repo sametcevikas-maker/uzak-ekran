@@ -316,6 +316,29 @@ describe('WebRTCProvider signaling', () => {
     expect(ctx.peerConnections.get(COMPUTER)).toBe(second.pc);
   });
 
+  it('shows a new session as connecting, not as the previous one ended', async () => {
+    renderProvider();
+    const first = await connect();
+    await negotiate(first.socket);
+    act(() => first.pc.setConnectionState('connected'));
+    act(() => ctx.disconnect(COMPUTER));
+    expect(status()).toBe('disconnected');
+
+    // The window opens right after this and closes itself on "disconnected".
+    await connect();
+    expect(status()).toBe('connecting');
+  });
+
+  it('does not show the error of the previous attempt again', async () => {
+    renderProvider();
+    const first = await connect();
+    act(() => first.socket.fire('connect_error', new Error('no route')));
+    expect(ctx.connections.get(COMPUTER)?.error).toBeTruthy();
+
+    await connect();
+    expect(ctx.connections.get(COMPUTER)).toMatchObject({ status: 'connecting', error: undefined });
+  });
+
   it('does not reconnect a session that is already connected', async () => {
     renderProvider();
     const { socket, pc } = await connect();
@@ -619,6 +642,27 @@ describe('WebRTCProvider mouse moves', () => {
     sender.move(3, 4);
     expect(fast.send).toHaveBeenCalledTimes(1);
     expect(reliable.send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('WebRTCProvider screen state', () => {
+  it('knows when Windows does not show the agent the screen, and forgets it with the session', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+    act(() => pc.setConnectionState('connected'));
+    const input = pc.remoteChannel('input');
+    expect(ctx.connections.get(COMPUTER)?.screenAvailable).toBeUndefined(); // an older agent says nothing
+
+    act(() => input.onmessage?.({ data: new Uint8Array([0x31, 0]).buffer }));
+    expect(ctx.connections.get(COMPUTER)).toMatchObject({ status: 'connected', screenAvailable: false });
+    act(() => input.onmessage?.({ data: new Uint8Array([0x31, 1]).buffer }));
+    expect(ctx.connections.get(COMPUTER)?.screenAvailable).toBe(true);
+
+    act(() => input.onmessage?.({ data: new Uint8Array([0x31, 0]).buffer }));
+    act(() => ctx.disconnect(COMPUTER));
+    await connect();
+    expect(ctx.connections.get(COMPUTER)?.screenAvailable).toBeUndefined();
   });
 });
 

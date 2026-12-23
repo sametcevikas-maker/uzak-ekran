@@ -19,6 +19,12 @@ public interface ICapturer : IDisposable
     bool IsCapturing { get; }
 
     /// <summary>
+    /// Whether someone is watching. While nobody is, a capturer may slow down to about a frame a
+    /// second, which keeps the last frame recent enough to start the next session with.
+    /// </summary>
+    bool Watched { get => true; set { } }
+
+    /// <summary>
     /// Starts screen capture.
     /// </summary>
     /// <param name="windowHandle">Window handle to capture.</param>
@@ -104,6 +110,12 @@ public class CapturedFrame : IDisposable
     /// Gets or sets whether this frame is a keyframe (I-frame).
     /// </summary>
     public bool IsKeyFrame { get; set; }
+
+    /// <summary>
+    /// Whether this is not the screen but a stand-in: Windows does not let the screen be captured
+    /// now (locked, a permission prompt, or a Remote Desktop session nobody is connected to).
+    /// </summary>
+    public bool IsPlaceholder { get; set; }
 
     /// <summary>
     /// Gets or sets the monitor ID this frame came from (for multi-monitor support).

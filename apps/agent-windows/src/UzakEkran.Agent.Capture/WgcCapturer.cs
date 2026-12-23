@@ -72,6 +72,11 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     // screen itself (a 24 fps film) is the limit and not the capture.
     private const long StatsIntervalMs = 10_000;
     private const int IdlePollMs = 33;
+
+    // A frame a second while nobody watches. Capturing at the full rate cost a quarter of a core
+    // on a small PC, during its own private session (docs/adr/007) of all times.
+    private const int UnwatchedIntervalMs = 1000;
+    private readonly ManualResetEventSlim _watched = new(false);
     private readonly Stopwatch _statsClock = Stopwatch.StartNew();
     private long _statsStartMs;
     private int _statsFrames;
@@ -119,6 +124,16 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     public event Action<CapturedFrame>? FrameCaptured;
 
     public bool IsCapturing { get; private set; }
+
+    public bool Watched
+    {
+        get => _watched.IsSet;
+        set
+        {
+            if (value) _watched.Set();
+            else _watched.Reset();
+        }
+    }
 
     public int MonitorIndex
     {
@@ -1162,7 +1177,8 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
             Timestamp = DateTime.UtcNow,
             FrameNumber = Interlocked.Increment(ref _frameNumber),
             PixelData = tightData,
-            DirtyRegions = dirtyRegions
+            DirtyRegions = dirtyRegions,
+            IsPlaceholder = true
         };
 
         _framesSinceKeyFrame++;
@@ -1198,6 +1214,12 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     private void RecordCaptureStats(int changes, double copyMs, double extrasMs, double handlersMs)
     {
         var now = _statsClock.ElapsedMilliseconds;
+        if (!Watched)
+        {
+            // The slow rate is on purpose; in the log it would look like a problem.
+            ResetCaptureStats();
+            return;
+        }
         if (_statsFrames == 0)
         {
             _statsStartMs = now;
@@ -1222,6 +1244,11 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
             _gpuConverter is { } gpu ? $"{gpu.OutputWidth}x{gpu.OutputHeight} NV12 (GPU)" : "BGRA",
             _statsCopyMs / _statsFrames, _statsCopyMaxMs, _statsExtrasMs / _statsFrames,
             _statsHandlersMs / _statsFrames, _statsHandlersMaxMs);
+        ResetCaptureStats();
+    }
+
+    private void ResetCaptureStats()
+    {
         _statsFrames = 0;
         _statsChanges = 0;
         _statsCopyMs = _statsCopyMaxMs = _statsExtrasMs = _statsHandlersMs = _statsHandlersMaxMs = 0;
@@ -1270,6 +1297,14 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
 
             await CaptureFrameAsync();
             if (!pacer.Wait(_cts.Token))
+            {
+                break;
+            }
+            try
+            {
+                _watched.Wait(UnwatchedIntervalMs, _cts.Token); // returns at once while watched
+            }
+            catch (OperationCanceledException)
             {
                 break;
             }
