@@ -1,10 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.WakeOnLan;
 using Xunit;
@@ -62,34 +60,32 @@ public class MagicPacketTests
 }
 
 /// <summary>
-/// Every packet goes to a UDP socket on 127.0.0.1 that the test opens: nothing
-/// is broadcast on the local network.
+/// Every packet goes to a UDP socket on 127.0.0.1 that the test opens: nothing is broadcast on
+/// the local network.
 /// </summary>
 public sealed class WakeOnLanServiceTests : IDisposable
 {
-    private readonly UdpClient _listener = new(new IPEndPoint(IPAddress.Loopback, 0));
-    private int ListenPort => ((IPEndPoint)_listener.Client.LocalEndPoint!).Port;
+    private static readonly byte[] Mac = { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF };
 
-    public WakeOnLanServiceTests()
-    {
-        _listener.Client.ReceiveTimeout = 5000;
-    }
+    private readonly UdpClient _listener = new(new IPEndPoint(IPAddress.Loopback, 0));
+    private int _looked;
+
+    public WakeOnLanServiceTests() => _listener.Client.ReceiveTimeout = 5000;
 
     public void Dispose() => _listener.Dispose();
 
-    private WakeOnLanConfig Config(Dictionary<string, string>? macs = null, string broadcast = "127.0.0.1", int retries = 2) => new()
-    {
-        Enabled = true,
-        DefaultPort = ListenPort,
-        BroadcastAddress = broadcast,
-        EnableMeshRelay = false,
-        RetryCount = retries,
-        RetryDelayMs = 1,
-        KnownMacAddresses = macs ?? new Dictionary<string, string>(),
-    };
+    private static LocalNetwork Network(string? gateway = "02:00:00:00:00:01", string address = "127.0.0.1") =>
+        new("02:00:00:00:00:10", "192.168.1.0/24", gateway, true, null)
+        {
+            Address = IPAddress.Parse(address),
+            Broadcast = IPAddress.Loopback,
+        };
 
-    private static WakeOnLanService Service(WakeOnLanConfig config) =>
-        new(NullLogger<WakeOnLanService>.Instance, Options.Create(config));
+    /// <summary>TEST-NET-2: no computer has this address, so sending from it fails.</summary>
+    private static readonly LocalNetwork Gone = Network(address: "198.51.100.1");
+
+    private WakeOnLanService Service(params LocalNetwork[] networks) =>
+        new(NullLogger.Instance, () => { _looked++; return networks; }, ((IPEndPoint)_listener.Client.LocalEndPoint!).Port);
 
     private byte[] Receive()
     {
@@ -98,93 +94,70 @@ public sealed class WakeOnLanServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task KnownNode_SendsMagicPacketFromConfig()
+    public async Task SendsAPacketForEachAddress()
     {
-        var service = Service(Config(new() { ["node1"] = "AA:BB:CC:DD:EE:FF" }));
-        WakeOnLanResponse? seen = null;
-        service.WakeSent += (_, r) => seen = r;
-
-        var response = await service.WakeAsync(new WakeOnLanRequest { TargetNodeId = "node1" });
-
-        Assert.True(response.Success);
-        Assert.Equal(1, response.Attempts);
-        Assert.Same(response, seen);
-        MagicPacketTests.AssertMagicPacket(Receive(), new byte[] { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF });
-        Assert.True(service.GetStatus("node1")!.LastWakeSuccess);
-    }
-
-    [Fact]
-    public async Task ExplicitMac_OverridesConfig()
-    {
-        var service = Service(Config(new() { ["node1"] = "AA:BB:CC:DD:EE:FF" }));
-
-        var response = await service.WakeAsync(new WakeOnLanRequest { TargetNodeId = "node1", MacAddress = "00-11-22-33-44-55" });
-
-        Assert.True(response.Success);
+        using var service = Service(Network());
+        await service.WakeAsync(new[] { "aa:bb:cc:dd:ee:ff", "00-11-22-33-44-55" });
+        MagicPacketTests.AssertMagicPacket(Receive(), Mac);
         MagicPacketTests.AssertMagicPacket(Receive(), new byte[] { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55 });
     }
 
     [Fact]
-    public async Task RequestPortAndAddress_OverrideConfig()
+    public async Task ANetworkThatJustWentAway_DoesNotStopTheOthers()
     {
-        var config = Config(new() { ["node1"] = "AABBCCDDEEFF" }, broadcast: "203.0.113.255");
-        config.DefaultPort = 9;
-        var service = Service(config);
-
-        var response = await service.WakeAsync(new WakeOnLanRequest { TargetNodeId = "node1", BroadcastAddress = "127.0.0.1", Port = ListenPort });
-
-        Assert.True(response.Success);
-        Assert.Equal(102, Receive().Length);
+        using var service = Service(Gone, Network());
+        await service.WakeAsync(new[] { "aa:bb:cc:dd:ee:ff" });
+        MagicPacketTests.AssertMagicPacket(Receive(), Mac);
     }
 
     [Fact]
-    public async Task UnknownNode_FailsWithoutSending()
+    public async Task SaysWhenNothingCouldBeSent()
     {
-        var service = Service(Config());
-
-        var response = await service.WakeAsync(new WakeOnLanRequest { TargetNodeId = "unknown" });
-
-        Assert.False(response.Success);
-        Assert.Equal(0, response.Attempts);
-        Assert.Contains("No MAC address found", response.ErrorMessage);
+        using var none = Service();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => none.WakeAsync(new[] { "aa:bb:cc:dd:ee:ff" }));
+        using var gone = Service(Gone);
+        await Assert.ThrowsAsync<SocketException>(() => gone.WakeAsync(new[] { "aa:bb:cc:dd:ee:ff" }));
+        using var service = Service(Network());
+        await Assert.ThrowsAsync<ArgumentException>(() => service.WakeAsync(new[] { "nonsense" }));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.WakeAsync(Array.Empty<string>()));
         Assert.Equal(0, _listener.Available);
     }
 
     [Fact]
-    public async Task MalformedMac_FailsAtOnceWithoutRetries()
+    public void LooksAgainOnlyUntilTheRouterAnswered()
     {
-        var service = Service(Config(new() { ["node1"] = "INVALID" }));
+        using var waiting = Service(Network(gateway: null));
+        waiting.Networks();
+        waiting.Networks();
+        Assert.Equal(2, _looked);
 
-        var response = await service.WakeAsync(new WakeOnLanRequest { TargetNodeId = "node1" });
-
-        Assert.False(response.Success);
-        Assert.Equal(0, response.Attempts);
-        Assert.Contains("Invalid MAC address format", response.ErrorMessage);
+        _looked = 0;
+        using var service = Service(Network());
+        Assert.Same(service.Networks(), service.Networks());
+        Assert.Equal(1, _looked);
     }
 
-    [Fact]
-    public async Task UnusableAddress_RetriesRetryCountTimes()
+    [Theory]
+    [InlineData("192.168.1.20", 24, "192.168.1.0", "192.168.1.255")]
+    [InlineData("10.1.2.3", 8, "10.0.0.0", "10.255.255.255")]
+    [InlineData("172.16.5.130", 25, "172.16.5.128", "172.16.5.255")]
+    [InlineData("203.0.113.6", 30, "203.0.113.4", "203.0.113.7")]
+    public void Range_IsTheSubnet(string address, int prefixLength, string subnet, string broadcast)
     {
-        var service = Service(Config(new() { ["node1"] = "AA:BB:CC:DD:EE:FF" }, broadcast: "not-an-address", retries: 2));
-
-        var response = await service.WakeAsync(new WakeOnLanRequest { TargetNodeId = "node1" });
-
-        Assert.False(response.Success);
-        Assert.Equal(3, response.Attempts);
-        Assert.False(service.GetStatus("node1")!.LastWakeSuccess);
+        Assert.Equal((IPAddress.Parse(subnet), IPAddress.Parse(broadcast)), LocalNetworks.Range(IPAddress.Parse(address), prefixLength));
     }
 
+    /// <summary>The networks of the computer that runs the test, whatever they are.</summary>
     [Fact]
-    public void RegisterMacAddress_ValidatesInput()
+    public void Find_DescribesRealNetworks()
     {
-        var service = Service(Config());
-
-        service.RegisterMacAddress("newnode", "aabb.ccdd.eeff");
-        Assert.Equal("aabb.ccdd.eeff", service.GetMacAddress("newnode"));
-
-        Assert.Throws<ArgumentException>(() => service.RegisterMacAddress("other", "INVALID"));
-        Assert.Throws<ArgumentException>(() => service.RegisterMacAddress("", "AA:BB:CC:DD:EE:FF"));
-        Assert.Throws<ArgumentException>(() => service.RegisterMacAddress("node1", "   "));
-        Assert.Null(service.GetMacAddress("other"));
+        foreach (var network in LocalNetworks.Find())
+        {
+            Assert.Matches("^([0-9a-f]{2}:){5}[0-9a-f]{2}$", network.Mac);
+            var prefix = int.Parse(network.Subnet.Split('/')[1]);
+            var (subnet, broadcast) = LocalNetworks.Range(network.Address, prefix);
+            Assert.Equal((network.Subnet, network.Broadcast), ($"{subnet}/{prefix}", broadcast));
+            if (OperatingSystem.IsWindows()) Assert.Matches("^([0-9a-f]{2}:){5}[0-9a-f]{2}$", network.Gateway);
+        }
     }
 }

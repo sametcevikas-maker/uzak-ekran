@@ -41,6 +41,7 @@
 | 🖱️ **Çoklu Ekran (KVM)** | Tek klavye/fare ile ekran kenarından diğer bilgisayara geçiş, sürükle-bırak düzen |
 | 🔐 **Güvenli Bağlantı** | Panelde kullanıcı girişi; ajan kaydı **ECDSA P-256** imzalı; JWT erişim/yenileme token'ları |
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
+| ⏻ **Uyandırma** | Uyuyan bilgisayarı kartındaki "Uyandır" düğmesiyle açar; aynı ağda açık bir bilgisayar gerekir |
 | 🔄 **Panelden güncelleme** | Bilgisayar kartında "Güncelle": paket doğrulanarak kurulur, yeni ajan bağlanamazsa geri alınır |
 | 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta meshd ajanın içinde gelir; Linux için systemd servisli arşiv. İki PC arası saha testinde NAT arkasından doğrudan bağlandı |
 | ⚡ **Tek Dosya EXE** | ~205 MB, self-contained, .NET runtime dahil |
@@ -440,6 +441,32 @@ menüde) kapatın: görüntü keskinleşir, hareket yavaşlar.
 `Ctrl+V` bu cihazdaki metni karşı bilgisayara yapıştırır. Karşıda kopyalanan metin üstteki pano
 düğmesindedir. Tasarım ve güvenlik: [ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md).
 
+### 7. Uyuyan Bilgisayarı Uyandırma
+
+Çevrimdışı bilgisayarın kartında **Uyandır** düğmesi çıkar. Sinyali aynı ağdaki açık bir bilgisayarın
+ajanı gönderir; panelin ya da telefonun o ağda olması gerekmez. Kart hangi bilgisayarın gönderdiğini yazar,
+bilgisayar açılınca düğme **Bağlan**'a döner. 3 dakikada açılmazsa kart olası nedeni söyler.
+
+Düğmenin çıkması için bilgisayarın bu sürümdeki ajanla sunucuya bir kez bağlanmış olması gerekir (ağ adresi o
+sırada kaydedilir). Aynı ağda açık başka bir bilgisayar yoksa sinyal gönderilemez.
+
+**Uyandırılacak bilgisayarda bir kez:**
+
+1. Bilgisayarı kapatmak yerine **uyku** ya da **hazırda beklet** kullanın. Windows 10 normal kapatmadan
+   sonra ağdan uyandırmayı desteklemez ([Microsoft](https://learn.microsoft.com/en-US/troubleshoot/windows-client/setup-upgrade-and-drivers/wake-on-lan-feature));
+   Windows 11'de de buna güvenmeyin.
+2. Kabloyla bağlayın. Çoğu bilgisayar kablosuz ağdan uyandırılamaz.
+3. BIOS/UEFI'de "Wake on LAN" (bazılarında "Power On By PCI-E") açık olmalı.
+4. Ağ kartında uyandırmayı açın (yönetici PowerShell; ağ bir an kopar):
+
+   ```powershell
+   Get-NetAdapter -Physical | Enable-NetAdapterPowerManagement -WakeOnMagicPacket
+   powercfg /devicequery wake_armed   # listede ağ kartının adı görünmeli
+   ```
+
+   Kart listede yoksa **Aygıt Yöneticisi > Ağ bağdaştırıcıları > kart > Güç Yönetimi** sekmesinde
+   bilgisayarı uyandırmasına izin verin.
+
 ---
 
 ## 🔧 Gelişmiş Özellikler
@@ -618,6 +645,8 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 | `Bu bilgisayar panelden silinmiş` | Panelden silinen bilgisayar engellenir | Panelde **Cihaz Kaydı** > **Engeli kaldır** |
 | Özel mod: `Windows girişi reddetti` / `bağlantıyı kabul etmedi` | PIN yazıldı, parola yanlış ya da hesap yalnız Windows Hello'ya izin veriyor | Hesabın parolasını yazın; [Özel Mod](#6-özel-mod-karşı-ekran-kilitli) 3. adım |
 | Özel mod: `Bilgisayara ulaşılamıyor` | Kapalı, uykuda ya da giriş ekranında Tailscale bağlı değil | [Özel Mod](#6-özel-mod-karşı-ekran-kilitli) 4. adım; adres değiştiyse pencerede elle yazın |
+| **Uyandır**: `Aynı ağda açık başka bir bilgisayar yok` | O ağda çalışan ajan yok ya da bilgisayarlar ayrı ağlarda (ör. farklı Wi-Fi) | Aynı ağda bir bilgisayarı açık tutun |
+| **Uyandır**: sinyal gitti ama `Açılmadı` | Bilgisayar tamamen kapalı, kablosuzda ya da uyandırma ayarı kapalı | [Uyandırma](#7-uyuyan-bilgisayarı-uyandırma) adımları |
 | Normal bağlantıda `Bilgisayarın ekranı kilitli` | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
 | `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |

@@ -290,6 +290,57 @@ public class SignalingReconnectTests
         }
     }
 
+    [Fact]
+    public async Task AWakeTheServerAsksFor_IsSent_AndTheServerKnowsWhereThisComputerIs()
+    {
+        var wake = new FakeWakeOnLan();
+        using var server = new SignalingServer();
+        var client = CreateClient();
+        client.AttachWakeOnLan(wake);
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            var info = await connection.ReceiveAsync("network-info");
+            Assert.Equal(
+                """[{"mac":"02:00:00:00:00:10","subnet":"192.168.1.0/24","gateway":"02:00:00:00:00:01","wired":true,"wake":false}]""",
+                info.GetProperty("networks").GetRawText());
+
+            // What another agent or a panel socket gets relayed carries its peerId.
+            await connection.SendAsync("""{"type":"wake","peerId":"other-node","payload":{"id":"1","macs":["aa:bb:cc:dd:ee:00"]}}""");
+            await connection.SendAsync("""{"type":"wake","payload":{"id":"2","macs":["aa:bb:cc:dd:ee:ff"]}}""");
+            var result = await connection.ReceiveAsync("wake-result");
+            Assert.Equal(("2", ""), (result.GetProperty("id").GetString(), result.GetProperty("error").GetString()));
+            Assert.Equal(new[] { "aa:bb:cc:dd:ee:ff" }, wake.Woken);
+
+            wake.Problem = new InvalidOperationException("no network");
+            await connection.SendAsync("""{"type":"wake","payload":{"id":"3","macs":["aa:bb:cc:dd:ee:ff"]}}""");
+            result = await connection.ReceiveAsync("wake-result");
+            Assert.Equal(("3", "no network"), (result.GetProperty("id").GetString(), result.GetProperty("error").GetString()));
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    private sealed class FakeWakeOnLan : IWakeOnLanService
+    {
+        public List<string> Woken { get; } = new();
+        public Exception? Problem { get; set; }
+
+        public IReadOnlyList<LocalNetwork> Networks() =>
+            new[] { new LocalNetwork("02:00:00:00:00:10", "192.168.1.0/24", "02:00:00:00:00:01", true, false) };
+
+        public Task WakeAsync(IReadOnlyCollection<string> macAddresses)
+        {
+            if (Problem != null) throw Problem;
+            Woken.AddRange(macAddresses);
+            return Task.CompletedTask;
+        }
+    }
+
     /// <summary>A connection that offers what the panel does: video first, then audio.</summary>
     private static RTCPeerConnection CreatePanel()
     {

@@ -172,9 +172,6 @@ internal sealed class Program
             // Recording services
             builder.Services.Configure<RecordingConfig>(builder.Configuration.GetSection("Agent:Recording"));
 
-            // Wake-on-LAN services
-            builder.Services.Configure<WakeOnLanConfig>(builder.Configuration.GetSection("Agent:WakeOnLan"));
-
             // Multi-Monitor services
             builder.Services.Configure<MultiMonitorConfig>(builder.Configuration.GetSection("Agent:MultiMonitor"));
 
@@ -237,7 +234,6 @@ internal sealed class Program
 
             // Wake-on-LAN services
             builder.Services.AddSingleton<IWakeOnLanService, WakeOnLanService>();
-            builder.Services.AddHostedService<WakeOnLanHostedService>();
 
             // Print services
             builder.Services.Configure<RemotePrintConfig>(builder.Configuration.GetSection("Agent:RemotePrint"));
@@ -292,6 +288,7 @@ internal sealed class Program
             host.Services.GetRequiredService<WebRtcClient>()
                 .AttachSynergyManager(host.Services.GetRequiredService<SynergyManager>());
             host.Services.GetRequiredService<WebRtcClient>().AttachSelfUpdate(new SelfUpdate());
+            host.Services.GetRequiredService<WebRtcClient>().AttachWakeOnLan(host.Services.GetRequiredService<IWakeOnLanService>());
 
             // Shared clipboard (roadmap 3.4-3.6): watch the local clipboard for the agent's lifetime.
             host.Services.GetRequiredService<ClipboardSyncService>().Start();

@@ -19,7 +19,7 @@ apps/
 │   │   ├── UzakEkran.Agent.FileTransfer/ # Dosya transferi protokol v2, BLAKE3
 │   │   ├── UzakEkran.Agent.Mesh/      # meshd.exe'yi başlatır, düğüm token'ını verir (MeshdSupervisor); meshd.exe+wintun.dll gömülü (bundle/, paketle.ps1); eski C# mesh kodu taslak/'ta
 │   │   ├── UzakEkran.Agent.Recording/ # Oturum kaydı (ffmpeg)
-│   │   ├── UzakEkran.Agent.WakeOnLan/ # Magic packet
+│   │   ├── UzakEkran.Agent.WakeOnLan/ # Ağ bilgisi (LocalNetworks), magic packet; isteği control plane internal/wake yollar
 │   │   ├── UzakEkran.Agent.Print/     # Uzak yazıcı (iskelet)
 │   │   ├── UzakEkran.Agent.Core/      # Shared models, config, abstractions
 │   │   └── UzakEkran.Agent.Updater/   # Auto-updater

@@ -20,7 +20,7 @@
   (devam ettirilebilir, BLAKE3 doğrulamalı), Explorer "Gönder" menüsü, KVM (kenardan
   geçiş, imleç aktarımı, çoklu ekran düzeni).
 - **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:** çoklu monitör yakalama,
-  oturum kaydı, Wake-on-LAN, uzak yazıcı.
+  oturum kaydı, uzak yazıcı.
 - **Ses (13 Aralık, PR #29):** uzak PC'nin sesi (WASAPI loopback → Opus 48 kHz stereo) WebRTC ses izi
   olarak panele geliyor; panel tarayıcıda çalıyor, otomatik oynatma engellenirse "sesi aç"
   düğmesi çıkıyor. SIPSorcery → Chromium uçtan uca testinde stereo doğru çözüldü, gecikme
@@ -194,8 +194,8 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
      açık (`Agent:Mesh:WindowsFirewall`). Mesh, control plane'de kayıt anahtarı
      (`UZEK_ENROLLMENT_KEY`) tanımlı değilse kapalıdır.
    - macOS kodu bir Mac'te denenmedi; deb/rpm/msi paketi ve imzalama yok (Faz 6).
-3. **Bağlanmamış Faz 5 parçaları.** Çoklu monitör yakalayıcının kareleri akışa gitmiyor; Wake-on-LAN
-   ve yazıcı servisini panelden ya da control plane'den tetikleyen bir yol yok. Paketli
+3. **Bağlanmamış Faz 5 parçaları.** Çoklu monitör yakalayıcının kareleri akışa gitmiyor;
+   yazıcı servisini panelden ya da control plane'den tetikleyen bir yol yok. Paketli
    ajanda ffmpeg yok, bu yüzden oturum kaydı hata veriyor (saha testinde görüldü).
 4. **Control plane durumu.** `storage.path` ayarlıysa düğüm kaydı (kimlik, açık anahtar, panel
    etiketleri) ve panelden kaydedilen politika bir SQLite dosyasında kalıyor
@@ -226,7 +226,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 2. **Saha testi:** görüntü, ses ve girdi 2-3 PC'de denendi; sırada pano, dosya transferi, KVM,
    "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi) ve üçüncü PC'nin kurulumu.
 3. **Faz 5 parçalarını bağla:** çoklu monitör akışı ve panelde monitör seçimi (3-5 gün),
-   Wake-on-LAN'ı panelden tetikleme (1-2 gün).
+   panelden uyandırmayı uyuyan gerçek bir PC'de deneme.
 4. **Güvenlik temizliği:** `apps/deploy-single` anahtarı PR #36 ile depodan çıktı; o anahtarı
    kullanan ajan varsa yenile, isteğe bağlı olarak git geçmişini temizle.
 5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18); yeni düğüme yönetici onayı ve "boş
@@ -459,7 +459,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | Özellik | Açıklama | Öncelik | Durum |
 |---------|----------|---------|-------|
 | **5.1 Session Recording** | MP4/WebM kayıt, timestamped events, replay | Yüksek | 🟡 Ajanda ffmpeg ile kayıt + oynatıcı (artık gerçek VP8 kareleri alıyor, denenmedi); panelden kontrol yok |
-| **5.2 Wake-on-LAN** | Magic packet via local peers, subnet router | Yüksek | 🟡 Ajanda magic packet servisi; panelden/control plane'den tetikleme yok |
+| **5.2 Wake-on-LAN** | Magic packet via local peers, subnet router | Yüksek | ✅ Çevrimdışı kartta "Uyandır": control plane aynı ağdaki açık ajana magic packet gönderttirir (gerçek uyuyan PC'de denenmedi). Aynı ağda açık ajan yoksa uyandırılamaz; subnet router 5.6'ya bağlı |
 | **5.3 Multi-Monitor** | Per-monitor stream, unified layout, per-monitor quality | Yüksek | 🟡 Çoklu monitör yakalayıcı var; kareler akışa bağlı değil, panelde monitör seçimi yok |
 | **5.4 Audio Forwarding** | Opus low-latency, virtual audio device (VB-Cable/PipeWire) | Orta | 🟡 WASAPI loopback → Opus (Concentus 2.x) → WebRTC ses izi, panelde oynatma (13 Ara); gerçek PC'de Tailscale üzerinden doğrulandı (19 Ara); sanal ses aygıtı yok |
 | **5.5 Remote Print** | Virtual printer → local PDF/print | Orta | 🧱 Yazıcı servisi var, hiçbir yerden çağrılmıyor; XPS → PDF dönüşümü yok |
@@ -469,7 +469,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **5.9 Device Posture** | OS version, disk encryption, firewall status | Düşük | 🧱 Yalnızca modeller |
 | **5.10 Audit Log** | Tamper-proof (sigstore), SIEM export | Düşük | 🧱 Yalnızca modeller |
 
-**Kalan:** çoklu monitör akışı + panel seçimi (3-5 gün), Wake-on-LAN ve kayıt için panel kontrolleri (2-4 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
+**Kalan:** çoklu monitör akışı + panel seçimi (3-5 gün), uyandırmayı gerçek PC'de deneme, kayıt için panel kontrolleri (1-2 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
 
 ---
 
