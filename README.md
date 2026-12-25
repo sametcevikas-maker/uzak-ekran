@@ -260,7 +260,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 ### 🟡 Faz 5: Gelişmiş Özellikler (plan: Hafta 17-22 · gerçek: 11 Ara 2026, ajan kodu)
 - [ ] Session Recording (ajanda ffmpeg kaydı var; panel kontrolü yok)
 - [ ] Wake-on-LAN (ajanda magic packet var; panelden tetikleme yok)
-- [ ] Multi-Monitor (yakalayıcı var; akışa ve panele bağlı değil)
+- [x] Multi-Monitor (panelde ve telefonda ekran seçimi, fare seçilen ekrana gider; gerçek iki ekranlı PC'de denenmedi)
 - [x] Audio Forwarding (WASAPI + Opus WebRTC ses izi olarak panele bağlandı, 13 Ara; gerçek PC'de Tailscale üzerinden doğrulandı, 19 Ara)
 - [ ] Remote Print (servis iskeleti)
 - [ ] VPN Subnet Router / Exit Node

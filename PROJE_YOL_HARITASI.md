@@ -450,7 +450,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 |---------|----------|---------|-------|
 | **5.1 Session Recording** | MP4/WebM kayıt, timestamped events, replay | Yüksek | 🟡 Ajanda ffmpeg ile kayıt + oynatıcı (artık gerçek VP8 kareleri alıyor, denenmedi); panelden kontrol yok |
 | **5.2 Wake-on-LAN** | Magic packet via local peers, subnet router | Yüksek | 🟡 Ajanda magic packet servisi; panelden/control plane'den tetikleme yok |
-| **5.3 Multi-Monitor** | Per-monitor stream, unified layout, per-monitor quality | Yüksek | 🟡 Çoklu monitör yakalayıcı var; kareler akışa bağlı değil, panelde monitör seçimi yok |
+| **5.3 Multi-Monitor** | Per-monitor stream, unified layout, per-monitor quality | Yüksek | ✅ Panelde ve telefonda ekran seçimi, tek akış seçilen ekrana geçer, fare onu izler (PR 65; gerçek iki ekranlı PC'de denenmedi). Aynı anda birden çok ekran ve ekran başına kalite yok |
 | **5.4 Audio Forwarding** | Opus low-latency, virtual audio device (VB-Cable/PipeWire) | Orta | 🟡 WASAPI loopback → Opus (Concentus 2.x) → WebRTC ses izi, panelde oynatma (13 Ara); gerçek PC'de Tailscale üzerinden doğrulandı (19 Ara); sanal ses aygıtı yok |
 | **5.5 Remote Print** | Virtual printer → local PDF/print | Orta | 🧱 Yazıcı servisi var, hiçbir yerden çağrılmıyor; XPS → PDF dönüşümü yok |
 | **5.6 VPN Subnet Router** | LAN access via any node (Tailscale subnet router) | Yüksek | ⬜ Faz 1'e bağlı |
