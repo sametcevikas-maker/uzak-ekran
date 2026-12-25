@@ -163,13 +163,13 @@ function PrivateComputer({ computer, onClose }: { computer: Computer; onClose: (
         </p>
 
         {error && (
-          <div role="alert" className="mt-3 flex gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          <div role="alert" className="mt-3 flex gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
         )}
         {target && (
-          <p className={`mt-3 flex gap-2 text-sm ${problem ? 'text-yellow-700' : 'text-green-700'}`}>
+          <p className={`mt-3 flex gap-2 text-sm ${problem ? 'text-yellow-700 dark:text-yellow-300' : 'text-green-700 dark:text-green-400'}`}>
             {problem ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> : <CheckCircle className="mt-0.5 h-4 w-4 shrink-0" />}
             {problem ?? `Uzak masaüstü hazır (${target.reachable})`}
           </p>
@@ -279,7 +279,7 @@ function AddressField({ computerId, target, open, onSaved }: AddressFieldProps) 
         </button>
       </form>
       <p className="mt-1 text-xs text-muted-foreground">Boş bırakılırsa bilgisayarın kendi bildirdiği adres kullanılır.</p>
-      {error && <p role="alert" className="mt-1 text-red-700">{error}</p>}
+      {error && <p role="alert" className="mt-1 text-red-700 dark:text-red-400">{error}</p>}
     </details>
   );
 }

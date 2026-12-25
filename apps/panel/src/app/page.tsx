@@ -162,7 +162,7 @@ function AuthScreen() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
+            <div className="p-3 bg-red-50 border border-red-200 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300 rounded-lg text-sm">
               {error}
             </div>
           )}

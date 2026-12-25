@@ -349,7 +349,7 @@ function TransferItem({
     <div className="bg-card border border-border rounded-lg p-4 animate-slide-in">
       <div className="flex items-center gap-4">
         <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-          transfer.direction === 'upload' ? 'bg-blue-100 text-blue-600' : 'bg-green-100 text-green-600'
+          transfer.direction === 'upload' ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300' : 'bg-green-100 text-green-600 dark:bg-green-900/40 dark:text-green-300'
         }`}>
           {transfer.direction === 'upload' ? <Upload className="w-5 h-5" /> : <Download className="w-5 h-5" />}
         </div>

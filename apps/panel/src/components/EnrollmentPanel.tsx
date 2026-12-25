@@ -187,7 +187,7 @@ export function EnrollmentPanel() {
       {[loadError, actionError].map(
         (message, i) =>
           message && (
-            <div key={i} role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            <div key={i} role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
               {message}
             </div>
           )

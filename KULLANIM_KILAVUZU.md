@@ -305,6 +305,8 @@ Write-Host "Public:  $publicKey"
 
 ## 🚀 Kullanım
 
+Panel karanlık temayla açılır. Açık ya da sistemin temasına uyan görünüm için: **Ayarlar → Görünüm → Tema**.
+
 ### 1. Bağlantı Kurma
 
 #### Panel Üzerinden (Tarayıcı)

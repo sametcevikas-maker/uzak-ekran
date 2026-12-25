@@ -99,7 +99,7 @@ interface AppState {
 }
 
 const defaultSettings: Settings = {
-  theme: 'system',
+  theme: 'dark',
   language: 'tr',
   autoConnect: false,
   clipboardSync: true,
@@ -257,6 +257,13 @@ export const useAppStore = create<AppState>()(
       }),
       {
         name: 'uzek-panel-storage',
+        version: 1,
+        // Version 0 saved theme 'system' although the panel never applied a theme.
+        migrate: (persisted, version) => {
+          const state = persisted as Partial<AppState>;
+          if (version < 1 && state.settings) state.settings = { ...state.settings, theme: 'dark' };
+          return state as AppState;
+        },
         partialize: (state) => ({
           settings: state.settings,
           auth: state.auth,

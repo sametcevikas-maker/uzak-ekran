@@ -165,9 +165,9 @@ function ClipboardRow({ item, onCopy }: { item: ClipboardEntry; onCopy: (item: C
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-start gap-3 flex-1 min-w-0">
           <div className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${
-            item.type === 'text' ? 'bg-blue-100 text-blue-600' :
-            item.type === 'image' ? 'bg-green-100 text-green-600' :
-            'bg-purple-100 text-purple-600'
+            item.type === 'text' ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300' :
+            item.type === 'image' ? 'bg-green-100 text-green-600 dark:bg-green-900/40 dark:text-green-300' :
+            'bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-300'
           }`}>
             {item.type === 'text' && <FileText className="w-5 h-5" />}
             {item.type === 'image' && <Image className="w-5 h-5" />}
@@ -180,18 +180,18 @@ function ClipboardRow({ item, onCopy }: { item: ClipboardEntry; onCopy: (item: C
                 {item.type === 'text' ? 'Metin' : item.type === 'image' ? 'Görsel' : 'Dosya'}
               </span>
               {item.secret && (
-                <span className="text-xs text-amber-600 flex items-center gap-1" title="Kaynak uygulama (ör. parola yöneticisi) gizli olarak işaretledi; geçmişe kaydedilmez">
+                <span className="text-xs text-amber-600 dark:text-amber-300 flex items-center gap-1" title="Kaynak uygulama (ör. parola yöneticisi) gizli olarak işaretledi; geçmişe kaydedilmez">
                   <Lock className="w-3 h-3" /> Gizli
                 </span>
               )}
               {item.html && <span className="text-xs text-muted-foreground">Biçimli</span>}
               {item.synced && (
-                <span className="text-xs text-green-600 flex items-center gap-1">
+                <span className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1">
                   <Check className="w-3 h-3" /> Senkronize
                 </span>
               )}
               {!item.synced && (
-                <span className="text-xs text-yellow-600">Bekliyor...</span>
+                <span className="text-xs text-yellow-600 dark:text-yellow-300">Bekliyor...</span>
               )}
             </div>
 

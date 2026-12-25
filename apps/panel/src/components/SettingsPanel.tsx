@@ -3,6 +3,8 @@
 import { useAppStore } from '@/store';
 import { Save, User, Shield, Palette, Globe, Bell, HardDrive, Cpu, Network } from 'lucide-react';
 
+const THEME_LABELS = { light: 'Açık', dark: 'Karanlık', system: 'Sistem' } as const;
+
 export function SettingsPanel() {
   const { settings, updateSettings, auth, setAuth } = useAppStore();
   const [saving, setSaving] = useState(false);
@@ -78,7 +80,7 @@ export function SettingsPanel() {
                       ? 'border-primary bg-primary/10'
                       : 'border-border hover:bg-accent'
                   }`}>
-                    {theme.charAt(0).toUpperCase() + theme.slice(1)}
+                    {THEME_LABELS[theme]}
                   </div>
                 </label>
               ))}

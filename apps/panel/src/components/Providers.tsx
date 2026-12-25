@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactNode, useEffect, useState } from 'react';
 import { useAppStore } from '@/store';
 import { msUntilRefresh, refreshSession } from '@/lib/auth';
+import { useTheme } from '@/hooks/useTheme';
 import { WebRTCProvider } from './WebRTCProvider';
 import { SocketProvider } from './SocketProvider';
 import { Toaster } from './Toaster';
@@ -32,6 +33,11 @@ function SessionKeeper() {
   return null;
 }
 
+function ThemeSync() {
+  useTheme(useAppStore((s) => s.settings.theme));
+  return null;
+}
+
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(
     () =>
@@ -48,6 +54,7 @@ export function Providers({ children }: { children: ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <ThemeSync />
       <SessionKeeper />
       <SocketProvider>
         <WebRTCProvider>
