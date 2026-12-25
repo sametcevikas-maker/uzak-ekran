@@ -19,7 +19,7 @@
   bağlantısı, klavye/fare, ortak pano (metin, HTML, RTF, görsel), dosya transferi
   (devam ettirilebilir, BLAKE3 doğrulamalı), Explorer "Gönder" menüsü, KVM (kenardan
   geçiş, imleç aktarımı, çoklu ekran düzeni).
-- **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:** çoklu monitör yakalama,
+- **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:**
   oturum kaydı, Wake-on-LAN, uzak yazıcı.
 - **Ses (13 Aralık, PR #29):** uzak PC'nin sesi (WASAPI loopback → Opus 48 kHz stereo) WebRTC ses izi
   olarak panele geliyor; panel tarayıcıda çalıyor, otomatik oynatma engellenirse "sesi aç"
@@ -184,7 +184,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
      açık (`Agent:Mesh:WindowsFirewall`). Mesh, control plane'de kayıt anahtarı
      (`UZEK_ENROLLMENT_KEY`) tanımlı değilse kapalıdır.
    - macOS kodu bir Mac'te denenmedi; deb/rpm/msi paketi ve imzalama yok (Faz 6).
-3. **Bağlanmamış Faz 5 parçaları.** Çoklu monitör yakalayıcının kareleri akışa gitmiyor; Wake-on-LAN
+3. **Bağlanmamış Faz 5 parçaları.** Wake-on-LAN
    ve yazıcı servisini panelden ya da control plane'den tetikleyen bir yol yok. Paketli
    ajanda ffmpeg yok, bu yüzden oturum kaydı hata veriyor (saha testinde görüldü).
 4. **Control plane durumu.** `storage.path` ayarlıysa düğüm kaydı (kimlik, açık anahtar, panel
@@ -216,7 +216,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    izlemek ve VP8'in bit hızı düşüşüne yavaş uymasının nedeni.
 2. **Saha testi:** görüntü, ses ve girdi 2-3 PC'de denendi; sırada pano, dosya transferi, KVM,
    "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi) ve üçüncü PC'nin kurulumu.
-3. **Faz 5 parçalarını bağla:** çoklu monitör akışı ve panelde monitör seçimi (3-5 gün),
+3. **Faz 5 parçalarını bağla:** panelden ekran seçimini (PR 65) iki ekranlı bir PC'de deneme,
    Wake-on-LAN'ı panelden tetikleme (1-2 gün).
 4. **Güvenlik temizliği:** `apps/deploy-single` anahtarı PR #36 ile depodan çıktı; o anahtarı
    kullanan ajan varsa yenile, isteğe bağlı olarak git geçmişini temizle.
@@ -459,7 +459,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **5.9 Device Posture** | OS version, disk encryption, firewall status | Düşük | 🧱 Yalnızca modeller |
 | **5.10 Audit Log** | Tamper-proof (sigstore), SIEM export | Düşük | 🧱 Yalnızca modeller |
 
-**Kalan:** çoklu monitör akışı + panel seçimi (3-5 gün), Wake-on-LAN ve kayıt için panel kontrolleri (2-4 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
+**Kalan:** ekran seçimini iki ekranlı PC'de deneme, Wake-on-LAN ve kayıt için panel kontrolleri (2-4 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
 
 ---
 
