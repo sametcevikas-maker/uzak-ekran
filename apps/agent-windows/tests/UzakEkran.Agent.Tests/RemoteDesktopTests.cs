@@ -57,4 +57,29 @@ public class RemoteDesktopTests
     [InlineData(0, null, false)]
     public void OnlyASessionOpenInRemoteDesktopIsGivenBack(int? state, int? protocol, bool allowed) =>
         Assert.Equal(allowed, ConsoleReturn.Refusal(state, protocol) is null);
+
+    [Theory]
+    [InlineData(0, 0, true)]
+    [InlineData(0, 2, false)] // Remote Desktop still shows it
+    [InlineData(4, 0, false)] // disconnected
+    [InlineData(null, 0, false)]
+    [InlineData(0, null, false)]
+    public void OnlyAnActiveSessionOnTheComputersScreenIsBack(int? state, int? protocol, bool back) =>
+        Assert.Equal(back, ConsoleReturn.OnConsole(state, protocol));
+
+    [Fact]
+    public async Task TheScreenIsBack_EvenWhenTsconGoesOnRunning()
+    {
+        var looks = 0;
+        var tscon = new TaskCompletionSource();
+
+        Assert.True(await ConsoleReturn.ReturnedAsync(tscon.Task, () => ++looks > 2, TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
+    public async Task TheScreenIsNotBack_WhenTsconFailsOrNeverMovesIt()
+    {
+        Assert.False(await ConsoleReturn.ReturnedAsync(Task.CompletedTask, () => false, TimeSpan.FromSeconds(30)));
+        Assert.False(await ConsoleReturn.ReturnedAsync(new TaskCompletionSource().Task, () => false, TimeSpan.FromMilliseconds(150)));
+    }
 }

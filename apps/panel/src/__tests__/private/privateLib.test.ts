@@ -33,8 +33,8 @@ describe('what keeps the private mode from working', () => {
 
 describe('endReason', () => {
   it('tells a refused sign-in from a lost connection', () => {
-    expect(endReason(WRONG_LOGIN, false)).toMatch(/parola/);
-    expect(endReason(0x0208, false)).toMatch(/parola/);
+    expect(endReason(WRONG_LOGIN, false)).toMatch(/PIN değil.*Windows Hello/);
+    expect(endReason(0x0208, false)).toMatch(/PIN değil.*Windows Hello/);
     expect(endReason(0x0208, true)).toBe('Bilgisayarla bağlantı koptu.');
   });
 

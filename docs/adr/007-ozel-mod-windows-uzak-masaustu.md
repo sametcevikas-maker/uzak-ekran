@@ -53,7 +53,7 @@ Ajan her bağlantısında `desktop-info` gönderir: Uzak Masaüstü açık mı, 
 
 - Panel oturum kapanırken **Kilitli bırak** ile **Normal bağlantıya geç** arasında seçtirir.
 - **Kilitli bırak** ya da bağlantının kopması: Windows oturumu açık ama bağlantısız kalır, bilgisayar **kilitli kalır**. Programlar çalışmaya devam eder.
-- Ajan o oturumda çalıştığı için, biri bilgisayarda oturum açana kadar normal mod görüntü alamaz. Ajan bunu `input` kanalından bildirir (`0x31`, ekran var mı, oturum Uzak Masaüstü'nde mi); panel yerine geçen desen yerine "Bilgisayarın ekranı kilitli" der ve **Özel bağlan** düğmesini gösterir. **Normal bağlantıya geç** bunun içindir: sunucu ajana `desktop-release` gönderir, ajan oturumu `tscon <oturum> /dest:console` ile ekrana geri verir. Ekran o anda **kilitsiz** açılır; panel önce bunu söyleyip onay ister.
+- Ajan o oturumda çalıştığı için, biri bilgisayarda oturum açana kadar normal mod görüntü alamaz. Ajan bunu `input` kanalından bildirir (`0x31`, ekran var mı, oturum Uzak Masaüstü'nde mi); panel yerine geçen desen yerine "Bilgisayarın ekranı kilitli" der ve **Özel bağlan** düğmesini gösterir. **Normal bağlantıya geç** bunun içindir: sunucu ajana `desktop-release` gönderir, ajan oturumu `tscon <oturum> /dest:console` ile ekrana geri verir. Ekran o anda **kilitsiz** açılır; panel önce bunu söyleyip onay ister. Ajan sonucu `tscon`'un kapanmasından değil oturumun ekrana geçmesinden anlar: sahada `tscon` ekran geri geldikten sonra birkaç saniye daha çalıştı ve başarılı bir geri verme hata sayıldı.
 
 ## Güvenlik
 
@@ -112,4 +112,5 @@ Ajan izleyen yokken ekranı saniyede 30 kez değil **bir kez** kopyalar.
 - Sunucu: sahte guacd ile el sıkışma, tek kullanımlık bilet, yetki, adres seçimi, geri verme (`internal/desktop/desktop_test.go`).
 - Panel: anahtar ve pano sırası, oturum sonu, moddan çıkış (`src/__tests__/private`).
 - Uçtan uca (konteyner): gerçek guacd 1.5.5, NLA isteyen FreeRDP sunucusu ve xrdp ile Chromium'dan giriş, yanlış parola, fare, Türkçe Q klavye, iki yönlü metin panosu, pencereyle yeniden boyutlandırma ve telefon görünümü. Tuşa basınca görüntünün değişmesi ortanca 38 ms (aynı makinede, ağ gecikmesi yok).
-- **Denenmedi:** gerçek Windows bilgisayarda giriş, `tscon` ile ekranın geri verilmesi, giriş ekranından bağlanma.
+- Sahada (Windows 11 Pro, telefondan): Microsoft hesabının parolasıyla giriş, `tscon` ile ekranın geri verilmesi ve özel oturumda donanım H.264 videosu çalıştı. Hareketli görüntüde 28-30 fps, kodlama 14-17 ms; normal modla aynı düzeyde. Oturum açıldıktan 11 ve 21 saniye sonra ajanın ekranı hazırdı, o ana kadar guacd'nin görüntüsü vardı.
+- **Denenmedi:** giriş ekranından bağlanma.
