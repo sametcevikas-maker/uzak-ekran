@@ -21,7 +21,7 @@ import { useTouchControl, type TouchMode } from '@/hooks/useTouchControl';
 import { useVisibleArea } from '@/hooks/useVisibleArea';
 import { SoftKeyboard, type SoftKeyboardHandle } from './SoftKeyboard';
 import { TouchBar } from './TouchBar';
-import { ChevronDown, X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity, Lock } from 'lucide-react';
+import { ChevronDown, X, Maximize2, Minimize2, Camera, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity, Lock } from 'lucide-react';
 
 interface ConnectionModalProps {
   // Controlled by store

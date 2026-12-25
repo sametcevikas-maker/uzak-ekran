@@ -278,7 +278,7 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
             </button>
           )}
           {update.note && (
-            <p className={`w-full flex items-start gap-1 ${update.note.tone === 'error' ? 'text-destructive' : ''}`} role="status">
+            <p className={`w-full flex items-start gap-1 ${update.note.tone === 'error' ? 'text-red-600 dark:text-red-400' : ''}`} role="status">
               {update.note.tone === 'busy' && <Loader2 className="w-3 h-3 mt-0.5 flex-shrink-0 animate-spin" />}
               {update.note.tone === 'error' && <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />}
               <span>{update.note.text}</span>
