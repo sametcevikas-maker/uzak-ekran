@@ -100,7 +100,7 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
       onClick={onSelect}
     >
       {/* Header */}
-      <div className="flex items-start justify-between mb-4">
+      <div className="card-header flex items-start justify-between mb-4">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="relative w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
             {getOsIcon()}

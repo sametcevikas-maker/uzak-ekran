@@ -123,8 +123,10 @@
   @apply border-primary/50;
 }
 
-/* Not its buttons: an offline computer can be woken, or be at its sign-in screen. */
-.computer-card.disconnected > :not(.card-actions) {
+/* Not its buttons: an offline computer can be woken, or be at its sign-in screen. Not its menu's
+   parents either: opacity would put the open menu underneath the rest of the card. */
+.computer-card.disconnected > :not(.card-actions, .card-header),
+.computer-card.disconnected > .card-header > :first-child {
   @apply opacity-60;
 }
 
