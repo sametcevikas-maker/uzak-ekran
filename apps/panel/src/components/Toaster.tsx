@@ -25,10 +25,10 @@ export function Toaster() {
 
   const getBgColor = (type: Notification['type']) => {
     switch (type) {
-      case 'success': return 'bg-green-50 border-green-200';
-      case 'error': return 'bg-red-50 border-red-200';
-      case 'warning': return 'bg-yellow-50 border-yellow-200';
-      default: return 'bg-blue-50 border-blue-200';
+      case 'success': return 'bg-green-50 border-green-200 dark:bg-green-950 dark:border-green-800';
+      case 'error': return 'bg-red-50 border-red-200 dark:bg-red-950 dark:border-red-800';
+      case 'warning': return 'bg-yellow-50 border-yellow-200 dark:bg-yellow-950 dark:border-yellow-800';
+      default: return 'bg-blue-50 border-blue-200 dark:bg-blue-950 dark:border-blue-800';
     }
   };
 
