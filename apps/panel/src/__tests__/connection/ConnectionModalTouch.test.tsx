@@ -5,7 +5,7 @@ import { ConnectionModal } from '@/components/ConnectionModal';
 import { useWebRTC } from '@/components/WebRTCProvider';
 import { useAppStore } from '@/store';
 import { HOLD_MS } from '@/lib/touchGestures';
-import type { Computer } from '@/types';
+import type { Computer, ConnectionState } from '@/types';
 
 jest.mock('@/components/WebRTCProvider', () => ({ useWebRTC: jest.fn() }));
 
@@ -23,11 +23,12 @@ const record = (data: ArrayBuffer) => {
     case 0x03: return sent.push(`up ${v.getUint8(1)}`);
     case 0x04: return sent.push(`wheel ${v.getInt32(5, true)}`);
     case 0x05: return sent.push(`key ${v.getUint16(1, true)}`);
+    case 0x33: return sent.push(`screen ${new TextDecoder().decode(new Uint8Array(data, 1))}`);
     case 0x07: return sent.push(`text ${new TextDecoder().decode(new Uint8Array(data, 1))}`);
   }
 };
 
-const open = (coarse: boolean) => {
+const open = (coarse: boolean, state: Partial<ConnectionState> = {}) => {
   window.matchMedia = ((query: string) => ({
     matches: coarse && query === '(pointer: coarse)',
     addEventListener: () => {},
@@ -38,7 +39,7 @@ const open = (coarse: boolean) => {
   (useWebRTC as jest.Mock).mockReturnValue({
     peerConnections: new Map([[COMPUTER, pc]]),
     dataChannels: new Map([[COMPUTER, new Map([['input', input]])]]),
-    connections: new Map([[COMPUTER, { computerId: COMPUTER, status: 'connected' }]]),
+    connections: new Map([[COMPUTER, { computerId: COMPUTER, status: 'connected', ...state }]]),
     disconnect: jest.fn(),
     sendInput: jest.fn(),
     requestScreenshot: jest.fn(),
@@ -143,5 +144,39 @@ describe('ConnectionModal on a laptop with a touchscreen', () => {
     expect(sent).toEqual(['move 960,540', 'down 0', 'up 0']);
     expect(screen.queryByRole('button', { name: 'Klavyeyi aç' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Video kalitesi')).toBeInTheDocument();
+  });
+});
+
+describe('ConnectionModal with two remote screens', () => {
+  const screens: Partial<ConnectionState> = {
+    shownDisplay: 'one',
+    displays: [
+      { id: 'one', name: 'DELL', x: 0, y: 0, width: 1920, height: 1080, primary: true, builtIn: false },
+      { id: 'two', name: 'LG', x: 1920, y: 0, width: 1920, height: 1080, primary: false, builtIn: false },
+    ],
+  };
+  const chooseSecond = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Ekran seç: 1, DELL' }));
+    fireEvent.click(screen.getByRole('radio', { name: /LG/ }));
+  };
+
+  it('shows the other one on a phone, also while only watching', () => {
+    useAppStore.setState({ touchMode: 'view' });
+    open(true, screens);
+    chooseSecond();
+    expect(sent).toEqual(['screen two']);
+  });
+
+  it('lets go of a held button first on a computer, and gives the keyboard back to the picture', () => {
+    const video = open(false, screens);
+    fireEvent.mouseDown(video, { button: 0, clientX: 195, clientY: 348 });
+    chooseSecond();
+    expect(sent).toEqual(['move 960,540', 'down 0', 'up 0', 'screen two']);
+    expect(video).toHaveFocus();
+  });
+
+  it('offers no choice when the agent lists none', () => {
+    open(true);
+    expect(screen.queryByRole('button', { name: /Ekran seç/ })).not.toBeInTheDocument();
   });
 });

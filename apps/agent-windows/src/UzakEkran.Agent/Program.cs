@@ -177,9 +177,6 @@ internal sealed class Program
             // Wake-on-LAN services
             builder.Services.Configure<WakeOnLanConfig>(builder.Configuration.GetSection("Agent:WakeOnLan"));
 
-            // Multi-Monitor services
-            builder.Services.Configure<MultiMonitorConfig>(builder.Configuration.GetSection("Agent:MultiMonitor"));
-
             // Audio services
             builder.Services.Configure<AudioConfig>(builder.Configuration.GetSection("Agent:Audio"));
 
@@ -212,11 +209,6 @@ internal sealed class Program
 
             // Synergy services
             builder.Services.AddSynergy();
-
-            // Multi-Monitor services
-            // Tek örnek: arayüz ve somut tür aynı nesneyi verir.
-            builder.Services.AddSingleton<MultiMonitorCapturer>();
-            builder.Services.AddSingleton<IMultiMonitorCapture>(sp => sp.GetRequiredService<MultiMonitorCapturer>());
 
             // Audio services
             builder.Services.AddSingleton<WasapiAudioCapturer>();
@@ -640,8 +632,6 @@ internal sealed class AgentHostedService : IHostedService
     private readonly ControlPlaneAuthClient _auth;
     private CancellationTokenSource? _runCts;
     private Task? _runTask;
-    private readonly MultiMonitorCapturer? _multiMonitorCapturer;
-    private readonly MultiMonitorConfig? _multiMonitorConfig;
 
     public AgentHostedService(
         ILogger<AgentHostedService> logger,
@@ -649,13 +639,9 @@ internal sealed class AgentHostedService : IHostedService
         AutoUpdater updater,
         IHostApplicationLifetime lifetime,
         Microsoft.Extensions.Options.IOptions<AgentConfig> config,
-        ControlPlaneAuthClient auth,
-        MultiMonitorCapturer? multiMonitorCapturer = null,
-        Microsoft.Extensions.Options.IOptions<MultiMonitorConfig>? multiMonitorConfig = null)
+        ControlPlaneAuthClient auth)
     {
         _auth = auth;
-        _multiMonitorCapturer = multiMonitorCapturer;
-        _multiMonitorConfig = multiMonitorConfig?.Value;
         _logger = logger;
         _webRtcClient = webRtcClient;
         _updater = updater;
@@ -724,27 +710,6 @@ internal sealed class AgentHostedService : IHostedService
                 _logger.LogInformation("Retrying registration in {Delay}s", (int)delay.TotalSeconds);
                 await Task.Delay(delay, ct);
                 delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, maxDelay.Ticks));
-            }
-
-            // Initialize Multi-Monitor capture if enabled
-            if (_multiMonitorConfig?.Enabled == true && _multiMonitorCapturer != null)
-            {
-                _logger.LogInformation("Initializing Multi-Monitor capture...");
-                var initialized = await _multiMonitorCapturer.InitializeAsync(ct);
-                if (initialized)
-                {
-                    // Start capturing from all monitors by default
-                    var monitorIds = _multiMonitorCapturer.CurrentLayout.Monitors.Select(m => m.Id).ToList();
-                    if (monitorIds.Count > 0)
-                    {
-                        await _multiMonitorCapturer.StartAsync(monitorIds, ct);
-                        _logger.LogInformation("Multi-Monitor capture started for {Count} monitors", monitorIds.Count);
-                    }
-                }
-                else
-                {
-                    _logger.LogWarning("Multi-Monitor capture initialization failed, falling back to single monitor capture");
-                }
             }
 
             // Connect to control plane (uses the token obtained above)

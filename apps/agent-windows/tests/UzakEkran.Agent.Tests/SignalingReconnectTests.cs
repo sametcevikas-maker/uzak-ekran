@@ -193,33 +193,17 @@ public class SignalingReconnectTests
             capturer.Raise(placeholder: true);
 
             using var panel = CreatePanel();
-            var states = Channel.CreateUnbounded<byte[]>();
-            void Listen(RTCDataChannel channel)
-            {
-                if (channel.label == "input") channel.onmessage += (_, _, data) => states.Writer.TryWrite(data);
-            }
-            panel.ondatachannel += Listen;
-            Listen(await panel.createDataChannel("input"));
-
-            var offer = panel.createOffer();
-            await panel.setLocalDescription(offer);
-            await connection.SendAsync(JsonSerializer.Serialize(new { type = "offer", peerId = "user:a:1", payload = new { type = "offer", offer.sdp } }));
-            var answer = await connection.ReceiveAsync("answer");
-            Assert.Equal(SetDescriptionResultEnum.OK, panel.setRemoteDescription(new RTCSessionDescriptionInit
-            {
-                type = RTCSdpType.answer,
-                sdp = answer.GetProperty("payload").GetProperty("sdp").GetString(),
-            }));
+            var (_, told) = await ConnectAsync(connection, panel);
 
             // Both sides open an "input" channel and each is told, so a state may come twice.
             using var cts = new CancellationTokenSource(Timeout);
             async Task ToldAsync(params byte[] expected)
             {
                 byte[] state;
-                do state = await states.Reader.ReadAsync(cts.Token); while (!state.SequenceEqual(expected));
+                do state = await told.ReadAsync(cts.Token); while (!state.SequenceEqual(expected));
             }
 
-            Assert.Equal(new byte[] { 0x31, 0, 0 }, await states.Reader.ReadAsync(cts.Token));
+            Assert.Equal(new byte[] { 0x31, 0, 0 }, await told.ReadAsync(cts.Token));
             capturer.Raise(placeholder: false);
             await ToldAsync(0x31, 1, 0);
             Assert.True(capturer.Watched);
@@ -234,6 +218,100 @@ public class SignalingReconnectTests
         {
             await client.DisposeAsync();
         }
+    }
+
+    /// <summary>
+    /// A computer with two screens: the panel is told of both, chooses the second one, and from
+    /// then on its mouse positions are on that one.
+    /// </summary>
+    [Fact]
+    public async Task ThePanelChoosesAScreen_AndTheMouseGoesThere()
+    {
+        using var server = new SignalingServer();
+        var capturer = new FakeCapturer
+        {
+            AvailableDisplays = new DisplayInfo[]
+            {
+                new() { Id = "one", Name = "DELL", Bounds = new RectInt32 { Width = 64, Height = 48 }, IsPrimary = true },
+                new() { Id = "two", Name = "", Bounds = new RectInt32 { X = -100, Y = 20, Width = 64, Height = 48 }, IsBuiltIn = true },
+            },
+        };
+        var input = (RecordingInput)DispatchProxy.Create<IInputInjection, RecordingInput>();
+        var client = CreateClient(capturer: capturer, input: (IInputInjection)(object)input);
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            await connection.ReceiveAsync("join");
+            capturer.Raise(placeholder: false);
+
+            using var panel = CreatePanel();
+            var (channel, told) = await ConnectAsync(connection, panel);
+            using var cts = new CancellationTokenSource(Timeout);
+            async Task<JsonElement> ScreensAsync(string shown)
+            {
+                while (true)
+                {
+                    var message = await told.ReadAsync(cts.Token);
+                    if (message[0] != 0x32) continue;
+                    var list = JsonDocument.Parse(message.AsMemory(1)).RootElement;
+                    if (list.GetProperty("shown").GetString() == shown) return list;
+                }
+            }
+
+            var screens = (await ScreensAsync("one")).GetProperty("displays").EnumerateArray().ToList();
+            Assert.Equal("""{"id":"one","name":"DELL","x":0,"y":0,"width":64,"height":48,"primary":true,"builtIn":false}""", screens[0].GetRawText());
+            Assert.Equal("""{"id":"two","name":"","x":-100,"y":20,"width":64,"height":48,"primary":false,"builtIn":true}""", screens[1].GetRawText());
+
+            // One that is not there (any more) changes nothing.
+            channel.send(new byte[] { 0x33, (byte)'x' });
+            channel.send(new byte[] { 0x33, (byte)'t', (byte)'w', (byte)'o' });
+            Assert.Equal("two", await capturer.Chosen.ReadAsync(cts.Token));
+            capturer.Raise(placeholder: false);
+            await ScreensAsync("two");
+
+            var move = new byte[9];
+            move[0] = 0x01;
+            BitConverter.TryWriteBytes(move.AsSpan(1), 10);
+            BitConverter.TryWriteBytes(move.AsSpan(5), 5);
+            channel.send(move);
+            Assert.Equal((-90, 25), await input.Moves.ReadAsync(cts.Token));
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// Connects the panel to the agent. Returns its "input" channel, open, and everything the
+    /// agent tells on that channel and on its own one.
+    /// </summary>
+    private static async Task<(RTCDataChannel Input, ChannelReader<byte[]> Told)> ConnectAsync(PanelSide connection, RTCPeerConnection panel)
+    {
+        var told = Channel.CreateUnbounded<byte[]>();
+        void Listen(RTCDataChannel channel)
+        {
+            if (channel.label == "input") channel.onmessage += (_, _, data) => told.Writer.TryWrite(data);
+        }
+        panel.ondatachannel += Listen;
+        var input = await panel.createDataChannel("input");
+        var opened = new TaskCompletionSource();
+        input.onopen += () => opened.TrySetResult();
+        Listen(input);
+
+        var offer = panel.createOffer();
+        await panel.setLocalDescription(offer);
+        await connection.SendAsync(JsonSerializer.Serialize(new { type = "offer", peerId = "user:a:1", payload = new { type = "offer", offer.sdp } }));
+        var answer = await connection.ReceiveAsync("answer");
+        Assert.Equal(SetDescriptionResultEnum.OK, panel.setRemoteDescription(new RTCSessionDescriptionInit
+        {
+            type = RTCSdpType.answer,
+            sdp = answer.GetProperty("payload").GetProperty("sdp").GetString(),
+        }));
+        await opened.Task.WaitAsync(Timeout);
+        return (input, told.Reader);
     }
 
     /// <summary>A connection that offers what the panel does: video first, then audio.</summary>
@@ -258,7 +336,7 @@ public class SignalingReconnectTests
         Assert.Contains("a=candidate:", firstSection);
     }
 
-    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null, ICapturer? capturer = null, Func<bool>? inRemoteDesktop = null)
+    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null, ICapturer? capturer = null, Func<bool>? inRemoteDesktop = null, IInputInjection? input = null)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var agent = new AgentConfig
@@ -273,7 +351,7 @@ public class SignalingReconnectTests
             logger ?? NullLogger<WebRtcClient>.Instance,
             Options.Create(new NetworkConfig { StunServers = string.Empty }),
             capturer ?? new FakeCapturer(),
-            DispatchProxy.Create<IInputInjection, NoInput>(),
+            input ?? DispatchProxy.Create<IInputInjection, NoInput>(),
             new HttpClient(),
             authClient: auth,
             inRemoteDesktop: inRemoteDesktop);
@@ -439,10 +517,23 @@ public class SignalingReconnectTests
         public bool IsCapturing => false;
         public bool Watched { get; set; }
         public bool PointerDrawnByViewer { get; set; }
+        public IReadOnlyList<DisplayInfo> AvailableDisplays { get; init; } = Array.Empty<DisplayInfo>();
+        private readonly Channel<string> _chosen = Channel.CreateUnbounded<string>();
+        private volatile string? _display;
+        public ChannelReader<string> Chosen => _chosen.Reader;
+        public void SelectDisplay(string id)
+        {
+            _display = id;
+            _chosen.Writer.TryWrite(id);
+        }
+        private DisplayInfo Display => AvailableDisplays.FirstOrDefault(d => d.Id == _display, AvailableDisplays.FirstOrDefault());
         public void Raise(bool placeholder) => FrameCaptured?.Invoke(new CapturedFrame
         {
             Width = 64,
             Height = 48,
+            MonitorId = Display.Id,
+            DesktopLeft = Display.Bounds.X,
+            DesktopTop = Display.Bounds.Y,
             PixelData = new byte[64 * 48 * 4],
             Timestamp = DateTime.UtcNow,
             IsPlaceholder = placeholder,
@@ -456,5 +547,18 @@ public class SignalingReconnectTests
     public class NoInput : DispatchProxy
     {
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => null;
+    }
+
+    /// <summary>An input injector that notes where the mouse is sent.</summary>
+    public class RecordingInput : DispatchProxy
+    {
+        private readonly Channel<(int X, int Y)> _moves = Channel.CreateUnbounded<(int, int)>();
+        public ChannelReader<(int X, int Y)> Moves => _moves.Reader;
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == nameof(IInputInjection.InjectMouseMove)) _moves.Writer.TryWrite(((int)args![0]!, (int)args[1]!));
+            return null;
+        }
     }
 }

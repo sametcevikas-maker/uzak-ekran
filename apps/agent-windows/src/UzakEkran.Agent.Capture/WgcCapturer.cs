@@ -28,7 +28,7 @@ namespace UzakEkran.Agent.Capture;
 /// Enhanced Desktop Duplication capturer with Phase 2 features:
 /// - Dirty region tracking for delta encoding
 /// - Cursor capture support
-/// - Multi-monitor support
+/// - Any one of the computer's screens, changed while it runs (SelectDisplay)
 /// - Frame pacing and adaptive capture
 /// Implements IScreenCapture for cross-platform compatibility.
 /// </summary>
@@ -44,6 +44,8 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     // Captured monitor's top-left on the virtual desktop (0,0 for the test pattern).
     private int _desktopLeft;
     private int _desktopTop;
+    // How Windows has the captured monitor turned; its surface comes unturned (FrameRotation).
+    private DisplayRotation _rotation;
     private long _frameNumber;
     private DateTime _lastFrameTime = DateTime.UtcNow;
 
@@ -55,8 +57,14 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     private OutputDuplication? _duplication;
     private Texture2D? _stagingTexture;
     private Texture2D? _cursorTexture;
-    private int _monitorIndex = 0;
     private bool _captureCursor = true;
+
+    // The screen a panel chose, null until one does, and the one that is captured: another one
+    // while the chosen one is not there.
+    private readonly WindowsDisplays _displays = new();
+    private volatile string? _wantedDisplay;
+    private volatile string? _capturedDisplay;
+    private int _displayChosen;
     private bool _useDirtyRegions;
 
     // GPU scaling + NV12 conversion of each frame (CaptureConfig.GpuConversion).
@@ -72,6 +80,10 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     // screen itself (a 24 fps film) is the limit and not the capture.
     private const long StatsIntervalMs = 10_000;
     private const int IdlePollMs = 33;
+
+    // How long to wait for the screen to change. A still screen holds the loop here, and with it
+    // the switch to another screen.
+    private const int AcquireTimeoutMs = 100;
 
     // A frame a second while nobody watches. Capturing at the full rate cost a quarter of a core
     // on a small PC, during its own private session (docs/adr/007) of all times.
@@ -100,13 +112,6 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     private bool _testPatternMode;
     private DateTime _nextDuplicationRetryUtc = DateTime.MinValue;
     private int _duplicationRetryCount;
-
-    // IScreenCapture properties
-    public int DisplayIndex
-    {
-        get => _monitorIndex;
-        set => _monitorIndex = value;
-    }
 
     // Cursor capture state
     private bool _cursorVisible = true;
@@ -145,10 +150,10 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
 
     private void RetryQuickly() => Volatile.Write(ref _quickRetriesUntil, Environment.TickCount64 + QuickRetriesMs);
 
-    public int MonitorIndex
+    public void SelectDisplay(string id)
     {
-        get => _monitorIndex;
-        set => _monitorIndex = value;
+        _wantedDisplay = id;
+        Interlocked.Exchange(ref _displayChosen, 1);
     }
 
     public bool CaptureCursor
@@ -287,7 +292,7 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         var discoveryLevel = _testPatternMode ? LogLevel.Debug : LogLevel.Information;
         var failureLevel = _testPatternMode ? LogLevel.Debug : LogLevel.Error;
         var adapters = new List<Adapter1>();
-        var selectedOutputFailed = false;
+        var outputs = new List<DesktopOutput>();
 
         try
         {
@@ -315,155 +320,38 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                     adapterIndex, adapter.Description.Description, adapter.Description.VendorId, adapter.Description.DeviceId);
             }
 
-            if (adapters.Count == 0)
+            foreach (var adapter in adapters)
             {
-                _logger.Log(failureLevel, "No DXGI adapters found");
+                FindOutputs(adapter, outputs, discoveryLevel);
+            }
+            if (outputs.Count == 0)
+            {
+                _logger.Log(failureLevel, "No screen found on {Adapters} graphics adapters", adapters.Count);
                 ReleaseDuplicationResources();
                 return fallBackToTestPattern && CreateTestFrameGenerator();
             }
 
-            // Find the best adapter for the specified monitor
-            int currentMonitorIndex = 0;
-
-            foreach (var adapter in adapters)
+            var ordered = DisplaySelection.InOrder(outputs, o => o.Bounds);
+            var selected = ordered[DisplaySelection.Choose(ordered.ConvertAll(o => o.Id), _wantedDisplay, _config.MonitorIndex)];
+            try
             {
-                bool adapterHasOutputs = false;
+                _dxgiAdapter = selected.Adapter;
+                _dxgiOutput = selected.Output;
+                OpenOutput(selected);
 
-                for (int outputIndex = 0; ; outputIndex++)
-                {
-                    Output? output = null;
-                    try
-                    {
-                        output = adapter.GetOutput(outputIndex);
-                        adapterHasOutputs = true;
-                    }
-                    catch (SharpDXException ex)
-                    {
-                        _logger.LogDebug("No more outputs on adapter at index {OutputIndex}: {Error}", outputIndex, ex.Message);
-                        break;
-                    }
-
-                    if (output == null)
-                        continue;
-
-                    Output1? output1 = null;
-                    var isSelectedOutput = false;
-                    try
-                    {
-                        output1 = output.QueryInterface<Output1>();
-                        var desc = output1.Description;
-
-                        _logger.Log(discoveryLevel, "Found output {OutputIndex} on adapter: Bounds={Bounds}, Attached={Attached}, Rotation={Rotation}",
-                            outputIndex, desc.DesktopBounds, desc.IsAttachedToDesktop, desc.Rotation);
-
-                        // Skip outputs not attached to desktop
-                        if (!desc.IsAttachedToDesktop)
-                        {
-                            _logger.Log(discoveryLevel, "Output {OutputIndex} not attached to desktop, skipping", outputIndex);
-                            output1.Dispose();
-                            output1 = null;
-                            continue;
-                        }
-
-                        // Not the monitor we want: count it and move on
-                        if (currentMonitorIndex != _monitorIndex)
-                        {
-                            currentMonitorIndex++;
-                            output1.Dispose();
-                            output1 = null;
-                            continue;
-                        }
-
-                        isSelectedOutput = true;
-                        _logger.Log(discoveryLevel, "Selected monitor {MonitorIndex}: {Bounds}", _monitorIndex, desc.DesktopBounds);
-
-                        _dxgiAdapter = adapter;
-                        _dxgiOutput = output1;
-                        output1 = null; // owned by _dxgiOutput from here on
-                        _d3dDevice = CreateDevice(_dxgiAdapter);
-                        _d3dContext = _d3dDevice.ImmediateContext;
-
-                        var width = desc.DesktopBounds.Right - desc.DesktopBounds.Left;
-                        var height = desc.DesktopBounds.Bottom - desc.DesktopBounds.Top;
-
-                        _logger.Log(discoveryLevel, "Attempting Desktop Duplication on output {OutputIndex} ({Width}x{Height})", outputIndex, width, height);
-
-                        // Throws (E_ACCESSDENIED) on a locked or secure desktop and in a
-                        // disconnected RDP session.
-                        _duplication = _dxgiOutput.DuplicateOutput(_d3dDevice)
-                            ?? throw new InvalidOperationException("DuplicateOutput returned null");
-
-                        _width = width;
-                        _height = height;
-                        _desktopLeft = desc.DesktopBounds.Left;
-                        _desktopTop = desc.DesktopBounds.Top;
-
-                        var stagingDesc = new Texture2DDescription
-                        {
-                            Width = _width,
-                            Height = _height,
-                            MipLevels = 1,
-                            ArraySize = 1,
-                            Format = Format.B8G8R8A8_UNorm,
-                            SampleDescription = new SampleDescription(1, 0),
-                            Usage = ResourceUsage.Staging,
-                            BindFlags = BindFlags.None,
-                            CpuAccessFlags = CpuAccessFlags.Read,
-                            OptionFlags = ResourceOptionFlags.None
-                        };
-
-                        _stagingTexture = new Texture2D(_d3dDevice, stagingDesc);
-
-                        // Create cursor texture if cursor capture enabled
-                        if (_captureCursor)
-                        {
-                            CreateCursorTexture();
-                        }
-
-                        CreateGpuConverter();
-
-                        _logger.LogInformation("Desktop Duplication initialized: {Width}x{Height} on monitor {MonitorIndex}", _width, _height, _monitorIndex);
-                        _testPatternMode = false;
-                        return true;
-                    }
-                    catch (Exception ex)
-                    {
-                        if (_testPatternMode)
-                            _logger.LogDebug("Error checking output {OutputIndex}: {Error}", outputIndex, ex.Message);
-                        else
-                            _logger.LogWarning(ex, "Error checking output {OutputIndex}", outputIndex);
-
-                        output1?.Dispose();
-
-                        if (isSelectedOutput)
-                        {
-                            // Drop the half-built objects. Do not fall through to the next
-                            // output: it would silently stream a different monitor.
-                            ReleaseSelectedOutput();
-                            _dxgiAdapter = null;
-                            selectedOutputFailed = true;
-                            break;
-                        }
-                    }
-                    finally
-                    {
-                        output.Dispose();
-                    }
-                }
-
-                if (selectedOutputFailed)
-                    break;
-
-                if (!adapterHasOutputs)
-                {
-                    _logger.Log(discoveryLevel, "Adapter has no outputs, skipping");
-                }
+                _logger.LogInformation("Desktop Duplication initialized: {Width}x{Height} on screen {Display} at {Left},{Top}, rotation {Rotation}",
+                    _width, _height, selected.Id, _desktopLeft, _desktopTop, _rotation);
+                _testPatternMode = false;
+                return true;
             }
-
-            if (selectedOutputFailed)
-                _logger.Log(failureLevel, "Desktop Duplication failed on monitor {MonitorIndex}", _monitorIndex);
-            else
-                _logger.Log(failureLevel, "Could not find monitor index {MonitorIndex}", _monitorIndex);
+            catch (Exception ex)
+            {
+                // Do not try the next output: it would silently stream a different monitor.
+                if (_testPatternMode)
+                    _logger.LogDebug("Desktop Duplication failed on screen {Display}: {Error}", selected.Id, ex.Message);
+                else
+                    _logger.LogError(ex, "Desktop Duplication failed on screen {Display}", selected.Id);
+            }
 
             ReleaseDuplicationResources();
             return fallBackToTestPattern && CreateTestFrameGenerator();
@@ -480,14 +368,121 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         }
         finally
         {
-            // Only the adapter of the selected output is kept; the rest were enumerated
+            // Only the selected output and its adapter are kept; the rest were enumerated
             // for this attempt alone.
+            foreach (var output in outputs)
+            {
+                if (!ReferenceEquals(output.Output, _dxgiOutput))
+                    output.Output.Dispose();
+            }
             foreach (var adapter in adapters)
             {
                 if (!ReferenceEquals(adapter, _dxgiAdapter))
                     adapter.Dispose();
             }
         }
+    }
+
+    /// <summary>One of the desktop's screens, as DXGI has it.</summary>
+    private sealed record DesktopOutput(Adapter1 Adapter, Output1 Output, string Id, RectInt32 Bounds, DisplayRotation Rotation);
+
+    /// <summary>Adds the screens on this adapter that belong to the desktop.</summary>
+    private void FindOutputs(Adapter1 adapter, List<DesktopOutput> outputs, LogLevel logLevel)
+    {
+        for (int outputIndex = 0; ; outputIndex++)
+        {
+            Output output;
+            try
+            {
+                output = adapter.GetOutput(outputIndex);
+            }
+            catch (SharpDXException)
+            {
+                return; // no more of them
+            }
+
+            using (output)
+            {
+                Output1? output1 = null;
+                try
+                {
+                    output1 = output.QueryInterface<Output1>();
+                    var desc = output1.Description;
+                    _logger.Log(logLevel, "Found screen {Display}: Bounds={Bounds}, Attached={Attached}, Rotation={Rotation}",
+                        desc.DeviceName, desc.DesktopBounds, desc.IsAttachedToDesktop, desc.Rotation);
+                    if (!desc.IsAttachedToDesktop)
+                        continue;
+
+                    var bounds = new RectInt32
+                    {
+                        X = desc.DesktopBounds.Left,
+                        Y = desc.DesktopBounds.Top,
+                        Width = desc.DesktopBounds.Right - desc.DesktopBounds.Left,
+                        Height = desc.DesktopBounds.Bottom - desc.DesktopBounds.Top,
+                    };
+                    outputs.Add(new DesktopOutput(adapter, output1, desc.DeviceName, bounds, RotationOf(desc.Rotation)));
+                    output1 = null; // owned by the list from here on
+                }
+                catch (SharpDXException ex)
+                {
+                    _logger.LogDebug("Error checking output {OutputIndex}: {Error}", outputIndex, ex.Message);
+                }
+                finally
+                {
+                    output1?.Dispose();
+                }
+            }
+        }
+    }
+
+    private static DisplayRotation RotationOf(DisplayModeRotation rotation) => rotation switch
+    {
+        DisplayModeRotation.Rotate90 => DisplayRotation.Rotate90,
+        DisplayModeRotation.Rotate180 => DisplayRotation.Rotate180,
+        DisplayModeRotation.Rotate270 => DisplayRotation.Rotate270,
+        _ => DisplayRotation.None,
+    };
+
+    /// <summary>Starts the duplication of <see cref="_dxgiOutput"/> on <see cref="_dxgiAdapter"/>.</summary>
+    private void OpenOutput(DesktopOutput selected)
+    {
+        _d3dDevice = CreateDevice(_dxgiAdapter!);
+        _d3dContext = _d3dDevice.ImmediateContext;
+
+        // Throws (E_ACCESSDENIED) on a locked or secure desktop and in a
+        // disconnected RDP session.
+        _duplication = _dxgiOutput!.DuplicateOutput(_d3dDevice)
+            ?? throw new InvalidOperationException("DuplicateOutput returned null");
+
+        _width = selected.Bounds.Width;
+        _height = selected.Bounds.Height;
+        _desktopLeft = selected.Bounds.X;
+        _desktopTop = selected.Bounds.Y;
+        _rotation = selected.Rotation;
+        _capturedDisplay = selected.Id;
+
+        var sideways = FrameRotation.SwapsSides(_rotation);
+        _stagingTexture = new Texture2D(_d3dDevice, new Texture2DDescription
+        {
+            Width = sideways ? _height : _width,
+            Height = sideways ? _width : _height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Staging,
+            BindFlags = BindFlags.None,
+            CpuAccessFlags = CpuAccessFlags.Read,
+            OptionFlags = ResourceOptionFlags.None
+        });
+
+        // Create cursor texture if cursor capture enabled
+        if (_captureCursor)
+        {
+            CreateCursorTexture();
+        }
+
+        CreateGpuConverter();
     }
 
     private void CreateCursorTexture()
@@ -568,7 +563,12 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
             if (!IsCapturing)
                 return;
 
-            if (_testPatternMode && DateTime.UtcNow >= _nextDuplicationRetryUtc)
+            if (Interlocked.Exchange(ref _displayChosen, 0) != 0 &&
+                (_testPatternMode || !string.Equals(_wantedDisplay, _capturedDisplay, StringComparison.OrdinalIgnoreCase)))
+            {
+                InitializeDuplication();
+            }
+            else if (_testPatternMode && DateTime.UtcNow >= _nextDuplicationRetryUtc)
             {
                 TryRestoreDuplication();
             }
@@ -602,7 +602,7 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         try
         {
             // Acquire the next frame
-            var acquireResult = _duplication.TryAcquireNextFrame(1000, out OutputDuplicateFrameInformation frameInfo, out Resource? desktopResource);
+            var acquireResult = _duplication.TryAcquireNextFrame(AcquireTimeoutMs, out OutputDuplicateFrameInformation frameInfo, out Resource? desktopResource);
 
             if (acquireResult.Failure)
             {
@@ -683,6 +683,7 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                         PixelFormat = pixelFormat,
                         DesktopLeft = _desktopLeft,
                         DesktopTop = _desktopTop,
+                        MonitorId = _capturedDisplay,
                         Timestamp = DateTime.UtcNow,
                         FrameNumber = Interlocked.Increment(ref _frameNumber),
                         PixelData = pixelData,
@@ -734,7 +735,7 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
 
     private byte[]? _previousFrameData;
 
-    /// <summary>Copies the desktop texture to the staging texture and reads it as tight BGRA.</summary>
+    /// <summary>Copies the desktop texture to the staging texture and reads it as tight, upright BGRA.</summary>
     private unsafe byte[] ReadBgra(Texture2D texture)
     {
         _d3dContext!.CopyResource(texture, _stagingTexture);
@@ -742,15 +743,8 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         try
         {
             var pixelData = new byte[_width * _height * 4];
-            var stride = dataBox.RowPitch;
-            fixed (byte* dst = pixelData)
-            {
-                byte* src = (byte*)dataBox.DataPointer.ToPointer();
-                for (int y = 0; y < _height; y++)
-                {
-                    System.Buffer.MemoryCopy(src + (long)y * stride, dst + (long)y * _width * 4, _width * 4, _width * 4);
-                }
-            }
+            var surface = _stagingTexture!.Description;
+            FrameRotation.CopyUpright((byte*)dataBox.DataPointer, dataBox.RowPitch, surface.Width, surface.Height, pixelData, _rotation);
             return pixelData;
         }
         finally
@@ -796,7 +790,11 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
         }
 
         var (outputWidth, outputHeight) = VideoSize.Fit(_width, _height, _config.OutputMaxHeight);
-        _gpuConverter = GpuNv12Converter.TryCreate(_d3dDevice, _width, _height, outputWidth, outputHeight, out var error);
+        string? error = "the screen is rotated";
+        if (_rotation == DisplayRotation.None)
+        {
+            _gpuConverter = GpuNv12Converter.TryCreate(_d3dDevice, _width, _height, outputWidth, outputHeight, out error);
+        }
         var message = _gpuConverter != null
             ? $"GPU frame conversion: {_width}x{_height} BGRA -> {outputWidth}x{outputHeight} NV12 (D3D11 video processor)"
             : $"GPU frame conversion unavailable ({error}); scaling and colour conversion run on the CPU";
@@ -1002,10 +1000,13 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
                 _cursorVisible = (cursorInfo.flags & CURSOR_SHOWING) != 0;
                 _cursorPosition = new PointInt(cursorInfo.ptScreenPos.x, cursorInfo.ptScreenPos.y);
 
-                if (_cursorVisible && cursorInfo.hCursor != IntPtr.Zero)
+                // On this screen; it can also be on one that is not captured.
+                var position = new PointInt(_cursorPosition.X - _desktopLeft, _cursorPosition.Y - _desktopTop);
+                if (_cursorVisible && cursorInfo.hCursor != IntPtr.Zero &&
+                    position.X >= 0 && position.X < _width && position.Y >= 0 && position.Y < _height)
                 {
                     // Draw cursor onto the frame
-                    DrawCursorOnFrame(pixelData, cursorInfo.hCursor, _cursorPosition);
+                    DrawCursorOnFrame(pixelData, cursorInfo.hCursor, position);
                 }
             }
         }
@@ -1330,7 +1331,7 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
     public int Height => _height;
     public double CurrentFrameRate => _config.TargetFps;
 
-    public IReadOnlyList<DisplayInfo> AvailableDisplays => GetAvailableDisplays();
+    public IReadOnlyList<DisplayInfo> AvailableDisplays => _displays.List();
 
     public async Task<bool> StartAsync(CancellationToken cancellationToken = default)
     {
@@ -1367,105 +1368,6 @@ public sealed class WgcCapturer : IDisposable, ICapturer, IScreenCapture
             GpuMemoryUsageBytes = 0,
             CpuUsagePercent = 5.0
         };
-    }
-
-    private IReadOnlyList<DisplayInfo> GetAvailableDisplays()
-    {
-        var displays = new List<DisplayInfo>();
-        try
-        {
-            // A factory of its own: the capture loop releases and re-creates _dxgiFactory
-            // while it retries, and this can be called from any thread.
-            using (var factory = new Factory1())
-            {
-                for (int adapterIndex = 0; ; adapterIndex++)
-                {
-                    Adapter1? adapter = null;
-                    try
-                    {
-                        adapter = factory.GetAdapter1(adapterIndex);
-                    }
-                    catch (SharpDXException)
-                    {
-                        break;
-                    }
-
-                    if (adapter == null)
-                        continue;
-
-                    for (int outputIndex = 0; ; outputIndex++)
-                    {
-                        Output? output = null;
-                        try
-                        {
-                            output = adapter.GetOutput(outputIndex);
-                        }
-                        catch (SharpDXException)
-                        {
-                            break;
-                        }
-
-                        if (output == null)
-                            continue;
-
-                        try
-                        {
-                            var output1 = output.QueryInterface<Output1>();
-                            var desc = output1.Description;
-
-                            if (desc.IsAttachedToDesktop)
-                            {
-                                displays.Add(new DisplayInfo
-                                {
-                                    Id = $"display_{adapterIndex}_{outputIndex}",
-                                    Name = desc.DeviceName ?? $"Display {outputIndex}",
-                                    Bounds = new RectInt32
-                                    {
-                                        X = desc.DesktopBounds.Left,
-                                        Y = desc.DesktopBounds.Top,
-                                        Width = desc.DesktopBounds.Right - desc.DesktopBounds.Left,
-                                        Height = desc.DesktopBounds.Bottom - desc.DesktopBounds.Top
-                                    },
-                                    Width = desc.DesktopBounds.Right - desc.DesktopBounds.Left,
-                                    Height = desc.DesktopBounds.Bottom - desc.DesktopBounds.Top,
-                                    DpiScale = 1.0f,
-                                    IsPrimary = (adapterIndex == 0 && outputIndex == 0),
-                                    RefreshRate = 60.0,
-                                    Rotation = DisplayRotation.None
-                                });
-                            }
-                            output1.Dispose();
-                        }
-                        catch { }
-                        finally
-                        {
-                            output?.Dispose();
-                        }
-                    }
-                    adapter.Dispose();
-                }
-            }
-        }
-        catch { }
-
-        if (displays.Count == 0)
-        {
-            // Fallback
-            displays.Add(new DisplayInfo
-            {
-                Id = "display_0",
-                Name = "Primary Display",
-                Bounds = new RectInt32 { X = 0, Y = 0, Width = _width, Height = _height },
-                Width = _width,
-                Height = _height,
-                DpiScale = 1.0f,
-                IsPrimary = true,
-                RefreshRate = 60.0,
-                Rotation = DisplayRotation.None
-            });
-        }
-
-        return displays;
     }
 
     // P/Invoke for cursor capture

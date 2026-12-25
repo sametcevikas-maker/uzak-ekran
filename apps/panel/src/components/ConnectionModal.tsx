@@ -19,6 +19,8 @@ import { FAST_MOVE_LABEL, MouseMoveSender, type MoveChannels } from '@/lib/mouse
 import { TOUCH_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { useTouchControl, type TouchMode } from '@/hooks/useTouchControl';
 import { useVisibleArea } from '@/hooks/useVisibleArea';
+import { selectDisplayMessage } from '@/lib/displays';
+import { DisplayPicker } from './DisplayPicker';
 import { SoftKeyboard, type SoftKeyboardHandle } from './SoftKeyboard';
 import { TouchBar } from './TouchBar';
 import { ChevronDown, X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity, Lock } from 'lucide-react';
@@ -296,6 +298,14 @@ export function ConnectionModal() {
     sendToInputChannel(keyMessage(false, key));
   };
 
+  const handleDisplay = (id: string) => {
+    // A button held down here would come up on the other screen.
+    releaseHeldInput();
+    sendToInputChannel(selectDisplayMessage(id));
+    // The keyboard goes on to the remote computer. A phone's keyboard has its own field.
+    if (!touchDevice) videoRef.current?.focus();
+  };
+
   // One move per frame, the latest position; see lib/mouseMoves.
   const moveSenderRef = useRef<MouseMoveSender | null>(null);
   const moveChannelsRef = useRef<MoveChannels>({});
@@ -430,6 +440,9 @@ export function ConnectionModal() {
           name={computer.name}
           mode={mode}
           onModeChange={setTouchMode}
+          displays={connection?.displays}
+          shownDisplay={connection?.shownDisplay}
+          onDisplay={handleDisplay}
           keyboardOpen={keyboardOpen}
           onKeyboard={() => keyboardRef.current?.toggle()}
           zoomed={zoomed}
@@ -444,7 +457,7 @@ export function ConnectionModal() {
           onClose={handleClose}
         />
       ) : (
-      <div className="h-14 bg-card/95 backdrop-blur-sm border-b border-border flex items-center justify-between px-4 z-10">
+      <div className="h-14 bg-card border-b border-border flex items-center justify-between px-4 z-30">
         <div className="flex items-center gap-4">
           <button
             onClick={handleClose}
@@ -484,7 +497,14 @@ export function ConnectionModal() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="relative flex items-center gap-2">
+          <DisplayPicker
+            displays={connection?.displays}
+            shown={connection?.shownDisplay}
+            onSelect={handleDisplay}
+            className="p-2 rounded-lg hover:bg-accent transition-colors"
+          />
+
           {/* Quality Selector */}
           <select
             value={quality}

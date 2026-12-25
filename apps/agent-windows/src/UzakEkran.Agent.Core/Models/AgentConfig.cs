@@ -108,6 +108,12 @@ public class CaptureConfig
     }
 
     /// <summary>
+    /// The screen captured until a panel chooses another one: 0 is the main one, then from left to
+    /// right.
+    /// </summary>
+    public int MonitorIndex { get; set; }
+
+    /// <summary>
     /// Maximum bitrate in kbps.
     /// </summary>
     public int MaxBitrateKbps { get; set; } = 30000;
