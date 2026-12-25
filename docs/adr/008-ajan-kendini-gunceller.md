@@ -34,7 +34,7 @@ GitHub Releases ◄──── indir, doğrula ──── guncelle.ps1 (yöne
 ```
 
 - Ajana **adres ya da dosya gönderilmez**, yalnız sürüm numarası. İndirme adresi `guncelle.ps1` içinde sabittir. Bu kanaldan control plane'i ele geçiren en fazla resmi, daha yeni bir sürüme geçirebilir. (Aynı sunucu yetkili ajanın uzaktan denetimine zaten aracılık ediyor; bu kanal ona yeni bir şey eklemiyor.)
-- `update` yalnız sunucudan gelir: ajanlar ve panel soketleri arasındaki aktarma bu türü düşürür, ajan da başka bir eşten aktarılmış (`peerId` taşıyan) `update` iletisini yok sayar.
+- `update` yalnız sunucudan gelir: sunucu ajanlar arasında bu türü aktarmaz, panel soketlerinin ilettiği iletinin türünü ve `peerId`'sini kendisi yazar; ajan da yalnız sinyal soketinden gelen ve `peerId` taşımayan `update` iletisini kabul eder (bağlı bir eşin veri kanalından yazdığı sayılmaz).
 - **Geri sürüme dönülmez**: istenen sürüm kuruludan büyük değilse reddedilir. Release'in numarası koşunun numarasıyla eşleşmek zorunda olduğundan eski paket yeni numarayla sunulamaz.
 - Kendiliğinden güncelleme yoktur; her güncelleme panel kullanıcısının tıklamasıdır (ajan yeniden başlar, açık oturum kesilir).
 

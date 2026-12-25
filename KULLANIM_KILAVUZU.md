@@ -1,7 +1,7 @@
 # Uzak Ekran - Kullanım Kılavuzu
 
 > **Uzak Masaüstü Erişim ve Kontrol Çözümü**  
-> Geliştirme sürümü | Son güncelleme: 12 Aralık 2026
+> Geliştirme sürümü | Son güncelleme: 26 Aralık 2026
 
 > ℹ️ **Video (20 Aralık 2026):** ajan, ekran kartının H.264 donanım kodlayıcısı (Intel QSV,
 > NVIDIA NVENC, AMD AMF) varsa görüntüyü H.264 olarak, yoksa libvpx ile VP8 olarak kodluyor
@@ -41,7 +41,7 @@
 | 🖱️ **Çoklu Ekran (KVM)** | Tek klavye/fare ile ekran kenarından diğer bilgisayara geçiş, sürükle-bırak düzen |
 | 🔐 **Güvenli Bağlantı** | Panelde kullanıcı girişi; ajan kaydı **ECDSA P-256** imzalı; JWT erişim/yenileme token'ları |
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
-| 🔄 **Otomatik Güncelleme** | Ajanda imzalı paket indirme (güncelleme sunucusu henüz yok) |
+| 🔄 **Panelden güncelleme** | Bilgisayar kartında "Güncelle": paket doğrulanarak kurulur, yeni ajan bağlanamazsa geri alınır |
 | 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta meshd ajanın içinde gelir; Linux için systemd servisli arşiv. İki PC arası saha testinde NAT arkasından doğrudan bağlandı |
 | ⚡ **Tek Dosya EXE** | ~205 MB, self-contained, .NET runtime dahil |
 
@@ -151,11 +151,30 @@ Paket (`UzakEkran-Agent-<sürüm>-win-x64.zip`, CI'da "uzakekran-agent-win-x64" 
   bu yol kullanılır. Uzaktan bağlanılacak bilgisayarda oturum açık olmalıdır.
 - Log: `%ProgramData%\UzakEkran\Logs\ajan.log` (bir önceki açılışınki `ajan-onceki.log`, daha
   eskileri `ajan-onceki-2.log` ... `ajan-onceki-5.log`).
-- Güncelleme: yeni paketi açıp `.\kur.cmd` (ayarlar ve kimlik korunur).
+- Güncelleme: panelden (aşağıda) ya da yeni paketi açıp `.\kur.cmd` (ayarlar ve kimlik korunur).
   Durdurma / başlatma / kaldırma: `.\kur.cmd -Durdur`, `-Baslat`, `-Kaldir`
   (kurulu kopya `%ProgramFiles%\UzakEkran\kur.cmd`).
 - Bilgisayarda başka bir ajan çalışıyorsa betik durur (aynı anda tek ajan çalışır);
   `-DigerAjanlariDurdur` onu kapatır, ama onu başlatan görev/kısayol varsa elle kaldırın.
+
+#### Ajanı panelden güncelleme
+
+"Bilgisayarlar" sayfasındaki her kart ajanın sürümünü gösterir (`Ajan 1.0.N`). Daha yeni bir
+sürüm yayınlanmışsa ve bilgisayar çevrim içiyse **Güncelle (1.0.M)** düğmesi çıkar. Onaydan
+sonra bağlantı yarım dakika kadar kesilir, açık oturum kapanır; kart sonucu yazar.
+
+- **Bir kez elle kurulum gerekir:** bu özellikten önceki ajan panelden güncellenemez. O
+  bilgisayarda güncel paketle `.\kur.cmd` çalıştırın; kart o zamana kadar bunu yazar.
+- Koşullar: ajan `kur.cmd` ile kurulu olmalı (`%ProgramFiles%\UzakEkran`, yönetici olarak
+  çalışır) ve bilgisayar `github.com` ile `api.github.com` adreslerine ulaşabilmeli.
+- Yeni ajan 5 dakika içinde sunucuya bağlanamazsa ya da hemen kapanırsa eski sürüm
+  kendiliğinden geri konur; kartta "... eski sürüme dönüldü" yazar. Kurulum sırasında
+  elektrik kesilirse bilgisayar açılınca geri alma tamamlanır.
+- Güncelleme kaydı: `%ProgramFiles%\UzakEkran\guncelleme\guncelle.log` (yönetici ister).
+- Yalnız bu depoda master'ın CI'ından geçmiş paket kurulur ve daha eski sürüme dönülmez.
+  Bilerek eskisine dönmek için eski paketle `.\kur.cmd` çalıştırın.
+- Gözetimsiz bir bilgisayarı en son güncelleyin: önce başında olduğunuz birinde görün.
+- Sunucu (control plane, panel, DERP) bununla güncellenmez.
 
 #### Seçenek A2: Hazır EXE (elle)
 ```powershell
