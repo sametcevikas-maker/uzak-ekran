@@ -50,7 +50,6 @@ interface WebRTCContextValue {
   sendInput: (computerId: string, data: ArrayBuffer) => void;
   sendFile: (computerId: string, data: ArrayBuffer) => void;
   sendClipboard: (computerId: string, data: ArrayBuffer) => void;
-  toggleFullscreen: (computerId: string) => void;
   // File transfer methods
   sendFileStart: (computerId: string, fileName: string, fileSize: number) => void;
   sendFileChunk: (computerId: string, offset: number, chunk: Uint8Array) => void;
@@ -1135,15 +1134,6 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     sendData(computerId, 'clipboard', new Uint8Array([DataChannelMessageType.ClipboardRequest]));
   };
 
-  const toggleFullscreen = (computerId: string) => {
-    // Send fullscreen toggle via input channel
-    const channels = dataChannelsRef.current.get(computerId);
-    const channel = channels?.get('input');
-    if (channel?.readyState === 'open') {
-      channel.send(new Uint8Array([0xFE, 0x01])); // Fullscreen toggle opcode
-    }
-  };
-
   const value = {
     peerConnections: peerConnectionsRef.current,
     dataChannels: dataChannelsRef.current,
@@ -1153,7 +1143,6 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     sendInput,
     sendFile,
     sendClipboard,
-    toggleFullscreen,
     // File transfer
     sendFileStart,
     sendFileChunk,
