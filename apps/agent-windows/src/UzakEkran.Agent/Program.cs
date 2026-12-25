@@ -228,9 +228,12 @@ internal sealed class Program
                 sp.GetRequiredService<ILogger<MeshdSupervisor>>()));
 
             // Recording services
-            builder.Services.AddSingleton<SessionRecorder>();
-            builder.Services.AddSingleton<ISessionRecorder>(sp => sp.GetRequiredService<SessionRecorder>());
-            builder.Services.AddHostedService<RecordingHostedService>();
+            var recording = builder.Configuration.GetSection("Agent:Recording").Get<RecordingConfig>() ?? new RecordingConfig();
+            if (recording.Enabled)
+            {
+                builder.Services.AddSingleton<ISessionRecorder, SessionRecorder>();
+                builder.Services.AddSingleton<IRecordingLibrary, RecordingLibrary>();
+            }
 
             // Wake-on-LAN services
             builder.Services.AddSingleton<IWakeOnLanService, WakeOnLanService>();
@@ -263,7 +266,7 @@ internal sealed class Program
                 authClient: sp.GetRequiredService<ControlPlaneAuthClient>(),
                 clipboardSync: sp.GetRequiredService<ClipboardSyncService>(),
                 fileTransfer: sp.GetRequiredService<FileTransferService>(),
-                sessionRecorder: sp.GetRequiredService<SessionRecorder>(),
+                sessionRecorder: sp.GetService<ISessionRecorder>(),
                 audioCapture: sp.GetRequiredService<IAudioCapture>(),
                 audioEncoder: sp.GetRequiredService<IAudioEncoder>(),
                 audioConfig: sp.GetRequiredService<IOptions<AudioConfig>>().Value));
@@ -289,6 +292,10 @@ internal sealed class Program
                 .AttachSynergyManager(host.Services.GetRequiredService<SynergyManager>());
             host.Services.GetRequiredService<WebRtcClient>().AttachSelfUpdate(new SelfUpdate());
             host.Services.GetRequiredService<WebRtcClient>().AttachWakeOnLan(host.Services.GetRequiredService<IWakeOnLanService>());
+            if (host.Services.GetService<IRecordingLibrary>() is { } recordings)
+            {
+                host.Services.GetRequiredService<WebRtcClient>().AttachRecordings(recordings);
+            }
 
             // Shared clipboard (roadmap 3.4-3.6): watch the local clipboard for the agent's lifetime.
             host.Services.GetRequiredService<ClipboardSyncService>().Start();

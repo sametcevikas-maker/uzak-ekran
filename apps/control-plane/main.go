@@ -36,6 +36,7 @@ import (
 	"uzek.local/control-plane/internal/mesh"
 	"uzek.local/control-plane/internal/node"
 	"uzek.local/control-plane/internal/policy"
+	"uzek.local/control-plane/internal/recordings"
 	"uzek.local/control-plane/internal/store"
 	"uzek.local/control-plane/internal/telemetry"
 	"uzek.local/control-plane/internal/wake"
@@ -813,7 +814,11 @@ const testPageHTML = `<!DOCTYPE html>
 // serverOnly reports whether agents take this message from the control plane
 // only, so that no peer may have it relayed to them.
 func serverOnly(msgType string) bool {
-	return msgType == "update" || msgType == "desktop-release" || msgType == "wake"
+	switch msgType {
+	case "update", "desktop-release", "wake", "recording-request":
+		return true
+	}
+	return false
 }
 
 func main() {
@@ -1050,6 +1055,9 @@ func main() {
 
 	// Waking a sleeping computer through one next to it (internal/wake).
 	wakes := wake.New(registry, wake.Options{SendToAgent: sendToAgent, Log: log})
+
+	// Watching the recordings on the computers (internal/recordings).
+	recorded := recordings.New(registry, recordings.Options{SendToAgent: sendToAgent, Log: log})
 
 	// Private mode: Windows Remote Desktop in the panel (internal/desktop).
 	desktops := desktop.New(registry, desktop.Options{
@@ -1379,7 +1387,7 @@ func main() {
 
 
 		if desktops.HandleAgentMessage(nodeID, msgType, msg) || updates.HandleAgentMessage(nodeID, msgType, msg) ||
-			wakes.HandleAgentMessage(nodeID, msgType, msg) {
+			wakes.HandleAgentMessage(nodeID, msgType, msg) || recorded.HandleAgentMessage(nodeID, msgType, msg) {
 			continue
 		}
 		if serverOnly(msgType) {
@@ -1485,6 +1493,10 @@ func main() {
 		desktops.RegisterRoutes(admin, router.Group("/api/v1"))
 		updates.RegisterRoutes(admin)
 		wakes.RegisterRoutes(admin)
+
+		fromAgents := router.Group("/api/v1")
+		fromAgents.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindNode))
+		recorded.RegisterRoutes(admin, fromAgents, router.Group("/api/v1"))
 	}
 
 	// Serve WebRTC test page at /test-webrtc-auto.html (same-origin, no CORS issues)

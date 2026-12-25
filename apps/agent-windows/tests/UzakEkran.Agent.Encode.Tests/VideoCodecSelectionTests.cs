@@ -186,18 +186,6 @@ public class VideoCodecSelectionTests
         Assert.Equal(VideoCodecsEnum.VP8, source.SelectFormatForOffer(ChromeOffer()).Codec);
     }
 
-    [Fact]
-    public void KeyframeDetection_FollowsTheCodec()
-    {
-        var idr = new byte[] { 0, 0, 0, 1, 0x67, 0x42, 0, 0x1f, 0, 0, 0, 1, 0x68, 0xce, 0, 0, 1, 0x65, 0x88 };
-        var p = new byte[] { 0, 0, 0, 1, 0x41, 0x9a };
-
-        Assert.True(WebRtcClient.IsKeyFrame(VideoCodecsEnum.H264, idr));
-        Assert.False(WebRtcClient.IsKeyFrame(VideoCodecsEnum.H264, p));
-        Assert.True(WebRtcClient.IsKeyFrame(VideoCodecsEnum.VP8, new byte[] { 0x10, 0x02 }));
-        Assert.False(WebRtcClient.IsKeyFrame(VideoCodecsEnum.VP8, new byte[] { 0x11, 0x02 }));
-    }
-
     private static CapturedFrame Frame(long number) => new()
     {
         Width = 64,

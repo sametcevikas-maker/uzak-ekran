@@ -325,6 +325,74 @@ public class SignalingReconnectTests
         }
     }
 
+    [Fact]
+    public async Task ThePanelRecords_AndIsToldHowThatGoes()
+    {
+        var recorder = new FakeRecorder();
+        using var server = new SignalingServer();
+        var client = CreateClient(recorder: recorder);
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            using var panel = CreatePanel();
+            var told = Channel.CreateUnbounded<byte[]>();
+            void Listen(RTCDataChannel channel)
+            {
+                if (channel.label == "input") channel.onmessage += (_, _, data) => told.Writer.TryWrite(data);
+            }
+            panel.ondatachannel += Listen;
+            var channel = await panel.createDataChannel("input");
+            Listen(channel);
+            var offer = panel.createOffer();
+            await panel.setLocalDescription(offer);
+            await connection.SendAsync(JsonSerializer.Serialize(new { type = "offer", peerId = "user:a:1", payload = new { type = "offer", offer.sdp } }));
+            var answer = await connection.ReceiveAsync("answer");
+            Assert.Equal(SetDescriptionResultEnum.OK, panel.setRemoteDescription(new RTCSessionDescriptionInit
+            {
+                type = RTCSdpType.answer,
+                sdp = answer.GetProperty("payload").GetProperty("sdp").GetString(),
+            }));
+
+            // Both sides open an "input" channel and each is told, so a state may come twice.
+            using var cts = new CancellationTokenSource(Timeout);
+            async Task ToldAsync(string expected)
+            {
+                var message = Encoding.UTF8.GetBytes(expected).Prepend((byte)DataChannelMessageType.RecordingState).ToArray();
+                while (!message.SequenceEqual(await told.Reader.ReadAsync(cts.Token)))
+                {
+                }
+            }
+
+            await ToldAsync("""{"number":0,"on":false,"running":false,"elapsedMs":0,"end":null,"saved":null}""");
+            channel.send(new byte[] { (byte)DataChannelMessageType.RecordingControl, 1 });
+            await ToldAsync("""{"number":1,"on":true,"running":true,"elapsedMs":1500,"end":null,"saved":null}""");
+            channel.send(new byte[] { (byte)DataChannelMessageType.RecordingControl, 0 });
+            await ToldAsync("""{"number":1,"on":false,"running":false,"elapsedMs":2500,"end":"stopped","saved":"20261225-100000"}""");
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    private sealed class FakeRecorder : ISessionRecorder
+    {
+        public RecordingState State { get; private set; } = new(0, false, false, 0);
+        public event Action? StateChanged;
+
+        public void Start() => Change(new RecordingState(1, true, true, 1500));
+        public void Stop() => Change(new RecordingState(1, false, false, 2500, RecordingEnd.Stopped, "20261225-100000"));
+        public void AddFrame(string codec, byte[] frame, uint elapsed) { }
+
+        private void Change(RecordingState state)
+        {
+            State = state;
+            StateChanged?.Invoke();
+        }
+    }
+
     private sealed class FakeWakeOnLan : IWakeOnLanService
     {
         public List<string> Woken { get; } = new();
@@ -363,7 +431,7 @@ public class SignalingReconnectTests
         Assert.Contains("a=candidate:", firstSection);
     }
 
-    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null, ICapturer? capturer = null, Func<bool>? inRemoteDesktop = null)
+    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null, ICapturer? capturer = null, Func<bool>? inRemoteDesktop = null, ISessionRecorder? recorder = null)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var agent = new AgentConfig
@@ -381,6 +449,7 @@ public class SignalingReconnectTests
             DispatchProxy.Create<IInputInjection, NoInput>(),
             new HttpClient(),
             authClient: auth,
+            sessionRecorder: recorder,
             inRemoteDesktop: inRemoteDesktop);
     }
 
