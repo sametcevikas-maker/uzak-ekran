@@ -110,11 +110,15 @@ export function tunnelUrl(server = process.env.NEXT_PUBLIC_SOCKET_URL || 'http:/
 /** The status code for a user name or password that Windows does not accept. */
 export const WRONG_LOGIN = 0x0301;
 
+const CHECK_LOGIN =
+  'Kullanıcı adını ve parolayı kontrol edin (PIN değil, hesabın parolası). Parola doğruysa o bilgisayarda Ayarlar > Hesaplar > ' +
+  'Oturum açma seçenekleri altında yalnızca Windows Hello ile girişe izin veren ayarı kapatın, bilgisayarı kilitleyip bir kez parolayla açın.';
+
 /** Why a session ended, by Guacamole status code; `opened`: the remote desktop was on the screen before. */
 export function endReason(code: number, opened: boolean): string {
   switch (code) {
     case WRONG_LOGIN:
-      return 'Windows girişi reddetti. Kullanıcı adını ve parolayı kontrol edin (PIN değil, hesabın parolası).';
+      return `Windows girişi reddetti. ${CHECK_LOGIN}`;
     case 0x0303:
       return 'Windows bu hesabın uzaktan girişine izin vermiyor (hesap kilitli, parolanın süresi dolmuş ya da yetkisi yok).';
     case 0x0202:
@@ -123,7 +127,7 @@ export function endReason(code: number, opened: boolean): string {
       if (opened) return 'Bilgisayarla bağlantı koptu.';
       // The server had reached the computer just before, so it is on: it hung up during
       // sign-in, which some versions of Windows also do for a wrong password.
-      return 'Bilgisayar bağlantıyı kabul etmedi. Kullanıcı adını ve parolayı kontrol edin (PIN değil, hesabın parolası).';
+      return `Bilgisayar bağlantıyı kabul etmedi. ${CHECK_LOGIN}`;
     case 0x0209:
       return 'Oturum başka bir yerden devralındı: biri bilgisayarın başında ya da başka bir cihazdan giriş yaptı.';
     case 0x020a:

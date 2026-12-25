@@ -66,7 +66,7 @@
   Masaüstü'nü `guacd` üzerinden kullanır ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md)).
   Gerçek Windows'ta Microsoft hesabının parolasıyla giriş ve `tscon` ile ekranın geri verilmesi
   çalıştı, paneldeki "Normal bağlantıya geç" de. Görüntüyü, ajan varsa normal modun videosu
-  gösterir; bu konteynerde denendi, sahada henüz denenmedi. Giriş ekranından bağlanma da sahada
+  gösterir; sahada donanım H.264 ile 28-30 fps verdi. Giriş ekranından bağlanma sahada henüz
   denenmedi. Windows Home'da çalışmaz.
 
 ### Durum işaretleri

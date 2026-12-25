@@ -116,8 +116,11 @@ public static class ConsoleReturn
     private const int WtsConnectState = 8;
     private const int WtsClientProtocolType = 16;
     private const int StateActive = 0;
+    private const int ProtocolConsole = 0;
     private const int ProtocolRdp = 2;
-    private const int TimeoutMs = 5000;
+
+    /// <summary>Below the control plane's own limit of 8 seconds, so that it hears the reason.</summary>
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(7);
 
     /// <summary>
     /// Why this session cannot be given back, or null when it can. Only one that Remote Desktop
@@ -135,10 +138,26 @@ public static class ConsoleReturn
             : "the agent's Windows session is not open in Remote Desktop";
     }
 
+    /// <summary>Whether the computer's own screen shows the session.</summary>
+    public static bool OnConsole(int? connectState, int? protocol) =>
+        connectState == StateActive && protocol == ProtocolConsole;
+
     private static readonly Lazy<int> Session = new(() => Process.GetCurrentProcess().SessionId);
 
-    private static string? RefusalNow() =>
-        Refusal(Query(Session.Value, WtsConnectState, 4), Query(Session.Value, WtsClientProtocolType, 2));
+    private static (int? ConnectState, int? Protocol) Now() =>
+        (Query(Session.Value, WtsConnectState, 4), Query(Session.Value, WtsClientProtocolType, 2));
+
+    private static string? RefusalNow()
+    {
+        var (state, protocol) = Now();
+        return Refusal(state, protocol);
+    }
+
+    private static bool OnConsoleNow()
+    {
+        var (state, protocol) = Now();
+        return OnConsole(state, protocol);
+    }
 
     /// <summary>Whether Remote Desktop shows the session this agent runs in, so its own screen is locked.</summary>
     public static bool InRemoteDesktop()
@@ -174,8 +193,14 @@ public static class ConsoleReturn
                 RedirectStandardError = true,
             }) ?? throw new InvalidOperationException("tscon did not start");
             var error = tscon.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeoutMs);
-            await tscon.WaitForExitAsync(timeout.Token);
+            if (await ReturnedAsync(tscon.WaitForExitAsync(), OnConsoleNow, Limit))
+            {
+                return new DesktopReleaseResult(true);
+            }
+            if (!tscon.HasExited)
+            {
+                return new DesktopReleaseResult(false, $"tscon did not finish within {Limit.TotalSeconds:0} seconds");
+            }
             return tscon.ExitCode == 0
                 ? new DesktopReleaseResult(true)
                 : new DesktopReleaseResult(false, $"tscon failed ({tscon.ExitCode}): {(await error).Trim()}");
@@ -184,6 +209,25 @@ public static class ConsoleReturn
         {
             return new DesktopReleaseResult(false, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Waits until the session is on the computer's screen, tscon has exited or the limit has
+    /// passed; true when the session is there. tscon alone does not tell: it can go on running
+    /// for seconds after the screen is back.
+    /// </summary>
+    public static async Task<bool> ReturnedAsync(Task exited, Func<bool> onConsole, TimeSpan limit)
+    {
+        var waited = Stopwatch.StartNew();
+        while (!onConsole())
+        {
+            if (exited.IsCompleted || waited.Elapsed >= limit)
+            {
+                return false;
+            }
+            await Task.WhenAny(exited, Task.Delay(100));
+        }
+        return true;
     }
 
     /// <summary>Reads a number of 2 or 4 bytes about a session; null when Windows does not tell.</summary>
