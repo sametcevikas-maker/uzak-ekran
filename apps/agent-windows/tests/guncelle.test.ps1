@@ -24,14 +24,16 @@ using System.Threading;
 [assembly: AssemblyFileVersion("1.0.$No.0")]
 static class SahteAjan
 {
+    // Sabit değil: derleyici "erişilemeyen kod" uyarısını hata sayar.
+    static readonly string Davranis = "$Davranis";
     static int Main(string[] args)
     {
         if (args.Length > 0) return 0;
-        if ("$Davranis" == "acilmaz") return 1;
+        if (Davranis == "acilmaz") return 1;
         var ben = Process.GetCurrentProcess();
         var dir = Path.GetDirectoryName(ben.MainModule.FileName);
         File.WriteAllText(Path.Combine(dir, "guncelleme\\saglik.json"), "{\"version\":\"1.0.$No\",\"pid\":" + ben.Id + "}");
-        if ("$Davranis" == "dayanmaz") return 1;
+        if (Davranis == "dayanmaz") return 1;
         Thread.Sleep(600000);
         return 0;
     }

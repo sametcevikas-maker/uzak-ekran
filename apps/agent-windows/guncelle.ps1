@@ -267,6 +267,8 @@ try {
     $no = [int]($surum.Split(".")[2])
     $yas = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]$istek.time
     if ($yas -gt 600) { Yaz "Eski istek atlandı: $surum"; return }
+    # Yeni ajan, sağlık denetimi sürerken önceki denemenin sonucunu bildirmesin.
+    Remove-Item -LiteralPath $sonucYolu -Force -ErrorAction SilentlyContinue
 
     $exe = Join-Path $Hedef "UzakEkran.Agent.exe"
     $eskiNo = Get-SurumNo $exe
