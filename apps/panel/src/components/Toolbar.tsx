@@ -4,15 +4,14 @@ import { useEffect, useState } from 'react';
 import { useAppStore } from '@/store';
 import { useWebRTC } from './WebRTCProvider';
 import { TOUCH_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
-import { Monitor, Camera, Download, Clipboard, Maximize2, Minimize2, Volume2, VolumeX, Settings, X, MousePointer2, Keyboard, Wifi, WifiOff } from 'lucide-react';
+import { Monitor, Download, Clipboard, Maximize2, Minimize2, Volume2, VolumeX, Settings, X, MousePointer2, Keyboard, Wifi, WifiOff } from 'lucide-react';
 
 export function Toolbar() {
   const { selectedComputerId, setSelectedComputerId } = useAppStore();
-  const { dataChannels, connections, disconnect, requestScreenshot, toggleFullscreen, setQuality } = useWebRTC();
+  const { connections, disconnect, toggleFullscreen } = useWebRTC();
   const [visible, setVisible] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(true);
-  const [quality, setQualityState] = useState<'low' | 'medium' | 'high'>('high');
 
   // Live connection state lives in WebRTCProvider, not in the store.
   const connection = selectedComputerId ? connections.get(selectedComputerId) : null;
@@ -47,32 +46,7 @@ export function Toolbar() {
 
         <div className="w-px h-6 bg-border mx-1" />
 
-        {/* Quality Selector */}
-        <select
-          value={quality}
-          onChange={(e) => {
-            setQualityState(e.target.value as any);
-            if (selectedComputerId) setQuality(selectedComputerId, e.target.value as any);
-          }}
-          className="px-2 py-1 text-sm border border-input rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring"
-          aria-label="Video kalitesi"
-        >
-          <option value="high">Yüksek</option>
-          <option value="medium">Orta</option>
-          <option value="low">Düşük</option>
-        </select>
-
-        <div className="w-px h-6 bg-border mx-1" />
-
         {/* Tool Buttons */}
-        <button
-          onClick={() => selectedComputerId && requestScreenshot(selectedComputerId)}
-          className="toolbar-button"
-          title="Ekran görüntüsü al (S)"
-        >
-          <Camera className="w-5 h-5" />
-        </button>
-
         <button
           onClick={() => {
             if (selectedComputerId) toggleFullscreen(selectedComputerId);

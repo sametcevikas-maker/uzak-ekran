@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main, master, develop]
 
+# Varsayılan yalnız okuma; yalnız "Agent Release" yazabilir.
+permissions:
+  contents: read
+
 env:
   DOTNET_VERSION: '8.0.x'
   # Panelin node:test dosyaları --experimental-transform-types istiyor (Node 22.7+)
@@ -261,7 +265,8 @@ jobs:
 
       - name: Package agent with meshd
         shell: powershell
-        run: apps/agent-windows/paketle.ps1 -Surum ("ci-" + $env:GITHUB_SHA.Substring(0, 7))
+        # Sürüm numarası koşu numarasıdır: panel ve güncelleyici bununla karşılaştırır (ADR-008).
+        run: apps/agent-windows/paketle.ps1 -Surum ("1.0." + $env:GITHUB_RUN_NUMBER)
 
       - name: Embedded meshd bundle test
         env:
@@ -275,7 +280,7 @@ jobs:
           $zip = Get-ChildItem apps/agent-windows/dist/*.zip | Select-Object -First 1
           $paket = Join-Path $env:RUNNER_TEMP "paket"
           Expand-Archive $zip.FullName $paket
-          foreach ($f in "UzakEkran.Agent.exe", "appsettings.json", "meshctl.exe", "kur.ps1", "kur.cmd") {
+          foreach ($f in "UzakEkran.Agent.exe", "appsettings.json", "meshctl.exe", "kur.ps1", "kur.cmd", "guncelle.ps1") {
             if (-not (Test-Path (Join-Path $paket $f))) { throw "pakette $f yok" }
           }
           if ((Get-Content -Raw (Join-Path $paket "appsettings.json")) -match '"test-') { throw "paket appsettings.json'da yer tutucu var" }
@@ -360,12 +365,52 @@ jobs:
           if (Get-ScheduledTask -TaskName "UzakEkran Ajan" -ErrorAction SilentlyContinue) { throw "görev silinmedi" }
           "kur.ps1 testi geçti"
 
+      - name: Updater test (guncelle.ps1)
+        shell: powershell
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = "Stop"
+          apps/agent-windows/tests/guncelle.test.ps1 -Paket (Join-Path $env:RUNNER_TEMP "paket")
+
       - name: Upload agent package
         uses: actions/upload-artifact@v4
         with:
           name: uzakekran-agent-win-x64
           path: apps/agent-windows/dist/*
-          retention-days: 14
+          # Güncelleyici indirdiği paketi bu artifact'ın özetiyle doğrular.
+          retention-days: 90
+
+  # ==========================================
+  # master'a birleşen sürümün ajan paketini release olarak yayınlar; bilgisayarlar panelden
+  # "Güncelle" denince bunu indirir (ADR-008). Hiçbir şey derlemez: bu koşunun artifact zip'ini
+  # olduğu gibi ekler.
+  # ==========================================
+  agent-release:
+    name: Agent Release
+    runs-on: ubuntu-latest
+    needs: [agent-tests, panel-tests, build-verification, mesh-windows, agent-package, docker-build, integration-tests]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SURUM: 1.0.${{ github.run_number }}
+
+    steps:
+      - name: Publish this run's package
+        run: |
+          set -euo pipefail
+          if gh release view "agent-v$SURUM" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "agent-v$SURUM zaten yayınlanmış"
+            exit 0
+          fi
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name=="uzakekran-agent-win-x64") | .id')
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "uzakekran-agent-$SURUM.zip"
+          gh release create "agent-v$SURUM" "uzakekran-agent-$SURUM.zip" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Ajan $SURUM" --notes "master $GITHUB_SHA"
 
   # ==========================================
   # Docker: sunucu tarafı imajları

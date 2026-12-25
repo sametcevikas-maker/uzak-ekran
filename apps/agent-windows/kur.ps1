@@ -17,7 +17,9 @@
      yüksek yetkiyle (mesh VPN yönetici ister) ve kullanıcının masaüstünde başlar (ekran
      yakalama ve pano kullanıcı oturumunda çalışır; Windows servisi olarak çalışmaz).
      Ajan kapanırsa başlatıcı onu yeniden açar.
-  4. Ajan hemen başlatılır ve sunucuya kaydı denenir.
+  4. "UzakEkran Guncelle" görevi kurulur: panelden "Güncelle" denince guncelle.ps1'i SYSTEM
+     olarak çalıştırır (docs/adr/008).
+  5. Ajan hemen başlatılır ve sunucuya kaydı denenir.
 
   Loglar: %ProgramData%\UzakEkran\Logs\ajan.log (her açılışta öncekisi ajan-onceki.log
   olur; ajan-onceki-2.log ... ajan-onceki-5.log daha eskileridir).
@@ -58,11 +60,16 @@ param(
     [switch]$BaslatmaYok,
     [switch]$Durdur,
     [switch]$Baslat,
-    [switch]$Kaldir
+    [switch]$Kaldir,
+    # Ajan görevinin çalışacağı kullanıcı (varsayılan: betiği çalıştıran)
+    [string]$Kullanici = "",
+    # guncelle.ps1 verir: güncelleyiciye ve görevine dokunulmaz, kayıt denemesi yapılmaz
+    [switch]$Guncelleme
 )
 $ErrorActionPreference = "Stop"
 $GorevAdi = "UzakEkran Ajan"
 $FirewallKuralAdi = "UzakEkran Ajan"
+$GuncelleyiciGorevAdi = "UzakEkran Guncelle"
 
 # PowerShell 5.1'de $PSScriptRoot param varsayılanında boş kalabiliyor.
 $betikYolu = $MyInvocation.MyCommand.Path
@@ -153,6 +160,7 @@ if ($Kaldir) {
         Start-Process -FilePath $exe -ArgumentList "shell-uninstall" -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue
     }
     Unregister-ScheduledTask -TaskName $GorevAdi -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $GuncelleyiciGorevAdi -Confirm:$false -ErrorAction SilentlyContinue
     Get-NetFirewallRule -DisplayName $FirewallKuralAdi -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     $yedek = Join-Path $env:ProgramData "UzakEkran\appsettings-kaldirilan-$(Get-Date -Format yyyyMMdd-HHmmss).json"
     $ayar = Join-Path $Hedef "appsettings.json"
@@ -217,6 +225,8 @@ function Set-KorumaliKlasor {
 Set-KorumaliKlasor -Yol $Hedef
 # Ajan yönetici olarak log yazar: kullanıcılar log klasörüne dosya (ör. bağlantı) koyamamalı.
 Set-KorumaliKlasor -Yol $logKlasoru
+# Güncelleme isteği, indirme ve yedek (içinde özel anahtar var): yalnız SYSTEM ve yöneticiler.
+Set-KorumaliKlasor -Yol (Join-Path $Hedef "guncelleme") -KullaniciOkur $false
 
 # Kurulu klasördeki kur.ps1 ile çalıştırılınca yalnız ayarlar ve görev yenilenir.
 $ayniKlasor = [string]::Equals((Resolve-Path $Kaynak).Path.TrimEnd("\"), $Hedef.TrimEnd("\"), [StringComparison]::OrdinalIgnoreCase)
@@ -237,7 +247,10 @@ function Copy-Kilitliyse {
 
 if (-not $ayniKlasor) {
     Copy-Kilitliyse $kaynakExe
-    foreach ($ek in @("meshctl.exe", "kur.ps1", "kur.cmd")) {
+    $ekler = @("meshctl.exe", "kur.ps1", "kur.cmd")
+    # Güncellemede guncelle.ps1'i yeni sürüm sağlam çıkınca güncelleyici kendisi yeniler.
+    if (-not $Guncelleme) { $ekler += "guncelle.ps1" }
+    foreach ($ek in $ekler) {
         $f = Join-Path $Kaynak $ek
         if (Test-Path $f) { Copy-Kilitliyse $f }
     }
@@ -418,18 +431,33 @@ while ($true) {
 $baslaticiYolu = Join-Path $Hedef "baslat.ps1"
 [IO.File]::WriteAllText($baslaticiYolu, $baslatici, (New-Object Text.UTF8Encoding $true))
 
-$kullanici = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+if (-not $Kullanici) { $Kullanici = [Security.Principal.WindowsIdentity]::GetCurrent().Name }
 $eylem = New-ScheduledTaskAction -Execute "powershell.exe" `
     -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$baslaticiYolu`"" `
     -WorkingDirectory $Hedef
-$tetik = New-ScheduledTaskTrigger -AtLogOn -User $kullanici
-$sorumlu = New-ScheduledTaskPrincipal -UserId $kullanici -LogonType Interactive -RunLevel Highest
+$tetik = New-ScheduledTaskTrigger -AtLogOn -User $Kullanici
+$sorumlu = New-ScheduledTaskPrincipal -UserId $Kullanici -LogonType Interactive -RunLevel Highest
 $ayarlar = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable `
     -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
 Register-ScheduledTask -TaskName $GorevAdi -Action $eylem -Trigger $tetik -Principal $sorumlu -Settings $ayarlar `
     -Description "Uzak Ekran ajanı: oturum açılınca başlar ($Hedef)" -Force | Out-Null
-Write-Host "Zamanlanmış görev: '$GorevAdi' ($kullanici oturum açınca, en yüksek yetkiyle)"
+Write-Host "Zamanlanmış görev: '$GorevAdi' ($Kullanici oturum açınca, en yüksek yetkiyle)"
+
+# Güncelleyici: ajanın görevinden ayrı (güncelleme ajanı durdurur) ve SYSTEM olarak (kullanıcının
+# ortam değişkenlerini almaz). Ajan istek yazınca başlatır; açılışta yarım kalan güncellemeyi geri alır.
+$guncelleyici = Join-Path $Hedef "guncelle.ps1"
+if (-not $Guncelleme -and (Test-Path $guncelleyici)) {
+    $gEylem = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+        -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$guncelleyici`"" `
+        -WorkingDirectory $Hedef
+    $gTetik = New-ScheduledTaskTrigger -AtStartup
+    $gSorumlu = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+    $gAyarlar = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 1) -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable
+    Register-ScheduledTask -TaskName $GuncelleyiciGorevAdi -Action $gEylem -Trigger $gTetik -Principal $gSorumlu `
+        -Settings $gAyarlar -Description "Uzak Ekran ajanını panelden istenince günceller" -Force | Out-Null
+}
 
 # WebRTC için gelen UDP: özel ve etki alanı ağlarında ajana izin (Windows'un ilk açılıştaki sorusunu önler).
 Get-NetFirewallRule -DisplayName $FirewallKuralAdi -ErrorAction SilentlyContinue | Remove-NetFirewallRule
@@ -439,6 +467,7 @@ New-NetFirewallRule -DisplayName $FirewallKuralAdi -Direction Inbound -Action Al
 # ---------------------------------------------------------------- kayıt denemesi ve başlatma
 
 $ajanExe = Join-Path $Hedef "UzakEkran.Agent.exe"
+if (-not $Guncelleme) {
 $kayitCikti = Join-Path $env:TEMP "uzakekran-kayit.txt"
 $kp = Start-Process -FilePath $ajanExe -ArgumentList "register" -WorkingDirectory $Hedef -NoNewWindow -Wait -PassThru `
     -RedirectStandardOutput $kayitCikti -RedirectStandardError "$kayitCikti.err"
@@ -446,6 +475,7 @@ Get-Content $kayitCikti -ErrorAction SilentlyContinue | ForEach-Object { Write-H
 Remove-Item $kayitCikti, "$kayitCikti.err" -ErrorAction SilentlyContinue
 if ($kp.ExitCode -ne 0) {
     Write-Warning "Sunucu kaydı başarısız (yukarıdaki nedene bakın). Ajan yine kuruldu; sorun giderilince kendisi yeniden dener."
+}
 }
 
 if (-not $BaslatmaYok) { Start-Ajan }

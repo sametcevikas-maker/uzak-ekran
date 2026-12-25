@@ -1,8 +1,9 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, Download, Camera, Trash2, MoreVertical, AlertTriangle, CheckCircle, Loader2, Lock } from 'lucide-react';
+import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, Download, Camera, Trash2, MoreVertical, AlertTriangle, CheckCircle, Loader2, Lock, RefreshCw } from 'lucide-react';
 import type { Computer } from '@/types';
+import { agentUpdate } from '@/lib/agentUpdate';
 
 interface ComputerCardProps {
   computer: Computer;
@@ -12,9 +13,12 @@ interface ComputerCardProps {
   onPrivateConnect: () => void;
   onSelect: () => void;
   selected: boolean;
+  /** The newest agent release, "" when unknown. */
+  latestAgent: string;
+  onUpdate: (version: string) => void;
 }
 
-export function ComputerCard({ computer, connected, connecting, onConnect, onPrivateConnect, onSelect, selected }: ComputerCardProps) {
+export function ComputerCard({ computer, connected, connecting, onConnect, onPrivateConnect, onSelect, selected, latestAgent, onUpdate }: ComputerCardProps) {
   const [showMenu, setShowMenu] = useState(false);
   const [stats, setStats] = useState<Computer['stats']>();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -84,6 +88,8 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
         break;
     }
   };
+
+  const update = agentUpdate(computer, latestAgent);
 
   return (
     <div
@@ -250,6 +256,34 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
         <div className="flex items-center gap-2 p-2 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800 text-xs mb-4">
           <AlertTriangle className="w-4 h-4 flex-shrink-0" />
           <span>Disk alanı kritik seviyede!</span>
+        </div>
+      )}
+
+      {/* Agent version and updating */}
+      {(update.version || update.note) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground mb-4">
+          {update.version && <span>Ajan {update.version}</span>}
+          {update.offer && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                if (confirm(`${computer.name}: ajan ${update.version} → ${update.offer} güncellensin mi?\n\nBağlantı yarım dakika kadar kesilir, açık oturum kapanır. Yeni sürüm bağlanamazsa eskisine dönülür.`)) {
+                  onUpdate(update.offer);
+                }
+              }}
+              className="px-2 py-1 rounded-lg border border-border font-medium text-foreground flex items-center gap-1 hover:bg-accent"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Güncelle ({update.offer})
+            </button>
+          )}
+          {update.note && (
+            <p className={`w-full flex items-start gap-1 ${update.note.tone === 'error' ? 'text-destructive' : ''}`} role="status">
+              {update.note.tone === 'busy' && <Loader2 className="w-3 h-3 mt-0.5 flex-shrink-0 animate-spin" />}
+              {update.note.tone === 'error' && <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />}
+              <span>{update.note.text}</span>
+            </p>
+          )}
         </div>
       )}
 

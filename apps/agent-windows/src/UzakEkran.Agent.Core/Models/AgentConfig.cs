@@ -73,11 +73,6 @@ public class AgentConfig
     public NetworkConfig Network { get; set; } = new();
 
     /// <summary>
-    /// Auto-updater configuration.
-    /// </summary>
-    public UpdaterConfig Updater { get; set; } = new();
-
-    /// <summary>
     /// Logging configuration.
     /// </summary>
     public LoggingConfig Logging { get; set; } = new();
@@ -285,37 +280,6 @@ public class NetworkConfig
     /// Used only when the browser offers the extension. Off = the browser's own buffering.
     /// </summary>
     public bool ZeroPlayoutDelay { get; set; } = true;
-}
-
-/// <summary>
-/// Auto-updater configuration settings.
-/// </summary>
-public class UpdaterConfig
-{
-    /// <summary>
-    /// Update server URL.
-    /// </summary>
-    public string UpdateUrl { get; set; } = string.Empty;
-
-    /// <summary>
-    /// Public key for update signature verification.
-    /// </summary>
-    public string PublicKey { get; set; } = string.Empty;
-
-    /// <summary>
-    /// Update check interval in hours.
-    /// </summary>
-    public int CheckIntervalHours { get; set; } = 1;
-
-    /// <summary>
-    /// Enable automatic updates.
-    /// </summary>
-    public bool AutoUpdate { get; set; } = true;
-
-    /// <summary>
-    /// Update channel (stable, beta, alpha, canary).
-    /// </summary>
-    public string Channel { get; set; } = "stable";
 }
 
 /// <summary>

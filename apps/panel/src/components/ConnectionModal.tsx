@@ -39,9 +39,8 @@ export function ConnectionModal() {
     setTouchHintSeen,
     setPrivateComputerId,
   } = useAppStore();
-  const { peerConnections, dataChannels, connections, disconnect, sendInput, requestScreenshot, toggleFullscreen, setQuality } = useWebRTC();
+  const { peerConnections, dataChannels, connections, disconnect, sendInput, toggleFullscreen } = useWebRTC();
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [quality, setQualityState] = useState<'low' | 'medium' | 'high'>('high');
   const [audioEnabled, setAudioEnabled] = useState(true);
   // The browser may refuse to start sound before the user clicks or types on the page.
   const [audioBlocked, setAudioBlocked] = useState(false);
@@ -197,18 +196,8 @@ export function ConnectionModal() {
     setSelectedComputerId(null);
   };
 
+  /** Saves the picture on screen as a PNG file. */
   const handleScreenshot = () => {
-    if (selectedComputerId) {
-      requestScreenshot(selectedComputerId);
-      addNotification({
-        type: 'success',
-        title: 'Ekran Görüntüsü',
-        message: 'Ekran görüntüsü panonuza kopyalandı.',
-      });
-    }
-  };
-
-  const handleDownloadFrame = () => {
     if (videoRef.current && canvasRef.current) {
       const canvas = canvasRef.current;
       const video = videoRef.current;
@@ -222,13 +211,6 @@ export function ConnectionModal() {
         link.href = canvas.toDataURL('image/png');
         link.click();
       }
-    }
-  };
-
-  const handleQualityChange = (newQuality: 'low' | 'medium' | 'high') => {
-    setQualityState(newQuality);
-    if (selectedComputerId) {
-      setQuality(selectedComputerId, newQuality);
     }
   };
 
@@ -485,18 +467,6 @@ export function ConnectionModal() {
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Quality Selector */}
-          <select
-            value={quality}
-            onChange={(e) => handleQualityChange(e.target.value as any)}
-            className="px-2 py-1 text-sm border border-input rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring"
-            aria-label="Video kalitesi"
-          >
-            <option value="high">Yüksek (1080p/60fps)</option>
-            <option value="medium">Orta (720p/30fps)</option>
-            <option value="low">Düşük (480p/15fps)</option>
-          </select>
-
           {/* Audio Toggle */}
           <button
             onClick={toggleAudio}
@@ -531,18 +501,9 @@ export function ConnectionModal() {
           <button
             onClick={handleScreenshot}
             className="p-2 rounded-lg hover:bg-accent transition-colors"
-            aria-label="Ekran görüntüsü al"
+            aria-label="Ekran görüntüsü indir"
           >
             <Camera className="w-5 h-5" />
-          </button>
-
-          {/* Download Frame */}
-          <button
-            onClick={handleDownloadFrame}
-            className="p-2 rounded-lg hover:bg-accent transition-colors"
-            aria-label="Kare indir"
-          >
-            <Download className="w-5 h-5" />
           </button>
         </div>
       </div>
@@ -684,7 +645,7 @@ export function ConnectionModal() {
         <button
           onClick={handleScreenshot}
           className="p-2 rounded-lg hover:bg-accent transition-colors"
-          title="Ekran görüntüsü al"
+          title="Ekran görüntüsü indir"
         >
           <Camera className="w-5 h-5" />
         </button>

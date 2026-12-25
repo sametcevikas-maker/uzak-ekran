@@ -6,11 +6,15 @@ import { ComputerCard } from './ComputerCard';
 import { Plus, Loader2, WifiOff, Search, Filter } from 'lucide-react';
 import { useState } from 'react';
 import { useOpenComputer } from '@/hooks/useOpenComputer';
+import { useAgentRelease } from '@/hooks/useAgentRelease';
+import { refreshComputers } from '@/hooks/useComputerList';
+import { requestAgentUpdate } from '@/lib/agentUpdate';
 
 export function ComputerGrid() {
   const { computers, selectedComputerId, setSelectedComputerId, setPrivateComputerId, addNotification } = useAppStore();
   const { disconnect, connections } = useWebRTC();
   const openComputer = useOpenComputer();
+  const latestAgent = useAgentRelease();
   const [searchQuery, setSearchQuery] = useState('');
   const [showOffline, setShowOffline] = useState(true);
 
@@ -48,6 +52,19 @@ export function ComputerGrid() {
     const status = connections.get(computer.id)?.status;
     if (status === 'connected' || status === 'connecting') setSelectedComputerId(computer.id);
     else void handleConnect(computer);
+  };
+
+  const handleUpdate = async (computer: { id: string; name: string }, version: string) => {
+    try {
+      await requestAgentUpdate(computer.id, version);
+      await refreshComputers();
+    } catch (error) {
+      addNotification({
+        type: 'error',
+        title: 'Güncelleme başlatılamadı',
+        message: `${computer.name}: ${error instanceof Error ? error.message : 'Sunucuya ulaşılamadı.'}`,
+      });
+    }
   };
 
   const handleAddComputer = () => {
@@ -140,6 +157,8 @@ export function ComputerGrid() {
               onPrivateConnect={() => setPrivateComputerId(computer.id)}
               onSelect={() => handleOpen(computer)}
               selected={selectedComputerId === computer.id}
+              latestAgent={latestAgent}
+              onUpdate={(version) => handleUpdate(computer, version)}
             />
           ))}
 

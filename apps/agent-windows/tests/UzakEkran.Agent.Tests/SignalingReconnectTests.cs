@@ -236,6 +236,60 @@ public class SignalingReconnectTests
         }
     }
 
+    [Fact]
+    public async Task AnUpdateTheServerAsksFor_IsStarted_OneAPeerSendsIsNot()
+    {
+        var dir = Directory.CreateTempSubdirectory("uzek-guncelle-").FullName;
+        File.WriteAllText(Path.Combine(dir, "guncelle.ps1"), "");
+        Directory.CreateDirectory(Path.Combine(dir, "guncelleme"));
+        var started = 0;
+        using var server = new SignalingServer();
+        var client = CreateClient();
+        client.AttachSelfUpdate(new SelfUpdate(dir, 7, true, dir, () => { Interlocked.Increment(ref started); return true; }));
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            var info = await connection.ReceiveAsync("agent-info");
+            Assert.Equal("1.0.7", info.GetProperty("version").GetString());
+            Assert.True(info.GetProperty("updatable").GetBoolean());
+
+            // A panel connected to this computer can write on its data channels.
+            using var panel = CreatePanel();
+            var channel = await panel.createDataChannel("input");
+            var open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            channel.onopen += () => open.TrySetResult();
+            var offer = panel.createOffer();
+            await panel.setLocalDescription(offer);
+            await connection.SendAsync(JsonSerializer.Serialize(new { type = "offer", peerId = "user:a:1", payload = new { type = "offer", offer.sdp } }));
+            var answer = await connection.ReceiveAsync("answer");
+            Assert.Equal(SetDescriptionResultEnum.OK, panel.setRemoteDescription(new RTCSessionDescriptionInit
+            {
+                type = RTCSdpType.answer,
+                sdp = answer.GetProperty("payload").GetProperty("sdp").GetString(),
+            }));
+            await open.Task.WaitAsync(Timeout);
+            channel.send("""{"type":"update","version":"1.0.8"}""");
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            Assert.Equal(0, started);
+
+            // What another agent or a panel socket gets relayed carries its peerId.
+            await connection.SendAsync("""{"type":"update","version":"1.0.8","peerId":"other-node"}""");
+            await connection.SendAsync("""{"type":"update","version":"1.0.9"}""");
+            var status = await connection.ReceiveAsync("update-status");
+
+            Assert.Equal(("started", "1.0.9"), (status.GetProperty("state").GetString(), status.GetProperty("version").GetString()));
+            Assert.Equal(1, started);
+            Assert.True(File.Exists(Path.Combine(dir, "guncelleme", "saglik.json")));
+        }
+        finally
+        {
+            await client.DisposeAsync();
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     /// <summary>A connection that offers what the panel does: video first, then audio.</summary>
     private static RTCPeerConnection CreatePanel()
     {
