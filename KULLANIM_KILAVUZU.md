@@ -329,11 +329,16 @@ Panel karanlık temayla açılır. Açık ya da sistemin temasına uyan görün�
 ### 1. Bağlantı Kurma
 
 #### Panel Üzerinden (Tarayıcı)
-1. Panel URL'sini açın: `http://100.79.207.62:3001`
+1. Panel URL'sini açın: `http://100.79.207.62:3000`
 2. Control plane'de tanımlı e-posta/parola ile giriş yapın
-3. Listede hedef cihazı bulun (örn. `SAMETCEVIK`)
-4. **"Connect"** butonuna basın
-5. Uzak masaüstü yeni sekmede/penere açılır
+3. Listede hedef bilgisayarı bulun (örn. `SAMETCEVIK`)
+4. **Bağlan** düğmesine (ya da karta) basın
+5. Uzak ekran aynı sayfada açılır; soldaki ✕ ile kapanır
+
+Kartın **⋮** menüsü:
+- **Dosya aktarımı**: uzak ekranı açmadan bağlanır ve **Dosya Transferleri** sayfasını o bilgisayarla açar.
+- **Kaldır**: bilgisayarı siler ve aynı anahtarla yeniden kaydolmasını engeller. Geri almak için
+  **Cihaz Kaydı > Engeli kaldır**.
 
 ### 2. Bağlantı Durumları
 
@@ -346,27 +351,23 @@ Panel karanlık temayla açılır. Açık ya da sistemin temasına uyan görün�
 
 ### 3. Kontrol Arayüzü
 
-```
-┌─────────────────────────────────────────────────────────┐
-│  Uzak Ekran - NODE-DESKTOP-001                    [✕]  │
-├─────────────────────────────────────────────────────────┤
-│                                                         │
-│    [Uzak Masaüstü Görünümü - 1920x1080 @ 30fps]       │
-│                                                         │
-├─────────────────────────────────────────────────────────┤
-│ [📁 Dosya] [📋 Pano] [⌨️ Klavye] [🖱️ Fare] [⚙️ Ayarlar] │
-└─────────────────────────────────────────────────────────┘
-```
+Bilgisayarda uzak ekranın üst çubuğunda soldan sağa:
 
-### 4. Klavye Kısayolları
+| Düğme | İşlem |
+|-------|-------|
+| ✕ | Bağlantıyı kapatır |
+| Hoparlör | Uzak bilgisayarın sesini açar/kapatır |
+| Grafik | Bağlantı istatistiklerini gösterir/gizler |
+| Köşeler | Tarayıcıyı tam ekran yapar (çıkış: `Esc`) |
+| Kamera | Ekran görüntüsünü PNG olarak indirir; sayfa yenilenene kadar **Ekran Görüntüleri**'nde de durur |
 
-| Kısayol | İşlem |
-|---------|-------|
-| `Ctrl+Alt+Del` | **Her zaman yerel sistemde** (güvenlik) |
-| `Ctrl+Alt+Shift` | Yerel/uzak modu geçiş |
-| `F11` | Tam ekran modu |
-| `Ctrl+Shift+F` | Dosya aktarımı paneli |
-| `Ctrl+Shift+C` | Pano senkronizasyonu |
+Telefonda bunların yerine dokunmatik çubuk çıkar (aşağıda).
+
+### 4. Klavye
+
+Uzak ekrana tıkladıktan sonra bastığınız tuşlar uzak bilgisayara gider. İşletim sisteminin kendine
+ayırdığı kısayollar (`Ctrl+Alt+Del`, `Win+L` gibi) tarayıcıya ulaşmaz, **kendi bilgisayarınızda**
+çalışır. Uzak bilgisayar kilitliyse ya da yönetici izni soruyorsa **Özel bağlan**'ı kullanın.
 
 ### 5. Telefondan Kullanım
 

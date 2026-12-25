@@ -165,9 +165,11 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    yenilenince ajan yeni oturumu kuramıyordu; PR #21 ile giderildi (yeni offer'da yeni
    `RTCPeerConnection`). Diğer PC'de (Celeron J4125) 1080p30 yazılım VP8 işlemciyi %100'e
    dayıyor; 720p seçeneği (PR #26) ve PR #35 ayarları hafifletti, donanım kodlayıcı hâlâ
-   öncelikli. Ajan panelin tam ekran isteğini (0xFE) işlemiyor; panelin ekran
-   görüntüsü düğmesi artık görüntüyü tarayıcıdan PNG olarak indiriyor, hiçbir şeyi
-   değiştirmeyen kalite seçici kaldırıldı. Panel testinde bulunup düzeltilenler: control plane'in ajan WebSocket'ine
+   öncelikli. Panelde hiçbir şey yapmayan düğme, gösterge ve ayarlar kaldırıldı
+   (kalite seçici, yüzen araç çubuğu, sahte bağlantı kalitesi rozeti, kullanılmayan
+   ayarlar); tam ekran artık tarayıcının tam ekranı, ekran görüntüsü PNG olarak iniyor ve
+   **Ekran Görüntüleri** sayfasında listeleniyor, kart menüsünden dosya aktarımı ve kaldırma
+   çalışıyor. Panel testinde bulunup düzeltilenler: control plane'in ajan WebSocket'ine
    aynı anda yazıp çökmesi ve ajanın token hatasıyla geri bağlanamaması (PR #17), panelin
    control plane yeniden başlayınca ~40 Socket.IO bağlantısı açması (PR #19), farenin sol
    üst köşede kalması, sağ tıkın sol tık gitmesi, klavyenin çalışmaması ve SDP'de
@@ -399,7 +401,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **2.8** | Windows: `SendInput` + Virtual Keyboard (Türkçe char support) | Windows | High-DPI aware, IME composition | ✅ `SendInput` + Unicode karakter girişi |
 | **2.9** | Linux: `uinput` + `libei` (Wayland) | Linux | Relative/absolute motion, scroll, touch | ⬜ |
 | **2.10** | macOS: `CGEventPost` + VirtualHID (karabiner-element style) | macOS | Secure input, permission persistence | 🧱 Swift iskeleti |
-| **2.11** | **Web Client Panel** (React + TypeScript) | Web | WebRTC viewer, toolbar, connection management | ✅ Next.js panel: giriş, bilgisayar listesi, bağlantı penceresi, araç çubuğu |
+| **2.11** | **Web Client Panel** (React + TypeScript) | Web | WebRTC viewer, toolbar, connection management | ✅ Next.js panel: giriş, bilgisayar listesi, bağlantı penceresi |
 | **2.12** | **Latency Optimization**: NACK/PLI, FEC, jitter buffer, congestion control | All | Sub-50ms LAN, <150ms WAN target | 🟡 Kayıp tabanlı ABR var; gecikme ölçümü ve FEC yok |
 
 **Performans Hedefleri:** (henüz ölçülmedi; VP8 ile iki PC arasında ölçülecek)

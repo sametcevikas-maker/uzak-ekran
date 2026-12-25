@@ -84,6 +84,9 @@ interface AppState {
   setActiveView: (view: AppState['activeView']) => void;
   selectedComputerId: string | null;
   setSelectedComputerId: (id: string | null) => void;
+  /** The computer the file transfer page works on; "" for the first connected one. */
+  transferTargetId: string;
+  setTransferTargetId: (id: string) => void;
   /** The computer open in the private mode (Windows Remote Desktop, ADR-007). */
   privateComputerId: string | null;
   setPrivateComputerId: (id: string | null) => void;
@@ -191,7 +194,7 @@ export const useAppStore = create<AppState>()(
 
         // Screenshots
         screenshots: [],
-        addScreenshot: (screenshot) => set((state) => ({ screenshots: [screenshot, ...state.screenshots].slice(0, 50) })),
+        addScreenshot: (screenshot) => set((state) => ({ screenshots: [screenshot, ...state.screenshots].slice(0, 20) })),
         removeScreenshot: (id) =>
           set((state) => ({ screenshots: state.screenshots.filter((s) => s.id !== id) })),
 
@@ -246,6 +249,8 @@ export const useAppStore = create<AppState>()(
         setActiveView: (view) => set({ activeView: view }),
         selectedComputerId: null,
         setSelectedComputerId: (id) => set({ selectedComputerId: id }),
+        transferTargetId: '',
+        setTransferTargetId: (id) => set({ transferTargetId: id }),
         privateComputerId: null,
         setPrivateComputerId: (id) => set({ privateComputerId: id }),
         privateVideo: true,
@@ -269,7 +274,6 @@ export const useAppStore = create<AppState>()(
           auth: state.auth,
           // Sensitive items stay in memory only.
           clipboardHistory: state.clipboardHistory.filter((i) => !i.secret).slice(0, 20),
-          screenshots: state.screenshots.slice(0, 10),
           synergyLayout: state.synergyLayout,
           synergyConfig: state.synergyConfig,
           privateVideo: state.privateVideo,

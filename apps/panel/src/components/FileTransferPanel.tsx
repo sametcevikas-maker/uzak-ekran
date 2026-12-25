@@ -23,14 +23,13 @@ import {
 import { formatBytes } from '@/lib/utils';
 
 export function FileTransferPanel() {
-  const { fileTransfers, removeFileTransfer, computers } = useAppStore();
+  const { fileTransfers, removeFileTransfer, computers, transferTargetId, setTransferTargetId } = useAppStore();
   const { connections, uploadFiles, pauseTransfer, resumeTransfer, cancelTransfer, acceptIncomingFile, declineIncomingFile } = useWebRTC();
 
   const connected = Array.from(connections.values()).filter((c) => c.status === 'connected');
-  const [target, setTarget] = useState<string>('');
-  useEffect(() => {
-    if (!connected.some((c) => c.computerId === target)) setTarget(connected[0]?.computerId ?? '');
-  }, [connected, target]);
+  // The computer asked for, once it is connected; until then the first connected one.
+  const target = (connected.find((c) => c.computerId === transferTargetId) ?? connected[0])?.computerId ?? '';
+  const wanted = connections.get(transferTargetId);
 
   const nameOf = (id: string) => {
     const c = computers.find((x) => x.id === id);
@@ -53,6 +52,12 @@ export function FileTransferPanel() {
         </div>
       </div>
 
+      {wanted && wanted.status !== 'connected' && (
+        <p className={`text-sm ${wanted.error ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'}`} role="status">
+          {nameOf(transferTargetId)}: {wanted.error ?? 'bağlanılıyor...'}
+        </p>
+      )}
+
       {connected.length === 0 ? (
         <div className="bg-card border border-dashed border-border rounded-lg p-6 text-center text-muted-foreground">
           Dosya göndermek veya bilgisayarda gezinmek için önce bir bilgisayara bağlanın.
@@ -63,7 +68,7 @@ export function FileTransferPanel() {
             <span className="text-muted-foreground">Bilgisayar:</span>
             <select
               value={target}
-              onChange={(e) => setTarget(e.target.value)}
+              onChange={(e) => setTransferTargetId(e.target.value)}
               className="bg-card border border-border rounded-md px-2 py-1"
             >
               {connected.map((c) => (
