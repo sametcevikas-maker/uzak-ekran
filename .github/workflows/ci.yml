@@ -302,6 +302,16 @@ jobs:
             "anahtar çifti geçerli"
           } -args $a.PrivateKey, $a.PublicKey
           if ($LASTEXITCODE -ne 0) { throw "anahtar denetimi başarısız" }
+          # Anahtar kullanıcının anahtar deposunda kalmamalı. Eski kur.ps1'in bıraktığı "" adlı
+          # kopya (burada açık anahtarı eşleşecek biçimde kurulur) güncellemede silinmeli.
+          if ([Security.Cryptography.CngKey]::Exists("")) { throw "özel anahtar kalıcı CNG anahtarı olarak kaldı" }
+          $artik = [Security.Cryptography.CngKey]::Create([Security.Cryptography.CngAlgorithm]::ECDsaP256, "")
+          $nokta = $artik.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+          $artik.Dispose()
+          $bas = [byte[]](0x30,0x59,0x30,0x13,0x06,0x07,0x2a,0x86,0x48,0xce,0x3d,0x02,0x01,0x06,0x08,0x2a,0x86,0x48,0xce,0x3d,0x03,0x01,0x07,0x03,0x42,0x00,0x04)
+          $j = Get-Content -Raw $ayar | ConvertFrom-Json
+          $j.Agent.PublicKey = [Convert]::ToBase64String([byte[]]($bas + $nokta[8..71]))
+          [IO.File]::WriteAllText($ayar, ($j | ConvertTo-Json -Depth 32), (New-Object Text.UTF8Encoding $false))
           $gorev = Get-ScheduledTask -TaskName "UzakEkran Ajan"
           if ($gorev.Principal.RunLevel -ne "Highest") { throw "görev en yüksek yetkiyle değil" }
           if (-not (Get-NetFirewallRule -DisplayName "UzakEkran Ajan" -ErrorAction SilentlyContinue)) { throw "güvenlik duvarı kuralı yok" }
@@ -312,6 +322,7 @@ jobs:
           $b = (Get-Content -Raw $ayar | ConvertFrom-Json).Agent
           if ($b.NodeId -ne $a.NodeId -or $b.PrivateKey -ne $a.PrivateKey) { throw "güncellemede kimlik değişti" }
           if ($b.EnrollmentKey -ne "ci-ikinci-anahtar-0123456789") { throw "anahtar dosyasından okunmadı" }
+          if ([Security.Cryptography.CngKey]::Exists("")) { throw "eski anahtar kopyası silinmedi" }
           if ($b.Network.MaxVideoHeight -ne 720) { throw "güncellemede MaxVideoHeight kayboldu" }
           # Özel anahtar içeren ayar dosyası ve her kopyası yalnız SYSTEM ve Administrators'a açık olmalı
           # (eski kur.ps1 appsettings.json.onceki'yi Users okuyabilecek izinle bırakıyordu).

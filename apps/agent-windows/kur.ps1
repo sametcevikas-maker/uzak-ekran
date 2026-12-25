@@ -308,7 +308,9 @@ function New-AnahtarCifti {
     # DER'i elle yazar; ajan bunu ImportECPrivateKey ile okur (sihirbazın biçimi).
     $prm = New-Object Security.Cryptography.CngKeyCreationParameters
     $prm.ExportPolicy = [Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
-    $key = [Security.Cryptography.CngKey]::Create([Security.Cryptography.CngAlgorithm]::ECDsaP256, $null, $prm)
+    # Adsız (kalıcı olmayan) anahtar. PowerShell $null'u metne "" diye geçirir; "" adlı anahtar
+    # kullanıcının anahtar deposunda kalır ve ikinci üretim "Object already exists" ile düşerdi.
+    $key = [Security.Cryptography.CngKey]::Create([Security.Cryptography.CngAlgorithm]::ECDsaP256, [NullString]::Value, $prm)
     try {
         $blob = $key.Export([Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
     } finally { $key.Dispose() }
@@ -347,6 +349,25 @@ if (-not (Test-GecerliAnahtar ([string](Get-Alan $ajan "PrivateKey")))) {
     Set-Alan $ajan "PrivateKey" $cift.Private
     Set-Alan $ajan "PublicKey" $cift.Public
     Write-Host "Yeni anahtar çifti üretildi (ECDSA P-256)."
+}
+
+# Eski kur.ps1'in "" adıyla bıraktığı anahtarı kullanıcının yükseltilmemiş programları da
+# okuyabilir. Bu ajanın anahtarının kopyasıysa sil.
+try {
+    if ([Security.Cryptography.CngKey]::Exists("")) {
+        $artik = [Security.Cryptography.CngKey]::Open("")
+        $nokta = $artik.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+        $spki = [Convert]::FromBase64String([string](Get-Alan $ajan "PublicKey"))
+        if ($nokta.Length -eq 72 -and $spki.Length -ge 64 -and
+            [Convert]::ToBase64String([byte[]]$nokta[8..71]) -ceq [Convert]::ToBase64String([byte[]]$spki[($spki.Length - 64)..($spki.Length - 1)])) {
+            $artik.Delete()
+            Write-Host "Eski kurulumun anahtar kopyası silindi."
+        } else {
+            $artik.Dispose()
+        }
+    }
+} catch {
+    Write-Warning "Eski anahtar kopyası denetlenemedi: $($_.Exception.Message)"
 }
 
 if ($ControlPlaneUrl) { Set-Alan $ajan "ControlPlaneUrl" $ControlPlaneUrl.TrimEnd("/") }
