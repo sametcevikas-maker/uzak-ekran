@@ -497,13 +497,15 @@ export function ConnectionModal() {
           </div>
         </div>
 
-        <div className="relative flex items-center gap-2">
-          <DisplayPicker
-            displays={connection?.displays}
-            shown={connection?.shownDisplay}
-            onSelect={handleDisplay}
-            className="p-2 rounded-lg hover:bg-accent transition-colors"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <DisplayPicker
+              displays={connection?.displays}
+              shown={connection?.shownDisplay}
+              onSelect={handleDisplay}
+              className="p-2 rounded-lg hover:bg-accent transition-colors"
+            />
+          </div>
 
           {/* Quality Selector */}
           <select

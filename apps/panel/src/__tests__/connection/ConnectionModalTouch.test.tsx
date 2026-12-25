@@ -28,6 +28,11 @@ const record = (data: ArrayBuffer) => {
   }
 };
 
+const setVideoSize = (video: HTMLVideoElement, width: number, height: number) => {
+  Object.defineProperties(video, { videoWidth: { value: width, configurable: true }, videoHeight: { value: height, configurable: true } });
+  act(() => void video.dispatchEvent(new Event('resize')));
+};
+
 const open = (coarse: boolean, state: Partial<ConnectionState> = {}) => {
   window.matchMedia = ((query: string) => ({
     matches: coarse && query === '(pointer: coarse)',
@@ -48,7 +53,7 @@ const open = (coarse: boolean, state: Partial<ConnectionState> = {}) => {
   });
   const view = render(<ConnectionModal />);
   const video = view.container.querySelector('video') as HTMLVideoElement;
-  Object.defineProperties(video, { videoWidth: { value: 1920 }, videoHeight: { value: 1080 } });
+  setVideoSize(video, 1920, 1080);
   video.getBoundingClientRect = () => ({ left: 0, top: 48, ...BOX }) as DOMRect;
   Object.defineProperties(video.parentElement, { clientWidth: { value: BOX.width }, clientHeight: { value: BOX.height } });
   return video;
@@ -165,6 +170,17 @@ describe('ConnectionModal with two remote screens', () => {
     open(true, screens);
     chooseSecond();
     expect(sent).toEqual(['screen two']);
+  });
+
+  it('keeps the pointer at the same place of the picture when the other one is upright', () => {
+    const video = open(true, screens);
+    tap(video, 20, 100);
+    chooseSecond();
+    setVideoSize(video, 1080, 1920);
+    act(() => void jest.advanceTimersByTime(1000)); // not a double tap
+    sent = [];
+    tap(video, 20, 100);
+    expect(sent).toEqual(['move 540,960', 'down 0', 'up 0']);
   });
 
   it('lets go of a held button first on a computer, and gives the keyboard back to the picture', () => {
