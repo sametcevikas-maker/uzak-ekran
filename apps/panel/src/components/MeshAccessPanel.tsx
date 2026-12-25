@@ -79,7 +79,7 @@ export function MeshAccessPanel() {
       </div>
 
       {access && !access.requireApproval && (
-        <div role="alert" className="flex gap-3 p-4 rounded-lg border border-yellow-300 bg-yellow-50 text-yellow-900 text-sm">
+        <div role="alert" className="flex gap-3 p-4 rounded-lg border border-yellow-300 bg-yellow-50 text-yellow-900 dark:border-yellow-700 dark:bg-yellow-950/40 dark:text-yellow-200 text-sm">
           <ShieldAlert className="w-5 h-5 flex-shrink-0" />
           <p>
             Otomatik onay açık (<code>mesh.auto_approve</code>): kayıt anahtarını bilen her cihaz mesh&apos;e hemen katılır.
@@ -89,12 +89,12 @@ export function MeshAccessPanel() {
       )}
 
       {loadError && (
-        <div role="alert" className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm">
+        <div role="alert" className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300 text-sm">
           Mesh durumu alınamadı: {loadError}
         </div>
       )}
       {actionError && (
-        <div role="alert" className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm">
+        <div role="alert" className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300 text-sm">
           {actionError}
         </div>
       )}
@@ -127,7 +127,7 @@ export function MeshAccessPanel() {
                       </p>
                       {n.name !== n.nodeId && <p className="text-xs text-muted-foreground">Kimlik: {n.nodeId}</p>}
                       {n.identityChanged && (
-                        <p className="flex items-center gap-1 text-sm text-yellow-800">
+                        <p className="flex items-center gap-1 text-sm text-yellow-800 dark:text-yellow-300">
                           <AlertTriangle className="w-4 h-4" />
                           Daha önce onaylanmıştı ama başka bir anahtarla yeniden kaydoldu. Bunu siz yapmadıysanız onaylamayın.
                         </p>
@@ -179,9 +179,9 @@ export function MeshAccessPanel() {
                         <td className="py-2 pr-4 font-mono">{meshAddress(n)}</td>
                         <td className="py-2 pr-4">
                           {n.keyExpired ? (
-                            <span className="text-yellow-700">anahtar süresi doldu</span>
+                            <span className="text-yellow-700 dark:text-yellow-300">anahtar süresi doldu</span>
                           ) : n.online ? (
-                            <span className="flex items-center gap-1 text-green-700">
+                            <span className="flex items-center gap-1 text-green-700 dark:text-green-400">
                               <CheckCircle2 className="w-4 h-4" /> çevrimiçi
                             </span>
                           ) : (
@@ -236,9 +236,9 @@ export function MeshAccessPanel() {
         <h3 id="mesh-acl" className="text-lg font-semibold">
           Erişim kuralları (ACL)
         </h3>
-        {rulesError && <p className="text-sm text-red-700">Kurallar alınamadı: {rulesError}</p>}
+        {rulesError && <p className="text-sm text-red-700 dark:text-red-400">Kurallar alınamadı: {rulesError}</p>}
         {rules && rules.length === 0 && (
-          <p role="alert" className="text-sm text-red-700">
+          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
             Kural yok: hiçbir bilgisayar diğerine erişemez.
           </p>
         )}

@@ -247,7 +247,7 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
 
       {/* Warning for disk space */}
       {stats?.diskUsage.some((d) => d.percent > 90) && (
-        <div className="flex items-center gap-2 p-2 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800 text-xs mb-4">
+        <div className="flex items-center gap-2 p-2 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800 dark:bg-yellow-950/40 dark:border-yellow-700 dark:text-yellow-200 text-xs mb-4">
           <AlertTriangle className="w-4 h-4 flex-shrink-0" />
           <span>Disk alanı kritik seviyede!</span>
         </div>
