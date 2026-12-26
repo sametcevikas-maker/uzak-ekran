@@ -1,6 +1,7 @@
 'use client';
 
 import { useAppStore } from '@/store';
+import { AccountsSection } from '@/components/AccountsSection';
 import { User, Shield, Palette } from 'lucide-react';
 
 const THEME_LABELS = { light: 'Açık', dark: 'Karanlık', system: 'Sistem' } as const;
@@ -12,7 +13,7 @@ export function SettingsPanel() {
     <div className="max-w-3xl mx-auto space-y-8">
       <div>
         <h2 className="text-2xl font-bold mb-2">Ayarlar</h2>
-        <p className="text-muted-foreground">Değişiklikler hemen uygulanır ve bu tarayıcıda saklanır.</p>
+        <p className="text-muted-foreground">Görünüm ve özellik ayarları hemen uygulanır ve bu tarayıcıda saklanır.</p>
       </div>
 
       {/* Profile: the account is defined on the server. */}
@@ -32,6 +33,8 @@ export function SettingsPanel() {
           </div>
         </dl>
       </section>
+
+      <AccountsSection />
 
       {/* Appearance */}
       <section className="bg-card border border-border rounded-xl p-6 space-y-6">

@@ -82,7 +82,14 @@ type Manager struct {
 	// nodeExists, when set, is checked before a node refresh token is
 	// exchanged, so a node deleted from the registry cannot renew its tokens.
 	nodeExists func(nodeID string) bool
+
+	// userExists, when set, is checked for every panel access token.
+	userExists func(userID string) bool
 }
+
+// SetUserExists installs the check that rejects the access tokens of deleted
+// panel accounts.
+func (m *Manager) SetUserExists(fn func(userID string) bool) { m.userExists = fn }
 
 // SetNodeExists installs the check used when refreshing node tokens.
 func (m *Manager) SetNodeExists(fn func(nodeID string) bool) { m.nodeExists = fn }
@@ -204,6 +211,9 @@ func (m *Manager) ValidateToken(tokenString string) (*Claims, error) {
 		return nil, err
 	}
 	if claims.Type != TypeAccess {
+		return nil, ErrInvalidToken
+	}
+	if claims.Kind == KindUser && m.userExists != nil && !m.userExists(claims.Subject) {
 		return nil, ErrInvalidToken
 	}
 	return claims, nil

@@ -20,19 +20,26 @@ var ErrBadCredentials = errors.New("invalid email or password")
 
 // User is a person who can sign in to the panel.
 type User struct {
-	ID           string `json:"id"`
-	Email        string `json:"email"`
-	Name         string `json:"name"`
-	Role         string `json:"role"`
+	ID    string `json:"id"`
+	Email string `json:"email"`
+	Name  string `json:"name"`
+	Role  string `json:"role"`
+	// Builtin accounts come from config or the environment; the others were
+	// added from the panel.
+	Builtin      bool       `json:"builtin"`
+	CreatedBy    string     `json:"created_by,omitempty"`
+	CreatedAt    *time.Time `json:"created_at,omitempty"`
 	passwordHash []byte
 }
 
-// UserStore holds panel users. For now users come from config (and an
-// optional bootstrap admin from the environment) and live in memory.
+// UserStore holds panel users: built-in ones from config and the environment,
+// and the ones added from the panel (accounts.go).
 type UserStore struct {
 	mu      sync.RWMutex
 	byEmail map[string]*User
 	byID    map[string]*User
+	// settings keeps the panel-added accounts; nil without storage.
+	settings SettingsStore
 }
 
 // dummyHash is compared against when the email is unknown, so a missing
@@ -68,7 +75,7 @@ func NewUserStore(users []config.UserConfig, bootstrapEmail, bootstrapPassword s
 		if _, err := bcrypt.Cost([]byte(uc.PasswordHash)); err != nil {
 			return nil, fmt.Errorf("auth.users[%d] (%s): password_hash is not a bcrypt hash", i, email)
 		}
-		s.add(&User{ID: userID(email), Email: email, Name: orDefault(uc.Name, email), Role: orDefault(uc.Role, "admin"), passwordHash: []byte(uc.PasswordHash)})
+		s.add(&User{ID: userID(email), Email: email, Name: orDefault(uc.Name, email), Role: orDefault(uc.Role, RoleAdmin), Builtin: true, passwordHash: []byte(uc.PasswordHash)})
 	}
 	if bootstrapEmail != "" && bootstrapPassword != "" {
 		h, err := HashPassword(bootstrapPassword)
@@ -76,7 +83,7 @@ func NewUserStore(users []config.UserConfig, bootstrapEmail, bootstrapPassword s
 			return nil, fmt.Errorf("UZEK_ADMIN_PASSWORD: %w", err)
 		}
 		email := normalizeEmail(bootstrapEmail)
-		s.add(&User{ID: userID(email), Email: email, Name: email, Role: "admin", passwordHash: []byte(h)})
+		s.add(&User{ID: userID(email), Email: email, Name: email, Role: RoleAdmin, Builtin: true, passwordHash: []byte(h)})
 		log.Infow("Bootstrap admin user loaded from environment", "email", email)
 	}
 	if len(s.byEmail) == 0 {
