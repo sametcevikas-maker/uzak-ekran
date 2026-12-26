@@ -123,21 +123,11 @@
   @apply border-primary/50;
 }
 
-.computer-card.disconnected {
+/* Not its buttons: an offline computer can be woken, or be at its sign-in screen. Not its menu's
+   parents either: opacity would put the open menu underneath the rest of the card. */
+.computer-card.disconnected > :not(.card-actions, .card-header),
+.computer-card.disconnected > .card-header > :first-child {
   @apply opacity-60;
-}
-
-/* Toolbar styles */
-.toolbar {
-  @apply fixed bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-background/90 backdrop-blur-sm border border-border rounded-full px-4 py-2 shadow-lg z-50;
-}
-
-.toolbar-button {
-  @apply p-2 rounded-lg text-foreground hover:bg-accent transition-colors;
-}
-
-.toolbar-button.active {
-  @apply bg-primary text-primary-foreground;
 }
 
 /* File transfer progress */

@@ -284,6 +284,95 @@ public class SignalingReconnectTests
         }
     }
 
+    [Fact]
+    public async Task AnUpdateTheServerAsksFor_IsStarted_OneAPeerSendsIsNot()
+    {
+        var dir = Directory.CreateTempSubdirectory("uzek-guncelle-").FullName;
+        File.WriteAllText(Path.Combine(dir, "guncelle.ps1"), "");
+        Directory.CreateDirectory(Path.Combine(dir, "guncelleme"));
+        var started = 0;
+        using var server = new SignalingServer();
+        var client = CreateClient();
+        client.AttachSelfUpdate(new SelfUpdate(dir, 7, true, dir, () => { Interlocked.Increment(ref started); return true; }));
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            var info = await connection.ReceiveAsync("agent-info");
+            Assert.Equal("1.0.7", info.GetProperty("version").GetString());
+            Assert.True(info.GetProperty("updatable").GetBoolean());
+
+            // A panel connected to this computer can write on its data channels.
+            using var panel = CreatePanel();
+            var channel = await panel.createDataChannel("input");
+            var open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            channel.onopen += () => open.TrySetResult();
+            var offer = panel.createOffer();
+            await panel.setLocalDescription(offer);
+            await connection.SendAsync(JsonSerializer.Serialize(new { type = "offer", peerId = "user:a:1", payload = new { type = "offer", offer.sdp } }));
+            var answer = await connection.ReceiveAsync("answer");
+            Assert.Equal(SetDescriptionResultEnum.OK, panel.setRemoteDescription(new RTCSessionDescriptionInit
+            {
+                type = RTCSdpType.answer,
+                sdp = answer.GetProperty("payload").GetProperty("sdp").GetString(),
+            }));
+            await open.Task.WaitAsync(Timeout);
+            channel.send("""{"type":"update","version":"1.0.8"}""");
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            Assert.Equal(0, started);
+
+            // What another agent or a panel socket gets relayed carries its peerId.
+            await connection.SendAsync("""{"type":"update","version":"1.0.8","peerId":"other-node"}""");
+            await connection.SendAsync("""{"type":"update","version":"1.0.9"}""");
+            var status = await connection.ReceiveAsync("update-status");
+
+            Assert.Equal(("started", "1.0.9"), (status.GetProperty("state").GetString(), status.GetProperty("version").GetString()));
+            Assert.Equal(1, started);
+            Assert.True(File.Exists(Path.Combine(dir, "guncelleme", "saglik.json")));
+        }
+        finally
+        {
+            await client.DisposeAsync();
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AWakeTheServerAsksFor_IsSent_AndTheServerKnowsWhereThisComputerIs()
+    {
+        var wake = new FakeWakeOnLan();
+        using var server = new SignalingServer();
+        var client = CreateClient();
+        client.AttachWakeOnLan(wake);
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            var info = await connection.ReceiveAsync("network-info");
+            Assert.Equal(
+                """[{"mac":"02:00:00:00:00:10","subnet":"192.168.1.0/24","gateway":"02:00:00:00:00:01","wired":true,"wake":false}]""",
+                info.GetProperty("networks").GetRawText());
+
+            // What another agent or a panel socket gets relayed carries its peerId.
+            await connection.SendAsync("""{"type":"wake","peerId":"other-node","payload":{"id":"1","macs":["aa:bb:cc:dd:ee:00"]}}""");
+            await connection.SendAsync("""{"type":"wake","payload":{"id":"2","macs":["aa:bb:cc:dd:ee:ff"]}}""");
+            var result = await connection.ReceiveAsync("wake-result");
+            Assert.Equal(("2", ""), (result.GetProperty("id").GetString(), result.GetProperty("error").GetString()));
+            Assert.Equal(new[] { "aa:bb:cc:dd:ee:ff" }, wake.Woken);
+
+            wake.Problem = new InvalidOperationException("no network");
+            await connection.SendAsync("""{"type":"wake","payload":{"id":"3","macs":["aa:bb:cc:dd:ee:ff"]}}""");
+            result = await connection.ReceiveAsync("wake-result");
+            Assert.Equal(("3", "no network"), (result.GetProperty("id").GetString(), result.GetProperty("error").GetString()));
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
     /// <summary>
     /// Connects the panel to the agent. Returns its "input" channel, open, and everything the
     /// agent tells on that channel and on its own one.
@@ -312,6 +401,22 @@ public class SignalingReconnectTests
         }));
         await opened.Task.WaitAsync(Timeout);
         return (input, told.Reader);
+    }
+
+    private sealed class FakeWakeOnLan : IWakeOnLanService
+    {
+        public List<string> Woken { get; } = new();
+        public Exception? Problem { get; set; }
+
+        public IReadOnlyList<LocalNetwork> Networks() =>
+            new[] { new LocalNetwork("02:00:00:00:00:10", "192.168.1.0/24", "02:00:00:00:00:01", true, false) };
+
+        public Task WakeAsync(IReadOnlyCollection<string> macAddresses)
+        {
+            if (Problem != null) throw Problem;
+            Woken.AddRange(macAddresses);
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>A connection that offers what the panel does: video first, then audio.</summary>

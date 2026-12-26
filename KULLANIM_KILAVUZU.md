@@ -1,7 +1,7 @@
 # Uzak Ekran - Kullanım Kılavuzu
 
 > **Uzak Masaüstü Erişim ve Kontrol Çözümü**  
-> Geliştirme sürümü | Son güncelleme: 12 Aralık 2026
+> Geliştirme sürümü | Son güncelleme: 26 Aralık 2026
 
 > ℹ️ **Video (20 Aralık 2026):** ajan, ekran kartının H.264 donanım kodlayıcısı (Intel QSV,
 > NVIDIA NVENC, AMD AMF) varsa görüntüyü H.264 olarak, yoksa libvpx ile VP8 olarak kodluyor
@@ -41,7 +41,8 @@
 | 🖱️ **Çoklu Ekran (KVM)** | Tek klavye/fare ile ekran kenarından diğer bilgisayara geçiş, sürükle-bırak düzen |
 | 🔐 **Güvenli Bağlantı** | Panelde kullanıcı girişi; ajan kaydı **ECDSA P-256** imzalı; JWT erişim/yenileme token'ları |
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
-| 🔄 **Otomatik Güncelleme** | Ajanda imzalı paket indirme (güncelleme sunucusu henüz yok) |
+| ⏻ **Uyandırma** | Uyuyan bilgisayarı kartındaki "Uyandır" düğmesiyle açar; aynı ağda açık bir bilgisayar gerekir |
+| 🔄 **Panelden güncelleme** | Bilgisayar kartında "Güncelle": paket doğrulanarak kurulur, yeni ajan bağlanamazsa geri alınır |
 | 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta meshd ajanın içinde gelir; Linux için systemd servisli arşiv. İki PC arası saha testinde NAT arkasından doğrudan bağlandı |
 | ⚡ **Tek Dosya EXE** | ~205 MB, self-contained, .NET runtime dahil |
 
@@ -151,11 +152,30 @@ Paket (`UzakEkran-Agent-<sürüm>-win-x64.zip`, CI'da "uzakekran-agent-win-x64" 
   bu yol kullanılır. Uzaktan bağlanılacak bilgisayarda oturum açık olmalıdır.
 - Log: `%ProgramData%\UzakEkran\Logs\ajan.log` (bir önceki açılışınki `ajan-onceki.log`, daha
   eskileri `ajan-onceki-2.log` ... `ajan-onceki-5.log`).
-- Güncelleme: yeni paketi açıp `.\kur.cmd` (ayarlar ve kimlik korunur).
+- Güncelleme: panelden (aşağıda) ya da yeni paketi açıp `.\kur.cmd` (ayarlar ve kimlik korunur).
   Durdurma / başlatma / kaldırma: `.\kur.cmd -Durdur`, `-Baslat`, `-Kaldir`
   (kurulu kopya `%ProgramFiles%\UzakEkran\kur.cmd`).
 - Bilgisayarda başka bir ajan çalışıyorsa betik durur (aynı anda tek ajan çalışır);
   `-DigerAjanlariDurdur` onu kapatır, ama onu başlatan görev/kısayol varsa elle kaldırın.
+
+#### Ajanı panelden güncelleme
+
+"Bilgisayarlar" sayfasındaki her kart ajanın sürümünü gösterir (`Ajan 1.0.N`). Daha yeni bir
+sürüm yayınlanmışsa ve bilgisayar çevrim içiyse **Güncelle (1.0.M)** düğmesi çıkar. Onaydan
+sonra bağlantı yarım dakika kadar kesilir, açık oturum kapanır; kart sonucu yazar.
+
+- **Bir kez elle kurulum gerekir:** bu özellikten önceki ajan panelden güncellenemez. O
+  bilgisayarda güncel paketle `.\kur.cmd` çalıştırın; kart o zamana kadar bunu yazar.
+- Koşullar: ajan `kur.cmd` ile kurulu olmalı (`%ProgramFiles%\UzakEkran`, yönetici olarak
+  çalışır) ve bilgisayar `github.com` ile `api.github.com` adreslerine ulaşabilmeli.
+- Yeni ajan 5 dakika içinde sunucuya bağlanamazsa ya da hemen kapanırsa eski sürüm
+  kendiliğinden geri konur; kartta "... eski sürüme dönüldü" yazar. Kurulum sırasında
+  elektrik kesilirse bilgisayar açılınca geri alma tamamlanır.
+- Güncelleme kaydı: `%ProgramFiles%\UzakEkran\guncelleme\guncelle.log` (yönetici ister).
+- Yalnız bu depoda master'ın CI'ından geçmiş paket kurulur ve daha eski sürüme dönülmez.
+  Bilerek eskisine dönmek için eski paketle `.\kur.cmd` çalıştırın.
+- Gözetimsiz bir bilgisayarı en son güncelleyin: önce başında olduğunuz birinde görün.
+- Sunucu (control plane, panel, DERP) bununla güncellenmez.
 
 #### Seçenek A2: Hazır EXE (elle)
 ```powershell
@@ -310,11 +330,16 @@ Panel karanlık temayla açılır. Açık ya da sistemin temasına uyan görün�
 ### 1. Bağlantı Kurma
 
 #### Panel Üzerinden (Tarayıcı)
-1. Panel URL'sini açın: `http://100.79.207.62:3001`
+1. Panel URL'sini açın: `http://100.79.207.62:3000`
 2. Control plane'de tanımlı e-posta/parola ile giriş yapın
-3. Listede hedef cihazı bulun (örn. `SAMETCEVIK`)
-4. **"Connect"** butonuna basın
-5. Uzak masaüstü yeni sekmede/penere açılır
+3. Listede hedef bilgisayarı bulun (örn. `SAMETCEVIK`)
+4. **Bağlan** düğmesine (ya da karta) basın
+5. Uzak ekran aynı sayfada açılır; soldaki ✕ ile kapanır
+
+Kartın **⋮** menüsü:
+- **Dosya aktarımı**: uzak ekranı açmadan bağlanır ve **Dosya Transferleri** sayfasını o bilgisayarla açar.
+- **Kaldır**: bilgisayarı siler ve aynı anahtarla yeniden kaydolmasını engeller. Geri almak için
+  **Cihaz Kaydı > Engeli kaldır**.
 
 ### 2. Bağlantı Durumları
 
@@ -327,27 +352,23 @@ Panel karanlık temayla açılır. Açık ya da sistemin temasına uyan görün�
 
 ### 3. Kontrol Arayüzü
 
-```
-┌─────────────────────────────────────────────────────────┐
-│  Uzak Ekran - NODE-DESKTOP-001                    [✕]  │
-├─────────────────────────────────────────────────────────┤
-│                                                         │
-│    [Uzak Masaüstü Görünümü - 1920x1080 @ 30fps]       │
-│                                                         │
-├─────────────────────────────────────────────────────────┤
-│ [📁 Dosya] [📋 Pano] [⌨️ Klavye] [🖱️ Fare] [⚙️ Ayarlar] │
-└─────────────────────────────────────────────────────────┘
-```
+Bilgisayarda uzak ekranın üst çubuğunda soldan sağa:
 
-### 4. Klavye Kısayolları
+| Düğme | İşlem |
+|-------|-------|
+| ✕ | Bağlantıyı kapatır |
+| Hoparlör | Uzak bilgisayarın sesini açar/kapatır |
+| Grafik | Bağlantı istatistiklerini gösterir/gizler |
+| Köşeler | Tarayıcıyı tam ekran yapar (çıkış: `Esc`) |
+| Kamera | Ekran görüntüsünü PNG olarak indirir; sayfa yenilenene kadar **Ekran Görüntüleri**'nde de durur |
 
-| Kısayol | İşlem |
-|---------|-------|
-| `Ctrl+Alt+Del` | **Her zaman yerel sistemde** (güvenlik) |
-| `Ctrl+Alt+Shift` | Yerel/uzak modu geçiş |
-| `F11` | Tam ekran modu |
-| `Ctrl+Shift+F` | Dosya aktarımı paneli |
-| `Ctrl+Shift+C` | Pano senkronizasyonu |
+Telefonda bunların yerine dokunmatik çubuk çıkar (aşağıda).
+
+### 4. Klavye
+
+Uzak ekrana tıkladıktan sonra bastığınız tuşlar uzak bilgisayara gider. İşletim sisteminin kendine
+ayırdığı kısayollar (`Ctrl+Alt+Del`, `Win+L` gibi) tarayıcıya ulaşmaz, **kendi bilgisayarınızda**
+çalışır. Uzak bilgisayar kilitliyse ya da yönetici izni soruyorsa **Özel bağlan**'ı kullanın.
 
 ### 5. Telefondan Kullanım
 
@@ -420,6 +441,32 @@ menüde) kapatın: görüntü keskinleşir, hareket yavaşlar.
 
 `Ctrl+V` bu cihazdaki metni karşı bilgisayara yapıştırır. Karşıda kopyalanan metin üstteki pano
 düğmesindedir. Tasarım ve güvenlik: [ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md).
+
+### 7. Uyuyan Bilgisayarı Uyandırma
+
+Çevrimdışı bilgisayarın kartında **Uyandır** düğmesi çıkar. Sinyali aynı ağdaki açık bir bilgisayarın
+ajanı gönderir; panelin ya da telefonun o ağda olması gerekmez. Kart hangi bilgisayarın gönderdiğini yazar,
+bilgisayar açılınca düğme **Bağlan**'a döner. 3 dakikada açılmazsa kart olası nedeni söyler.
+
+Düğmenin çıkması için bilgisayarın bu sürümdeki ajanla sunucuya bir kez bağlanmış olması gerekir (ağ adresi o
+sırada kaydedilir). Aynı ağda açık başka bir bilgisayar yoksa sinyal gönderilemez.
+
+**Uyandırılacak bilgisayarda bir kez:**
+
+1. Bilgisayarı kapatmak yerine **uyku** ya da **hazırda beklet** kullanın. Windows 10 normal kapatmadan
+   sonra ağdan uyandırmayı desteklemez ([Microsoft](https://learn.microsoft.com/en-US/troubleshoot/windows-client/setup-upgrade-and-drivers/wake-on-lan-feature));
+   Windows 11'de de buna güvenmeyin.
+2. Kabloyla bağlayın. Çoğu bilgisayar kablosuz ağdan uyandırılamaz.
+3. BIOS/UEFI'de "Wake on LAN" (bazılarında "Power On By PCI-E") açık olmalı.
+4. Ağ kartında uyandırmayı açın (yönetici PowerShell; ağ bir an kopar):
+
+   ```powershell
+   Get-NetAdapter -Physical | Enable-NetAdapterPowerManagement -WakeOnMagicPacket
+   powercfg /devicequery wake_armed   # listede ağ kartının adı görünmeli
+   ```
+
+   Kart listede yoksa **Aygıt Yöneticisi > Ağ bağdaştırıcıları > kart > Güç Yönetimi** sekmesinde
+   bilgisayarı uyandırmasına izin verin.
 
 ---
 
@@ -607,6 +654,8 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 | `Bu bilgisayar panelden silinmiş` | Panelden silinen bilgisayar engellenir | Panelde **Cihaz Kaydı** > **Engeli kaldır** |
 | Özel mod: `Windows girişi reddetti` / `bağlantıyı kabul etmedi` | PIN yazıldı, parola yanlış ya da hesap yalnız Windows Hello'ya izin veriyor | Hesabın parolasını yazın; [Özel Mod](#6-özel-mod-karşı-ekran-kilitli) 3. adım |
 | Özel mod: `Bilgisayara ulaşılamıyor` | Kapalı, uykuda ya da giriş ekranında Tailscale bağlı değil | [Özel Mod](#6-özel-mod-karşı-ekran-kilitli) 4. adım; adres değiştiyse pencerede elle yazın |
+| **Uyandır**: `Aynı ağda açık başka bir bilgisayar yok` | O ağda çalışan ajan yok ya da bilgisayarlar ayrı ağlarda (ör. farklı Wi-Fi) | Aynı ağda bir bilgisayarı açık tutun |
+| **Uyandır**: sinyal gitti ama `Açılmadı` | Bilgisayar tamamen kapalı, kablosuzda ya da uyandırma ayarı kapalı | [Uyandırma](#7-uyuyan-bilgisayarı-uyandırma) adımları |
 | Normal bağlantıda `Bilgisayarın ekranı kilitli` | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
 | `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |

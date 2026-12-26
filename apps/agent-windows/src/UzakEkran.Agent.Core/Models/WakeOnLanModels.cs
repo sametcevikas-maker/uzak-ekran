@@ -1,181 +1,32 @@
 using System;
-using System.Collections.Generic;
+using System.Net;
 using System.Text.Json.Serialization;
 
 namespace UzakEkran.Agent.Core.Models;
 
 /// <summary>
-/// Wake-on-LAN configuration.
+/// A local network this computer is on, with what another computer there needs to wake this one.
+/// Sent to the control plane as it is (internal/wake).
 /// </summary>
-public class WakeOnLanConfig
+/// <param name="Mac">The network adapter's hardware address.</param>
+/// <param name="Subnet">For example 192.168.1.0/24.</param>
+/// <param name="Gateway">The router's hardware address, null when unknown. It tells two homes with the same subnet apart.</param>
+/// <param name="Wired">False on Wi-Fi, from which few computers can be woken.</param>
+/// <param name="Wake">Whether the adapter is set to wake the computer; null when Windows does not say.</param>
+public sealed record LocalNetwork(
+    [property: JsonPropertyName("mac")] string Mac,
+    [property: JsonPropertyName("subnet")] string Subnet,
+    [property: JsonPropertyName("gateway")] string? Gateway,
+    [property: JsonPropertyName("wired")] bool Wired,
+    [property: JsonPropertyName("wake")] bool? Wake)
 {
-    /// <summary>
-    /// Enable Wake-on-LAN functionality.
-    /// </summary>
-    public bool Enabled { get; set; } = true;
+    /// <summary>This computer's address there.</summary>
+    [JsonIgnore]
+    public IPAddress Address { get; init; } = IPAddress.Any;
 
-    /// <summary>
-    /// UDP port for magic packets (default 9).
-    /// </summary>
-    public int DefaultPort { get; set; } = 9;
-
-    /// <summary>
-    /// Broadcast address for local subnet (e.g., 255.255.255.255 or 192.168.1.255).
-    /// </summary>
-    public string BroadcastAddress { get; set; } = "255.255.255.255";
-
-    /// <summary>
-    /// Enable relay via mesh VPN peers.
-    /// </summary>
-    public bool EnableMeshRelay { get; set; } = true;
-
-    /// <summary>
-    /// Timeout for mesh relay wake request (seconds).
-    /// </summary>
-    public int MeshRelayTimeoutSeconds { get; set; } = 10;
-
-    /// <summary>
-    /// Retry count for magic packet sending.
-    /// </summary>
-    public int RetryCount { get; set; } = 3;
-
-    /// <summary>
-    /// Delay between retries (milliseconds).
-    /// </summary>
-    public int RetryDelayMs { get; set; } = 1000;
-
-    /// <summary>
-    /// Known MAC addresses for wake targets (nodeId -> MAC).
-    /// </summary>
-    public Dictionary<string, string> KnownMacAddresses { get; set; } = new();
-}
-
-/// <summary>
-/// Wake-on-LAN request.
-/// </summary>
-public class WakeOnLanRequest
-{
-    /// <summary>
-    /// Target node ID to wake.
-    /// </summary>
-    public string TargetNodeId { get; set; } = string.Empty;
-
-    /// <summary>
-    /// Target MAC address (overrides known MAC).
-    /// </summary>
-    public string? MacAddress { get; set; }
-
-    /// <summary>
-    /// Target IP address (for directed wake).
-    /// </summary>
-    public string? IpAddress { get; set; }
-
-    /// <summary>
-    /// UDP port; 0 uses Agent:WakeOnLan:DefaultPort (9 unless configured).
-    /// </summary>
-    public int Port { get; set; }
-
-    /// <summary>
-    /// Broadcast address.
-    /// </summary>
-    public string? BroadcastAddress { get; set; }
-
-    /// <summary>
-    /// Send via mesh VPN relay.
-    /// </summary>
-    public bool UseMeshRelay { get; set; } = false;
-
-    /// <summary>
-    /// Mesh relay node ID (if specific peer).
-    /// </summary>
-    public string? RelayNodeId { get; set; }
-
-    /// <summary>
-    /// Request timestamp.
-    /// </summary>
-    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
-
-    /// <summary>
-    /// Request ID for tracking.
-    /// </summary>
-    public string RequestId { get; set; } = Guid.NewGuid().ToString();
-}
-
-/// <summary>
-/// Wake-on-LAN response.
-/// </summary>
-public class WakeOnLanResponse
-{
-    /// <summary>
-    /// Whether the wake request was sent successfully.
-    /// </summary>
-    public bool Success { get; set; }
-
-    /// <summary>
-    /// Error message if failed.
-    /// </summary>
-    public string? ErrorMessage { get; set; }
-
-    /// <summary>
-    /// Number of attempts made.
-    /// </summary>
-    public int Attempts { get; set; }
-
-    /// <summary>
-    /// Time taken in milliseconds.
-    /// </summary>
-    public long ElapsedMs { get; set; }
-
-    /// <summary>
-    /// Whether mesh relay was used.
-    /// </summary>
-    public bool MeshRelayUsed { get; set; }
-
-    /// <summary>
-    /// Response timestamp.
-    /// </summary>
-    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
-}
-
-/// <summary>
-/// Wake-on-LAN status for a node.
-/// </summary>
-public class WakeOnLanStatus
-{
-    /// <summary>
-    /// Node ID.
-    /// </summary>
-    public string NodeId { get; set; } = string.Empty;
-
-    /// <summary>
-    /// MAC address.
-    /// </summary>
-    public string MacAddress { get; set; } = string.Empty;
-
-    /// <summary>
-    /// Last known IP address.
-    /// </summary>
-    public string? LastIpAddress { get; set; }
-
-    /// <summary>
-    /// Whether node is currently awake (reachable).
-    /// </summary>
-    public bool IsAwake { get; set; }
-
-    /// <summary>
-    /// Last time node was seen awake.
-    /// </summary>
-    public DateTime? LastSeenAwake { get; set; }
-
-    /// <summary>
-    /// Last wake attempt time.
-    /// </summary>
-    public DateTime? LastWakeAttempt { get; set; }
-
-    /// <summary>
-    /// Last wake attempt result.
-    /// </summary>
-    public bool? LastWakeSuccess { get; set; }
+    /// <summary>The address that reaches every computer there.</summary>
+    [JsonIgnore]
+    public IPAddress Broadcast { get; init; } = IPAddress.Broadcast;
 }
 
 /// <summary>

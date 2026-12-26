@@ -9,18 +9,18 @@
 
 ---
 
-## 📍 Güncel Durum (19 Aralık 2026)
+## 📍 Güncel Durum (26 Aralık 2026)
 
 ### Özet
 
-- Proje **1 Aralık 2026**'da başladı (ilk commit `8bca480`). 19 günde 34 PR birleşti,
-  master'da 135 commit var (`9273341`).
+- Proje **1 Aralık 2026**'da başladı (ilk commit `8bca480`). 25 Aralık'a kadar 50'den fazla
+  PR birleşti (`15f97bd`).
 - **Windows'ta uçtan uca çalışan akışlar:** panel girişi → bilgisayar listesi → WebRTC
   bağlantısı, klavye/fare, ortak pano (metin, HTML, RTF, görsel), dosya transferi
   (devam ettirilebilir, BLAKE3 doğrulamalı), Explorer "Gönder" menüsü, KVM (kenardan
   geçiş, imleç aktarımı, çoklu ekran düzeni).
 - **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:**
-  oturum kaydı, Wake-on-LAN, uzak yazıcı.
+  oturum kaydı, uzak yazıcı.
 - **Ses (13 Aralık, PR #29):** uzak PC'nin sesi (WASAPI loopback → Opus 48 kHz stereo) WebRTC ses izi
   olarak panele geliyor; panel tarayıcıda çalıyor, otomatik oynatma engellenirse "sesi aç"
   düğmesi çıkıyor. SIPSorcery → Chromium uçtan uca testinde stereo doğru çözüldü, gecikme
@@ -55,12 +55,21 @@
   ajanın yeniden bağlanamaması (PR #17), panelin Socket.IO bağlantı sızıntısı (PR #19),
   fare/klavye eşlemesi ve kayıptan sonra görüntü donması (PR #20) düzeltildi. Panel sayfası
   yenilenince ajan artık yeni oturumu kuruyor (PR #21). Alıcının RTCP kayıp raporları ve ABR
-  döngüsü PR #36'da bağlandı. PR #38 Media Foundation H.264 kodlayıcısını ekliyor: ajan
+  döngüsü PR #36'da bağlandı. PR #38 Media Foundation H.264 kodlayıcısını ekledi: ajan
   donanım kodlayıcısı (Intel QSV, NVENC, AMF) bulursa H.264 sunar, tarayıcı H.264 istemezse ya
   da donanım yoksa VP8'e döner. Konteynerde Chromium'a H.264 akışı ve Windows CI'da Microsoft
-  yazılım kodlayıcısıyla kodla/çöz doğrulandı; gerçek Intel donanımında henüz denenmedi
-  ([Bilinen sorunlar](#bilinen-sorunlar)).
+  yazılım kodlayıcısıyla kodla/çöz doğrulandı; 22 Aralık'tan beri gerçek Intel donanımında
+  çalışıyor ([Bilinen sorunlar](#bilinen-sorunlar)).
 
+- **Görüntü (22-25 Aralık):** donanım H.264 gerçek PC'de 28-30 fps veriyor; H.264'te ilerlemeyen
+  RTP zaman damgası (PR #56) ve ~22 fps'lik yakalama sınırı (PR #57) giderildi. Panel gerçek
+  telefondan kullanıldı, akıcılığı kullanıcı onayladı. Panel varsayılan olarak karanlık temayla
+  açılıyor (PR #63).
+- **Ajanı panelden güncelleme (26 Aralık, [ADR-008](docs/adr/008-ajan-kendini-gunceller.md)):**
+  master'a giren her değişiklik bir ajan release'i yayınlar; paneldeki "Güncelle" düğmesi
+  bilgisayara yalnız sürüm numarasını yollar, bilgisayar paketi GitHub'dan indirip doğrular,
+  kurar ve yeni ajan bağlanamazsa eskisine döner. Gerçek PC'de henüz denenmedi; her
+  bilgisayara bir kez daha elle kurulum gerekiyor.
 - **Özel mod (23 Aralık):** panelde "Özel bağlan", bilgisayarın kendi ekranı kilitliyken Windows
   oturumunu yalnız panelde açar ve giriş ekranındaki bilgisayara da bağlanır. Windows Uzak
   Masaüstü'nü `guacd` üzerinden kullanır ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md)).
@@ -84,11 +93,11 @@
 |-----|----------|-------------|-------|-------------------|
 | **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
 | **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme PR #13-#16; saha testi PR #18) | 🟡 Windows ve Linux'ta uçtan uca ve paketli, iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı ve boş ACL=reddet var; tek kullanımlık kayıt anahtarı var (22 Ara), macOS denenmedi | 1-2 gün (+ Mac'te deneme) |
-| **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 ve panelden uçtan uca test düzeltmeleri, PR #12, #17, #19, #20, #21; 13-19 Ara 3 PC'de günlük kullanım düzeltmeleri, PR #26-#35) | 🟡 Windows, VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); H.264 donanım kodlayıcı PR #38'de (sahada denenmedi), ABR sahada denenmedi | ~1 hafta (Windows) |
+| **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 ve panelden uçtan uca test düzeltmeleri, PR #12, #17, #19, #20, #21; 13-19 Ara 3 PC'de günlük kullanım düzeltmeleri, PR #26-#35) | 🟡 Windows, H.264 donanım (28-30 fps, sahada) ve VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); ABR sahada denenmedi | 2-3 gün (Windows) |
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod; 13 Ara ses panele bağlandı) | 🟡 Kısmi (ses bağlı ve sahada doğrulandı) | 3-5 hafta |
-| **6** Otomatik Güncelleme | Hafta 23-25 | — | 🧱 İskelet | 2-3 hafta |
+| **6** Otomatik Güncelleme | Hafta 23-25 | 26 Ara 2026 (panelden güncelleme) | 🟡 Kısmi: panelden güncelleme ve geri alma var (sahada denenmedi); imzalama, kanallar, kademeli dağıtım yok | ~1 hafta (+ sahada deneme) |
 | **7** Mobil & Web | Hafta 26-30 | — | ⬜ Başlanmadı | 6+ hafta |
 
 **Toplam:** İlk plan 30 haftaydı. Windows için v1.0'a (Faz 0-5, Linux/macOS ajanları
@@ -128,7 +137,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ### Bilinen sorunlar
 
-1. **Video: H.264 donanım kodlayıcısı sahada denenmedi, ABR sahada denenmedi.** 10 Aralık'taki `a0a31f6`
+1. **Video: ABR sahada denenmedi.** H.264 donanım kodlayıcısı 22-25 Aralık'ta gerçek PC'de doğrulandı. 10 Aralık'taki `a0a31f6`
    ile gelen sahte kodlayıcılar 12 Aralık'ta (PR #12) düzeltildi: `SoftwareVp8Encoder`
    libvpx ile gerçek VP8 kodluyor (ekran içeriği modu, CBR, panelden PLI/FIR gelince
    anahtar kare). PR #38 ile `MediaFoundationH264Encoder` gerçek: Media Foundation H.264
@@ -136,8 +145,8 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    düşük gecikme, CBR, B karesiz, baseline profil. Ajan başlarken kısa bir deneme kodlaması
    yapar; geçerse SDP'de H.264 (packetization-mode=1) ve VP8 sunar, tarayıcının teklifinde
    önce gelen ve bizde çalışan kodlayıcı seçilir. Kodlayıcı üst üste 3 kez hata verirse sonraki
-   panel oturumu VP8'e döner. Gerçek Intel QSV'de (aszyhome) denenmedi; donanım MFT'sinin
-   eşzamansız (async) yolu yalnız kodla incelendi, CI'da donanım yok. ABR: PR #31 denetleyiciyi düzeltti
+   panel oturumu VP8'e döner. Gerçek Intel QSV'de (aszyhome) çalışıyor; CI'da donanım yok.
+   ABR: PR #31 denetleyiciyi düzeltti
    (geri bildirim yokken bit hızı ayardaki değerde kalır; önceden her oturumda ~16 sn'de
    30 Mbps'ye tırmanıyordu). PR #36'da iki eksik daha giderildi: `_isConnected` hiç `true`
    olmadığı için ABR döngüsü kodlayıcıya hiçbir zaman bit hızı vermiyordu, ve alıcının RTCP
@@ -156,8 +165,11 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    yenilenince ajan yeni oturumu kuramıyordu; PR #21 ile giderildi (yeni offer'da yeni
    `RTCPeerConnection`). Diğer PC'de (Celeron J4125) 1080p30 yazılım VP8 işlemciyi %100'e
    dayıyor; 720p seçeneği (PR #26) ve PR #35 ayarları hafifletti, donanım kodlayıcı hâlâ
-   öncelikli. Ajan panelin tam ekran / ekran görüntüsü isteklerini (0xFE/0xFF)
-   işlemiyor. Panel testinde bulunup düzeltilenler: control plane'in ajan WebSocket'ine
+   öncelikli. Panelde hiçbir şey yapmayan düğme, gösterge ve ayarlar kaldırıldı
+   (kalite seçici, yüzen araç çubuğu, sahte bağlantı kalitesi rozeti, kullanılmayan
+   ayarlar); tam ekran artık tarayıcının tam ekranı, ekran görüntüsü PNG olarak iniyor ve
+   **Ekran Görüntüleri** sayfasında listeleniyor, kart menüsünden dosya aktarımı ve kaldırma
+   çalışıyor. Panel testinde bulunup düzeltilenler: control plane'in ajan WebSocket'ine
    aynı anda yazıp çökmesi ve ajanın token hatasıyla geri bağlanamaması (PR #17), panelin
    control plane yeniden başlayınca ~40 Socket.IO bağlantısı açması (PR #19), farenin sol
    üst köşede kalması, sağ tıkın sol tık gitmesi, klavyenin çalışmaması ve SDP'de
@@ -184,9 +196,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
      açık (`Agent:Mesh:WindowsFirewall`). Mesh, control plane'de kayıt anahtarı
      (`UZEK_ENROLLMENT_KEY`) tanımlı değilse kapalıdır.
    - macOS kodu bir Mac'te denenmedi; deb/rpm/msi paketi ve imzalama yok (Faz 6).
-3. **Bağlanmamış Faz 5 parçaları.** Wake-on-LAN
-   ve yazıcı servisini panelden ya da control plane'den tetikleyen bir yol yok. Paketli
-   ajanda ffmpeg yok, bu yüzden oturum kaydı hata veriyor (saha testinde görüldü).
+3. **Bağlanmamış Faz 5 parçaları.** Yazıcı servisini panelden ya da control plane'den tetikleyen
+   bir yol yok. Paketli ajanda ffmpeg yok, bu yüzden oturum kaydı hata veriyor (saha testinde
+   görüldü).
 4. **Control plane durumu.** `storage.path` ayarlıysa düğüm kaydı (kimlik, açık anahtar, panel
    etiketleri) ve panelden kaydedilen politika bir SQLite dosyasında kalıyor
    ([ADR-005](docs/adr/005-control-plane-kalici-depolama.md),
@@ -210,14 +222,13 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 
 ### 🎯 Sıradaki adımlar (öncelik sırasıyla)
 
-1. **Video** (Faz 2.5): VP8 yolu çalışıyor, panelden uçtan uca ve evin dışından denendi. Sırada
-   PR #38'deki H.264 donanım kodlayıcısını aszyhome'da (Intel UHD 600) denemek (işlemci
-   yükü, fps, ilk dakikadaki donmalar), PR #36'daki ABR bağlantısını zayıf ağda sahada
-   izlemek ve VP8'in bit hızı düşüşüne yavaş uymasının nedeni.
+1. **Video** (Faz 2.5): H.264 donanım yolu sahada çalışıyor. Sırada PR #36'daki ABR
+   bağlantısını zayıf ağda sahada izlemek ve VP8'in bit hızı düşüşüne yavaş uymasının
+   nedeni.
 2. **Saha testi:** görüntü, ses ve girdi 2-3 PC'de denendi; sırada pano, dosya transferi, KVM,
    "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi) ve üçüncü PC'nin kurulumu.
 3. **Faz 5 parçalarını bağla:** panelden ekran seçimini (PR 65) iki ekranlı bir PC'de deneme,
-   Wake-on-LAN'ı panelden tetikleme (1-2 gün).
+   panelden uyandırmayı uyuyan gerçek bir PC'de deneme.
 4. **Güvenlik temizliği:** `apps/deploy-single` anahtarı PR #36 ile depodan çıktı; o anahtarı
    kullanan ajan varsa yenile, isteğe bağlı olarak git geçmişini temizle.
 5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18); yeni düğüme yönetici onayı ve "boş
@@ -226,8 +237,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 6. **Kayıt anahtarı** (ADR-006): tek kullanımlık anahtar ve engelleme sürümünü canlı sunucuya
    kurmak (önce veritabanı yedeği), birkaç gün sonra ortak anahtarı kapatmak. Mesh durumunu da
    SQLite'a taşımak isteğe bağlı.
-7. **Ajan güncellemesi:** ajanlar şimdilik elle güncelleniyor (`kur.ps1 -Kaynak <yeni paket>`);
-   otomatik güncelleme Faz 6'da.
+7. **Ajan güncellemesi (ADR-008):** sunucuyu ve paneli güncelle, her bilgisayara bir kez
+   elle kur, sonra panelden güncellemeyi önce başında olunan bir bilgisayarda dene
+   (gözetimsiz bilgisayar en son).
 
 ---
 
@@ -373,7 +385,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 
 ---
 
-### FAZ 2: Remote Desktop Core — 🟡 Windows'ta var, VP8 çalışıyor, H.264 donanım PR #38'de
+### FAZ 2: Remote Desktop Core — 🟡 Windows'ta var, H.264 donanım ve VP8 çalışıyor
 
 **İlk plan:** Hafta 6-10 · **Gerçekleşen:** 1-7 Aralık 2026 (yakalama, WebRTC, girdi, panel); 10 Aralık'ta kodlayıcı taslak sınıflarla değiştirildi, 12 Aralık'ta gerçek VP8 geri bağlandı (PR #12); 13-19 Aralık'ta 3 PC'de günlük kullanımda çıkan bağlantı ve takılma sorunları düzeltildi (PR #21, #26-#28, #32, #34, #35) · **Kalan:** ~1 hafta (Windows), Linux/macOS ajanları ayrıca 4-6 hafta
 
@@ -383,13 +395,13 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **2.2** | Windows: **WGC Capture** + Dirty region tracking | Windows | `capture-wgc` crate, cursor capture | ✅ `WgcCapturer` (SharpDX/D3D11) |
 | **2.3** | Linux: **PipeWire ScreenCast** + DMA-BUF zero-copy | Linux | `capture-pipewire` crate, portal permission flow | ⬜ |
 | **2.4** | macOS: **ScreenCaptureKit** + IOSurface zero-copy | macOS | `capture-sck` crate, permission helper app | 🧱 `apps/agent-macos` Swift iskeleti |
-| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🟡 VP8 (libvpx) gerçek kodluyor; H.264 (MediaFoundation MFT, donanım önce) PR #38'de, VP8'e geri dönüşlü; `BitrateController` alıcının RTCP kayıp raporunu alıp kodlayıcıya bit hızı veriyor (PR #36, sahada denenmedi) |
+| **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🟡 VP8 (libvpx) ve H.264 (MediaFoundation MFT, donanım önce; sahada 28-30 fps), VP8'e geri dönüşlü; `BitrateController` alıcının RTCP kayıp raporunu alıp kodlayıcıya bit hızı veriyor (PR #36, sahada denenmedi) |
 | **2.6** | **WebRTC Integration**: `webrtc-rs` / `gstreamer-webrtc` | All | DataChannel (input, file, clipboard), MediaStream (video) | ✅ SIPSorcery + tarayıcı WebRTC; girdi, dosya, pano, KVM kanalları |
 | **2.7** | **Input Injection Abstraction** | All | `InputInject` trait + platform impl | ✅ `IInputInjection` |
 | **2.8** | Windows: `SendInput` + Virtual Keyboard (Türkçe char support) | Windows | High-DPI aware, IME composition | ✅ `SendInput` + Unicode karakter girişi |
 | **2.9** | Linux: `uinput` + `libei` (Wayland) | Linux | Relative/absolute motion, scroll, touch | ⬜ |
 | **2.10** | macOS: `CGEventPost` + VirtualHID (karabiner-element style) | macOS | Secure input, permission persistence | 🧱 Swift iskeleti |
-| **2.11** | **Web Client Panel** (React + TypeScript) | Web | WebRTC viewer, toolbar, connection management | ✅ Next.js panel: giriş, bilgisayar listesi, bağlantı penceresi, araç çubuğu |
+| **2.11** | **Web Client Panel** (React + TypeScript) | Web | WebRTC viewer, toolbar, connection management | ✅ Next.js panel: giriş, bilgisayar listesi, bağlantı penceresi |
 | **2.12** | **Latency Optimization**: NACK/PLI, FEC, jitter buffer, congestion control | All | Sub-50ms LAN, <150ms WAN target | 🟡 Kayıp tabanlı ABR var; gecikme ölçümü ve FEC yok |
 
 **Performans Hedefleri:** (henüz ölçülmedi; VP8 ile iki PC arasında ölçülecek)
@@ -401,7 +413,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **CPU usage (host)** | < 5% | < 10% | < 15% |
 | **GPU encode latency** | < 5ms | < 8ms | < 12ms |
 
-**Kalan (Windows):** ~~VP8 (libvpx) yolunu geri bağlama~~ (12 Ara, PR #12), ~~yeniden bağlanma~~ (PR #21), ~~ABR bağlama~~ (PR #36, sahada izlenecek), ~~MediaFoundation H.264 donanım kodlayıcı~~ (PR #38, sahada denenecek), uçtan uca gecikme ölçümü ve ayar (2-3 gün).
+**Kalan (Windows):** ~~VP8 (libvpx) yolunu geri bağlama~~ (12 Ara, PR #12), ~~yeniden bağlanma~~ (PR #21), ~~ABR bağlama~~ (PR #36, sahada izlenecek), ~~MediaFoundation H.264 donanım kodlayıcı~~ (PR #38, sahada doğrulandı), uçtan uca gecikme ölçümü ve ayar (2-3 gün).
 
 ---
 
@@ -449,7 +461,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | Özellik | Açıklama | Öncelik | Durum |
 |---------|----------|---------|-------|
 | **5.1 Session Recording** | MP4/WebM kayıt, timestamped events, replay | Yüksek | 🟡 Ajanda ffmpeg ile kayıt + oynatıcı (artık gerçek VP8 kareleri alıyor, denenmedi); panelden kontrol yok |
-| **5.2 Wake-on-LAN** | Magic packet via local peers, subnet router | Yüksek | 🟡 Ajanda magic packet servisi; panelden/control plane'den tetikleme yok |
+| **5.2 Wake-on-LAN** | Magic packet via local peers, subnet router | Yüksek | ✅ Çevrimdışı kartta "Uyandır": control plane aynı ağdaki açık ajana magic packet gönderttirir (gerçek uyuyan PC'de denenmedi). Aynı ağda açık ajan yoksa uyandırılamaz; subnet router 5.6'ya bağlı |
 | **5.3 Multi-Monitor** | Per-monitor stream, unified layout, per-monitor quality | Yüksek | ✅ Panelde ve telefonda ekran seçimi, tek akış seçilen ekrana geçer, fare onu izler (PR 65; gerçek iki ekranlı PC'de denenmedi). Aynı anda birden çok ekran ve ekran başına kalite yok |
 | **5.4 Audio Forwarding** | Opus low-latency, virtual audio device (VB-Cable/PipeWire) | Orta | 🟡 WASAPI loopback → Opus (Concentus 2.x) → WebRTC ses izi, panelde oynatma (13 Ara); gerçek PC'de Tailscale üzerinden doğrulandı (19 Ara); sanal ses aygıtı yok |
 | **5.5 Remote Print** | Virtual printer → local PDF/print | Orta | 🧱 Yazıcı servisi var, hiçbir yerden çağrılmıyor; XPS → PDF dönüşümü yok |
@@ -459,22 +471,22 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **5.9 Device Posture** | OS version, disk encryption, firewall status | Düşük | 🧱 Yalnızca modeller |
 | **5.10 Audit Log** | Tamper-proof (sigstore), SIEM export | Düşük | 🧱 Yalnızca modeller |
 
-**Kalan:** ekran seçimini iki ekranlı PC'de deneme, Wake-on-LAN ve kayıt için panel kontrolleri (2-4 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
+**Kalan:** ekran seçimini iki ekranlı PC'de deneme, uyandırmayı gerçek PC'de deneme, kayıt için panel kontrolleri (1-2 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
 
 ---
 
-### FAZ 6: Otomatik Güncelleme & Dağıtım — 🧱 İskelet
+### FAZ 6: Otomatik Güncelleme & Dağıtım — 🟡 Kısmi
 
-**İlk plan:** Hafta 23-25 · **Gerçekleşen:** — · **Kalan:** 2-3 hafta
+**İlk plan:** Hafta 23-25 · **Gerçekleşen:** 26 Aralık 2026 (panelden güncelleme, [ADR-008](docs/adr/008-ajan-kendini-gunceller.md)) · **Kalan:** ~1 hafta
 
 | Görev | Açıklama | Teslimat | Durum |
 |-------|----------|----------|-------|
 | **6.1** | **Code Signing Infrastructure**: cosign/sigstore, hardware token (YubiKey) | Root CA, intermediate, timestamping | ⬜ |
 | **6.2** | **Delta Updates**: `bsdiff` / `zstd` differential packages | 90%+ size reduction | ⬜ |
-| **6.3** | **Update Channel**: Stable / Beta / Alpha / Canary | Gradual rollout %5 → %25 → %100 | 🧱 Ajan kanal parametresini gönderiyor; sunucu tarafı yok |
-| **6.4** | **Rollback Engine**: Automatic on crash/health check failure | < 30s rollback | ⬜ |
+| **6.3** | **Update Channel**: Stable / Beta / Alpha / Canary | Gradual rollout %5 → %25 → %100 | ⬜ Tek kanal: master'ın her başarılı CI koşusu bir release |
+| **6.4** | **Rollback Engine**: Automatic on crash/health check failure | < 30s rollback | 🟡 Güncellemeden sonra sağlık denetimi; yeni ajan 5 dakikada bağlanamazsa ya da 60 sn dayanmazsa eskisine dönülür (sahada denenmedi) |
 | **6.5** | **Staged Rollout**: Per-tag, per-OS, per-region | Policy-driven | ⬜ |
-| **6.6** | **Agent Self-Update**: Background download, verify, apply, restart | Zero-downtime for idle sessions | 🟡 `AutoUpdater` indirme + imza doğrulaması; kurulum adımı ve güncelleme sunucusu (`/api/v1/updates/check`) yok |
+| **6.6** | **Agent Self-Update**: Background download, verify, apply, restart | Zero-downtime for idle sessions | 🟡 Panelden tetiklenir: release, master CI koşusuna karşı doğrulanır (imza anahtarı yok), kurulum ~30 sn keser; kendiliğinden güncelleme yok, sahada denenmedi |
 
 ---
 
@@ -618,4 +630,4 @@ uzak-ekran/
 ---
 
 *İlk taslak: Claude (Anthropic) — 2025-11-25*
-*Son güncelleme: 19 Aralık 2026 (13-19 Aralık işleri, ABR bağlantısı, CI test sayıları). Bu belge canlıdır; her aşamada güncellenecektir.*
+*Son güncelleme: 26 Aralık 2026 (H.264 saha sonucu, panelden güncelleme; CI test tablosu 19 Aralık'tan). Bu belge canlıdır; her aşamada güncellenecektir.*

@@ -51,9 +51,6 @@ interface WebRTCContextValue {
   sendInput: (computerId: string, data: ArrayBuffer) => void;
   sendFile: (computerId: string, data: ArrayBuffer) => void;
   sendClipboard: (computerId: string, data: ArrayBuffer) => void;
-  requestScreenshot: (computerId: string) => void;
-  toggleFullscreen: (computerId: string) => void;
-  setQuality: (computerId: string, quality: 'low' | 'medium' | 'high') => void;
   // File transfer methods
   sendFileStart: (computerId: string, fileName: string, fileSize: number) => void;
   sendFileChunk: (computerId: string, offset: number, chunk: Uint8Array) => void;
@@ -1145,53 +1142,6 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     sendData(computerId, 'clipboard', new Uint8Array([DataChannelMessageType.ClipboardRequest]));
   };
 
-  const requestScreenshot = (computerId: string) => {
-    const channels = dataChannelsRef.current.get(computerId);
-    const channel = channels?.get('input');
-    if (channel?.readyState === 'open') {
-      channel.send(new Uint8Array([0xFF, 0x00])); // Screenshot request opcode
-    }
-  };
-
-  const toggleFullscreen = (computerId: string) => {
-    // Send fullscreen toggle via input channel
-    const channels = dataChannelsRef.current.get(computerId);
-    const channel = channels?.get('input');
-    if (channel?.readyState === 'open') {
-      channel.send(new Uint8Array([0xFE, 0x01])); // Fullscreen toggle opcode
-    }
-  };
-
-  const setQuality = (computerId: string, quality: 'low' | 'medium' | 'high') => {
-    const pc = peerConnectionsRef.current.get(computerId);
-    if (!pc) return;
-
-    // Adjust video quality by modifying sender parameters
-    const senders = pc.getSenders();
-    const videoSender = senders.find((s) => s.track?.kind === 'video');
-    if (videoSender) {
-      const params = videoSender.getParameters();
-      params.encodings = params.encodings || [{}];
-
-      switch (quality) {
-        case 'low':
-          params.encodings[0].maxBitrate = 1_000_000;
-          params.encodings[0].maxFramerate = 15;
-          break;
-        case 'medium':
-          params.encodings[0].maxBitrate = 5_000_000;
-          params.encodings[0].maxFramerate = 30;
-          break;
-        case 'high':
-          params.encodings[0].maxBitrate = 20_000_000;
-          params.encodings[0].maxFramerate = 60;
-          break;
-      }
-
-      videoSender.setParameters(params);
-    }
-  };
-
   const value = {
     peerConnections: peerConnectionsRef.current,
     dataChannels: dataChannelsRef.current,
@@ -1201,9 +1151,6 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     sendInput,
     sendFile,
     sendClipboard,
-    requestScreenshot,
-    toggleFullscreen,
-    setQuality,
     // File transfer
     sendFileStart,
     sendFileChunk,

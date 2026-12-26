@@ -1,11 +1,13 @@
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
 import { useAppStore } from '@/store';
-import { Camera, Download, Trash2, Check, Copy, RotateCcw, Maximize2, Minimize2, X } from 'lucide-react';
-import { useState } from 'react';
+import type { Screenshot } from '@/types';
+import { Camera, Download, Trash2, RotateCcw, Maximize2, Minimize2, X } from 'lucide-react';
 
 export function ScreenshotPanel() {
-  const { screenshots, removeScreenshot } = useAppStore();
+  const { screenshots, removeScreenshot, computers } = useAppStore();
+  const nameOf = (id: string) => computers.find((c) => c.id === id)?.name ?? id.slice(0, 8);
   const [selectedScreenshot, setSelectedScreenshot] = useState<string | null>(null);
 
   if (screenshots.length === 0) {
@@ -15,7 +17,7 @@ export function ScreenshotPanel() {
           <Camera className="w-16 h-16 mx-auto text-muted-foreground/50 mb-4" />
           <h3 className="text-lg font-medium mb-1">Henüz ekran görüntüsü yok</h3>
           <p className="text-muted-foreground">
-            Bağlı bir bilgisayardan araç çubuğundaki kamera ikonuna tıklayarak ekran görüntüsü alın.
+            Uzak ekran açıkken üstteki kamera düğmesine basın.
           </p>
         </div>
       </div>
@@ -27,7 +29,9 @@ export function ScreenshotPanel() {
       <div className="flex items-center justify-between mb-6">
         <div>
           <h2 className="text-2xl font-bold">Ekran Görüntüleri</h2>
-          <p className="text-muted-foreground">{screenshots.length} görüntü</p>
+          <p className="text-muted-foreground">
+            {screenshots.length} görüntü. Sayfa yenilenince liste boşalır; indirilen dosyalar kalır.
+          </p>
         </div>
       </div>
 
@@ -46,6 +50,7 @@ export function ScreenshotPanel() {
             <ScreenshotCard
               key={screenshot.id}
               screenshot={screenshot}
+              computerName={nameOf(screenshot.computerId)}
               onClick={() => setSelectedScreenshot(screenshot.id)}
               onDelete={() => removeScreenshot(screenshot.id)}
             />
@@ -58,10 +63,12 @@ export function ScreenshotPanel() {
 
 function ScreenshotCard({
   screenshot,
+  computerName,
   onClick,
   onDelete,
 }: {
-  screenshot: any;
+  screenshot: Screenshot;
+  computerName: string;
   onClick: () => void;
   onDelete: () => void;
 }) {
@@ -81,8 +88,8 @@ function ScreenshotCard({
 
       <div className="p-3 space-y-2">
         <div className="flex items-center justify-between text-xs text-muted-foreground">
-          <span>ID: {screenshot.computerId.substring(0, 8)}...</span>
-          <span>{new Date(screenshot.timestamp).toLocaleString()}</span>
+          <span className="truncate">{computerName}</span>
+          <span>{new Date(screenshot.timestamp).toLocaleString('tr-TR')}</span>
         </div>
 
         <div className="flex items-center justify-between">
@@ -97,13 +104,6 @@ function ScreenshotCard({
               title="Sil"
             >
               <Trash2 className="w-4 h-4" />
-            </button>
-            <button
-              onClick={(e) => { e.stopPropagation(); navigator.clipboard.writeText(screenshot.dataUrl); }}
-              className="p-1.5 rounded hover:bg-accent transition-colors text-muted-foreground hover:text-primary"
-              title="Kopyala"
-            >
-              <Copy className="w-4 h-4" />
             </button>
             <a
               href={screenshot.dataUrl}
@@ -125,7 +125,7 @@ function ScreenshotModal({
   screenshot,
   onClose,
 }: {
-  screenshot: any;
+  screenshot: Screenshot;
   onClose: () => void;
 }) {
   const [scale, setScale] = useState(1);
@@ -134,7 +134,6 @@ function ScreenshotModal({
   const dragStartRef = useRef({ x: 0, y: 0 });
 
   const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
     setScale((prev) => Math.max(0.5, Math.min(3, prev - e.deltaY * 0.001)));
   };
 
@@ -256,5 +255,3 @@ function ScreenshotModal({
     </div>
   );
 }
-
-import { useEffect, useRef } from 'react';

@@ -46,9 +46,7 @@ const renderConnected = () => {
     connections: new Map([[COMPUTER, { computerId: COMPUTER, status: 'connected' }]]),
     disconnect: jest.fn(),
     sendInput: jest.fn(),
-    requestScreenshot: jest.fn(),
     toggleFullscreen: jest.fn(),
-    setQuality: jest.fn(),
   });
   const view = render(<ConnectionModal />);
   return { pc, audio: view.container.querySelector('audio') as HTMLAudioElement };

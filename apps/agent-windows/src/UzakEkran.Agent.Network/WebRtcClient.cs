@@ -94,6 +94,16 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     /// </summary>
     public void AttachSynergyManager(SynergyManager manager) => _synergyManager = manager;
 
+    private SelfUpdate? _selfUpdate;
+    private UpdateStatus? _reportedUpdate;
+
+    public void AttachSelfUpdate(SelfUpdate update) => _selfUpdate = update;
+
+    private IWakeOnLanService? _wakeOnLan;
+    private string? _reportedNetworks;
+
+    public void AttachWakeOnLan(IWakeOnLanService service) => _wakeOnLan = service;
+
     /// <summary>
     /// Send Synergy data via the "synergy" data channel
     /// </summary>
@@ -309,6 +319,8 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             // Send initial join message to announce presence
             await SendSignalingMessage(new SignalingMessage { Type = "join", Target = "panel" });
             await SendRemoteDesktopInfoAsync();
+            await SendAgentInfoAsync();
+            _ = SendNetworksAsync(newConnection: true);
 
             // Initialize WebRTC peer connection
             await InitializePeerConnectionAsync();
@@ -1353,7 +1365,8 @@ private void HandleFileEnd(byte[] payload)
         }
     }
 
-    private void HandleSignalingMessage(SignalingMessage msg)
+    // fromServer: it came over the signaling socket, not from a peer's data channel.
+    private void HandleSignalingMessage(SignalingMessage msg, bool fromServer = false)
     {
         switch (msg.Type)
         {
@@ -1368,6 +1381,19 @@ private void HandleFileEnd(byte[] payload)
                 break;
             case "desktop-release":
                 _ = HandleDesktopRelease();
+                break;
+            case "update":
+                // Only the server asks: it adds peerId to what it relays from other peers.
+                if (fromServer && string.IsNullOrEmpty(msg.PeerId))
+                {
+                    _ = HandleUpdate(msg.Version);
+                }
+                break;
+            case "wake":
+                if (fromServer && string.IsNullOrEmpty(msg.PeerId) && msg.Payload is { } wake)
+                {
+                    _ = HandleWake(wake);
+                }
                 break;
             case "peer-connected":
                 _peerId = msg.PeerId;
@@ -1755,6 +1781,8 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
                         continue;
                     }
                     _logger.LogDebug("Received signaling message: {Text}", text);
+                    // The server answered this connection: an update may keep this version.
+                    _selfUpdate?.MarkHealthy();
                     HandleSignalingText(text);
                 }
 
@@ -1819,6 +1847,8 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
                 };
                 await SendSignalingMessage(pingMsg);
                 _logger.LogDebug("KeepAlive: Sent application ping");
+                await SendUpdateResultAsync();
+                await SendNetworksAsync();
             }
             catch (Exception ex)
             {
@@ -1902,6 +1932,8 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
                     // Re-send join message
                     await SendSignalingMessage(new SignalingMessage { Type = "join", Target = "panel" });
                     await SendRemoteDesktopInfoAsync();
+                    await SendAgentInfoAsync();
+                    _ = SendNetworksAsync(newConnection: true);
 
                     // Reset reconnect delay on successful reconnect
                     reconnectDelay = TimeSpan.FromMilliseconds(100);
@@ -1971,13 +2003,80 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
             var msg = JsonSerializer.Deserialize<SignalingMessage>(text);
             if (msg != null)
             {
-                HandleSignalingMessage(msg);
+                HandleSignalingMessage(msg, fromServer: true);
             }
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to parse signaling message");
         }
+    }
+
+    /// <summary>Tells the control plane the running version and how the last update went.</summary>
+    private async Task SendAgentInfoAsync()
+    {
+        if (_selfUpdate == null) return;
+        await SendSignalingMessage(_selfUpdate.Info());
+        _reportedUpdate = null;
+        await SendUpdateResultAsync();
+    }
+
+    // guncelle.ps1 writes the result after watching the new agent for a while.
+    private async Task SendUpdateResultAsync()
+    {
+        var result = _selfUpdate?.LastResult();
+        if (result == null || result == _reportedUpdate || _signalingSocket?.State != WebSocketState.Open) return;
+        await SendSignalingMessage(result);
+        _reportedUpdate = result;
+    }
+
+    /// <summary>
+    /// Tells the control plane which local networks this computer is on, so that another computer
+    /// there can wake this one, and this one can wake others.
+    /// </summary>
+    private async Task SendNetworksAsync(bool newConnection = false)
+    {
+        if (_wakeOnLan == null) return;
+        try
+        {
+            // Asking the router for its address can take seconds.
+            var networks = await Task.Run(_wakeOnLan.Networks);
+            var message = JsonSerializer.SerializeToElement(new { type = "network-info", networks });
+            if (!newConnection && message.GetRawText() == _reportedNetworks) return;
+            await SendSignalingMessage(message);
+            _reportedNetworks = message.GetRawText();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not tell the control plane this computer's networks");
+        }
+    }
+
+    /// <summary>Another computer on this network is asleep and the panel wants it.</summary>
+    private async Task HandleWake(JsonElement request)
+    {
+        if (_wakeOnLan == null) return;
+        string? id = null;
+        var error = string.Empty;
+        try
+        {
+            id = request.GetProperty("id").GetString();
+            await _wakeOnLan.WakeAsync(request.GetProperty("macs").Deserialize<string[]>() ?? []);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not wake another computer");
+            error = ex.Message;
+        }
+        await SendSignalingMessage(new { type = "wake-result", id, error });
+    }
+
+    private async Task HandleUpdate(string? version)
+    {
+        if (_selfUpdate == null) return;
+        var status = await Task.Run(() => _selfUpdate.Request(version));
+        _logger.LogInformation("Update to {Version}: {State} {Reason}", status.Version, status.State, status.Message);
+        await SendSignalingMessage(status);
     }
 
     /// <summary>Tells the control plane where the panel's private mode finds this computer.</summary>
@@ -2181,6 +2280,11 @@ public class SignalingMessage
 
     [JsonPropertyName("target")]
     public string? Target { get; set; }
+
+    /// <summary>"update": the agent version to install.</summary>
+    [JsonPropertyName("version")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Version { get; set; }
 }
 
 /// <summary>

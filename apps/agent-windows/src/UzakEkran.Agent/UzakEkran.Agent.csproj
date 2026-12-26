@@ -29,7 +29,6 @@
     <ProjectReference Include="..\UzakEkran.Agent.Input\UzakEkran.Agent.Input.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.Network\UzakEkran.Agent.Network.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.Synergy\UzakEkran.Agent.Synergy.csproj" />
-    <ProjectReference Include="..\UzakEkran.Agent.Updater\UzakEkran.Agent.Updater.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.Mesh\UzakEkran.Agent.Mesh.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.Recording\UzakEkran.Agent.Recording.csproj" />
     <ProjectReference Include="..\UzakEkran.Agent.WakeOnLan\UzakEkran.Agent.WakeOnLan.csproj" />
