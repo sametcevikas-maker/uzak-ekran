@@ -23,6 +23,8 @@ export interface Meeting {
   endedAt: string | null;
   /** How many devices are in it now. */
   people: number;
+  /** Set for a call: the conversation it is in. */
+  chatId: string | null;
 }
 
 export interface MeetingList {
@@ -116,6 +118,7 @@ interface MeetingRow {
   starts_at: string | null;
   ended_at: string | null;
   people: number;
+  chat_id?: string;
 }
 
 const toMeeting = (m: MeetingRow): Meeting => ({
@@ -127,6 +130,7 @@ const toMeeting = (m: MeetingRow): Meeting => ({
   startsAt: m.starts_at,
   endedAt: m.ended_at,
   people: m.people,
+  chatId: m.chat_id ?? null,
 });
 
 interface MessageRow {
@@ -249,8 +253,29 @@ export function parseMeetingCode(text: string): string | null {
 export const meetingLink = (id: string, secureUrl: string) =>
   `${(secureUrl || window.location.origin).replace(/\/+$/, '')}/?${MEETING_PARAM}=${id}`;
 
-export const formatMeetingTime = (date: string) =>
-  new Date(date).toLocaleString('tr-TR', { weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+/** The year only when it is not this one: a mistyped year must not look like this year's date. */
+export function formatMeetingTime(date: string): string {
+  const d = new Date(date);
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
+  return d.toLocaleString('tr-TR', { weekday: 'short', day: 'numeric', month: 'long', year, hour: '2-digit', minute: '2-digit' });
+}
+
+/** A date with its year, for when the year may be what is wrong. */
+export const formatFullTime = (date: Date) =>
+  date.toLocaleString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+/** The value a datetime-local field takes: local time, to the minute. */
+export function toTimeField(date: Date): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+/** What the plan form opens with: the next full or half hour. */
+export function nextHalfHour(now: Date): Date {
+  const next = new Date(now);
+  next.setMinutes(now.getMinutes() < 30 ? 30 : 60, 0, 0);
+  return next;
+}
 
 /** What to paste into a mail or a message. */
 export const invitation = (m: Meeting, secureUrl: string) =>

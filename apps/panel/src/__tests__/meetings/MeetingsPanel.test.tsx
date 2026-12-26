@@ -72,14 +72,23 @@ it('plans a meeting with the people who are to see it', async () => {
   await open();
   fireEvent.click(screen.getByRole('button', { name: 'Planla' }));
   const form = screen.getByRole('heading', { name: 'Toplantı planla' }).closest('form')!;
+  const time = within(form).getByLabelText('Ne zaman') as HTMLInputElement;
+  const offered = new Date(time.value).getTime() - Date.now();
+  expect(offered).toBeGreaterThan(0);
+  expect(offered).toBeLessThanOrEqual(30 * 60_000);
+
   fireEvent.click(await within(form).findByLabelText(/Ayşe/));
+  fireEvent.change(time, { target: { value: '' } });
   fireEvent.submit(form);
   expect(within(form).getByRole('alert')).toHaveTextContent('gününü ve saatini');
 
   fireEvent.change(within(form).getByLabelText('Adı'), { target: { value: 'Haftalık' } });
-  fireEvent.change(within(form).getByLabelText('Ne zaman'), { target: { value: '2999-01-02T10:30' } });
+  fireEvent.change(time, { target: { value: '2025-12-26T17:00' } });
   fireEvent.submit(form);
-  await screen.findByText(/planlandı/);
+  expect(within(form).getByRole('alert')).toHaveTextContent(/26 Aralık 2025.* geçmişte kaldı/);
+  fireEvent.change(time, { target: { value: '2999-01-02T10:30' } });
+  fireEvent.submit(form);
+  expect(await screen.findByText(/planlandı/)).toHaveTextContent('2 Ocak 2999');
   expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ title: 'Haftalık', invited: ['u2'], starts_at: new Date('2999-01-02T10:30').toISOString() });
 });
 

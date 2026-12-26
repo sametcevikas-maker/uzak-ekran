@@ -37,14 +37,15 @@ export function useRoomChanges(room: Room) {
   }, [room]);
 }
 
-/** The meeting's chat, with what was written before this person came in. */
-export function useMeetingChat(room: Room, id: string, name: string) {
+/** The meeting's chat, with what was written before this person came in. No id: a call, which has none. */
+export function useMeetingChat(room: Room, id: string | null, name: string) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [error, setError] = useState('');
   // The last message from before this person came in; null until that is known.
   const [arrival, setArrival] = useState<number | null>(null);
 
   useEffect(() => {
+    if (!id) return;
     let gone = false;
     const add = (added: ChatMessage[]) => {
       if (!gone) setMessages((known) => mergeMessages(known, added));
@@ -78,6 +79,7 @@ export function useMeetingChat(room: Room, id: string, name: string) {
 
   const send = useCallback(
     async (text: string): Promise<boolean> => {
+      if (!id) return false;
       setError('');
       try {
         const sent = await sendMessage(id, name, text);

@@ -129,6 +129,14 @@ meetings:
   # since browsers open cameras and microphones over https only.
   secure_url: ""
 
+# The panel's conversations (docs/adr/011). On whenever storage.path is set;
+# files that people send each other are kept next to the database.
+chat:
+  # The largest file (or UZEK_CHAT_MAX_FILE_MB), and all files together (or
+  # UZEK_CHAT_MAX_TOTAL_MB).
+  max_file_mb: 1024
+  max_total_mb: 20480
+
 telemetry:
   enabled: false
   service_name: "uzek-control-plane"

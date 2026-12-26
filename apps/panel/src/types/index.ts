@@ -155,6 +155,8 @@ export interface Notification {
     label: string;
     onClick: () => void;
   };
+  /** Takes the place of the last one with the same key. */
+  key?: string;
 }
 
 export interface Settings {

@@ -109,7 +109,7 @@ func open(path string, steps []string) (*sql.DB, error) {
 		sqlDB.Close()
 		return nil, err
 	}
-	_ = os.Chmod(path, 0o600) // best effort; holds public keys, policy, panel password hashes, meeting chats
+	_ = os.Chmod(path, 0o600) // best effort; holds public keys, policy, panel password hashes, conversations
 	return sqlDB, nil
 }
 
@@ -154,6 +154,32 @@ func (d *DB) SchemaVersion() (int, error) {
 	var v int
 	err := d.db.QueryRow("PRAGMA user_version").Scan(&v)
 	return v, err
+}
+
+func inTx(db *sql.DB, fn func(*sql.Tx) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// scanAll reads every row with scan, which fills in one item, and closes rows.
+func scanAll[T any](rows *sql.Rows, scan func(*T) error) ([]T, error) {
+	defer rows.Close()
+	out := []T{}
+	for rows.Next() {
+		var item T
+		if err := scan(&item); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 func toMillis(t time.Time) int64 { return t.UnixMilli() }

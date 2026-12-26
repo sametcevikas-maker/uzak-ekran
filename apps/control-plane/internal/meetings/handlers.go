@@ -113,11 +113,13 @@ func (s *Service) list(c *gin.Context, u *auth.User) error {
 	rooms, mediaErr := s.live(c.Request.Context())
 	out := make([]view, 0, len(mine))
 	for _, m := range mine {
-		out = append(out, viewOf(m, u, rooms))
+		if _, isCall, _ := s.callOf(m.ID, u.ID); !isCall { // calls are in the chat
+			out = append(out, viewOf(m, u, rooms))
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"available": true, "media": mediaErr == nil, "can_create": u.Role != auth.RoleMeeting,
-		"name": displayName(u), "secure_url": s.opts.SecureURL, "meetings": out,
+		"name": u.DisplayName(), "secure_url": s.opts.SecureURL, "meetings": out,
 	})
 	return nil
 }
@@ -153,8 +155,14 @@ func (s *Service) show(c *gin.Context, u *auth.User) error {
 	if err != nil {
 		return err
 	}
+	chat, isCall, allowed := s.callOf(m.ID, u.ID)
+	if isCall && !allowed {
+		return ErrNotFound
+	}
 	rooms, _ := s.live(c.Request.Context())
-	c.JSON(http.StatusOK, gin.H{"meeting": viewOf(m, u, rooms), "name": displayName(u), "secure_url": s.opts.SecureURL})
+	view := viewOf(m, u, rooms)
+	view.ChatID = chat
+	c.JSON(http.StatusOK, gin.H{"meeting": view, "name": u.DisplayName(), "secure_url": s.opts.SecureURL})
 	return nil
 }
 

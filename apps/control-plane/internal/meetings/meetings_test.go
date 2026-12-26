@@ -501,3 +501,38 @@ func TestWithoutAMediaServer(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }
+
+func TestCallsAreForTheirConversation(t *testing.T) {
+	a := newAPI(t)
+	ayse, guest := a.add("ayse@test.local", false), a.add("misafir@test.local", true)
+	id, err := a.rooms.StartCall(guest, "Misafir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.rooms.SetCalls(func(meeting, user string) (string, bool, bool) { return "c1", meeting == id, user != ayse.ID })
+
+	if got := a.titles(guest); len(got) != 0 {
+		t.Fatalf("a call is listed: %q", got)
+	}
+	if m := a.want(http.StatusOK, "", a.admin(), "GET", "/"+id, "")["meeting"].(map[string]any); m["chat_id"] != "c1" {
+		t.Fatalf("shown as %v", m)
+	}
+	a.join(a.admin(), id)
+	a.want(http.StatusNotFound, "meeting_not_found", ayse, "GET", "/"+id, "")
+	a.want(http.StatusNotFound, "meeting_not_found", ayse, "POST", "/"+id+"/join", `{"name":"","device":"`+device+`"}`)
+
+	present, err := a.rooms.Present(t.Context(), id)
+	if err != nil || len(present) != 1 || !present[a.admin().ID] {
+		t.Fatalf("present: %v, %v", present, err)
+	}
+	if present, err = a.rooms.Present(t.Context(), "nobody-here"); err != nil || len(present) != 0 {
+		t.Fatalf("present in an empty room: %v, %v", present, err)
+	}
+	if err := a.rooms.EndCall(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	a.want(http.StatusNotFound, "meeting_not_found", a.admin(), "GET", "/"+id, "")
+	if present, _ = a.rooms.Present(t.Context(), id); len(present) != 0 {
+		t.Fatalf("still in it: %v", present)
+	}
+}

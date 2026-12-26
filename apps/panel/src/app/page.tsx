@@ -4,12 +4,13 @@ import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { COMPACT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { login, AuthError } from '@/lib/auth';
-import { mayUseComputers, useAppStore } from '@/store';
+import { mayUseComputers, shownView, useAppStore } from '@/store';
 import { useSocket } from '@/components/SocketProvider';
 import { useComputerList } from '@/hooks/useComputerList';
 import { useMeshAccess } from '@/hooks/useMeshAccess';
 import { useMeetingList } from '@/hooks/useMeetingList';
 import { useMeetingLink } from '@/hooks/useMeetingLink';
+import { useChatConnection } from '@/hooks/useChatConnection';
 import { Sidebar } from '@/components/Sidebar';
 import { ComputerGrid } from '@/components/ComputerGrid';
 import { ConnectionModal } from '@/components/ConnectionModal';
@@ -25,6 +26,8 @@ import { MeshAccessPanel } from '@/components/MeshAccessPanel';
 import { MeshView } from '@/components/MeshView';
 import { EnrollmentPanel } from '@/components/EnrollmentPanel';
 import { MeetingsPanel } from '@/components/meeting/MeetingsPanel';
+import { ChatPage } from '@/components/chat/ChatPage';
+import { IncomingCall } from '@/components/chat/IncomingCall';
 import { Loader2, LogOut } from 'lucide-react';
 
 // Only for whoever opens a meeting: it brings LiveKit's client along.
@@ -32,8 +35,6 @@ const Meeting = dynamic(() => import('@/components/meeting/Meeting'), { ssr: fal
 
 export default function Dashboard() {
   const {
-    activeView: chosenView,
-    setActiveView,
     sidebarOpen,
     setSidebarOpen,
     auth,
@@ -43,15 +44,15 @@ export default function Dashboard() {
     meetingId,
     setMeetingId,
   } = useAppStore();
-  // An account for meetings only has nothing else to see.
   const computersAllowed = useAppStore(mayUseComputers);
-  const activeView = computersAllowed ? chosenView : 'meetings';
+  const activeView = useAppStore(shownView);
   // SocketProvider opens (and keeps) the control plane socket while signed in.
   const { connected: socketConnected } = useSocket();
   useComputerList();
   useMeshAccess();
   useMeetingList();
   useMeetingLink();
+  useChatConnection();
   // On a phone the sidebar is a drawer over the page, closed until asked for.
   const compact = useMediaQuery(COMPACT_QUERY);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -118,8 +119,9 @@ export default function Dashboard() {
         </header>
 
         {/* Content Area */}
-        <main className="flex-1 overflow-auto p-4">
+        <main className={activeView === 'chat' ? 'min-h-0 flex-1' : 'flex-1 overflow-auto p-4'}>
           {activeView === 'computers' && <ComputerGrid />}
+          {activeView === 'chat' && <ChatPage />}
           {activeView === 'meetings' && <MeetingsPanel />}
           {activeView === 'settings' && <SettingsPanel />}
           {activeView === 'transfers' && <FileTransferPanel />}
@@ -143,6 +145,7 @@ export default function Dashboard() {
       <InviteModal />
       {/* After the others: a meeting stays on top of a remote computer. */}
       {meetingId && <Meeting key={meetingId} id={meetingId} />}
+      <IncomingCall />
     </div>
   );
 }

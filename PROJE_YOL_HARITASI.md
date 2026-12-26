@@ -43,7 +43,11 @@
 - **Toplantılar (26 Aralık, [ADR-010](docs/adr/010-toplanti.md)):** panelde görüntülü ve sesli toplantı,
   ekran paylaşımı, yazışma, el kaldırma, planlama ve köşede süren küçük pencere. Görüntüyü LiveKit
   dağıtıyor, kimin gireceğine control plane karar veriyor; bilgisayarları görmeyen "yalnız toplantı"
-  hesabı eklendi. Konteynerde üç tarayıcıyla uçtan uca denendi, gerçek kamera ve mikrofonla denenmedi.
+  hesabı eklendi. Gerçek cihazlarda görüntü ve ses çalıştı; ekran paylaşımı yalnız konteynerde denendi.
+- **Sohbet ve arama (26 Aralık, [ADR-011](docs/adr/011-sohbet.md)):** kişi listesi, birebir ve grup
+  yazışması, dosya gönderme ve karşı tarafta çalan sesli/görüntülü arama. Mesajlar ve dosyalar control
+  plane'de duruyor, arama LiveKit odasını kullanıyor. Konteynerde üç tarayıcıyla uçtan uca denendi,
+  gerçek cihazda denenmedi. Panel kapalıyken arama çalmaz.
 - **Mesh VPN (Faz 1):** 12 Aralık'ta veri düzlemi Go `meshd` + resmi wireguard-go olarak yeniden
   yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)); NAT delme ve DERP yedeği testlerde
   çalışıyor. Control plane'den kayıt, adres, eş listesi ve ACL alıyor; ACL düğümde paket
@@ -104,7 +108,7 @@
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod; 13 Ara ses panele bağlandı) | 🟡 Kısmi (ses bağlı ve sahada doğrulandı) | 3-5 hafta |
-| **5b** Toplantılar (plana 26 Ara'da eklendi) | — | 26 Ara 2026 (oda, ekran paylaşımı, yazışma, planlama) | 🟡 Kısmi: gerçek cihazda denenmedi; toplantıda bilgisayar kontrolü, kayıt, kalıcı sohbet ve birebir arama, takvim yok | 2-3 hafta |
+| **5b** Toplantılar (plana 26 Ara'da eklendi) | — | 26 Ara 2026 (oda, ekran paylaşımı, planlama; kalıcı sohbet, arama, dosya) | 🟡 Kısmi: sohbet ve arama gerçek cihazda denenmedi; toplantıda bilgisayar kontrolü, kayıt, takvim yok | 1-2 hafta |
 | **6** Otomatik Güncelleme | Hafta 23-25 | 26 Ara 2026 (panelden güncelleme) | 🟡 Kısmi: panelden güncelleme ve geri alma var (sahada denenmedi); imzalama, kanallar, kademeli dağıtım yok | ~1 hafta (+ sahada deneme) |
 | **7** Mobil & Web | Hafta 26-30 | — | ⬜ Başlanmadı | 6+ hafta |
 

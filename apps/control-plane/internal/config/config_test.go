@@ -376,3 +376,19 @@ func TestMeetingsEnv(t *testing.T) {
 		t.Error("an http address was accepted for the secure one")
 	}
 }
+
+func TestChatLimits(t *testing.T) {
+	load := func() (*Config, error) { c := &Config{}; return c, c.applyEnv() }
+	c, err := load()
+	if err != nil || c.Chat != (ChatConfig{MaxFileMB: 1024, MaxTotalMB: 20480}) {
+		t.Fatalf("%+v, %v", c.Chat, err)
+	}
+	t.Setenv("UZEK_CHAT_MAX_FILE_MB", "50")
+	if c, err = load(); err != nil || c.Chat.MaxFileMB != 50 {
+		t.Fatalf("%+v, %v", c.Chat, err)
+	}
+	t.Setenv("UZEK_CHAT_MAX_TOTAL_MB", "10 GB")
+	if _, err = load(); err == nil {
+		t.Fatal("10 GB is taken for a number of megabytes")
+	}
+}

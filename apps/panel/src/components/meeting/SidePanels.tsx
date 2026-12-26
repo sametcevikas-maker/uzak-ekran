@@ -8,7 +8,7 @@ import { aboutOf, handOf, nameOf, userOf } from '@/components/meeting/Tile';
 import { initials, muteParticipant, personColor, removeParticipant, type ChatMessage } from '@/lib/meetings';
 import { useAppStore } from '@/store';
 
-function Head({ title, onClose }: { title: string; onClose: () => void }) {
+export function Head({ title, onClose }: { title: string; onClose: () => void }) {
   return (
     <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2">
       <h3 className="font-medium">{title}</h3>

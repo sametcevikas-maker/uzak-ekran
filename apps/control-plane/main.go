@@ -30,6 +30,7 @@ import (
 
 	"uzek.local/control-plane/internal/agentupdate"
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/chat"
 	"uzek.local/control-plane/internal/config"
 	"uzek.local/control-plane/internal/derp"
 	"uzek.local/control-plane/internal/desktop"
@@ -1014,6 +1015,42 @@ func main() {
 		}
 		log.Infow("Meetings are on", "livekit", cfg.Meetings.LiveKitURL, "path", path)
 	}
+	var chats *chat.Service // nil without a database
+	if cfg.Storage.Path == "" {
+		log.Warnw("The chat is off: it needs storage.path / UZEK_DB_PATH")
+	} else {
+		path := store.ChatPath(cfg.Storage.Path)
+		db, err := store.OpenChats(path)
+		if err != nil {
+			log.Fatalw("Cannot open the chat database", "path", path, "error", err)
+		}
+		defer db.Close()
+		options := chat.Options{
+			Authenticate: func(token string) (string, bool) {
+				claims, err := authMgr.ValidateToken(token)
+				if err != nil || claims.Kind != auth.KindUser && claims.Kind != auth.KindMeeting {
+					return "", false
+				}
+				return claims.Subject, true
+			},
+			FilesDir:  store.ChatFilesDir(cfg.Storage.Path),
+			MaxFile:   cfg.Chat.MaxFileMB << 20,
+			MaxTotal:  cfg.Chat.MaxTotalMB << 20,
+			SecureURL: cfg.Meetings.SecureURL,
+			Log:       log,
+		}
+		if meetingRooms != nil { // a nil *meetings.Service would not be a nil interface
+			options.Meetings = meetingRooms
+		}
+		if chats, err = chat.New(db, userStore, options); err != nil {
+			log.Fatalw("Cannot start the chat", "error", err)
+		}
+		if meetingRooms != nil {
+			meetingRooms.SetCalls(chats.CallOf)
+		}
+		go chats.Run(persistCtx)
+		log.Infow("The chat is on", "path", path, "files", options.FilesDir, "calls", meetingRooms != nil)
+	}
 	if err := cfg.Auth.CheckEnrollmentKey(); err != nil {
 		log.Fatalw("Invalid enrollment key", "error", err)
 	}
@@ -1495,10 +1532,12 @@ func main() {
 		return ok
 	})
 
-	// Meetings (internal/meetings): panel users, and guests who see nothing else.
+	// Meetings (internal/meetings) and the chat (internal/chat): panel users, and
+	// guests who see nothing else.
 	inMeetings := router.Group("/api/v1")
 	inMeetings.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindUser, auth.KindMeeting))
 	meetingRooms.RegisterRoutes(inMeetings)
+	chats.RegisterRoutes(inMeetings, router.Group("/api/v1"))
 	if meetingRooms != nil {
 		router.Any(meetings.ProxyPath+"/*path", meetingRooms.ProxyHandler())
 	}
@@ -1507,6 +1546,7 @@ func main() {
 	auth.RegisterUserRoutes(router.Group("/api/v1"), authMgr, userStore, log)
 	auth.RegisterAccountRoutes(router.Group("/api/v1"), authMgr, userStore, func(userID string) {
 		go meetingRooms.AccountRemoved(userID)
+		go chats.AccountRemoved(userID)
 		// Close the deleted account's signaling sockets ("user:<id>:<sid>").
 		var open []*socket.Socket
 		bridge.mu.RLock()

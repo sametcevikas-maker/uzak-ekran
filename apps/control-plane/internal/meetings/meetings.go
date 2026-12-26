@@ -109,6 +109,8 @@ type Service struct {
 	media *livekit
 	opts  Options
 	now   func() time.Time
+	// callOf tells the calls of the chat (internal/chat) from meetings; see SetCalls.
+	callOf func(meeting, user string) (chat string, isCall, allowed bool)
 
 	mu      sync.Mutex
 	removed map[string]map[string]bool // meeting -> users the host removed
@@ -124,8 +126,43 @@ func New(store Store, users Users, opts Options) (*Service, error) {
 	}
 	return &Service{
 		store: store, users: users, media: media, opts: opts, now: time.Now,
+		callOf:  func(string, string) (string, bool, bool) { return "", false, false },
 		removed: map[string]map[string]bool{},
 	}, nil
+}
+
+// SetCalls gives the way to tell calls from meetings: a call is not listed, and
+// only the people of its conversation may be in it. Call it before serving.
+func (s *Service) SetCalls(callOf func(meeting, user string) (chat string, isCall, allowed bool)) {
+	s.callOf = callOf
+}
+
+// StartCall opens a meeting for a call and returns its id. Unlike a meeting,
+// an account for meetings only may start one: in a conversation it is in.
+func (s *Service) StartCall(by *auth.User, title string) (string, error) {
+	id, err := newID()
+	if err != nil {
+		return "", err
+	}
+	return id, s.store.CreateMeeting(Meeting{ID: id, Title: title, HostID: by.ID, HostName: by.DisplayName(), CreatedAt: s.now()}, nil)
+}
+
+// Present returns the accounts that are in a meeting now.
+func (s *Service) Present(ctx context.Context, id string) (map[string]bool, error) {
+	people, err := s.media.participants(ctx, id)
+	if err != nil && !errors.Is(err, errNobody) {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, who := range people {
+		out[userOf(who)] = true
+	}
+	return out, nil
+}
+
+// EndCall closes a call's meeting and forgets it.
+func (s *Service) EndCall(ctx context.Context, id string) error {
+	return errors.Join(s.store.DeleteMeeting(id), s.closeRoom(ctx, id))
 }
 
 const idLetters = "abcdefghijkmnpqrstuvwxyz" // without l and o, which look like digits
@@ -160,15 +197,6 @@ func clean(s string, limit int) (string, bool) {
 	return s, utf8.ValidString(s) && utf8.RuneCountInString(s) <= limit
 }
 
-// displayName is what others see until the person types another name.
-func displayName(u *auth.User) string {
-	if u.Name == u.Email {
-		name, _, _ := strings.Cut(u.Email, "@")
-		return name
-	}
-	return u.Name
-}
-
 func (s *Service) create(u *auth.User, title string, startsAt time.Time, invited []string) (Meeting, error) {
 	if u.Role == auth.RoleMeeting {
 		return Meeting{}, errGuest
@@ -178,7 +206,7 @@ func (s *Service) create(u *auth.User, title string, startsAt time.Time, invited
 		return Meeting{}, errBadRequest
 	}
 	if title == "" {
-		title = displayName(u) + " ile toplantı"
+		title = u.DisplayName() + " ile toplantı"
 	}
 	for _, id := range invited {
 		if _, ok := s.users.Get(id); !ok {
@@ -189,7 +217,7 @@ func (s *Service) create(u *auth.User, title string, startsAt time.Time, invited
 	if err != nil {
 		return Meeting{}, err
 	}
-	m := Meeting{ID: id, Title: title, HostID: u.ID, HostName: displayName(u), CreatedAt: s.now(), StartsAt: startsAt}
+	m := Meeting{ID: id, Title: title, HostID: u.ID, HostName: u.DisplayName(), CreatedAt: s.now(), StartsAt: startsAt}
 	if err := s.store.CreateMeeting(m, invited); err != nil {
 		return Meeting{}, err
 	}
@@ -220,6 +248,9 @@ func (s *Service) hosted(id string, u *auth.User) (Meeting, error) {
 func (s *Service) mayEnter(m Meeting, user string) error {
 	if !m.EndedAt.IsZero() {
 		return errEnded
+	}
+	if _, isCall, allowed := s.callOf(m.ID, user); isCall && !allowed {
+		return ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -259,7 +290,7 @@ func (s *Service) join(ctx context.Context, id string, u *auth.User, name, devic
 		return "", "", errBadRequest
 	}
 	if name == "" {
-		name = displayName(u)
+		name = u.DisplayName()
 	}
 	if hosts(m, u) && !m.EndedAt.IsZero() {
 		// The host comes back: the meeting goes on.
@@ -327,7 +358,7 @@ func (s *Service) say(ctx context.Context, id string, u *auth.User, name, text s
 		return Message{}, errBadRequest
 	}
 	if name == "" {
-		name = displayName(u)
+		name = u.DisplayName()
 	}
 	msg := Message{UserID: u.ID, Name: name, Text: text, SentAt: s.now().UTC().Truncate(time.Millisecond)}
 	if msg.ID, err = s.store.AddMessage(m.ID, msg); err != nil {
@@ -438,6 +469,8 @@ type view struct {
 	Ended    *time.Time `json:"ended_at"`
 	// People is how many devices are in it now; 0 when nobody is.
 	People int `json:"people"`
+	// ChatID is the conversation this is a call of; "" for a meeting.
+	ChatID string `json:"chat_id,omitempty"`
 }
 
 func viewOf(m Meeting, u *auth.User, rooms map[string]int) view {
@@ -465,7 +498,7 @@ func (s *Service) people(besides string) []person {
 	out := []person{}
 	for _, u := range s.users.List() {
 		if u.ID != besides {
-			out = append(out, person{ID: u.ID, Name: displayName(u), Email: u.Email})
+			out = append(out, person{ID: u.ID, Name: u.DisplayName(), Email: u.Email})
 		}
 	}
 	slices.SortFunc(out, func(a, b person) int { return strings.Compare(a.Name, b.Name) })
