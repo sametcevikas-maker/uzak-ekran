@@ -38,6 +38,7 @@ import (
 	"uzek.local/control-plane/internal/policy"
 	"uzek.local/control-plane/internal/store"
 	"uzek.local/control-plane/internal/telemetry"
+	"uzek.local/control-plane/internal/wake"
 )
 
 var (
@@ -812,7 +813,7 @@ const testPageHTML = `<!DOCTYPE html>
 // serverOnly reports whether agents take this message from the control plane
 // only, so that no peer may have it relayed to them.
 func serverOnly(msgType string) bool {
-	return msgType == "update" || msgType == "desktop-release"
+	return msgType == "update" || msgType == "desktop-release" || msgType == "wake"
 }
 
 func main() {
@@ -1046,6 +1047,9 @@ func main() {
 
 	// Updating a computer's agent from the panel (internal/agentupdate).
 	updates := agentupdate.New(registry, agentupdate.Options{SendToAgent: sendToAgent, Log: log})
+
+	// Waking a sleeping computer through one next to it (internal/wake).
+	wakes := wake.New(registry, wake.Options{SendToAgent: sendToAgent, Log: log})
 
 	// Private mode: Windows Remote Desktop in the panel (internal/desktop).
 	desktops := desktop.New(registry, desktop.Options{
@@ -1374,7 +1378,8 @@ func main() {
 		}
 
 
-		if desktops.HandleAgentMessage(nodeID, msgType, msg) || updates.HandleAgentMessage(nodeID, msgType, msg) {
+		if desktops.HandleAgentMessage(nodeID, msgType, msg) || updates.HandleAgentMessage(nodeID, msgType, msg) ||
+			wakes.HandleAgentMessage(nodeID, msgType, msg) {
 			continue
 		}
 		if serverOnly(msgType) {
@@ -1479,6 +1484,7 @@ func main() {
 
 		desktops.RegisterRoutes(admin, router.Group("/api/v1"))
 		updates.RegisterRoutes(admin)
+		wakes.RegisterRoutes(admin)
 	}
 
 	// Serve WebRTC test page at /test-webrtc-auto.html (same-origin, no CORS issues)

@@ -4,6 +4,8 @@ import { useState, useRef, useEffect } from 'react';
 import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, FolderOpen, Trash2, MoreVertical, AlertTriangle, CheckCircle, Loader2, Lock, RefreshCw } from 'lucide-react';
 import type { Computer } from '@/types';
 import { agentUpdate } from '@/lib/agentUpdate';
+import { canWake } from '@/lib/wake';
+import { WakeButton } from './WakeButton';
 
 interface ComputerCardProps {
   computer: Computer;
@@ -98,7 +100,7 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
       onClick={onSelect}
     >
       {/* Header */}
-      <div className="flex items-start justify-between mb-4">
+      <div className="card-header flex items-start justify-between mb-4">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="relative w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
             {getOsIcon()}
@@ -281,36 +283,40 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
       )}
 
       {/* Action Buttons */}
-      <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-border">
-        <button
-          onClick={(e) => { e.stopPropagation(); onConnect(); }}
-          className={`flex-1 whitespace-nowrap py-2 px-3 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 ${
-            connected
-              ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
-              : computer.online
-                ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                : 'bg-muted text-muted-foreground cursor-not-allowed'
-          }`}
-          disabled={!computer.online || connecting}
-        >
-          {connecting && <Loader2 className="w-4 h-4 animate-spin" />}
-          {connected ? (
-            <>
-              <MousePointer2 className="w-4 h-4" />
-              Bağlantıyı Kes
-            </>
-          ) : computer.online ? (
-            <>
-              <MousePointer2 className="w-4 h-4" />
-              Bağlan
-            </>
-          ) : (
-            <>
-              <WifiOff className="w-4 h-4" />
-              Çevrimdışı
-            </>
-          )}
-        </button>
+      <div className="card-actions flex flex-wrap items-center gap-2 pt-3 border-t border-border">
+        {!computer.online && canWake(computer) ? (
+          <WakeButton computer={computer} />
+        ) : (
+          <button
+            onClick={(e) => { e.stopPropagation(); onConnect(); }}
+            className={`flex-1 whitespace-nowrap py-2 px-3 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 ${
+              connected
+                ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
+                : computer.online
+                  ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                  : 'bg-muted text-muted-foreground cursor-not-allowed'
+            }`}
+            disabled={!computer.online || connecting}
+          >
+            {connecting && <Loader2 className="w-4 h-4 animate-spin" />}
+            {connected ? (
+              <>
+                <MousePointer2 className="w-4 h-4" />
+                Bağlantıyı Kes
+              </>
+            ) : computer.online ? (
+              <>
+                <MousePointer2 className="w-4 h-4" />
+                Bağlan
+              </>
+            ) : (
+              <>
+                <WifiOff className="w-4 h-4" />
+                Çevrimdışı
+              </>
+            )}
+          </button>
+        )}
         {/* Works without the agent, so also at the Windows sign-in screen. */}
         {computer.os.toLowerCase() === 'windows' && (
           <button
