@@ -20,6 +20,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -33,6 +34,7 @@ import (
 	"uzek.local/meshd/engine"
 	"uzek.local/meshd/internal/config"
 	"uzek.local/meshd/ostun"
+	"uzek.local/meshd/phones"
 )
 
 var version = "dev"
@@ -186,15 +188,7 @@ func runControlled(ctx context.Context, cfg *config.Config, nodeKey, discoKey ke
 				"needs a one-time key from the panel (set enrollment_key or UZEK_ENROLLMENT_KEY)")
 		}
 	}
-	n := control.New(control.Options{
-		Client:       &control.Client{BaseURL: cfg.ControlURL, Tokens: tokens},
-		NodeKey:      nodeKey,
-		DiscoKey:     discoKey,
-		SaveNodeKey:  cfg.SaveNodeKey,
-		SaveDiscoKey: cfg.SaveDiscoKey,
-		StateDir:     cfg.StateDir,
-		Hostname:     cfg.Hostname,
-		OS:           runtime.GOOS,
+	opts := control.Options{
 		Version:      version,
 		DERPURL:      cfg.DERPURL,
 		DERPInsecure: cfg.DERPInsecure,
@@ -206,23 +200,59 @@ func runControlled(ctx context.Context, cfg *config.Config, nodeKey, discoKey ke
 			Logf:              log.Printf,
 			Verbose:           verbose,
 		},
-		NewEngine: func(ec engine.Config) (*engine.Engine, error) {
-			e, tnet, err := newEngine(cfg, ec)
-			if err != nil {
-				return nil, err
-			}
-			lv.set(e, tnet)
-			return e, nil
-		},
-		OnEngine: func(e *engine.Engine) {
-			if e == nil {
-				lv.set(nil, nil)
-			}
-		},
 		Logf: log.Printf,
-	})
+	}
+	defer runPhones(ctx, cfg, opts, lv)()
+
+	opts.Client = &control.Client{BaseURL: cfg.ControlURL, Tokens: tokens}
+	opts.NodeKey, opts.DiscoKey = nodeKey, discoKey
+	opts.SaveNodeKey, opts.SaveDiscoKey = cfg.SaveNodeKey, cfg.SaveDiscoKey
+	opts.StateDir = cfg.StateDir
+	opts.Hostname, opts.OS = cfg.Hostname, runtime.GOOS
+	opts.NewEngine = func(ec engine.Config) (*engine.Engine, error) {
+		e, tnet, err := newEngine(cfg, ec)
+		if err != nil {
+			return nil, err
+		}
+		lv.set(e, tnet)
+		return e, nil
+	}
+	opts.OnEngine = func(e *engine.Engine) {
+		if e == nil {
+			lv.set(nil, nil)
+		}
+	}
+	n := control.New(opts)
 	lv.setNode(n)
 	return n.Run(ctx)
+}
+
+// runPhones serves the phones added on this computer; node is the template
+// for their mesh nodes. The returned function waits until they are stopped.
+func runPhones(ctx context.Context, cfg *config.Config, node control.Options, lv *live) (wait func()) {
+	m, err := phones.New(phones.Options{
+		Dir:        filepath.Join(cfg.StateDir, "phones"),
+		ControlURL: cfg.ControlURL,
+		Port:       cfg.PhonePort,
+		Node:       node,
+		Logf:       log.Printf,
+	})
+	if err != nil {
+		// This computer's own mesh connection does not depend on them.
+		log.Printf("%v (running without phones)", err)
+		return func() {}
+	}
+	token, err := writeAdminToken(cfg.StateDir)
+	if err != nil {
+		log.Printf("phones: %v (phones cannot be added or removed)", err)
+	}
+	lv.setPhones(m, token)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.Run(ctx)
+	}()
+	return func() { <-done }
 }
 
 // newEngine starts an engine on meshd's own network stack or on a system
@@ -261,6 +291,9 @@ type live struct {
 	tnet  *netstack.Net
 	node  *control.Node
 	speed *speedServer // of e
+
+	phones     *phones.Manager // nil without a control plane
+	adminToken string
 }
 
 func (l *live) set(e *engine.Engine, tnet *netstack.Net) {
@@ -328,6 +361,7 @@ type filterStats struct {
 //	GET /metrics          the same in the Prometheus text format
 //	GET /ping?ip=<addr>   ICMP echo to a mesh address through the tunnel (userspace)
 //	POST /speed?ip=<addr> speed test with a peer (speed.go)
+//	/phones               phones that use the WireGuard app (phones.go)
 func statusMux(lv *live) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
@@ -395,6 +429,7 @@ func statusMux(lv *live) http.Handler {
 		json.NewEncoder(w).Encode(res)
 	})
 	mux.HandleFunc("POST /speed", speedHandler(lv))
+	registerPhones(mux, lv)
 	return mux
 }
 

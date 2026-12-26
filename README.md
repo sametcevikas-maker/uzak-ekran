@@ -206,6 +206,7 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [x] Docker/WSL sanal bağdaştırıcı adreslerini aday dışı bırakma (`exclude_interfaces`); DERP STUN portunu ayarlanabilir yapma (`UZEK_DERP_STUN`) (14 Ara)
 - [x] Hız ölçümü (`meshctl hiz <mesh adresi>`), Windows'un küçük UDP tamponunu büyütme (26 Ara; sahada ölçülmedi)
 - [x] Ağ değişince DERP bağlantısını hemen yenileme: laboratuvarda kesinti 40 sn'den 1 sn'nin altına indi (26 Ara; sahada denenmedi)
+- [x] Telefon ve tablet: resmi WireGuard uygulaması, bir PC'nin meshd'si üzerinden (`meshctl telefon ekle`, [ADR-012](docs/adr/012-telefon-gecidi.md); 26 Ara, laboratuvarda; gerçek telefonda denenmedi)
 - [ ] macOS cihazda deneme
 
 #### Mesh VPN saha testi (12 Aralık 2026)
@@ -371,6 +372,7 @@ master korumalıdır: doğrudan push ve force-push kapalı, değişiklikler PR i
 - [ADR-004: Mesh VPN veri düzlemi, Go `meshd` + wireguard-go](docs/adr/004-mesh-vpn-wireguard-go.md) · [meshd](apps/meshd/README.md) · [Mesh saha testi](apps/meshd/scripts/saha/BENIOKU.md)
 - [ADR-007: Özel mod, Windows Uzak Masaüstü üzerinden](docs/adr/007-ozel-mod-windows-uzak-masaustu.md)
 - [ADR-009: Oturum kaydı izleyiciye giden akıştan yazılır](docs/adr/009-oturum-kaydi.md)
+- [ADR-012: Telefon ve tabletler mesh'e WireGuard uygulamasıyla bağlanır](docs/adr/012-telefon-gecidi.md)
 - [ADR 003: Mesh VPN ilk tasarımı](docs/adr/003-mesh-vpn-design.md) (veri düzlemi kararlarının yerini ADR-004 aldı)
 - [Mesh VPN güvenliği](docs/SECURITY_MESH_VPN.md) · [Çapraz platform Mesh VPN](docs/CROSS_PLATFORM_MESH_VPN.md)
 - [Donanım kodlayıcı test rehberi](HARDWARE_TEST_GUIDE.md)

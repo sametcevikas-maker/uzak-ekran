@@ -28,7 +28,7 @@ apps/
 ├── agent-macos/            # Swift iskeleti
 ├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007); internal/recordings: kayıtları ajandan okuyup oynatıcıya verir; internal/meetings: toplantılar (ADR-010): izin, yazışma, LiveKit sinyalinin aktarılması; internal/chat: sohbet, dosya, arama (ADR-011), kendi WebSocket'i `/api/v1/chat/live`
 ├── derp/                   # Go DERP relay + STUN (paketler: key, stun, derpproto, derpclient, derpserver)
-├── meshd/                  # Go mesh VPN servisi: wireguard-go + magicbind (NAT delme, DERP yedeği); meshctl, /metrics; packaging/ (systemd); ADR-004
+├── meshd/                  # Go mesh VPN servisi: wireguard-go + magicbind (NAT delme, DERP yedeği); meshctl, /metrics; phones/: WireGuard uygulamasıyla bağlanan telefonlar (ADR-012); packaging/ (systemd); ADR-004
 └── panel/                  # Web Dashboard (Next.js 14, React 18)
     ├── src/app/            # App Router pages
     ├── src/components/     # WebRTCProvider, ConnectionModal, FileTransferPanel, ClipboardPanel, Synergy*, PrivateDesktop/PrivateScreen (özel mod), meeting/ (toplantı ve arama penceresi: livekit-client yalnız burada), chat/ (sohbet, gelen arama)

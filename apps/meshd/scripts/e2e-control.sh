@@ -18,6 +18,9 @@
 #   6. (Linux, parolasız sudo varsa) Üçüncü meshd sistem TUN aygıtıyla çalışır:
 #      çekirdeğin kendi ping'i tünelden B'ye gider, B de C'nin adresine ulaşır.
 #      E2E_TUN=1 bu adımı zorunlu, E2E_TUN=0 kapalı yapar.
+#      Aynı adımdan önce telefon (ADR-012): "meshctl telefon ekle" çıktısıyla
+#      düz WireGuard istemcisi A üzerinden mesh'e girer; onaysızken, onayı geri
+#      alınınca ve silinince giremez.
 #   7. (E2E_SYSTEMD=1 ve E2E_PAKET=<uzakmesh-*-linux-amd64.tar.gz>) Paketlenmiş
 #      meshd kur.sh ile systemd servisi olarak kurulur (uzakmesh.service'in
 #      kısıtlamalarıyla); çekirdek ping'i tünelden B'ye gider, sonra kaldırılır.
@@ -52,6 +55,7 @@ fail() {
 CP_PORT=${CP_PORT:-18080}
 DERP_PORT=${DERP_PORT:-18081}
 STUN_PORT=${STUN_PORT:-13478}
+PHONE_PORT=${PHONE_PORT:-15182}
 A_API=127.0.0.1:18181
 B_API=127.0.0.1:18182
 ADMIN_EMAIL=e2e@uzak-ekran.local
@@ -62,7 +66,8 @@ ENROLL_KEY=$(openssl rand -hex 12)
 echo "== derleme"
 (cd "$ROOT/apps/control-plane" && go build -o "$WORK/control-plane" .)
 (cd "$ROOT/apps/derp" && go build -o "$WORK/derp" .)
-(cd "$ROOT/apps/meshd" && go build -o "$WORK/meshd" ./cmd/meshd && go build -o "$WORK/meshctl" ./cmd/meshctl)
+(cd "$ROOT/apps/meshd" && go build -o "$WORK/meshd" ./cmd/meshd && go build -o "$WORK/meshctl" ./cmd/meshctl &&
+  go build -o "$WORK/telefontaklidi" ./scripts/telefontaklidi)
 
 cat > "$WORK/cp.yaml" <<YAML
 server:
@@ -116,6 +121,7 @@ for n in a b; do
   "state_dir": "${WORK}/state-$n",
   "hostname": "e2e-$n",
   "control_url": "http://127.0.0.1:${CP_PORT}",
+  "phone_port": ${PHONE_PORT},
   "status_addr": "$api"
 }
 JSON
@@ -132,6 +138,7 @@ for _ in $(seq 50); do curl -fsS "http://127.0.0.1:${CP_PORT}/healthz" >/dev/nul
 for n in a b; do
   UZEK_ENROLLMENT_KEY=$ENROLL_KEY "$WORK/meshd" -config "$WORK/$n.json" >"$WORK/meshd-$n.log" 2>&1 &
   PIDS+=($!)
+  [ $n = a ] && A_PID=$!
 done
 
 jqf() { python3 -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))" "$1"; }
@@ -330,6 +337,53 @@ start_meshd t "$one_time"; T_PID=$LAST_PID
 kill "$T_PID"; wait "$T_PID" 2>/dev/null || true
 curl -fsS -X DELETE "$CP/api/v1/nodes/$T_ID" -H "$AUTHZ" >/dev/null || fail "düğüm silinemedi"
 echo "tek kullanımlık anahtar, anahtarsız yeniden kayıt, engelleme ve geri alma tamam"
+
+echo "== Telefon: düz WireGuard istemcisi A üzerinden mesh'e girer (ADR-012)"
+telefon() { "$WORK/meshctl" -addr "$A_API" telefon "$@"; }
+phone_ping() { "$WORK/telefontaklidi" -endpoint "127.0.0.1:$PHONE_PORT" -timeout "$2" "$WORK/telefon.conf" "$1"; }
+phone_port_open() { python3 - "$PHONE_PORT" <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+try:
+    s.bind(("0.0.0.0", int(sys.argv[1])))
+    print("kapalı")
+except OSError:
+    print("açık")
+PY
+}
+[ "$(phone_port_open)" = kapalı ] || fail "telefon yokken $PHONE_PORT/udp açık"
+telefon ekle "Ayşe iPhone" -state "$WORK/state-a" -anahtar yanlis -adres ev.example.com >"$WORK/telefon-hata.txt" 2>&1 && fail "yanlış anahtarla telefon eklendi"
+grep -q "kayıt anahtarı kabul edilmedi" "$WORK/telefon-hata.txt" || fail "yanlış anahtar hatası: $(cat "$WORK/telefon-hata.txt")"
+[ "$(phone_port_open)" = kapalı ] || fail "telefon eklenemeyince $PHONE_PORT/udp açık kaldı"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://$A_API/phones" -d '{"name":"x"}')
+[ "$code" = 403 ] || fail "yönetici belirteci olmadan telefon ekleme $code döndü"
+phone_key=$(curl -fsS -X POST "$CP/api/v1/enrollment-keys" -H "$AUTHZ" -H 'Content-Type: application/json' \
+  -d '{"label":"telefon","expires_in":600}' | jqf "d['key']")
+telefon ekle "Ayşe iPhone" -state "$WORK/state-a" -anahtar "$phone_key" -adres "ev.example.com:$PHONE_PORT" -metin >"$WORK/telefon.conf" ||
+  fail "telefon eklenemedi: $(cat "$WORK/telefon.conf")"
+grep -q "^Endpoint = ev.example.com:$PHONE_PORT$" "$WORK/telefon.conf" || fail "telefon ayarında dış adres yok"
+grep -rqF "$(sed -n 's/^PrivateKey = //p' "$WORK/telefon.conf")" "$WORK/state-a" && fail "telefonun gizli anahtarı diskte kaldı"
+P_ID=$(curl -fsS "http://$A_API/phones" | jqf "d['phones'][0]['node_id']")
+phone_ping "$B_IP" 2s >/dev/null 2>&1 && fail "onaylanmamış telefon mesh'e girdi"
+mesh_approve "$P_ID" approve
+phone_ping "$B_IP" 20s || fail "telefon -> B ping geçmedi"
+phone_ping "$A_IP" 10s || fail "telefon -> A (geçidin kendisi) ping geçmedi"
+kill "$A_PID"; wait "$A_PID" 2>/dev/null || true
+"$WORK/meshd" -config "$WORK/a.json" >>"$WORK/meshd-a.log" 2>&1 &
+A_PID=$!; PIDS+=("$A_PID")
+phone_ping "$B_IP" 20s || fail "geçit yeniden başlayınca telefon bağlanamadı"
+telefon | tee "$WORK/telefon-liste.txt" | grep -q "Ayşe iPhone .*hazır" || fail "telefon listesi: $(cat "$WORK/telefon-liste.txt")"
+mesh_approve "$P_ID" revoke
+sleep 1
+phone_ping "$B_IP" 2s >/dev/null 2>&1 && fail "onayı geri alınan telefon mesh'e girdi"
+mesh_approve "$P_ID" approve
+phone_ping "$B_IP" 20s >/dev/null || fail "yeniden onaylanan telefon bağlanamadı"
+telefon sil "ayşe iphone" -state "$WORK/state-a" || fail "telefon silinemedi"
+phone_ping "$B_IP" 2s >/dev/null 2>&1 && fail "silinen telefon mesh'e girdi"
+[ "$(phone_port_open)" = kapalı ] || fail "son telefon silinince $PHONE_PORT/udp açık kaldı"
+[ -z "$(ls -d "$WORK"/state-a/phones/*/ 2>/dev/null)" ] || fail "silinen telefonun klasörü duruyor"
+curl -fsS -X DELETE "$CP/api/v1/nodes/$P_ID" -H "$AUTHZ" >/dev/null || fail "telefon panelden silinemedi"
+echo "telefon: ekleme, onay, ping, yeniden başlatma, onayı geri alma, silme tamam"
 
 tun_possible() { [ "$(uname)" = Linux ] && [ -c /dev/net/tun ] && command -v ip >/dev/null && command -v ping >/dev/null && sudo -n true 2>/dev/null; }
 if [ "${E2E_TUN:-auto}" = 0 ]; then
