@@ -195,10 +195,13 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    - (14 Ara'da giderildi: Docker/WSL/Hyper-V sanal bağdaştırıcılarının adresleri artık aday
      olarak ilan edilmiyor, meshd `exclude_interfaces`; `UZEK_DERP_URL` STUN portunu ezmiyor,
      STUN adresi `UZEK_DERP_STUN` ile ayrıca verilebiliyor.)
-   - Hotspot düzeninde her fazda (DERP dahil) ~%24 düzenli ping kaybı görüldü; yoldan
-     bağımsız, büyük olasılıkla yerel Wi-Fi/hotspot kaynaklı, doğrulanmadı.
-   - Ağ değişiminde (ev Wi-Fi'ı → hotspot) kesinti ~6 sn; hedef 500 ms.
-   - Mesh üzerinden hız (bant genişliği) ölçülmedi.
+   - (26 Ara'da açıklandı: hotspot'taki ~%24 ping kaybı mesh'in ya da hotspot'un değil, ölçümün
+     hatasıydı; [ayrıntı](#saha-testi-sonuçları-12-aralık-2026).)
+   - Ağ değişiminde (ev Wi-Fi'ı → hotspot) sahada kesinti ~6 sn idi. 26 Ara'da DERP bağlantısı ağ
+     değişince hemen yenilenir oldu; laboratuvarda (karşı taraf güvenlik duvarı arkasında) kesinti
+     40 sn'den 1 sn'nin altına indi. Sahada yeniden ölçülecek; hedef 500 ms.
+   - Hız ölçümü eklendi (`meshctl hiz`), Windows'un 64 KB'lik UDP tamponu büyütüldü (500 Mbit/s,
+     50 ms'lik benzetimde TCP 205'ten 435 Mbit/s'ye çıktı). Gerçek PC'lerde ölçülmedi.
    - Ajan yönetici olarak (servis ya da yükseltilmiş) çalışmıyorsa mesh kapalı kalır.
      Windows'ta mesh bağdaştırıcısına gelen bağlantılar varsayılan olarak yalnız ping'e
      açık (`Agent:Mesh:WindowsFirewall`). Mesh, control plane'de kayıt anahtarı
@@ -240,8 +243,8 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 4. **Güvenlik temizliği:** `apps/deploy-single` anahtarı PR #36 ile depodan çıktı; o anahtarı
    kullanan ajan varsa yenile, isteğe bağlı olarak git geçmişini temizle.
 5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18); yeni düğüme yönetici onayı ve "boş
-   ACL = reddet" ve tek kullanımlık kayıt anahtarı eklendi. Sıradakiler: mesh üzerinden hız
-   ölçümü ve hotspot'taki ping kaybının sebebi, ağ değişimindeki ~6 sn kesintiyi kısaltmak.
+   ACL = reddet" ve tek kullanımlık kayıt anahtarı eklendi. Sıradakiler: hızı ve
+   ağ değişimindeki kesintiyi iki gerçek PC'de yeniden ölçmek, telefon ve tablet desteği.
 6. **Kayıt anahtarı** (ADR-006): tek kullanımlık anahtar ve engelleme sürümünü canlı sunucuya
    kurmak (önce veritabanı yedeği), birkaç gün sonra ortak anahtarı kapatmak. Mesh durumunu da
    SQLite'a taşımak isteğe bağlı.
@@ -365,7 +368,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 - ⬜ 3 platformda (Win/Linux/macOS) agent çalışıyor
 - 🟡 P2P bağlantı: aynı LAN, aynı NAT (hairpin) ve farklı NAT (ev ↔ hotspot) denemelerinin hepsinde doğrudan yol kuruldu; tek deneme, oran ölçülmedi
 - ✅ DERP fallback < 2 sn geçiş (gerçek ağda 1,4-1,6 sn; geri dönüş 1,0 sn)
-- ⬜ Reconnection < 500ms after network change (ev Wi-Fi'ından hotspot'a geçişte ~6 sn kesinti)
+- ⬜ Reconnection < 500ms after network change (sahada ev Wi-Fi'ından hotspot'a geçişte ~6 sn; 26 Ara düzeltmesiyle laboratuvarda 1 sn'nin altında, sahada yeniden ölçülmedi)
 
 #### Saha testi sonuçları (12 Aralık 2026)
 
@@ -379,10 +382,13 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | Aynı ev LAN'ı | doğrudan, yerel IPv6, ~5,6 ms, %0 kayıp | dış IPv4 üzerinden (hairpin) 1,4 sn'de, ~8 ms | 1,4 sn'de geçti, en uzun kesinti ~1 sn | 1,0 sn |
 | Ev LAN'ı ↔ telefon hotspot'u (farklı NAT) | doğrudan, iki dış IPv4 arası NAT delme, ~115 ms | — | 1,6 sn'de geçti | 1,0 sn |
 
-- Hotspot düzeninde her fazda (DERP dahil) ~%24 düzenli ping kaybı vardı; yoldan bağımsız
-  olduğu için büyük olasılıkla yerel Wi-Fi/hotspot kaynaklı, doğrulanmadı.
+- Hotspot düzeninde her fazda (DERP dahil) ~%24 düzenli ping kaybı ölçüldü, ama kayıp gerçek
+  değildi (26 Ara'da ham veriden bulundu): Windows'un ping'i 1 sn'nin altındaki zaman aşımını
+  500 ms'lik tiklerle sayıyor, yanıt süresi bir tike denk gelen ping erkenden "zaman aşımı"
+  oluyor. 1011 ping'den yanıtı bir tikten sonraya kalan 218'inin hiçbiri başarılı değil, öteki
+  793'ün 766'sı başarılı.
 - Ev Wi-Fi'ından hotspot'a geçişte toplam kesinti ~6 sn (IP değişiminden 2,4 sn sonra ilk yanıt).
-- Hız (bant genişliği) testi yapılmadı. Simetrik NAT, iki ucu da operatör NAT'ı (CGNAT)
+- Hız (bant genişliği) testi yapılmadı (araç 26 Ara'da eklendi: `meshctl hiz`). Simetrik NAT, iki ucu da operatör NAT'ı (CGNAT)
   arkasında olan düzen ve kurumsal güvenlik duvarı denenmedi.
 - Testte bulunup düzeltilenler (PR #18): Tailscale'in IPv6 aralığı (`fd7a:115c:a1e0::/48`)
   aday adres olarak ilan ediliyor, mesh yolu Tailscale tüneline biniyordu; Teredo/vEthernet

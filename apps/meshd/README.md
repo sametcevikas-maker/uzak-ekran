@@ -16,8 +16,9 @@ devam eder. Tasarım ve gerekçeler: [ADR-004](../../docs/adr/004-mesh-vpn-wireg
 | `ostun` | Sistem TUN aygıtı (Windows Wintun, Linux tun, macOS utun), adres ve rota ayarı |
 | `filter` | Control plane ACL'ini alıcı düğümde uygulayan durum takipli paket filtresi |
 | `internal/config` | JSON yapılandırma ve anahtar dosyaları |
-| `cmd/meshd` | Komut satırı ve yerel durum API'si (`/status`, `/metrics`, `/ping`) |
-| `cmd/meshctl` | Durum aracı: `status`, `ping`, `metrics`, `version` |
+| `speedtest` | İki düğüm arasında tünel üzerinden UDP hız ölçümü (mesh adresinde 41113/udp) |
+| `cmd/meshd` | Komut satırı ve yerel durum API'si (`/status`, `/metrics`, `/ping`, `/speed`) |
+| `cmd/meshctl` | Durum aracı: `status`, `ping`, `hiz`, `metrics`, `version` |
 
 Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içinde
 `replace uzek.local/derp => ../derp`).
@@ -30,7 +31,8 @@ Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içind
 - deb/rpm paketi ve macOS launchd servisi yok; Linux için tar.gz + systemd servisi var.
 - Varsayılan ACL (`*→*`) onaylı düğümlerin hepsini birbirine açar; daraltmak için
   `policy` kullanın. Boş kural listesi hiçbir şeye izin vermez.
-- Ağ değişiminde (ör. Wi-Fi'dan hotspot'a) kesinti saha testinde ~6 sn sürdü.
+- Ağ değişiminde (ör. Wi-Fi'dan hotspot'a) kesinti 12 Aralık saha testinde ~6 sn sürdü; sonradan
+  eklenen hızlı DERP yenilemesi yalnız laboratuvarda ölçüldü (1 sn'nin altında).
 
 İki gerçek PC ile saha testi betikleri ve ölçüm yöntemi: [scripts/saha/BENIOKU.md](scripts/saha/BENIOKU.md).
 
@@ -105,6 +107,7 @@ Host adlarına yanıt verir; kimlik doğrulaması yoktur, bu yüzden loopback d�
 | `GET /status` | Motor, eşler, DERP ve control plane durumu (JSON) |
 | `GET /metrics` | Aynısı Prometheus metin biçiminde |
 | `GET /ping?ip=` | userspace kipinde tünel üzerinden ICMP; TUN kipinde 503 (sistem ping'ini kullanın) |
+| `POST /speed?ip=` | O eşle hız ölçümü (~15 sn, JSON); `X-Uzak-Mesh` başlığı ister, böylece bir web sayfası başlatamaz |
 
 ```text
 $ meshctl status
@@ -121,6 +124,21 @@ Control plane'e bağlı meshd aynı yol bilgisini 15 saniyede bir ve bir yol de�
 adres, gecikme, son el sıkışma, trafik ve DERP bağlantıları. Panel bunu
 `GET /api/v1/mesh/paths` üzerinden "Mesh Ağı" sayfasında gösterir. Rapor yalnız gösterim
 içindir; bu ucu bilmeyen eski bir control plane'e meshd 30 dakikada bir yeniden sorar.
+
+`meshctl hiz <mesh adresi>` o eşle iki yönde hızı ölçer:
+
+```text
+$ meshctl hiz 100.64.0.2
+Yol:       doğrudan 203.0.113.7:41641
+Gecikme:   51.5 ms (boşta)
+İndirme:   88.0 Mbit/s, kayıp %0.0, yük altında gecikme 51.8 ms
+Yükleme:   88.0 Mbit/s, kayıp %0.0, yük altında gecikme 51.7 ms
+```
+
+Hız kademe kademe iki katına çıkarılır, kayıp %3'ü geçince hattın hemen altında 2 sn ölçülür
+(üst sınır 1000 Mbit/s). Karşı meshd yalnız eşlerinden gelen isteğe, adresin sahibi olduğunu
+kanıtlayan (çerez) ve tek bir istemciye yanıt verir; ACL'de udp/41113 açık olmalı (varsayılan
+`*→*` yeter).
 
 `meshctl ping <ip>`, `meshctl metrics`, `meshctl status -json`. Adres `-addr` ya da
 `UZEK_MESHD_STATUS` ile değişir. Başlıca ölçümler: `uzakmesh_peers`,

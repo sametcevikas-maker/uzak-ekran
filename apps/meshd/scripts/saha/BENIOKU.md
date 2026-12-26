@@ -26,9 +26,14 @@ Betikler ASCII yazılmıştır (Windows PowerShell 5.1 BOM'suz dosyayı ANSI oku
 
 Her faz için ping sayısı, kayıp, RTT ve en uzun kesinti; meshd'nin gördüğü yol ve adres ile
 yolun faz başından kaç saniye sonra oturduğu `sonuc\olcum-*.txt`'ye yazılır; ham veri CSV'lerde.
-`-Hiz` her faz sonunda karşı PC'nin mesh adresine scp ile `-HizMB` (varsayılan 16) MB gönderir;
-karşı PC'de sshd gerekir, 22/TCP'yi yalnız mesh bağdaştırıcısında ve yalnız bu PC'nin mesh
-adresine açan kuralı (`UzakEkranMeshSaha-olcum-ssh`) betik kendisi ekler ve sonunda siler.
+`-Hiz` her faz sonunda `meshctl hiz` ile iki yönde hız ölçer (faz başına ~15 sn; `meshctl.exe`
+`<Root>\ajan`'dan ya da `-Meshctl` yolundan alınır, iki PC'deki meshd de bu komutu bilen sürüm olmalı).
+
+`-PingZamanAsimi` (varsayılan 2000 ms) 1000'in altına inemez: Windows'un ping'i
+(`IcmpSendEcho2`) zaman aşımını 500 ms'lik tiklerle sayar. 800 ms istenince bir sonraki tikte
+süresi dolar, yani yanıt süresi bir tike denk gelen ping "zaman aşımı" görünür: RTT 116 ms ise
+116/500 = %23 sahte kayıp. Ping'ler birbirini beklemeden gönderilir; CSV'deki `durum` ping'in
+Windows'taki sonucudur.
 
 ## Sıra
 
@@ -40,7 +45,7 @@ adresine açan kuralı (`UzakEkranMeshSaha-olcum-ssh`) betik kendisi ekler ve so
 # her PC, yönetici PowerShell
 .\ajan-calistir.ps1 -Root <klasör>
 # ölçümü yapan PC
-.\olcum.ps1 -Root <klasör> -SshHost <karşı PC'nin ssh adı> [-Hiz -SshHostKeyAlias <known_hosts adı>]
+.\olcum.ps1 -Root <klasör> -SshHost <karşı PC'nin ssh adı> [-Hiz]
 # bitiş: her PC'de <klasör>\dur.txt oluşturun, sunucu PC'de .\sunucu-durdur.ps1 -Root D:\mesh-saha
 ```
 
@@ -56,14 +61,16 @@ LAN'daki iki PC birbirini yerel adresten bulur.
 | Aynı ev LAN'ı | doğrudan, yerel IPv6, ~5,6 ms, %0 kayıp | LAN adresleri kapalı: dış IPv4 üzerinden (hairpin) 1,4 sn'de, ~8 ms | 1,4 sn'de DERP, en uzun kesinti ~1 sn | 1,0 sn'de doğrudan |
 | Ev LAN'ı ↔ telefon hotspot'u (farklı NAT) | doğrudan, iki dış IPv4 arası NAT delme, ~115 ms | - | 1,6 sn'de DERP | 1,0 sn'de doğrudan |
 
-- Hotspot düzeninde her fazda (DERP dahil) ~1 sn'de bir düzenli ~%24 ping kaybı vardı; yoldan
-  bağımsız olduğu için büyük olasılıkla yerel Wi-Fi/hotspot kaynaklı, doğrulanmadı.
+- Hotspot düzeninde her fazda (DERP dahil) ~1 sn'de bir düzenli ~%24 ping kaybı ölçüldü. Kayıp
+  gerçek değildi, yukarıdaki 500 ms tikinin sonucuydu: 1011 ping'den yanıtı bir tikten
+  sonraya kalan 218'inin hiçbiri başarılı değil, öteki 793'ün yalnız 27'si kayıp (çoğu yol değişimi
+  anında ya da pencerenin kenarında). LAN'da RTT ~6 ms olduğu için aynı hata görünmedi.
 - Ev Wi-Fi'ından hotspot'a geçişte toplam kesinti ~6 sn (IP değişiminden 2,4 sn sonra ilk yanıt).
 - Bulunup düzeltilenler: Tailscale'in IPv6 aralığı aday adres olarak ilan ediliyordu (yol
   Tailscale tüneline biniyordu); hiç ağ değiştirmeyen PC'de Teredo/vEthernet yüzünden sık
   "network interfaces changed" olayı bütün yolları sıfırlayıp 4 dakikada 9 yol değişimine yol
   açıyordu (artık çalışan yol korunuyor).
-- Açık: pakette ffmpeg yok (oturum kaydı hata veriyor); hız testi yapılmadı.
+- Hız testi yapılmadı.
 - Testten sonra giderilen (14 Ara): Docker köprüsünün adresi (172.x) STUN/aday olarak ilan
   ediliyordu (artık meshd `exclude_interfaces`); `UZEK_DERP_URL` STUN portunu 3478
   sabitliyordu (artık `UZEK_DERP_STUN`).

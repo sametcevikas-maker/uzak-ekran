@@ -91,7 +91,7 @@ Handshake:
 
 Sunucu: anahtar başına en yeni bağlantı kazanır; bağlantı başına gönderim kuyruğu en çok 512 çerçeve ve 1 MiB, dolunca düşürür (WireGuard kaybı tolere eder, head-of-line beklemesi yok); `PeerGone` istemci başına 20/s ile sınırlı (token bucket); aynı süreçte STUN yanıtlayıcı (Binding, XOR-MAPPED-ADDRESS, RFC 5769 test vektörü; 44 bayttan kısa istekler yanıtlanmaz, istemci isteği 48 bayta doldurulur, böylece yansıtma büyütmesi yok); Prometheus metrikleri. Sunucu anahtarı `private_key_file`'da kalıcıdır.
 
-İstemci (magicbind): DERP URL'si başına bir bağlantı; yeniden bağlanma backoff 100 ms → 10 s; keepalive Ping 20 s, Pong zaman aşımı 10 s; home dışındaki DERP 60 s boşta kalınca kapanır.
+İstemci (magicbind): DERP URL'si başına bir bağlantı; yeniden bağlanma backoff 100 ms → 10 s; keepalive Ping 20 s, Pong zaman aşımı 10 s; home dışındaki DERP 60 s boşta kalınca kapanır. Makinenin adresleri değişince bağlantının kurulduğu adres gitmişse bağlantı hemen yenilenir, duruyorsa 2 s içinde yanıt istenir (26 Ara: önceden ölü TCP bağlantısının fark edilmesi ~40 s sürüyordu ve NAT arkasındaki eşe bu sürede ulaşılamıyordu).
 
 ### Disco (yol keşfi)
 
@@ -101,7 +101,7 @@ Paket: `"UZDSC\x01"(6) | gönderen disco pub(32) | nonce(24) | box(tip(1) | sür
 |-----|-------|-------|-------|------|
 | 0x01 | Ping | txid(12) \| gönderen node key(32) \| gönderme zamanı (Unix ms, 8) | UDP veya DERP | Aday adresi yoklar. Node key, disco anahtarının beklenen eşe ait olduğunu doğrular. Saati 60 s'den uzak ya da txid'si daha önce görülmüş Ping düşürülür (tekrar oynatma); eş başına 20 Ping/s. |
 | 0x02 | Pong | txid(12) \| ip(16) \| port(2) | Ping'in geldiği yol | Yolun iki yönde çalıştığını kanıtlar. Yalnız Ping'in gönderildiği adresten gelirse kabul edilir. İçindeki gözlenen adres bilgi amaçlıdır, aday olarak kullanılmaz. |
-| 0x03 | CallMeMaybe | n × (ip(16) \| port(2)), n ≤ 32 | **yalnız DERP** | Karşı tarafı aynı anda ping atmaya çağırır; iki NAT da eşlemesini açar. Eş başına saniyede en çok bir tane işlenir. |
+| 0x03 | CallMeMaybe | n × (ip(16) \| port(2)), n ≤ 32 | **yalnız DERP** | Karşı tarafı aynı anda ping atmaya çağırır; iki NAT da eşlemesini açar. Eş başına saniyede bir tane işlenir, en çok 4'lük patlamayla (ağ değişiminde önce yeni yerel adres, sonra STUN'un bulduğu dış adres gelir). |
 
 ### Yol seçimi
 
@@ -119,7 +119,7 @@ Aday adresler: yerel arayüz adresleri + STUN reflexive adres. (Pong'daki "seni 
 
 - **DERP** durumunda: her 3 s'de tüm adaylara Ping + DERP üzerinden CallMeMaybe. Trafik bu sırada DERP'ten akar.
 - **Doğrudan** durumunda: aktif yola her 500 ms heartbeat Ping. Son Pong 1,5 s'den eskiyse paketler hemen DERP'e döner.
-- **Arayüz değişimi**: doğrudan yollar bırakılır, STUN yenilenir, keşif yeniden başlar. STUN ayrıca 20 s'de bir yenilenir.
+- **Arayüz değişimi** (250 ms'de bir bakılır): bütün adaylar yeniden yoklanır, STUN ve DERP bağlantıları yenilenir. Çalışan doğrudan yol korunur; yanıt vermezse 1,5 s'de bırakılır. STUN ayrıca 20 s'de bir yenilenir; sunucu adı arka planda çözülür, o sırada son bilinen adresi kullanılır.
 - **Aktiflik**: eş son 45 s içinde trafik gördüyse aktiftir; değilse heartbeat ve keşif durur (boşta trafik üretilmez).
 - **WireGuard bekçisi**: Ping'leri geçiren ama WireGuard'ı düşüren bir doğrudan yol (bozuk ara cihaz, ya da keşfi aktarıp veriyi düşüren biri) Pong'larla "güvenilir" görünmeye devam eder. Bu yüzden magicbind, doğrudan yoldan gönderdiği her WireGuard el sıkışma mesajının oturum numarasını (index) kaydeder; o oturum için eşten (hangi yoldan olursa olsun) bir veri paketi gelirse oturum onaylanır. Doğrudan yoldan giden bir el sıkışma onaylanmadan yenisi gerekirse yol 30 s yasaklanır ve trafik DERP'e geçer. WireGuard sessizliği 15 s'de fark edip 5 s'de bir yeniden denediği için bu durumda kesinti ~20-30 s sürer (testte 31 s).
 
