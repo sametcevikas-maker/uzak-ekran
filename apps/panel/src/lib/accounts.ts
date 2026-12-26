@@ -7,6 +7,9 @@ const API_BASE = '/api/control-plane';
 export interface Account {
   id: string;
   email: string;
+  /** The same as the email for an account without a name. */
+  name?: string;
+  /** 'admin', 'member' or 'meeting': joins meetings and nothing else. */
   role: string;
   /** Defined on the server (.env or config); cannot be deleted here. */
   builtin: boolean;
@@ -29,6 +32,7 @@ export class AccountsApiError extends Error {
 const MESSAGES: Record<string, string> = {
   email_taken: 'Bu e-posta ile zaten bir hesap var.',
   invalid_email: 'E-posta adresi geçerli değil.',
+  bad_name: 'Ad en çok 60 karakter olabilir.',
   bad_password: 'Şifre en az 8 karakter olmalı (en çok 72).',
   too_many: 'Daha fazla hesap eklenemez; önce birini silin.',
   account_not_found: 'Hesap bulunamadı (silinmiş olabilir).',
@@ -72,11 +76,20 @@ export async function fetchAccounts(): Promise<Accounts> {
   return { users: body?.users ?? [], canManage: !!body?.can_manage, available: !!body?.available };
 }
 
-export async function addAccount(email: string, password: string): Promise<void> {
+export interface NewAccount {
+  email: string;
+  password: string;
+  /** What others see in meetings. */
+  name?: string;
+  /** May join meetings, and see no computer. */
+  meetingsOnly?: boolean;
+}
+
+export async function addAccount({ email, password, name, meetingsOnly }: NewAccount): Promise<void> {
   await request('/auth/users', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, ...(name ? { name } : {}), ...(meetingsOnly ? { role: 'meeting' } : {}) }),
   });
 }
 

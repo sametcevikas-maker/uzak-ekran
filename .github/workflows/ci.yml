@@ -456,13 +456,15 @@ jobs:
             echo "UZEK_ADMIN_PASSWORD=$(openssl rand -hex 16)"
             echo "UZEK_JWT_SECRET=$(openssl rand -hex 32)"
             echo "UZEK_ENROLLMENT_KEY=$(openssl rand -hex 16)"
+            echo "COMPOSE_PROFILES=toplanti"
+            echo "UZEK_LIVEKIT_SECRET=$(openssl rand -hex 32)"
           } > .env
 
       - name: Build images (control-plane, derp, panel)
         run: docker compose build control-plane derp panel
 
       - name: Start services
-        run: docker compose up -d --wait --wait-timeout 240 control-plane derp panel
+        run: docker compose up -d --wait --wait-timeout 240 control-plane derp panel livekit
 
       - name: End-to-end smoke test
         run: |
@@ -471,7 +473,7 @@ jobs:
 
       - name: Service logs
         if: always()
-        run: docker compose logs --no-color --tail 80 control-plane derp panel
+        run: docker compose logs --no-color --tail 80 control-plane derp panel livekit
 
       - name: Tear down
         if: always()

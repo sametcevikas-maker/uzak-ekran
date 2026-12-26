@@ -271,6 +271,12 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] Device Posture / Audit Log (yalnızca modeller)
 - [x] Özel mod: karşı ekran kilitliyken yalnız panelden görülen Windows oturumu, giriş ekranındaki bilgisayara da bağlanır; Windows Uzak Masaüstü + guacd ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md), 23 Ara; gerçek Windows'ta çalıştı, Windows Home'da yok)
 
+### 🟡 Faz 5b: Toplantılar (plana 26 Ara 2026'da eklendi)
+- [x] Panelde görüntülü ve sesli toplantı, ekran paylaşımı, yazışma, el kaldırma, planlama; LiveKit ile ([ADR-010](docs/adr/010-toplanti.md), 26 Ara; gerçek kamera ve mikrofonla denenmedi)
+- [x] Bilgisayarları görmeyen "yalnız toplantı" hesabı
+- [ ] Toplantıda paylaşılan bilgisayarın kontrolünü alma, toplantı kaydı
+- [ ] Kalıcı sohbet, kişiler, birebir arama, takvim
+
 ### 🟡 Faz 6: Otomatik Güncelleme (plan: Hafta 23-25)
 - [ ] Code Signing Infrastructure (cosign/sigstore)
 - [ ] Delta Updates (bsdiff/zstd)

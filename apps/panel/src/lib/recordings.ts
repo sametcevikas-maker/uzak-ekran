@@ -1,5 +1,6 @@
 import type { Computer } from '@/types';
 import { getValidAccessToken } from '@/lib/auth';
+import { controlPlaneUrl } from '@/lib/controlPlane';
 
 // Same rewrite as lib/auth.ts: /api/control-plane/* -> <control plane>/api/v1/*
 const API_BASE = '/api/control-plane';
@@ -131,6 +132,5 @@ export function recordingFileName(recording: Recording, computerName: string): s
  */
 export async function recordingUrl(nodeId: string, recording: Recording, computerName: string): Promise<string> {
   const { link } = await request<{ link: string }>('POST', `${path(nodeId, recording.id)}/link`);
-  const server = (process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:8080').replace(/\/+$/, '');
-  return `${server}/api/v1/recordings/play/${link}/${encodeURIComponent(recordingFileName(recording, computerName))}`;
+  return `${controlPlaneUrl()}/api/v1/recordings/play/${link}/${encodeURIComponent(recordingFileName(recording, computerName))}`;
 }

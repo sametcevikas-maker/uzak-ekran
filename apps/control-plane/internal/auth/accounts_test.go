@@ -205,10 +205,71 @@ func TestUnreadableSavedAccountsAreNotOverwritten(t *testing.T) {
 	if _, err := users.Load(settings, log); err == nil {
 		t.Fatal("expected an error")
 	}
-	if _, err := users.Add("a@example.com", newPass, "admin@test.local"); !errors.Is(err, ErrNoStorage) {
+	if _, err := users.Add(NewAccount{Email: "a@example.com", Password: newPass}); !errors.Is(err, ErrNoStorage) {
 		t.Fatalf("add: %v", err)
 	}
 	if settings.values[accountsKey] != "not json" {
 		t.Fatal("the saved value must stay")
+	}
+}
+
+func TestGuestAccountsReachOnlyWhatNamesThem(t *testing.T) {
+	settings := &memSettings{values: map[string]string{}}
+	a := newAccountsAPI(t, settings)
+	guard := func(kinds ...string) gin.HandlersChain {
+		return gin.HandlersChain{a.m.GinMiddleware(), RequireKind(kinds...), func(c *gin.Context) { c.Status(http.StatusNoContent) }}
+	}
+	a.router.GET("/api/v1/computers", guard(KindUser)...)
+	a.router.GET("/api/v1/meetings", guard(KindUser, KindMeeting)...)
+	_, admin, _ := a.login("admin@test.local", adminPass)
+
+	status, body := a.call(http.MethodPost, "/auth/users", admin, `{"email":"guest@example.com","password":"`+newPass+`","name":" Ali  Veli ","role":"meeting"}`)
+	if added, _ := body["user"].(map[string]any); status != http.StatusCreated || added["role"] != RoleMeeting || added["name"] != "Ali Veli" {
+		t.Fatalf("add: %d %v", status, body)
+	}
+	for _, bad := range []string{`"role":"admin"`, `"name":"` + strings.Repeat("a", maxNameLength+1) + `"`} {
+		if status, body = a.call(http.MethodPost, "/auth/users", admin, `{"email":"b@example.com","password":"`+newPass+`",`+bad+`}`); status != http.StatusBadRequest {
+			t.Errorf("%s: %d %v", bad, status, body)
+		}
+	}
+	// A control plane from before meetings reads the other row, and must not find a member there.
+	if strings.Contains(settings.values[accountsKey], "guest@example.com") {
+		t.Fatal("the guest is saved among the members")
+	}
+
+	a = newAccountsAPI(t, settings) // restart
+	a.router.GET("/api/v1/computers", guard(KindUser)...)
+	a.router.GET("/api/v1/meetings", guard(KindUser, KindMeeting)...)
+	status, access, refresh := a.login("guest@example.com", newPass)
+	if status != http.StatusOK {
+		t.Fatalf("login after a restart: %d", status)
+	}
+	if _, body = a.call(http.MethodPost, "/auth/refresh", "", `{"refresh_token":"`+refresh+`"}`); body["access_token"] == nil {
+		t.Fatalf("refresh: %v", body)
+	}
+	renewed := body["access_token"].(string)
+	for path, want := range map[string]int{
+		"/meetings": http.StatusNoContent, "/auth/me": http.StatusOK,
+		"/computers": http.StatusForbidden, "/auth/users": http.StatusForbidden,
+	} {
+		for name, token := range map[string]string{"first": access, "renewed": renewed} {
+			if status, _ = a.call(http.MethodGet, path, token, ""); status != want {
+				t.Errorf("%s with the %s token: %d, want %d", path, name, status, want)
+			}
+		}
+	}
+
+	_, admin, _ = a.login("admin@test.local", adminPass)
+	id := ""
+	for _, u := range a.users.List() {
+		if u.Role == RoleMeeting {
+			id = u.ID
+		}
+	}
+	if status, _ = a.call(http.MethodDelete, "/auth/users/"+id, admin, ""); status != http.StatusOK || strings.Contains(settings.values[guestsKey], "guest@") {
+		t.Fatalf("delete: %d %s", status, settings.values[guestsKey])
+	}
+	if status, _ = a.call(http.MethodGet, "/meetings", access, ""); status != http.StatusUnauthorized {
+		t.Fatalf("access token of a deleted guest: %d", status)
 	}
 }

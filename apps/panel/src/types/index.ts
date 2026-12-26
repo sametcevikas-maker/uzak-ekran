@@ -131,6 +131,8 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  /** 'admin', 'member' or 'meeting' (meetings only); missing in sessions saved by older panels. */
+  role?: string;
   twoFactorEnabled: boolean;
   createdAt: string;
 }

@@ -1,12 +1,15 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { COMPACT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { login, AuthError } from '@/lib/auth';
-import { useAppStore } from '@/store';
+import { mayUseComputers, useAppStore } from '@/store';
 import { useSocket } from '@/components/SocketProvider';
 import { useComputerList } from '@/hooks/useComputerList';
 import { useMeshAccess } from '@/hooks/useMeshAccess';
+import { useMeetingList } from '@/hooks/useMeetingList';
+import { useMeetingLink } from '@/hooks/useMeetingLink';
 import { Sidebar } from '@/components/Sidebar';
 import { ComputerGrid } from '@/components/ComputerGrid';
 import { ConnectionModal } from '@/components/ConnectionModal';
@@ -21,11 +24,15 @@ import { SynergyView } from '@/components/SynergyView';
 import { MeshAccessPanel } from '@/components/MeshAccessPanel';
 import { MeshView } from '@/components/MeshView';
 import { EnrollmentPanel } from '@/components/EnrollmentPanel';
+import { MeetingsPanel } from '@/components/meeting/MeetingsPanel';
 import { Loader2, LogOut } from 'lucide-react';
+
+// Only for whoever opens a meeting: it brings LiveKit's client along.
+const Meeting = dynamic(() => import('@/components/meeting/Meeting'), { ssr: false });
 
 export default function Dashboard() {
   const {
-    activeView,
+    activeView: chosenView,
     setActiveView,
     sidebarOpen,
     setSidebarOpen,
@@ -33,11 +40,18 @@ export default function Dashboard() {
     logout,
     selectedComputerId,
     setSelectedComputerId,
+    meetingId,
+    setMeetingId,
   } = useAppStore();
+  // An account for meetings only has nothing else to see.
+  const computersAllowed = useAppStore(mayUseComputers);
+  const activeView = computersAllowed ? chosenView : 'meetings';
   // SocketProvider opens (and keeps) the control plane socket while signed in.
   const { connected: socketConnected } = useSocket();
   useComputerList();
   useMeshAccess();
+  useMeetingList();
+  useMeetingLink();
   // On a phone the sidebar is a drawer over the page, closed until asked for.
   const compact = useMediaQuery(COMPACT_QUERY);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -70,14 +84,16 @@ export default function Dashboard() {
 
           <div className="flex shrink-0 items-center gap-3 compact:gap-2">
             {/* Connection Status */}
-            <div className="flex items-center gap-2 text-sm">
-              <span
-                className={`status-dot ${socketConnected ? 'status-connected' : 'status-disconnected'}`}
-              />
-              <span className="text-muted-foreground">
-                {socketConnected ? 'Bağlı' : 'Bağlantı kesildi'}
-              </span>
-            </div>
+            {computersAllowed && (
+              <div className="flex items-center gap-2 text-sm">
+                <span
+                  className={`status-dot ${socketConnected ? 'status-connected' : 'status-disconnected'}`}
+                />
+                <span className="text-muted-foreground">
+                  {socketConnected ? 'Bağlı' : 'Bağlantı kesildi'}
+                </span>
+              </div>
+            )}
 
             {/* User Menu */}
             <div className="flex items-center gap-2 pl-4 compact:pl-2 border-l border-border">
@@ -86,7 +102,11 @@ export default function Dashboard() {
               </div>
               <span className="text-sm hidden sm:block">{auth.user?.name}</span>
               <button
-                onClick={logout}
+                onClick={() => {
+                  // A session that ran out keeps the meeting: signing in goes back to it.
+                  setMeetingId(null);
+                  logout();
+                }}
                 className="p-2 rounded-lg hover:bg-accent transition-colors"
                 aria-label="Çıkış yap"
                 title="Çıkış yap"
@@ -100,6 +120,7 @@ export default function Dashboard() {
         {/* Content Area */}
         <main className="flex-1 overflow-auto p-4">
           {activeView === 'computers' && <ComputerGrid />}
+          {activeView === 'meetings' && <MeetingsPanel />}
           {activeView === 'settings' && <SettingsPanel />}
           {activeView === 'transfers' && <FileTransferPanel />}
           {activeView === 'clipboard' && <ClipboardPanel />}
@@ -120,6 +141,8 @@ export default function Dashboard() {
       <ConnectionModal />
       <PrivateDesktop />
       <InviteModal />
+      {/* After the others: a meeting stays on top of a remote computer. */}
+      {meetingId && <Meeting key={meetingId} id={meetingId} />}
     </div>
   );
 }

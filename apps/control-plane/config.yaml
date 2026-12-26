@@ -134,6 +134,19 @@ desktop:
   # guacd's name for the user's keyboard (or UZEK_DESKTOP_KEYBOARD).
   keyboard_layout: "tr-tr-qwerty"
 
+# The panel's meetings (docs/adr/010). They need storage.path too.
+meetings:
+  # Where the control plane reaches LiveKit, the media server; empty turns
+  # meetings off (or UZEK_LIVEKIT_URL). Nothing else needs to reach that port:
+  # browsers get there through the control plane.
+  livekit_url: ""
+  # The pair LiveKit is started with. Prefer UZEK_LIVEKIT_SECRET (32 characters or more).
+  key: "uzek"
+  secret: ""
+  # The panel's https address (or UZEK_PUBLIC_PANEL_URL): invitations use it,
+  # since browsers open cameras and microphones over https only.
+  secure_url: ""
+
 telemetry:
   enabled: true
   service_name: "uzek-control-plane"

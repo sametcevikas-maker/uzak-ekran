@@ -1,11 +1,12 @@
 'use client';
 
-import { useAppStore } from '@/store';
+import { mayUseComputers, useAppStore } from '@/store';
 import { pendingMeshNodes } from '@/lib/meshAccess';
-import { LayoutDashboard, Settings, Download, Clipboard, Camera, Film, Monitor, Network, KeyRound, ChevronLeft, ChevronRight } from 'lucide-react';
+import { LayoutDashboard, Settings, Download, Clipboard, Camera, Film, Monitor, Network, KeyRound, Video, ChevronLeft, ChevronRight } from 'lucide-react';
 
 const NAV_ITEMS = [
   { id: 'computers', label: 'Bilgisayarlar', icon: LayoutDashboard },
+  { id: 'meetings', label: 'Toplantılar', icon: Video },
   { id: 'transfers', label: 'Dosya Transferleri', icon: Download },
   { id: 'clipboard', label: 'Ortak Pano', icon: Clipboard },
   { id: 'synergy', label: 'Çoklu Ekran', icon: Monitor },
@@ -22,10 +23,14 @@ interface SidebarProps {
 }
 
 export function Sidebar({ drawer }: SidebarProps) {
-  const { sidebarOpen: columnOpen, setSidebarOpen, activeView, setActiveView } = useAppStore();
+  const { sidebarOpen: columnOpen, setSidebarOpen, activeView: chosenView, setActiveView } = useAppStore();
+  const computersAllowed = useAppStore(mayUseComputers);
+  const items = computersAllowed ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.id === 'meetings');
+  const activeView = computersAllowed ? chosenView : 'meetings';
   const sidebarOpen = drawer ? true : columnOpen;
   // Nodes waiting for approval, shown as a badge on "Mesh Ağı".
   const meshPending = pendingMeshNodes(useAppStore((s) => s.meshAccess)).length;
+  const meetingsLive = useAppStore((s) => s.meetingList?.meetings.filter((m) => m.people > 0 && !m.endedAt).length ?? 0);
 
   return (
     <>
@@ -59,10 +64,10 @@ export function Sidebar({ drawer }: SidebarProps) {
 
         {/* Navigation */}
         <nav className="flex-1 px-2 py-4 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
+          {items.map((item) => {
             const Icon = item.icon;
             const isActive = activeView === item.id;
-            const badge = item.id === 'mesh' ? meshPending : 0;
+            const badge = item.id === 'mesh' ? meshPending : item.id === 'meetings' ? meetingsLive : 0;
             return (
               <button
                 key={item.id}
@@ -87,7 +92,7 @@ export function Sidebar({ drawer }: SidebarProps) {
                 {badge > 0 && sidebarOpen && (
                   <span
                     className="ml-auto min-w-[1.25rem] px-1.5 rounded-full bg-red-500 text-white text-xs font-semibold text-center"
-                    title={`${badge} bilgisayar onay bekliyor`}
+                    title={item.id === 'mesh' ? `${badge} bilgisayar onay bekliyor` : `${badge} toplantı sürüyor`}
                   >
                     {badge}
                   </span>

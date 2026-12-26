@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useAppStore } from '@/store';
+import { mayUseComputers, useAppStore } from '@/store';
 import { loadMeshAccess } from '@/lib/meshAccess';
 
 const POLL_MS = 15_000;
@@ -11,12 +11,12 @@ const POLL_MS = 15_000;
  * while signed in, so the sidebar can show how many wait.
  */
 export function useMeshAccess() {
-  const authenticated = useAppStore((s) => s.auth.authenticated);
+  const allowed = useAppStore(mayUseComputers);
 
   useEffect(() => {
-    if (!authenticated) return;
+    if (!allowed) return;
     loadMeshAccess();
     const timer = setInterval(loadMeshAccess, POLL_MS);
     return () => clearInterval(timer);
-  }, [authenticated]);
+  }, [allowed]);
 }

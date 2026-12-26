@@ -3,11 +3,12 @@
 import { useCallback } from 'react';
 import { useWebRTC } from '@/components/WebRTCProvider';
 import { getValidAccessToken } from '@/lib/auth';
+import { controlPlaneSocketUrl } from '@/lib/controlPlane';
 import { useAppStore } from '@/store';
 import type { Computer } from '@/types';
 
 /** Where the normal mode's signaling runs. */
-export const signalingUrl = () => process.env.NEXT_PUBLIC_SOCKET_URL?.replace('http', 'ws') || 'ws://localhost:8080';
+export const signalingUrl = controlPlaneSocketUrl;
 
 /** Starts a session in the normal mode. False, with a notification, when that was not possible. */
 export function useConnectComputer() {

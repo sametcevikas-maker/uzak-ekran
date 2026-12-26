@@ -20,6 +20,7 @@ type Config struct {
 	Mesh      MeshConfig      `yaml:"mesh"`
 	Storage   StorageConfig   `yaml:"storage"`
 	Desktop   DesktopConfig   `yaml:"desktop"`
+	Meetings  MeetingsConfig  `yaml:"meetings"`
 	Telemetry TelemetryConfig `yaml:"telemetry"`
 }
 
@@ -46,6 +47,35 @@ type DesktopConfig struct {
 	// names it: tr-tr-qwerty (default), en-us-qwerty, ... Overridden by
 	// UZEK_DESKTOP_KEYBOARD.
 	KeyboardLayout string `yaml:"keyboard_layout"`
+}
+
+// MeetingsConfig configures meetings (ADR-010). They need storage.path too.
+type MeetingsConfig struct {
+	// LiveKitURL is where the control plane reaches LiveKit, the media server
+	// (http://livekit:7880). Overridden by UZEK_LIVEKIT_URL. Meetings are off
+	// while this or Secret is empty.
+	LiveKitURL string `yaml:"livekit_url"`
+	// Key and Secret are the pair LiveKit is started with. Overridden by
+	// UZEK_LIVEKIT_KEY (default "uzek") and UZEK_LIVEKIT_SECRET.
+	Key    string `yaml:"key"`
+	Secret string `yaml:"secret"`
+	// SecureURL is the panel's https address, shown to people who opened the
+	// panel over http: browsers give a page a camera and a microphone only
+	// over https. Overridden by UZEK_PUBLIC_PANEL_URL. Optional.
+	SecureURL string `yaml:"secure_url"`
+}
+
+// Enabled reports whether a media server is configured.
+func (m MeetingsConfig) Enabled() bool { return m.LiveKitURL != "" && m.Secret != "" }
+
+func (m MeetingsConfig) check() error {
+	if m.SecureURL == "" {
+		return nil
+	}
+	if u, err := url.Parse(m.SecureURL); err != nil || u.Scheme != "https" || u.Host == "" {
+		return fmt.Errorf("meetings.secure_url / UZEK_PUBLIC_PANEL_URL: %q is not an https address", m.SecureURL)
+	}
+	return nil
 }
 
 type ServerConfig struct {
@@ -304,6 +334,22 @@ func (c *Config) applyEnv() error {
 		c.Desktop.KeyboardLayout = v
 	}
 	if err := c.Desktop.check(); err != nil {
+		return err
+	}
+	for name, field := range map[string]*string{
+		"UZEK_LIVEKIT_URL":      &c.Meetings.LiveKitURL,
+		"UZEK_LIVEKIT_KEY":      &c.Meetings.Key,
+		"UZEK_LIVEKIT_SECRET":   &c.Meetings.Secret,
+		"UZEK_PUBLIC_PANEL_URL": &c.Meetings.SecureURL,
+	} {
+		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+			*field = v
+		}
+	}
+	if c.Meetings.Key == "" {
+		c.Meetings.Key = "uzek"
+	}
+	if err := c.Meetings.check(); err != nil {
 		return err
 	}
 	if v := os.Getenv("UZEK_MESH_AUTO_APPROVE"); v != "" {

@@ -2,8 +2,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { useAppStore } from '@/store';
+import { mayUseComputers, useAppStore } from '@/store';
 import { closeSocket } from '@/lib/signaling';
+import { controlPlaneUrl } from '@/lib/controlPlane';
 import type { Computer } from '@/types';
 
 interface SocketContextValue {
@@ -18,10 +19,6 @@ interface SocketContextValue {
 
 const SocketContext = createContext<SocketContextValue | null>(null);
 
-export function socketServerUrl() {
-  return process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:8080';
-}
-
 /**
  * Keeps one Socket.IO connection to the control plane while signed in.
  *
@@ -35,7 +32,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const urlRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(null);
   const [connected, setConnected] = useState(false);
-  const authenticated = useAppStore((s) => s.auth.authenticated);
+  const allowed = useAppStore(mayUseComputers);
   const token = useAppStore((s) => s.auth.token);
 
   const disconnect = useCallback(() => {
@@ -143,12 +140,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
   // Connect while signed in; a refreshed token reuses the open socket.
   useEffect(() => {
-    if (authenticated && token) {
-      connect(socketServerUrl(), token);
+    if (allowed && token) {
+      connect(controlPlaneUrl(), token);
     } else {
       disconnect();
     }
-  }, [authenticated, token, connect, disconnect]);
+  }, [allowed, token, connect, disconnect]);
 
   // Close the socket when the provider goes away.
   useEffect(() => disconnect, [disconnect]);

@@ -2,6 +2,7 @@
 // The computer's own screen shows its sign-in screen meanwhile.
 
 import { getValidAccessToken } from '@/lib/auth';
+import { controlPlaneUrl } from '@/lib/controlPlane';
 
 // Same rewrite as lib/auth.ts: /api/control-plane/* -> <control plane>/api/v1/*
 const API_BASE = '/api/control-plane';
@@ -103,7 +104,7 @@ export function targetProblem(target: PrivateTarget): string | null {
 }
 
 /** The tunnel's WebSocket address, on the server the browser's signaling uses. */
-export function tunnelUrl(server = process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:8080'): string {
+export function tunnelUrl(server = controlPlaneUrl()): string {
   return `${server.replace(/\/$/, '').replace(/^http/, 'ws')}/api/v1/desktop/tunnel`;
 }
 

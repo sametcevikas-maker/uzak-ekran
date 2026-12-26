@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"net/mail"
 	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -25,6 +27,11 @@ const (
 	// before this feature still opens the database after a rollback.
 	accountsKey = "panel_users"
 
+	// guestsKey is the settings row that holds the meeting guests. Not in the
+	// row above: a control plane from before meetings would read them there as
+	// members, who may use every computer.
+	guestsKey = "meeting_users"
+
 	// maxAccounts bounds the accounts added from the panel.
 	maxAccounts = 20
 
@@ -32,6 +39,12 @@ const (
 	RoleAdmin = "admin"
 	// RoleMember is the role of accounts added from the panel.
 	RoleMember = "member"
+	// RoleMeeting accounts may only take part in meetings: they see no
+	// computers. Their tokens are of KindMeeting.
+	RoleMeeting = "meeting"
+
+	// maxNameLength bounds an account's name, in characters.
+	maxNameLength = 60
 
 	// bcrypt looks at no more than this many bytes.
 	maxPasswordBytes = 72
@@ -45,6 +58,7 @@ var (
 	ErrTooMany      = errors.New("too many accounts")
 	ErrNotFound     = errors.New("account not found")
 	ErrBuiltin      = errors.New("this account is defined on the server and cannot be deleted here")
+	ErrBadName      = errors.New("the name is too long")
 )
 
 // SettingsStore is where panel-added accounts are kept (internal/store).
@@ -56,6 +70,7 @@ type SettingsStore interface {
 type savedAccount struct {
 	ID           string    `json:"id"`
 	Email        string    `json:"email"`
+	Name         string    `json:"name,omitempty"`
 	PasswordHash string    `json:"password_hash"`
 	CreatedBy    string    `json:"created_by,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -65,44 +80,57 @@ type savedAccount struct {
 // changes. On an error nothing is kept, so that a list that cannot be read is
 // never overwritten. A saved account whose email is also built in is ignored.
 func (s *UserStore) Load(settings SettingsStore, log *zap.SugaredLogger) (int, error) {
-	raw, found, err := settings.GetSetting(accountsKey)
-	if err != nil {
-		return 0, err
-	}
-	var saved []savedAccount
-	if found {
-		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
-			return 0, fmt.Errorf("saved accounts: %w", err)
+	saved := map[string][]savedAccount{} // by role
+	for role, key := range accountRows {
+		raw, found, err := settings.GetSetting(key)
+		if err != nil {
+			return 0, err
 		}
+		if !found {
+			continue
+		}
+		var list []savedAccount
+		if err := json.Unmarshal([]byte(raw), &list); err != nil {
+			return 0, fmt.Errorf("saved accounts (%s): %w", key, err)
+		}
+		saved[role] = list
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settings = settings
 	n := 0
-	for _, a := range saved {
-		email := normalizeEmail(a.Email)
-		if _, taken := s.byEmail[email]; taken || email == "" || a.ID == "" {
-			log.Warnw("Saved panel account ignored", "email", email)
-			continue
+	for _, role := range []string{RoleMember, RoleMeeting} {
+		for _, a := range saved[role] {
+			email := normalizeEmail(a.Email)
+			if _, taken := s.byEmail[email]; taken || email == "" || a.ID == "" {
+				log.Warnw("Saved panel account ignored", "email", email)
+				continue
+			}
+			s.add(&User{
+				ID: a.ID, Email: email, Name: orDefault(a.Name, email), Role: role,
+				CreatedBy: a.CreatedBy, CreatedAt: &a.CreatedAt, passwordHash: []byte(a.PasswordHash),
+			})
+			n++
 		}
-		s.add(&User{
-			ID: a.ID, Email: email, Name: email, Role: RoleMember,
-			CreatedBy: a.CreatedBy, CreatedAt: &a.CreatedAt, passwordHash: []byte(a.PasswordHash),
-		})
-		n++
 	}
 	return n, nil
 }
 
-// save writes the panel-added accounts; the caller holds s.mu.
-func (s *UserStore) save() error {
+// accountRows is the settings row that holds the accounts of a role.
+var accountRows = map[string]string{RoleMember: accountsKey, RoleMeeting: guestsKey}
+
+// save writes the panel-added accounts of a role; the caller holds s.mu.
+func (s *UserStore) save(role string) error {
 	saved := []savedAccount{}
 	for _, u := range s.byID {
-		if u.Builtin {
+		if u.Builtin || u.Role != role {
 			continue
 		}
 		a := savedAccount{ID: u.ID, Email: u.Email, PasswordHash: string(u.passwordHash), CreatedBy: u.CreatedBy}
+		if u.Name != u.Email {
+			a.Name = u.Name
+		}
 		if u.CreatedAt != nil {
 			a.CreatedAt = *u.CreatedAt
 		}
@@ -113,7 +141,7 @@ func (s *UserStore) save() error {
 	if err != nil {
 		return err
 	}
-	return s.settings.SetSetting(accountsKey, string(raw))
+	return s.settings.SetSetting(accountRows[role], string(raw))
 }
 
 // CanStore reports whether accounts can be added and deleted.
@@ -140,10 +168,24 @@ func (s *UserStore) List() []*User {
 	return out
 }
 
+// NewAccount is an account to add.
+type NewAccount struct {
+	Email    string
+	Password string
+	// Name is what others see in meetings; the email when empty.
+	Name string
+	// Guest accounts may only take part in meetings.
+	Guest     bool
+	CreatedBy string
+}
+
 // Add creates an account. Its ID is random, not derived from the email, so
 // tokens of a deleted account stay dead when the email is added again.
-func (s *UserStore) Add(email, password, createdBy string) (*User, error) {
-	email = normalizeEmail(email)
+func (s *UserStore) Add(a NewAccount) (*User, error) {
+	email, password, name := normalizeEmail(a.Email), a.Password, strings.Join(strings.Fields(a.Name), " ")
+	if utf8.RuneCountInString(name) > maxNameLength {
+		return nil, ErrBadName
+	}
 	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email || len(email) > 254 {
 		return nil, ErrInvalidEmail
 	}
@@ -177,12 +219,16 @@ func (s *UserStore) Add(email, password, createdBy string) (*User, error) {
 		return nil, ErrTooMany
 	}
 	now := time.Now().UTC()
+	role := RoleMember
+	if a.Guest {
+		role = RoleMeeting
+	}
 	u := &User{
-		ID: "u_" + hex.EncodeToString(id), Email: email, Name: email, Role: RoleMember,
-		CreatedBy: createdBy, CreatedAt: &now, passwordHash: []byte(hash),
+		ID: "u_" + hex.EncodeToString(id), Email: email, Name: orDefault(name, email), Role: role,
+		CreatedBy: a.CreatedBy, CreatedAt: &now, passwordHash: []byte(hash),
 	}
 	s.add(u)
-	if err := s.save(); err != nil {
+	if err := s.save(role); err != nil {
 		delete(s.byEmail, u.Email)
 		delete(s.byID, u.ID)
 		return nil, fmt.Errorf("saving accounts: %w", err)
@@ -206,7 +252,7 @@ func (s *UserStore) Remove(id string) error {
 	}
 	delete(s.byEmail, u.Email)
 	delete(s.byID, u.ID)
-	if err := s.save(); err != nil {
+	if err := s.save(u.Role); err != nil {
 		s.add(u)
 		return fmt.Errorf("saving accounts: %w", err)
 	}
@@ -248,6 +294,8 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, rem
 			status, code = http.StatusBadRequest, "invalid_email"
 		case errors.Is(err, ErrBadPassword):
 			status, code = http.StatusBadRequest, "bad_password"
+		case errors.Is(err, ErrBadName):
+			status, code = http.StatusBadRequest, "bad_name"
 		case errors.Is(err, ErrTooMany):
 			status, code = http.StatusConflict, "too_many"
 		case errors.Is(err, ErrNotFound):
@@ -278,12 +326,21 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, rem
 		var req struct {
 			Email    string `json:"email" binding:"required"`
 			Password string `json:"password" binding:"required"`
+			Name     string `json:"name"`
+			// "meeting" for an account that may only take part in meetings.
+			Role string `json:"role"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "email and password are required"})
 			return
 		}
-		u, err := users.Add(req.Email, req.Password, by.Email)
+		if req.Role != "" && req.Role != RoleMember && req.Role != RoleMeeting {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "role is member or meeting", "code": "bad_role"})
+			return
+		}
+		u, err := users.Add(NewAccount{
+			Email: req.Email, Password: req.Password, Name: req.Name, Guest: req.Role == RoleMeeting, CreatedBy: by.Email,
+		})
 		if err != nil {
 			fail(c, err)
 			return

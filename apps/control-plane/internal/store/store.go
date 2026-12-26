@@ -78,6 +78,15 @@ type DB struct {
 // Open opens (creating it, with its directory, if needed) the SQLite file at
 // path and brings its schema up to date.
 func Open(path string) (*DB, error) {
+	db, err := open(path, migrations)
+	if err != nil {
+		return nil, err
+	}
+	return &DB{db: db, path: path}, nil
+}
+
+// open opens the SQLite file at path and applies the steps it does not have.
+func open(path string, steps []string) (*sql.DB, error) {
 	if path == "" {
 		return nil, errors.New("store: empty path")
 	}
@@ -89,19 +98,19 @@ func Open(path string) (*DB, error) {
 	// One connection: writes are rare and short, and a single connection
 	// cannot hit SQLITE_BUSY against itself.
 	dsn := "file:" + filepath.ToSlash(path) +
-		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)" +
+		"&_pragma=foreign_keys(ON)"
 	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: opening %s: %w", path, err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	d := &DB{db: sqlDB, path: path}
-	if err := d.migrate(); err != nil {
+	if err := migrate(sqlDB, path, steps); err != nil {
 		sqlDB.Close()
 		return nil, err
 	}
-	_ = os.Chmod(path, 0o600) // best effort; holds public keys, policy and panel password hashes
-	return d, nil
+	_ = os.Chmod(path, 0o600) // best effort; holds public keys, policy, panel password hashes, meeting chats
+	return sqlDB, nil
 }
 
 // Close closes the database.
@@ -110,21 +119,21 @@ func (d *DB) Close() error { return d.db.Close() }
 // Path is the database file.
 func (d *DB) Path() string { return d.path }
 
-func (d *DB) migrate() error {
+func migrate(db *sql.DB, path string, steps []string) error {
 	var version int
-	if err := d.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return fmt.Errorf("store: reading schema version of %s: %w", d.path, err)
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("store: reading schema version of %s: %w", path, err)
 	}
-	if version > len(migrations) {
+	if version > len(steps) {
 		return fmt.Errorf("store: %s has schema version %d, this control plane knows %d: %w",
-			d.path, version, len(migrations), ErrNewerSchema)
+			path, version, len(steps), ErrNewerSchema)
 	}
-	for i := version; i < len(migrations); i++ {
-		tx, err := d.db.Begin()
+	for i := version; i < len(steps); i++ {
+		tx, err := db.Begin()
 		if err != nil {
 			return fmt.Errorf("store: migration %d: %w", i+1, err)
 		}
-		if _, err := tx.Exec(migrations[i]); err != nil {
+		if _, err := tx.Exec(steps[i]); err != nil {
 			tx.Rollback()
 			return fmt.Errorf("store: migration %d: %w", i+1, err)
 		}

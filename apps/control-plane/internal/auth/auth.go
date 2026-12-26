@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,10 +34,13 @@ const (
 )
 
 // Subject kinds. A node is an agent running on a computer; a user is a person
-// signed in to the panel.
+// signed in to the panel; a meeting guest is a person whose account may only
+// take part in meetings (ADR-010). Guests are a kind of their own, and not a
+// role, so that everything written for users refuses them unless it names them.
 const (
-	KindNode = "node"
-	KindUser = "user"
+	KindNode    = "node"
+	KindUser    = "user"
+	KindMeeting = "meeting"
 )
 
 // Context keys set by GinMiddleware.
@@ -164,11 +168,15 @@ func (m *Manager) GenerateToken(nodeID string) (string, string, error) {
 	return pair.AccessToken, pair.RefreshToken, nil
 }
 
-// GenerateUserToken issues a token pair for a panel user.
+// GenerateUserToken issues a token pair for a panel user or a meeting guest.
 func (m *Manager) GenerateUserToken(u *User) (*TokenPair, error) {
+	kind := KindUser
+	if u.Role == RoleMeeting {
+		kind = KindMeeting
+	}
 	return m.issue(Claims{
 		RegisteredClaims: jwt.RegisteredClaims{Subject: u.ID},
-		Kind:             KindUser,
+		Kind:             kind,
 		Email:            u.Email,
 		Name:             u.Name,
 		Role:             u.Role,
@@ -198,7 +206,7 @@ func (m *Manager) parse(tokenString string) (*Claims, error) {
 	if !ok || !token.Valid || claims.Subject == "" {
 		return nil, ErrInvalidToken
 	}
-	if claims.Kind != KindNode && claims.Kind != KindUser {
+	if claims.Kind != KindNode && claims.Kind != KindUser && claims.Kind != KindMeeting {
 		return nil, ErrInvalidToken
 	}
 	return claims, nil
@@ -213,7 +221,7 @@ func (m *Manager) ValidateToken(tokenString string) (*Claims, error) {
 	if claims.Type != TypeAccess {
 		return nil, ErrInvalidToken
 	}
-	if claims.Kind == KindUser && m.userExists != nil && !m.userExists(claims.Subject) {
+	if claims.Kind != KindNode && m.userExists != nil && !m.userExists(claims.Subject) {
 		return nil, ErrInvalidToken
 	}
 	return claims, nil
@@ -323,7 +331,7 @@ func bearer(header string) (string, bool) {
 	return strings.TrimSpace(parts[1]), true
 }
 
-// GinMiddleware requires a valid access token (node or user).
+// GinMiddleware requires a valid access token of any kind.
 func (m *Manager) GinMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
@@ -356,11 +364,11 @@ func (m *Manager) GinMiddleware() gin.HandlerFunc {
 }
 
 // RequireKind must run after GinMiddleware; it rejects tokens of other kinds.
-func RequireKind(kind string) gin.HandlerFunc {
+func RequireKind(kinds ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		v, ok := c.Get(CtxClaims)
 		claims, _ := v.(*Claims)
-		if !ok || claims == nil || claims.Kind != kind {
+		if !ok || claims == nil || !slices.Contains(kinds, claims.Kind) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 			return
 		}

@@ -11,10 +11,12 @@ Ek servis gerekmez.
 | Tek kullanımlık kayıt anahtarları: SHA-256 özeti, etiketi, süresi, kimin ürettiği ve kullandığı (anahtarın kendisi **saklanmaz**) | `enrollment_keys` tablosu |
 | Panelden silinip engellenen bilgisayarların açık anahtarları | `blocked_nodes` tablosu |
 | Panelden kaydedilen politika (ACL kuralları, `tag_owners`, subnet router, exit node) | `settings` tablosu, `policy` anahtarı |
+| Panelden eklenen giriş hesapları (parola özetiyle) | `settings` tablosu; "yalnız toplantı" hesapları ayrı satırda (`meeting_users`) |
+| Toplantılar, kimlerin çağrıldığı ve yazışmaları ([ADR-010](adr/010-toplanti.md)) | ayrı dosya: `uzek.db`'nin yanında `meetings.db` |
 
 | Saklanmaz | Neden |
 |-----------|-------|
-| Kullanıcılar, JWT sırrı, ortak kayıt anahtarı | config.yaml / ortam değişkenleri |
+| Yönetici hesabı, JWT sırrı, ortak kayıt anahtarı | config.yaml / ortam değişkenleri |
 | Mesh adresleri, düğüm anahtarları, mesh onayları | `mesh.state_file` (kendi JSON dosyası; değişmedi) |
 | Çevrim içi durumu, uç noktalar | geçici; ajan bağlanınca yeniden dolar |
 
@@ -62,13 +64,13 @@ yazar. Kaydedilemeyen bir politika uygulanmaz, panele hata döner.
 ## Yedek ve geri yükleme
 
 SQLite WAL kipinde çalışır ve imajda `sqlite3` yok; en basit yol control plane'i kısa süre
-durdurup birimdeki dosyaları kopyalamaktır (`uzek.db`, varsa `uzek.db-wal` ve `uzek.db-shm`
-birlikte):
+durdurup birimdeki dosyaları kopyalamaktır (`uzek.db` ve `meetings.db`; varsa yanlarındaki `-wal` ve
+`-shm` dosyalarıyla birlikte):
 
 ```bash
 docker compose stop control-plane
 docker run --rm -v docker_control-plane-data:/data -v "$PWD":/yedek alpine \
-  sh -c 'cp /data/uzek.db* /yedek/'
+  sh -c 'cp /data/*.db* /yedek/'
 docker compose start control-plane
 ```
 
