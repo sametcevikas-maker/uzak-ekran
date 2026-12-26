@@ -528,6 +528,7 @@ Uzak ekranda gördüğünüzü videoya kaydeder. Yalnız siz başlatınca çalı
 - Sürerken görüntünün köşesinde kırmızı işaret ve süre durur.
 - Bağlantı penceresini kapatmak kaydı bitirir. Bağlantı koparsa kayıt bekler (o süre videoya girmez) ve
   2 dakikada dönmezseniz biter; sayfayı yenilemek bitirmez.
+- Kayıt sürerken başka ekran seçerseniz aynı videoda o ekran devam eder.
 
 Kenar çubuğundaki **Kayıtlar** sayfası bütün bilgisayarların kayıtlarını listeler: satıra basın izleyin,
 yandaki düğmelerle indirin ya da silin.

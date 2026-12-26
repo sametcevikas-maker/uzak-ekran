@@ -26,7 +26,7 @@ Görüntü zaten kodlanmış olduğundan gereken tek şey onu bir kaba koymaktı
 
 - Kareler `.mp4.part` / `.webm.part` dosyasına, dizin `.idx` dosyasına yazılır; kayıt bitince kap tamamlanır. Ajan çökerse ya da elektrik giderse dosyayı bir sonraki açılışta tamamlar.
 - Kayıt tam bir kareyle başlar; ajan başlatınca hemen ister.
-- Çözünürlük değişince aynı dosya sürer. Kodlayıcı değişirse (H.264 ↔ VP8) ikinci bir dosya başlar.
+- Panelden başka ekran seçilince ya da çözünürlük değişince aynı dosya sürer. Kodlayıcı değişirse (H.264 ↔ VP8) ikinci bir dosya başlar.
 - Dosya yazımı ayrı bir iş parçacığındadır. Disk yetişemez ve 64 MB birikirse kayıt "yazılamadı" diye biter; canlı görüntü beklemez.
 
 ### Ne zaman kaydeder
