@@ -15,6 +15,7 @@ import { SettingsPanel } from '@/components/SettingsPanel';
 import { FileTransferPanel } from '@/components/FileTransferPanel';
 import { ClipboardPanel } from '@/components/ClipboardPanel';
 import { ScreenshotPanel } from '@/components/ScreenshotPanel';
+import { RecordingsPanel } from '@/components/RecordingsPanel';
 import { InviteModal } from '@/components/InviteModal';
 import { SynergyView } from '@/components/SynergyView';
 import { MeshAccessPanel } from '@/components/MeshAccessPanel';
@@ -103,6 +104,7 @@ export default function Dashboard() {
           {activeView === 'transfers' && <FileTransferPanel />}
           {activeView === 'clipboard' && <ClipboardPanel />}
           {activeView === 'screenshots' && <ScreenshotPanel />}
+          {activeView === 'recordings' && <RecordingsPanel />}
           {activeView === 'synergy' && <SynergyView />}
           {activeView === 'enrollment' && <EnrollmentPanel />}
           {activeView === 'mesh' && (

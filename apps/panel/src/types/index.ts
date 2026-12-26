@@ -1,3 +1,5 @@
+import type { RecordingStatus } from '@/lib/recordings';
+
 export interface Computer {
   id: string;
   name: string;
@@ -53,6 +55,8 @@ export interface ConnectionState {
   screenAvailable?: boolean;
   /** Remote Desktop shows the agent's Windows session: the private mode is open. */
   inRemoteDesktop?: boolean;
+  /** Whether the agent records what this session shows; undefined from agents that cannot. */
+  recording?: RecordingStatus;
   /** The media path dropped for a moment and the browser is trying to get it back. */
   reconnecting?: boolean;
   peerId?: string;

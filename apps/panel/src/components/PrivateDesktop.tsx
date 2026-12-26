@@ -44,7 +44,7 @@ const messageOf = (error: unknown) =>
 
 function PrivateComputer({ computer, onClose }: { computer: Computer; onClose: () => void }) {
   const { addNotification, privateVideo } = useAppStore();
-  const { connections, disconnect } = useWebRTC();
+  const { connections, disconnect, setRecording } = useWebRTC();
   const openComputer = useOpenComputer();
   const touchDevice = useMediaQuery(TOUCH_QUERY);
   const [target, setTarget] = useState<PrivateTarget | null>(null);
@@ -134,6 +134,8 @@ function PrivateComputer({ computer, onClose }: { computer: Computer; onClose: (
         ticket={ticket}
         video={video}
         videoLive={live}
+        recording={connections.get(computer.id)?.recording}
+        onRecord={(on) => setRecording(computer.id, on)}
         onConnected={() => setConnected(true)}
         onEnd={handleEnd}
         onSwitchToNormal={() => void switchToNormal()}

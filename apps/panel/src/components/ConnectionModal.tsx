@@ -21,7 +21,8 @@ import { useTouchControl, type TouchMode } from '@/hooks/useTouchControl';
 import { useVisibleArea } from '@/hooks/useVisibleArea';
 import { SoftKeyboard, type SoftKeyboardHandle } from './SoftKeyboard';
 import { TouchBar } from './TouchBar';
-import { ChevronDown, X, Maximize2, Minimize2, Camera, Monitor, Volume2, VolumeX, Activity, Lock } from 'lucide-react';
+import { RecordingIndicator } from './RecordingIndicator';
+import { ChevronDown, X, Maximize2, Minimize2, Camera, Monitor, Volume2, VolumeX, Activity, Lock, Circle, Square } from 'lucide-react';
 
 interface ConnectionModalProps {
   // Controlled by store
@@ -40,7 +41,7 @@ export function ConnectionModal() {
     setTouchHintSeen,
     setPrivateComputerId,
   } = useAppStore();
-  const { peerConnections, dataChannels, connections, disconnect, sendInput } = useWebRTC();
+  const { peerConnections, dataChannels, connections, disconnect, setRecording } = useWebRTC();
   const [audioEnabled, setAudioEnabled] = useState(true);
   // The browser may refuse to start sound before the user clicks or types on the page.
   const [audioBlocked, setAudioBlocked] = useState(false);
@@ -188,6 +189,12 @@ export function ConnectionModal() {
       setSelectedComputerId(null);
     }
   }, [connection, computer, addNotification, setSelectedComputerId]);
+
+  // Older agents do not say anything about recording: no button.
+  const recording = connection?.status === 'connected' ? connection.recording : undefined;
+  const toggleRecording = () => {
+    if (selectedComputerId) setRecording(selectedComputerId, !recording?.on);
+  };
 
   const handleClose = () => {
     if (selectedComputerId) {
@@ -423,6 +430,11 @@ export function ConnectionModal() {
           fullscreen={browserFullscreen}
           showStats={showStats}
           onStats={() => setShowStats(!showStats)}
+          actions={recording && [
+            recording.on
+              ? { label: 'Kaydı durdur', icon: Square, onSelect: toggleRecording }
+              : { label: 'Kaydı başlat (sessiz video)', icon: Circle, onSelect: toggleRecording },
+          ]}
           onHide={() => setBarHidden(true)}
           onClose={handleClose}
         />
@@ -479,6 +491,18 @@ export function ConnectionModal() {
             </button>
           )}
 
+          {/* Recording, on the remote computer */}
+          {recording && (
+            <button
+              onClick={toggleRecording}
+              className={`p-2 rounded-lg hover:bg-accent transition-colors ${recording.on ? 'bg-red-500/15' : ''}`}
+              aria-label={recording.on ? 'Kaydı durdur' : 'Kaydı başlat'}
+              title={recording.on ? 'Kaydı durdur' : 'Ekranı kaydet (ses kaydedilmez)'}
+            >
+              {recording.on ? <Square className="w-5 h-5 fill-red-500 text-red-500" /> : <Circle className="w-5 h-5 fill-red-500 text-red-500" />}
+            </button>
+          )}
+
           {/* Screenshot */}
           <button
             onClick={handleScreenshot}
@@ -514,6 +538,8 @@ export function ConnectionModal() {
           tabIndex={0}
           style={{ cursor: 'crosshair' }}
         />
+
+        <RecordingIndicator status={connection?.recording} />
 
         {/* The pointer a finger moves; its tip is at the top left corner. */}
         <div ref={cursorRef} data-testid="touch-cursor" className="touch-cursor" style={{ display: 'none' }} aria-hidden="true">

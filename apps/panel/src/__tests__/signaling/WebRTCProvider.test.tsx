@@ -668,6 +668,84 @@ describe('WebRTCProvider screen state', () => {
   });
 });
 
+describe('WebRTCProvider recording', () => {
+  const START = [0x34, 1];
+  const STOP = [0x34, 0];
+  const sent = (channel: FakeDataChannel) => channel.send.mock.calls.map(([data]) => Array.from(new Uint8Array(data)));
+  const say = (channel: FakeDataChannel, state: object) => {
+    const json = new TextEncoder().encode(JSON.stringify({ number: 1, on: false, running: false, elapsedMs: 0, end: null, saved: null, ...state }));
+    act(() => channel.onmessage?.({ data: new Uint8Array([0x35, ...Array.from(json)]).buffer }));
+  };
+  const session = async () => {
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+    act(() => pc.setConnectionState('connected'));
+    return { pc, input: pc.remoteChannel('input') };
+  };
+  const notices = () => useAppStore.getState().notifications;
+
+  beforeEach(() => useAppStore.setState({ selectedComputerId: COMPUTER, privateComputerId: null }));
+  afterEach(() => jest.useRealTimers());
+
+  it('starts and stops it, and tells when it is saved', async () => {
+    renderProvider();
+    const { input } = await session();
+    expect(ctx.connections.get(COMPUTER)?.recording).toBeUndefined();
+    say(input, { number: 0 });
+    expect(ctx.connections.get(COMPUTER)?.recording).toMatchObject({ on: false });
+    expect(input.send).not.toHaveBeenCalled(); // never by itself
+
+    act(() => ctx.setRecording(COMPUTER, true));
+    say(input, { on: true });
+    say(input, { on: true, running: true, elapsedMs: 100 });
+    act(() => ctx.setRecording(COMPUTER, false));
+    expect(sent(input)).toEqual([START, STOP]);
+    expect(notices()).toEqual([]);
+    say(input, { end: 'stopped', saved: '20261225-100000', elapsedMs: 5000 });
+    expect(notices()).toMatchObject([{ title: 'Kayıt bitti', message: expect.stringContaining('0:05') }]);
+    expect(notices()[0].action).toBeUndefined(); // the remote screen covers the page
+  });
+
+  it('ends it with the window, and waits for the agent to hear that', async () => {
+    renderProvider();
+    const { pc, input } = await session();
+    say(input, { on: true, running: true });
+    jest.useFakeTimers();
+    act(() => {
+      ctx.disconnect(COMPUTER);
+      useAppStore.setState({ selectedComputerId: null });
+    });
+    expect(sent(input)).toEqual([STOP]);
+    expect(status()).toBe('disconnected');
+    expect(ctx.peerConnections.has(COMPUTER)).toBe(false);
+    expect(pc.close).not.toHaveBeenCalled();
+
+    say(input, { end: 'stopped', saved: '20261225-100000', elapsedMs: 5000 });
+    expect(notices()).toHaveLength(1);
+    act(() => notices()[0].action?.onClick());
+    expect(useAppStore.getState().activeView).toBe('recordings');
+    act(() => void jest.advanceTimersByTime(1000));
+    expect(pc.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells about one that ended while the connection was gone', async () => {
+    renderProvider();
+    const first = await session();
+    say(first.input, { on: true, running: true });
+    act(() => first.pc.setConnectionState('failed'));
+
+    const second = await session();
+    say(second.input, { end: 'no_viewer', saved: '20261225-100000', elapsedMs: 5000 });
+    expect(notices()).toMatchObject([{ type: 'warning', message: expect.stringContaining('kimse bağlı olmadığı') }]);
+
+    // The next session hears the same, which is no news.
+    act(() => second.pc.setConnectionState('failed'));
+    const third = await session();
+    say(third.input, { end: 'no_viewer', saved: '20261225-100000', elapsedMs: 5000 });
+    expect(notices()).toHaveLength(1);
+  });
+});
+
 describe('normalizeRemoteCandidate', () => {
   it('keeps a browser candidate and the end-of-candidates marker as they are', () => {
     const browser = { candidate: 'candidate:1 1 udp 1 1.2.3.4 5 typ host', sdpMid: '0' };
