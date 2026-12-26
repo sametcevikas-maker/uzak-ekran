@@ -746,6 +746,34 @@ describe('WebRTCProvider recording', () => {
   });
 });
 
+describe('WebRTCProvider screens', () => {
+  it('knows the screens the agent lists, and forgets them with the session', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    await negotiate(socket);
+    act(() => pc.setConnectionState('connected'));
+    const input = pc.remoteChannel('input');
+    const receive = (text: string) =>
+      act(() => input.onmessage?.({ data: Uint8Array.from(new TextEncoder().encode(`\x32${text}`)).buffer }));
+    const displays = [
+      { id: 'one', name: 'DELL', x: 0, y: 0, width: 1920, height: 1080, primary: true, builtIn: false },
+      { id: 'two', name: '', x: 1920, y: 0, width: 1920, height: 1080, primary: false, builtIn: false },
+    ];
+
+    receive(JSON.stringify({ shown: 'one', displays }));
+    expect(ctx.connections.get(COMPUTER)).toMatchObject({ shownDisplay: 'one', displays });
+    receive('broken');
+    expect(ctx.connections.get(COMPUTER)).toMatchObject({ shownDisplay: 'one', displays });
+    receive(JSON.stringify({ shown: 'two', displays }));
+    expect(ctx.connections.get(COMPUTER)).toMatchObject({ status: 'connected', shownDisplay: 'two' });
+
+    act(() => ctx.disconnect(COMPUTER));
+    await connect();
+    expect(ctx.connections.get(COMPUTER)?.displays).toBeUndefined();
+    expect(ctx.connections.get(COMPUTER)?.shownDisplay).toBeUndefined();
+  });
+});
+
 describe('normalizeRemoteCandidate', () => {
   it('keeps a browser candidate and the end-of-candidates marker as they are', () => {
     const browser = { candidate: 'candidate:1 1 udp 1 1.2.3.4 5 typ host', sdpMid: '0' };

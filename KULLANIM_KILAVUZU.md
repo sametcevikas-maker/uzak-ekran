@@ -546,14 +546,22 @@ Tasarım: [ADR-009](docs/adr/009-oturum-kaydi.md).
 
 ### 3. Çoklu Monitör Desteği
 
+Bağlandığınız bilgisayarda birden çok ekran varsa üst çubukta, içinde ekran numarası yazan bir ekran
+düğmesi çıkar (telefonda da). Dokununca ekranların masadaki dizilişi ve listesi açılır; birini seçince
+görüntü ona geçer, fare ve dokunma da o ekrana gider.
+
+- Seçim, ajan yeniden başlayana kadar hatırlanır; sonraki bağlantı aynı ekranla açılır.
+- Seçtiğiniz ekran çekilir ya da kapatılırsa görüntü ana ekrana döner, geri gelince yeniden ona geçer.
+- Dik duran ekranlar da düz görünür.
+- Tek ekranlı bilgisayarda ve bu özellikten eski ajanda düğme çıkmaz.
+
+İlk bağlantıda gösterilecek ekran ajanın ayarındadır (0 = ana ekran, sonra soldan sağa 1, 2...):
+
 ```json
 "Capture": {
-  "MonitorIndex": 0  // yakalanacak monitör: 0 = birincil, 1 = ikincil
+  "MonitorIndex": 0
 }
 ```
-
-> `Agent:MultiMonitor:Enabled` ile tüm monitörleri yakalayan yeni yakalayıcı açılabilir, ancak
-> kareleri henüz video akışına bağlı değil (Faz 5.3).
 
 ### 3a. Ekran kartında küçültme ve renk dönüşümü
 

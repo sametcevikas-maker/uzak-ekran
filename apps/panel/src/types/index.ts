@@ -1,4 +1,5 @@
 import type { RecordingStatus } from '@/lib/recordings';
+import type { RemoteDisplay } from '@/lib/displays';
 
 export interface Computer {
   id: string;
@@ -57,6 +58,9 @@ export interface ConnectionState {
   inRemoteDesktop?: boolean;
   /** Whether the agent records what this session shows; undefined from agents that cannot. */
   recording?: RecordingStatus;
+  /** The computer's screens, and the id of the one in the picture; older agents do not tell. */
+  displays?: RemoteDisplay[];
+  shownDisplay?: string;
   /** The media path dropped for a moment and the browser is trying to get it back. */
   reconnecting?: boolean;
   peerId?: string;

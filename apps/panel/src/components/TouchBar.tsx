@@ -17,6 +17,8 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { TouchMode } from '@/hooks/useTouchControl';
+import type { RemoteDisplay } from '@/lib/displays';
+import { DisplayPicker } from './DisplayPicker';
 
 const MODES: { id: TouchMode; label: string; help: string; icon: typeof Eye }[] = [
   {
@@ -33,6 +35,10 @@ interface TouchBarProps {
   name: string;
   mode: TouchMode;
   onModeChange: (mode: TouchMode) => void;
+  /** The remote computer's screens. Undefined where there is no choice (the private mode, an older agent). */
+  displays?: RemoteDisplay[];
+  shownDisplay?: string;
+  onDisplay?: (id: string) => void;
   keyboardOpen: boolean;
   onKeyboard: () => void;
   zoomed: boolean;
@@ -59,12 +65,18 @@ export function TouchBar(props: TouchBarProps) {
   const button = 'flex h-11 w-11 shrink-0 items-center justify-center rounded-lg touch-manipulation active:bg-accent';
 
   return (
-    <div className="relative z-20 flex h-12 shrink-0 items-center border-b border-border bg-card px-1">
+    <div className="relative z-30 flex h-12 shrink-0 items-center border-b border-border bg-card px-1">
       <button type="button" onClick={props.onClose} className={button} aria-label="Bağlantıyı kes">
         <X className="h-5 w-5" />
       </button>
       <span className="min-w-0 flex-1 truncate px-1 text-sm font-semibold">{props.name}</span>
 
+      {props.onDisplay && (
+        // Keeps the focus on the text field: losing it closes the keyboard.
+        <div onMouseDown={(e) => e.preventDefault()}>
+          <DisplayPicker displays={props.displays} shown={props.shownDisplay} onSelect={props.onDisplay} className={button} />
+        </div>
+      )}
       <button
         type="button"
         onClick={() => setMenuOpen(!menuOpen)}

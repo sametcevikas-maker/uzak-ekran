@@ -143,23 +143,27 @@ export function useTouchControl(options: TouchControlOptions) {
 
   useEffect(paint, [mode, paint]);
 
-  // Turning the phone, the keyboard sliding in, or the agent switching resolution.
+  // Turning the phone, the keyboard sliding in, or the agent switching resolution or screen.
   useEffect(() => {
     const surface = surfaceRef.current;
     const video = videoRef.current;
     if (!surface || !video) return;
+    let last = measure()?.video;
     const refit = () => {
       const size = measure();
       if (!size) return;
       let view = clampView(viewRef.current, size.box, size.video);
       const pointer = pointerRef.current;
       if (pointer) {
+        // The pointer keeps its place in the picture: in the middle it stays in the middle.
+        const from = last ?? size.video;
         pointerRef.current = {
-          x: Math.min(pointer.x, size.video.width - 1),
-          y: Math.min(pointer.y, size.video.height - 1),
+          x: Math.min((pointer.x / from.width) * size.video.width, size.video.width - 1),
+          y: Math.min((pointer.y / from.height) * size.video.height, size.video.height - 1),
         };
         if (view.scale > 1) view = keepInView(pointerRef.current, view, size.box, size.video);
       }
+      last = size.video;
       setView(view);
     };
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(refit);
