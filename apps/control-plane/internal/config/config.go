@@ -21,6 +21,7 @@ type Config struct {
 	Storage   StorageConfig   `yaml:"storage"`
 	Desktop   DesktopConfig   `yaml:"desktop"`
 	Meetings  MeetingsConfig  `yaml:"meetings"`
+	Chat      ChatConfig      `yaml:"chat"`
 	Telemetry TelemetryConfig `yaml:"telemetry"`
 }
 
@@ -76,6 +77,16 @@ func (m MeetingsConfig) check() error {
 		return fmt.Errorf("meetings.secure_url / UZEK_PUBLIC_PANEL_URL: %q is not an https address", m.SecureURL)
 	}
 	return nil
+}
+
+// ChatConfig configures the panel's conversations (ADR-011). They are on
+// whenever storage.path is set.
+type ChatConfig struct {
+	// MaxFileMB is the largest file people can send each other, MaxTotalMB what
+	// all files may take on the disk. Overridden by UZEK_CHAT_MAX_FILE_MB
+	// (default 1024) and UZEK_CHAT_MAX_TOTAL_MB (default 20480).
+	MaxFileMB  int64 `yaml:"max_file_mb"`
+	MaxTotalMB int64 `yaml:"max_total_mb"`
 }
 
 type ServerConfig struct {
@@ -351,6 +362,25 @@ func (c *Config) applyEnv() error {
 	}
 	if err := c.Meetings.check(); err != nil {
 		return err
+	}
+	for _, limit := range []struct {
+		env      string
+		field    *int64
+		standard int64
+	}{
+		{"UZEK_CHAT_MAX_FILE_MB", &c.Chat.MaxFileMB, 1024},
+		{"UZEK_CHAT_MAX_TOTAL_MB", &c.Chat.MaxTotalMB, 20 * 1024},
+	} {
+		if v := strings.TrimSpace(os.Getenv(limit.env)); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n <= 0 {
+				return fmt.Errorf("%s: %q is not a number of megabytes", limit.env, v)
+			}
+			*limit.field = n
+		}
+		if *limit.field <= 0 {
+			*limit.field = limit.standard
+		}
 	}
 	if v := os.Getenv("UZEK_MESH_AUTO_APPROVE"); v != "" {
 		c.Mesh.AutoApprove = v == "1" || strings.EqualFold(v, "true")

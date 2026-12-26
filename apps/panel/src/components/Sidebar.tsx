@@ -1,11 +1,13 @@
 'use client';
 
-import { mayUseComputers, useAppStore } from '@/store';
+import { mayUseComputers, shownView, useAppStore } from '@/store';
+import { unreadCount, useChatStore } from '@/store/chat';
 import { pendingMeshNodes } from '@/lib/meshAccess';
-import { LayoutDashboard, Settings, Download, Clipboard, Camera, Film, Monitor, Network, KeyRound, Video, ChevronLeft, ChevronRight } from 'lucide-react';
+import { LayoutDashboard, Settings, Download, Clipboard, Camera, Film, Monitor, Network, KeyRound, MessageSquare, Video, ChevronLeft, ChevronRight } from 'lucide-react';
 
 const NAV_ITEMS = [
   { id: 'computers', label: 'Bilgisayarlar', icon: LayoutDashboard },
+  { id: 'chat', label: 'Sohbet', icon: MessageSquare },
   { id: 'meetings', label: 'Toplantılar', icon: Video },
   { id: 'transfers', label: 'Dosya Transferleri', icon: Download },
   { id: 'clipboard', label: 'Ortak Pano', icon: Clipboard },
@@ -23,14 +25,20 @@ interface SidebarProps {
 }
 
 export function Sidebar({ drawer }: SidebarProps) {
-  const { sidebarOpen: columnOpen, setSidebarOpen, activeView: chosenView, setActiveView } = useAppStore();
+  const { sidebarOpen: columnOpen, setSidebarOpen, setActiveView } = useAppStore();
   const computersAllowed = useAppStore(mayUseComputers);
-  const items = computersAllowed ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.id === 'meetings');
-  const activeView = computersAllowed ? chosenView : 'meetings';
+  const items = computersAllowed ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.id === 'meetings' || item.id === 'chat');
+  const activeView = useAppStore(shownView);
   const sidebarOpen = drawer ? true : columnOpen;
   // Nodes waiting for approval, shown as a badge on "Mesh Ağı".
   const meshPending = pendingMeshNodes(useAppStore((s) => s.meshAccess)).length;
   const meetingsLive = useAppStore((s) => s.meetingList?.meetings.filter((m) => m.people > 0 && !m.endedAt).length ?? 0);
+  const unread = useChatStore(unreadCount);
+  const badges: Partial<Record<(typeof NAV_ITEMS)[number]['id'], [count: number, what: string]>> = {
+    chat: [unread, 'okunmamış mesaj'],
+    mesh: [meshPending, 'bilgisayar onay bekliyor'],
+    meetings: [meetingsLive, 'toplantı sürüyor'],
+  };
 
   return (
     <>
@@ -67,7 +75,7 @@ export function Sidebar({ drawer }: SidebarProps) {
           {items.map((item) => {
             const Icon = item.icon;
             const isActive = activeView === item.id;
-            const badge = item.id === 'mesh' ? meshPending : item.id === 'meetings' ? meetingsLive : 0;
+            const [badge, what] = badges[item.id] ?? [0, ''];
             return (
               <button
                 key={item.id}
@@ -92,9 +100,9 @@ export function Sidebar({ drawer }: SidebarProps) {
                 {badge > 0 && sidebarOpen && (
                   <span
                     className="ml-auto min-w-[1.25rem] px-1.5 rounded-full bg-red-500 text-white text-xs font-semibold text-center"
-                    title={item.id === 'mesh' ? `${badge} bilgisayar onay bekliyor` : `${badge} toplantı sürüyor`}
+                    title={`${badge} ${what}`}
                   >
-                    {badge}
+                    {badge > 99 ? '99+' : badge}
                   </span>
                 )}
               </button>

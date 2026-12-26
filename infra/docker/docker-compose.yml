@@ -32,6 +32,9 @@ services:
       - UZEK_LIVEKIT_URL=http://livekit:7880
       - UZEK_LIVEKIT_SECRET=${UZEK_LIVEKIT_SECRET:-}
       - UZEK_PUBLIC_PANEL_URL=${UZEK_PUBLIC_PANEL_URL:-}
+      # Sohbette gönderilen dosyalar (docs/adr/011), MB
+      - UZEK_CHAT_MAX_FILE_MB=${UZEK_CHAT_MAX_FILE_MB:-}
+      - UZEK_CHAT_MAX_TOTAL_MB=${UZEK_CHAT_MAX_TOTAL_MB:-}
     volumes:
       - ./config/control-plane.yaml:/app/config.yaml:ro
       - control-plane-data:/app/data

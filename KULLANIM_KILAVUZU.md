@@ -44,6 +44,7 @@
 | ⏻ **Uyandırma** | Uyuyan bilgisayarı kartındaki "Uyandır" düğmesiyle açar; aynı ağda açık bir bilgisayar gerekir |
 | ⏺️ **Oturum kaydı** | Uzak ekranı videoya kaydeder; panelde, telefonda da izlenir (sessiz) |
 | 🎥 **Toplantılar** | Panelde görüntülü ve sesli toplantı, ekran paylaşımı, yazışma; telefondan da katılınır, bilgisayarlarla çalışırken köşede sürer |
+| 💬 **Sohbet ve arama** | Kişi listesi, birebir ve grup yazışması, dosya gönderme; sesli ya da görüntülü arama karşı tarafta çalar |
 | 🔄 **Panelden güncelleme** | Bilgisayar kartında "Güncelle": paket doğrulanarak kurulur, yeni ajan bağlanamazsa geri alınır |
 | 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta meshd ajanın içinde gelir; Linux için systemd servisli arşiv. İki PC arası saha testinde NAT arkasından doğrudan bağlandı |
 | ⚡ **Tek Dosya EXE** | ~205 MB, self-contained, .NET runtime dahil |
@@ -599,6 +600,32 @@ Kenar çubuğundaki **Toplantılar** sayfasından açılır.
 
 Kapatmak için `UZEK_LIVEKIT_SECRET`'ı boşaltın. Tasarım: [ADR-010](docs/adr/010-toplanti.md).
 
+### 2e. Sohbet ve arama
+
+Kenar çubuğundaki **Sohbet** sayfasından açılır; yanındaki sayı okunmamış mesajlardır.
+
+- **Kişiler** panelde hesabı olan herkesi gösterir; yeşil nokta paneli açık demektir. Ada tıklayınca
+  sohbet, telefon ve kamera simgesine tıklayınca arama başlar. Yeni kişi **Ayarlar → Giriş hesapları**
+  bölümünden eklenir.
+- Sağ üstteki kişi simgesi yeni grup kurar. Gruba sonradan eklenen kişi yalnız eklendikten sonra
+  yazılanları görür.
+- **Dosya göndermek:** ataç düğmesi, dosyayı sohbetin üzerine sürüklemek ya da kopyalanan ekran
+  görüntüsünü yapıştırmak (Ctrl+V). Bir mesajda en çok 10 dosya; dosya başına sınır 1 GB.
+- Kendi mesajınızın yanındaki simgelerle (telefonda önce mesaja dokunun) düzeltir ya da herkes için
+  silersiniz.
+- **Aramak:** sohbetin üstündeki telefon ya da kamera simgesi. Karşı tarafın açık olan her panelinde
+  45 saniye çalar; sesli ya da görüntülü yanıtlar. Arama, toplantı odasının aynısıdır: ekran paylaşılır,
+  **Küçült** ile köşeye alınır, sohbeti yanında açılır.
+- **Panel arkadayken de haber ver** düğmesi bilgisayarda tarayıcı bildirimlerini açar. Panel tamamen
+  kapalıyken ya da telefonun ekranı kapalıyken arama çalmaz; panel açılınca cevapsız arama görünür.
+- **Yalnız toplantı** hesapları kişi listesini görmez ve sohbet açamaz; siz onlara yazınca yanıtlar.
+
+Aramalar için toplantıların [sunucuda açık](#sunucuda-açmak) olması ve panelin https adresinden açılması
+gerekir; yazışma ve dosya gönderme http adresinde de çalışır. Mesajlar ve dosyalar sunucuda, veritabanının
+yanında durur. Dosya sınırları `.env`'de `UZEK_CHAT_MAX_FILE_MB` ve `UZEK_CHAT_MAX_TOTAL_MB` ile değişir.
+
+Tasarım: [ADR-011](docs/adr/011-sohbet.md).
+
 ### 3. Çoklu Monitör Desteği
 
 Bağlandığınız bilgisayarda birden çok ekran varsa üst çubukta, içinde ekran numarası yazan bir ekran
@@ -743,6 +770,9 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 | Toplantı: `Bu adres şifreli (https) olmadığı için` | Panel http adresinden açık | Https adresini açın; yoksa [Toplantılar](#2d-toplantılar) "Sunucuda açmak" 2. adım |
 | Toplantı: `Toplantı sunucusu yanıt vermiyor` | LiveKit çalışmıyor ya da sırrı control plane'inkinden farklı | `docker compose ps livekit`, `docker compose logs livekit`; ikisi de sırrı `.env`'den alır |
 | Toplantıya girilemiyor: `Toplantı sunucusuna bağlanılamadı` | Katılan `UZEK_LIVEKIT_NODE_IP` adresine ulaşamıyor ya da portlar kapalı | IP'yi ve güvenlik duvarında UDP 7882 / TCP 7881'i denetleyin; katılan Tailscale'e bağlı olmalı |
+| Sohbet: `Sunucuya yeniden bağlanılıyor…` geçmiyor | Https'i dağıtan sunucu WebSocket geçirmiyor | `/api/v1` yolunu [Toplantılar](#2d-toplantılar) "Sunucuda açmak" 2. adımdaki gibi yönlendirin; o zamana kadar mesajlar en geç 15 sn'de bir gelir |
+| Sohbet: `Sunucuda dosyalara ayrılan yer doldu` | Gönderilen dosyalar 20 GB'ı buldu | Eski dosyalı mesajları silin ya da `.env`'de `UZEK_CHAT_MAX_TOTAL_MB`'ı büyütün |
+| Arama düğmeleri yok | Sunucuda toplantılar kapalı | [Toplantılar](#2d-toplantılar) "Sunucuda açmak" |
 | Normal bağlantıda `Bilgisayarın ekranı kilitli` | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
 | `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |

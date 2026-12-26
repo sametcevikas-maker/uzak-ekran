@@ -26,14 +26,14 @@ apps/
 │   ├── tests/              # Encode, FileTransfer, Input, Mesh, Synergy (xUnit)
 │   └── taslak/             # Kenara alınmış taslak kod (derlenmez)
 ├── agent-macos/            # Swift iskeleti
-├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007); internal/recordings: kayıtları ajandan okuyup oynatıcıya verir; internal/meetings: toplantılar (ADR-010): izin, yazışma, LiveKit sinyalinin aktarılması
+├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007); internal/recordings: kayıtları ajandan okuyup oynatıcıya verir; internal/meetings: toplantılar (ADR-010): izin, yazışma, LiveKit sinyalinin aktarılması; internal/chat: sohbet, dosya, arama (ADR-011), kendi WebSocket'i `/api/v1/chat/live`
 ├── derp/                   # Go DERP relay + STUN (paketler: key, stun, derpproto, derpclient, derpserver)
 ├── meshd/                  # Go mesh VPN servisi: wireguard-go + magicbind (NAT delme, DERP yedeği); meshctl, /metrics; packaging/ (systemd); ADR-004
 └── panel/                  # Web Dashboard (Next.js 14, React 18)
     ├── src/app/            # App Router pages
-    ├── src/components/     # WebRTCProvider, ConnectionModal, FileTransferPanel, ClipboardPanel, Synergy*, PrivateDesktop/PrivateScreen (özel mod), meeting/ (toplantı: livekit-client yalnız burada)
+    ├── src/components/     # WebRTCProvider, ConnectionModal, FileTransferPanel, ClipboardPanel, Synergy*, PrivateDesktop/PrivateScreen (özel mod), meeting/ (toplantı ve arama penceresi: livekit-client yalnız burada), chat/ (sohbet, gelen arama)
     ├── src/lib/            # clipboard/, filetransfer/ (BLAKE3), synergy/ protokolleri
-    └── src/store/          # Zustand state management
+    └── src/store/          # Zustand state management; sohbet ayrı store'da (chat.ts, saklanmaz)
 
 packages/
 └── synergy/                # Synergy protokolü (TypeScript)
@@ -170,6 +170,6 @@ apps/meshd/scripts/paketle.sh <sürüm>      # Linux/macOS tar.gz (meshd, meshct
 - Cross-platform genişletme planında: macOS (ScreenCaptureKit), Linux (PipeWire/DRM), Web (WebRTC)
 - Panel'de **WebRTCProvider** browser-native WebRTC kullanıyor
 - Özel mod Windows Uzak Masaüstü'dür: guacd'nin kimlik doğrulaması yok, portunu yayınlama; 1.6.0'a yükseltme (ADR-007)
-- Toplantı görüntüsünü LiveKit dağıtır (compose profili `toplanti`): 7880 portunu yayınlama; toplantı veritabanı ayrı dosyada (`meetings.db`). "Yalnız toplantı" hesabı `KindMeeting` token'ı alır; yeni yollara `RequireKind(KindUser)` koy, onu yalnız toplantı yollarına ekle
+- Toplantı görüntüsünü LiveKit dağıtır (compose profili `toplanti`): 7880 portunu yayınlama; toplantı ve sohbet veritabanları ayrı dosyada (`meetings.db`, `chat.db` + `chat-files/`): önceki sürüme dönülebilsin. "Yalnız toplantı" hesabı `KindMeeting` token'ı alır; yeni yollara `RequireKind(KindUser)` koy, onu yalnız toplantı yollarına ekle
 - Panelde control plane'e doğrudan bağlanan kod adresi `lib/controlPlane.ts`'ten alır (https sayfasında kendi adresi)
 - Sinyal sunucusu control plane içinde (panel Socket.IO, ajan `/api/v1/ws`); TURN için coturn ayrı kurulur

@@ -23,14 +23,19 @@ import {
   Volume2,
   type LucideIcon,
 } from 'lucide-react';
-import { ChatPanel, PeoplePanel } from '@/components/meeting/SidePanels';
-import { DeviceChoice, Sound, type DeviceKind } from '@/components/meeting/media';
+import { Conversation } from '@/components/chat/Conversation';
+import { ChatAvatar } from '@/components/chat/parts';
+import { ChatPanel, Head, PeoplePanel } from '@/components/meeting/SidePanels';
+import { DeviceChoice, isMirrored, Picture, Sound, type DeviceKind } from '@/components/meeting/media';
 import { aboutOf, handOf, nameOf, pictureOf, Tile, type Source } from '@/components/meeting/Tile';
 import { COMPACT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { REACTIONS, useMeetingChat, useReactions, useRoomChanges, useScreenOn } from '@/hooks/useMeetingRoom';
+import { chatName, endCall, type Chat } from '@/lib/chat';
 import { copyText } from '@/lib/enrollment';
 import { deviceProblem, devicesAllowed, endMeeting, gridColumns, meetingLink, raiseHand, screenShareAllowed, visiblePeople } from '@/lib/meetings';
+import { ring } from '@/lib/ringtone';
 import { useAppStore } from '@/store';
+import { chatOf, useChatStore } from '@/store/chat';
 
 /** Tiles on the screen at once; the others are heard, and listed. */
 const MAX_TILES = 16;
@@ -39,12 +44,17 @@ const MAX_TILES_COMPACT = 6;
 type Panel = 'chat' | 'people' | null;
 type Menu = 'reactions' | 'devices' | 'leave' | null;
 
-/** A meeting this person is in. `small`: a window in the corner, next to the rest of the panel. */
+/**
+ * A meeting this person is in. `small`: a window in the corner, next to the
+ * rest of the panel. `chatId`: it is a call in this conversation, which then
+ * takes the place of the meeting's own chat.
+ */
 export function MeetingRoom({
   id,
   room,
   name,
   title,
+  chatId,
   small,
   onSmall,
   onLeave,
@@ -53,6 +63,7 @@ export function MeetingRoom({
   room: Room;
   name: string;
   title: string;
+  chatId?: string;
   small: boolean;
   onSmall: (small: boolean) => void;
   onLeave: () => void;
@@ -64,7 +75,8 @@ export function MeetingRoom({
   const secureUrl = useAppStore((s) => s.meetingList?.secureUrl ?? '');
   const setPrefs = useAppStore((s) => s.setMeetingPrefs);
   const addNotification = useAppStore((s) => s.addNotification);
-  const chat = useMeetingChat(room, id, name);
+  const talk = useChatStore((s) => chatOf(s, chatId ?? null));
+  const chat = useMeetingChat(room, chatId ? null : id, name);
   const reactions = useReactions(room);
   const [panel, setPanel] = useState<Panel>(null);
   const [menu, setMenu] = useState<Menu>(null);
@@ -98,19 +110,22 @@ export function MeetingRoom({
     if (chatOpen) setRead(lastId);
   }, [chatOpen, lastId]);
   const seen = chat.arrival === null ? Infinity : Math.max(read, chat.arrival);
-  const unread = chatOpen ? 0 : chat.messages.filter((m) => m.id > seen && m.userId !== user?.id).length;
+  const news = talk ? talk.unread : chat.messages.filter((m) => m.id > seen && m.userId !== user?.id).length;
+  const unread = chatOpen ? 0 : news;
 
   const failed = (title: string, error: unknown, message = error instanceof Error ? error.message : 'Bilinmeyen hata.') =>
     addNotification({ type: 'warning', title, message });
 
+  // How somebody comes into the next meeting; a call does not ask.
+  const remember = (prefs: { microphone?: boolean; camera?: boolean }) => !chatId && setPrefs(prefs);
   const toggleMicrophone = async () => {
     const on = !me.isMicrophoneEnabled;
-    setPrefs({ microphone: on });
+    remember({ microphone: on });
     await me.setMicrophoneEnabled(on).catch((e: unknown) => failed('Mikrofon', e, deviceProblem(e, 'Mikrofon')));
   };
   const toggleCamera = async () => {
     const on = !me.isCameraEnabled;
-    setPrefs({ camera: on });
+    remember({ camera: on });
     await me.setCameraEnabled(on).catch((e: unknown) => failed('Kamera', e, deviceProblem(e, 'Kamera')));
   };
   const toggleShare = async () => {
@@ -140,10 +155,10 @@ export function MeetingRoom({
 
   const endForAll = async () => {
     try {
-      await endMeeting(id);
+      await (chatId ? endCall(chatId) : endMeeting(id));
       onLeave();
     } catch (error) {
-      failed('Toplantı bitirilemedi', error);
+      failed(chatId ? 'Arama bitirilemedi' : 'Toplantı bitirilemedi', error);
     }
   };
 
@@ -153,6 +168,13 @@ export function MeetingRoom({
   const reconnecting = room.state !== ConnectionState.Connected && room.state !== ConnectionState.Disconnected;
   const mayUseDevices = devicesAllowed();
 
+  // Nobody has answered yet; or the only other one has, and is on the way.
+  const ringing = talk?.call?.meeting === id && talk.call.state === 'ringing';
+  const calling = !!talk && others.length === 0 && (ringing || !talk.group);
+  useEffect(() => {
+    if (ringing) return ring('outgoing');
+  }, [ringing]);
+
   if (small) {
     const speaker = others.filter((p) => p.lastSpokeAt).sort((a, b) => b.lastSpokeAt!.getTime() - a.lastSpokeAt!.getTime())[0];
     const shown = main ?? { participant: speaker ?? others[0] ?? me, source: Track.Source.Camera as Source };
@@ -160,14 +182,14 @@ export function MeetingRoom({
       <div className="cursor-move p-1.5">
         {sounds}
         <div className="aspect-video">
-          <Tile participant={shown.participant} source={shown.source} emoji={reactions.shown[shown.participant.identity]} />
+          {calling ? <Calling chat={talk} ringing={ringing} me={me} userId={user?.id} small /> : <Tile participant={shown.participant} source={shown.source} emoji={reactions.shown[shown.participant.identity]} />}
         </div>
         <div className="mt-1.5 flex items-center justify-center gap-2 compact:gap-1">
           {mayUseDevices && (
             <SmallButton label={me.isMicrophoneEnabled ? 'Mikrofonu kapat' : 'Mikrofonu aç'} icon={me.isMicrophoneEnabled ? Mic : MicOff} off={!me.isMicrophoneEnabled} onClick={() => void toggleMicrophone()} />
           )}
           {me.isScreenShareEnabled && <SmallButton label="Ekran paylaşımını durdur" icon={MonitorX} off onClick={() => void toggleShare()} />}
-          <SmallButton label="Toplantıyı büyüt" icon={Maximize2} badge={unread} onClick={() => onSmall(false)} />
+          <SmallButton label={chatId ? 'Aramayı büyüt' : 'Toplantıyı büyüt'} icon={Maximize2} badge={unread} onClick={() => onSmall(false)} />
           <SmallButton label="Ayrıl" icon={PhoneOff} off onClick={onLeave} />
         </div>
       </div>
@@ -180,6 +202,7 @@ export function MeetingRoom({
   };
   const openMenu = (which: Menu) => setMenu(menu === which ? null : which);
   const hands = people.filter(handOf).length;
+  const direct = !!talk && !talk.group; // over as soon as one of the two leaves
 
   return (
     <div className="flex h-full flex-col">
@@ -191,12 +214,12 @@ export function MeetingRoom({
             <Clock since={room.localParticipant.joinedAt} /> · {people.length} kişi
           </p>
         </div>
-        <CopyLink link={meetingLink(id, secureUrl)} compact={compact} />
+        {!chatId && <CopyLink link={meetingLink(id, secureUrl)} compact={compact} />}
         <button
           type="button"
           onClick={() => onSmall(true)}
           className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-accent"
-          title="Toplantı köşede sürerken panelin geri kalanını kullanın"
+          title={`${chatId ? 'Arama' : 'Toplantı'} köşede sürerken panelin geri kalanını kullanın`}
           aria-label="Küçült"
         >
           <Minimize2 className="h-5 w-5" />
@@ -227,19 +250,28 @@ export function MeetingRoom({
       )}
 
       <div className="relative flex min-h-0 flex-1 gap-2 px-2">
-        <Stage
-          main={main}
-          people={people}
-          limit={compact ? MAX_TILES_COMPACT : MAX_TILES}
-          compact={compact}
-          reactions={reactions.shown}
-          pinned={pinHolds ? pinned : null}
-          onPin={setPinned}
-          onMore={() => setPanel('people')}
-        />
+        {calling ? (
+          <Calling chat={talk} ringing={ringing} me={me} userId={user?.id} />
+        ) : (
+          <Stage
+            main={main}
+            people={people}
+            limit={compact ? MAX_TILES_COMPACT : MAX_TILES}
+            compact={compact}
+            reactions={reactions.shown}
+            pinned={pinHolds ? pinned : null}
+            onPin={setPinned}
+            onMore={() => setPanel('people')}
+          />
+        )}
         {panel && (
           <aside className="flex w-80 shrink-0 flex-col rounded-xl border border-border bg-card compact:absolute compact:inset-0 compact:z-10 compact:w-auto compact:rounded-none compact:border-0">
-            {panel === 'chat' ? (
+            {panel === 'chat' && talk ? (
+              <>
+                <Head title="Sohbet" onClose={() => setPanel(null)} />
+                <Conversation chat={talk} />
+              </>
+            ) : panel === 'chat' ? (
               <ChatPanel messages={chat.messages} error={chat.error} me={user?.id} onSend={chat.send} onClose={() => setPanel(null)} />
             ) : (
               <PeoplePanel id={id} people={people} canManage={isHost} onClose={() => setPanel(null)} />
@@ -292,7 +324,7 @@ export function MeetingRoom({
                 Yalnız ben ayrılayım
               </button>
               <button type="button" onClick={() => void endForAll()} className="rounded-lg px-4 py-2 text-left text-red-400 hover:bg-accent">
-                Toplantıyı herkes için bitir
+                {chatId ? 'Aramayı' : 'Toplantıyı'} herkes için bitir
               </button>
             </div>
           </Popup>
@@ -312,8 +344,31 @@ export function MeetingRoom({
         <BarButton label="Yazışma" icon={MessageSquare} on={panel === 'chat'} badge={unread} onClick={() => openPanel('chat')} />
         <BarButton label="Katılanlar" icon={Users} on={panel === 'people'} badge={hands} onClick={() => openPanel('people')} />
         {mayUseDevices && !compact && <BarButton label="Kamera, mikrofon ve hoparlör seç" icon={Settings} on={menu === 'devices'} onClick={() => openMenu('devices')} />}
-        <BarButton label="Ayrıl" icon={PhoneOff} off onClick={isHost ? () => openMenu('leave') : onLeave} />
+        <BarButton label={direct ? 'Aramayı bitir' : 'Ayrıl'} icon={PhoneOff} off onClick={isHost && !direct && !ringing ? () => openMenu('leave') : onLeave} />
       </footer>
+    </div>
+  );
+}
+
+/** While nobody else is there: who is called, and one's own camera. */
+function Calling({ chat, ringing, me, userId, small }: { chat: Chat; ringing: boolean; me: Participant; userId?: string; small?: boolean }) {
+  const camera = pictureOf(me, Track.Source.Camera);
+  return (
+    <div className="relative flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-4 overflow-hidden rounded-xl bg-card p-2 text-center">
+      <span className="animate-pulse">
+        <ChatAvatar chat={chat} me={userId} size={small ? 'normal' : 'large'} presence={false} />
+      </span>
+      <div className="max-w-full">
+        <p className={`truncate font-semibold ${small ? '' : 'text-2xl'}`}>{chatName(chat, userId)}</p>
+        <p role="status" className="text-muted-foreground">
+          {ringing ? 'Çalıyor…' : 'Bağlanıyor…'}
+        </p>
+      </div>
+      {camera && !small && (
+        <div className="absolute bottom-3 right-3 aspect-video w-48 overflow-hidden rounded-lg border border-border compact:w-36">
+          <Picture track={camera} mirrored={isMirrored(camera)} />
+        </div>
+      )}
     </div>
   );
 }

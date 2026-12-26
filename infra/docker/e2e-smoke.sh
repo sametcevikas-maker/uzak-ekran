@@ -124,6 +124,24 @@ if [ -n "${UZEK_LIVEKIT_SECRET:-}" ]; then
   check "toplantıyı silme" 204 "$(one_time -X DELETE "$meetings_url/$meeting_id")"
 fi
 
+# Sohbet (ADR-011): dosyalar panelin ara sunucusundan değil, doğrudan control plane'den geçer
+chat_url="$PANEL_URL/api/control-plane/chat"
+check "sohbet açık, panel üzerinden" 200 "$(one_time "$chat_url")"
+if ! grep -q '"available":true' "$body"; then
+  echo "HATA  sohbet kapalı görünüyor"
+  failures=$((failures + 1))
+fi
+check "ikinci hesap" 201 "$(one_time -X POST -d '{"email":"e2e-sohbet@test.local","password":"e2e-sohbet-parolasi","name":"e2e"}' "$PANEL_URL/api/control-plane/auth/users")"
+person_id=$(json_field id)
+check "sohbet açma" 200 "$(one_time -X POST -d "{\"person\":\"$person_id\"}" "$chat_url/chats")"
+chat_id=$(json_field id)
+check "dosya yükleme, control-plane'e" 201 "$(http -X POST -H "Authorization: Bearer $token" -H 'Content-Type: text/plain' --data-binary 'e2e dosyası' "$CP_URL/api/v1/chat/chats/$chat_id/files?name=e2e.txt")"
+file_id=$(json_field id)
+check "dosyayla mesaj" 201 "$(one_time -X POST -d "{\"text\":\"e2e\",\"files\":[\"$file_id\"]}" "$chat_url/chats/$chat_id/messages")"
+check "dosyanın adresi" 200 "$(one_time -X POST "$chat_url/files/$file_id/link")"
+check "dosyayı açma" 200 "$(http "$CP_URL/api/v1/chat/open/$(json_field link)/e2e.txt")"
+check "ikinci hesabı silme" 200 "$(one_time -X DELETE "$PANEL_URL/api/control-plane/auth/users/$person_id")"
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures kontrol başarısız"
   exit 1

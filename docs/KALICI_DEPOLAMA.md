@@ -13,6 +13,8 @@ Ek servis gerekmez.
 | Panelden kaydedilen politika (ACL kuralları, `tag_owners`, subnet router, exit node) | `settings` tablosu, `policy` anahtarı |
 | Panelden eklenen giriş hesapları (parola özetiyle) | `settings` tablosu; "yalnız toplantı" hesapları ayrı satırda (`meeting_users`) |
 | Toplantılar, kimlerin çağrıldığı ve yazışmaları ([ADR-010](adr/010-toplanti.md)) | ayrı dosya: `uzek.db`'nin yanında `meetings.db` |
+| Sohbetler, mesajlar, aramaların kaydı ([ADR-011](adr/011-sohbet.md)) | ayrı dosya: `chat.db` |
+| Sohbette gönderilen dosyalar | aynı yerde `chat-files/` klasörü; yedeklerken `chat.db` ile birlikte alın |
 
 | Saklanmaz | Neden |
 |-----------|-------|

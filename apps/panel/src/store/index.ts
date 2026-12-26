@@ -81,7 +81,7 @@ interface AppState {
   // UI State
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
-  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy' | 'mesh' | 'enrollment' | 'recordings' | 'meetings';
+  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy' | 'mesh' | 'enrollment' | 'recordings' | 'meetings' | 'chat';
   setActiveView: (view: AppState['activeView']) => void;
   selectedComputerId: string | null;
   setSelectedComputerId: (id: string | null) => void;
@@ -108,6 +108,12 @@ interface AppState {
   /** The meeting that is open: in its lobby, or joined. */
   meetingId: string | null;
   setMeetingId: (id: string | null) => void;
+  /** Set when the open meeting is a call: the conversation it is in, and whether to start with the camera. */
+  meetingCall: { chatId: string; video: boolean } | null;
+  openCall: (meetingId: string, call: { chatId: string; video: boolean }) => void;
+  /** The open meeting is a small window in the corner; the page under it can be seen. */
+  meetingSmall: boolean;
+  setMeetingSmall: (small: boolean) => void;
   /** How this browser last joined a meeting. */
   meetingPrefs: MeetingPrefs;
   setMeetingPrefs: (prefs: Partial<MeetingPrefs>) => void;
@@ -115,6 +121,10 @@ interface AppState {
 
 /** Signed in with an account that may use the computers, not only meetings. */
 export const mayUseComputers = (state: AppState) => state.auth.authenticated && state.auth.user?.role !== 'meeting';
+
+/** The page to show: an account for meetings only has just its meetings and its conversations. */
+export const shownView = (state: AppState): AppState['activeView'] =>
+  mayUseComputers(state) || state.activeView === 'chat' ? state.activeView : 'meetings';
 
 const defaultSettings: Settings = {
   theme: 'dark',
@@ -224,7 +234,7 @@ export const useAppStore = create<AppState>()(
                 timestamp: new Date().toISOString(),
                 read: false,
               },
-              ...state.notifications,
+              ...state.notifications.filter((n) => !n.key || n.key !== notification.key),
             ].slice(0, 50),
           })),
         markNotificationRead: (id) =>
@@ -279,7 +289,11 @@ export const useAppStore = create<AppState>()(
         setMeetingList: (list) => set({ meetingList: list, meetingListError: null }),
         setMeetingListError: (error) => set({ meetingListError: error }),
         meetingId: null,
-        setMeetingId: (id) => set({ meetingId: id }),
+        setMeetingId: (id) => set({ meetingId: id, meetingCall: null, meetingSmall: false }),
+        meetingCall: null,
+        openCall: (meetingId, call) => set({ meetingId, meetingCall: call, meetingSmall: false }),
+        meetingSmall: false,
+        setMeetingSmall: (small) => set({ meetingSmall: small }),
         meetingPrefs: { microphone: true, camera: true },
         setMeetingPrefs: (prefs) => set((state) => ({ meetingPrefs: { ...state.meetingPrefs, ...prefs } })),
       }),

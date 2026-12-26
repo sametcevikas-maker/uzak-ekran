@@ -62,18 +62,6 @@ func OpenMeetings(path string) (*Meetings, error) {
 // Close closes the file.
 func (m *Meetings) Close() error { return m.db.Close() }
 
-func (m *Meetings) inTx(fn func(*sql.Tx) error) error {
-	tx, err := m.db.Begin()
-	if err != nil {
-		return err
-	}
-	if err := fn(tx); err != nil {
-		tx.Rollback()
-		return err
-	}
-	return tx.Commit()
-}
-
 // unixMillis is t for a column where 0 is "never".
 func unixMillis(t time.Time) int64 {
 	if t.IsZero() {
@@ -84,7 +72,7 @@ func unixMillis(t time.Time) int64 {
 
 // CreateMeeting implements meetings.Store.
 func (m *Meetings) CreateMeeting(mt meetings.Meeting, invited []string) error {
-	return m.inTx(func(tx *sql.Tx) error {
+	return inTx(m.db, func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO meetings (id, title, host_id, host_name, created_at, starts_at) VALUES (?, ?, ?, ?, ?, ?)`,
 			mt.ID, mt.Title, mt.HostID, mt.HostName, unixMillis(mt.CreatedAt), unixMillis(mt.StartsAt)); err != nil {
 			return err

@@ -23,6 +23,8 @@ export interface Meeting {
   endedAt: string | null;
   /** How many devices are in it now. */
   people: number;
+  /** Set for a call: the conversation it is in. */
+  chatId: string | null;
 }
 
 export interface MeetingList {
@@ -116,6 +118,7 @@ interface MeetingRow {
   starts_at: string | null;
   ended_at: string | null;
   people: number;
+  chat_id?: string;
 }
 
 const toMeeting = (m: MeetingRow): Meeting => ({
@@ -127,6 +130,7 @@ const toMeeting = (m: MeetingRow): Meeting => ({
   startsAt: m.starts_at,
   endedAt: m.ended_at,
   people: m.people,
+  chatId: m.chat_id ?? null,
 });
 
 interface MessageRow {

@@ -32,6 +32,16 @@ type User struct {
 	passwordHash []byte
 }
 
+// DisplayName is what other people see: the name, or the part of the address
+// before the @ for an account that has none.
+func (u *User) DisplayName() string {
+	if u.Name == u.Email {
+		name, _, _ := strings.Cut(u.Email, "@")
+		return name
+	}
+	return u.Name
+}
+
 // UserStore holds panel users: built-in ones from config and the environment,
 // and the ones added from the panel (accounts.go).
 type UserStore struct {
