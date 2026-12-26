@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useAppStore } from '@/store';
+import { mayUseComputers, useAppStore } from '@/store';
 import { fetchComputers } from '@/lib/computers';
 
 const POLL_MS = 10_000;
@@ -21,10 +21,10 @@ export async function refreshComputers(isStale: () => boolean = () => false) {
  * polled from GET /nodes.
  */
 export function useComputerList() {
-  const authenticated = useAppStore((s) => s.auth.authenticated);
+  const allowed = useAppStore(mayUseComputers);
 
   useEffect(() => {
-    if (!authenticated) return;
+    if (!allowed) return;
     let cancelled = false;
 
     const load = () => refreshComputers(() => cancelled);
@@ -35,5 +35,5 @@ export function useComputerList() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [authenticated]);
+  }, [allowed]);
 }

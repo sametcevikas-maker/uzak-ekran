@@ -14,6 +14,8 @@ export function AccountsSection() {
   const [done, setDone] = useState('');
   const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState('');
+  const [name, setName] = useState('');
+  const [meetingsOnly, setMeetingsOnly] = useState(false);
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
 
@@ -52,8 +54,9 @@ export function AccountsSection() {
     setDone('');
     if (password.length < 8) return setError('Şifre en az 8 karakter olmalı.');
     if (password !== repeat) return setError('İki şifre aynı değil.');
-    if (await act(() => addAccount(address, password), `${address} eklendi. Bu e-posta ve şifreyle giriş yapabilirsiniz.`)) {
+    if (await act(() => addAccount({ email: address, password, name: name.trim(), meetingsOnly }), `${address} eklendi. Bu e-posta ve şifreyle giriş yapabilirsiniz.`)) {
       setEmail('');
+      setName('');
       setPassword('');
       setRepeat('');
     }
@@ -67,7 +70,7 @@ export function AccountsSection() {
           Giriş hesapları
         </h3>
         <p className="text-sm text-muted-foreground">
-          Panele bu e-postalarla girilir. Her hesap bütün bilgisayarlara bağlanabilir. Sunucuda saklanır.
+          Panele bu e-postalarla girilir. &quot;Yalnız toplantı&quot; dışındaki her hesap bütün bilgisayarlara bağlanabilir. Sunucuda saklanır.
         </p>
       </div>
 
@@ -79,8 +82,14 @@ export function AccountsSection() {
             <li key={u.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0">
                 <p className="font-medium break-all">{u.email}</p>
-                <p className="text-sm text-muted-foreground">
-                  {u.builtin ? 'Sunucu ayarında tanımlı' : 'Panelden eklendi'}
+                <p className="text-sm text-muted-foreground break-words">
+                  {[
+                    u.name !== u.email && u.name,
+                    u.role === 'meeting' && 'Yalnız toplantı',
+                    u.builtin ? 'Sunucu ayarında tanımlı' : 'Panelden eklendi',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </p>
               </div>
               {accounts.canManage && !u.builtin && (
@@ -120,6 +129,10 @@ export function AccountsSection() {
               className={INPUT}
             />
           </label>
+          <label className="block">
+            <span className="block text-sm font-medium mb-1">Adı (isteğe bağlı)</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoComplete="off" className={INPUT} />
+          </label>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block">
               <span className="block text-sm font-medium mb-1">Yeni şifre</span>
@@ -144,6 +157,13 @@ export function AccountsSection() {
               />
             </label>
           </div>
+          <label className="flex cursor-pointer items-start gap-3">
+            <input type="checkbox" checked={meetingsOnly} onChange={(e) => setMeetingsOnly(e.target.checked)} className="mt-1 h-4 w-4 accent-primary" />
+            <span>
+              <span className="block text-sm font-medium">Yalnız toplantı</span>
+              <span className="block text-sm text-muted-foreground">Toplantılara katılır; bilgisayarları görmez, onlara bağlanamaz.</span>
+            </span>
+          </label>
           <button
             type="submit"
             disabled={busy || !email.trim() || !password || !repeat}

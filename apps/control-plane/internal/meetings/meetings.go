@@ -1,0 +1,473 @@
+// Package meetings is the panel's meetings (ADR-010): who may be in which, the
+// chat, and what the host may do. Picture and sound do not pass through here:
+// they go through LiveKit, a media server next to the control plane, which lets
+// in whoever holds a token signed by this package.
+package meetings
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"go.uber.org/zap"
+
+	"uzek.local/control-plane/internal/auth"
+)
+
+const (
+	maxTitle    = 120  // characters
+	maxName     = 60   // characters
+	maxText     = 4000 // characters of a chat message
+	maxInvited  = 50
+	listLimit   = 100 // meetings a person sees
+	chatLimit   = 500 // messages somebody who comes in reads
+	joinTTL     = 10 * time.Minute
+	roomsMaxAge = 2 * time.Second
+)
+
+// Errors that say what is wrong with a request.
+var (
+	ErrNotFound   = errors.New("no such meeting")
+	errEnded      = errors.New("the meeting has ended")
+	errRemoved    = errors.New("the host removed you from this meeting")
+	errNotHost    = errors.New("only the host may do this")
+	errNotJoined  = errors.New("join the meeting first")
+	errGuest      = errors.New("this account can join meetings but not create them")
+	errBadRequest = errors.New("bad request")
+	errNobody     = errors.New("nobody by that name is in the meeting")
+	errMedia      = errors.New("the meeting server does not answer")
+)
+
+// Meeting is a meeting, whether planned, under way or over.
+type Meeting struct {
+	ID        string
+	Title     string
+	HostID    string
+	HostName  string
+	CreatedAt time.Time
+	StartsAt  time.Time // zero for one started right away
+	EndedAt   time.Time // zero until the host ends it
+}
+
+// Message is a line of a meeting's chat.
+type Message struct {
+	ID     int64     `json:"id"`
+	UserID string    `json:"user_id"`
+	Name   string    `json:"name"`
+	Text   string    `json:"text"`
+	SentAt time.Time `json:"sent_at"`
+}
+
+// Store keeps meetings and chats (internal/store).
+type Store interface {
+	// CreateMeeting adds a meeting that its host and the invited see.
+	CreateMeeting(m Meeting, invited []string) error
+	// Meeting returns ErrNotFound for an unknown id.
+	Meeting(id string) (Meeting, error)
+	// MeetingsOf lists what a user hosts, is invited to or was in, latest first.
+	MeetingsOf(user string, limit int) ([]Meeting, error)
+	SetEnded(id string, at time.Time) error
+	DeleteMeeting(id string) error
+	SetJoined(id, user string, at time.Time) error
+	HasJoined(id, user string) (bool, error)
+	AddMessage(id string, msg Message) (int64, error)
+	// Messages returns the last ones, oldest first.
+	Messages(id string, limit int) ([]Message, error)
+}
+
+// Users is the accounts (auth.UserStore).
+type Users interface {
+	Get(id string) (*auth.User, bool)
+	List() []*auth.User
+}
+
+// Options configures a Service.
+type Options struct {
+	// LiveKitURL is where the control plane reaches LiveKit (http://host:7880).
+	LiveKitURL string
+	// Key and Secret sign tokens; LiveKit is started with the same pair.
+	Key    string
+	Secret string
+	// SecureURL is the panel's https address, for people who opened it over
+	// http, where browsers give no camera and no microphone. May be empty.
+	SecureURL string
+	Log       *zap.SugaredLogger
+}
+
+// Service is the panel's meetings. A nil *Service is one that is not set up.
+type Service struct {
+	store Store
+	users Users
+	media *livekit
+	opts  Options
+	now   func() time.Time
+
+	mu      sync.Mutex
+	removed map[string]map[string]bool // meeting -> users the host removed
+	rooms   map[string]int             // meeting -> people in it, as of roomsAt
+	roomsAt time.Time
+}
+
+// New returns the meetings kept in store.
+func New(store Store, users Users, opts Options) (*Service, error) {
+	media, err := newLiveKit(opts.LiveKitURL, opts.Key, opts.Secret)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{
+		store: store, users: users, media: media, opts: opts, now: time.Now,
+		removed: map[string]map[string]bool{},
+	}, nil
+}
+
+const idLetters = "abcdefghijkmnpqrstuvwxyz" // without l and o, which look like digits
+
+var meetingID = regexp.MustCompile(`^[a-z]{3}-[a-z]{4}-[a-z]{3}$`)
+
+// newID returns an address like "kfm-qzra-xpt". Knowing it is what lets an
+// account in, so it is random.
+func newID() (string, error) {
+	b := make([]byte, 0, 12)
+	for i := range 10 {
+		if i == 3 || i == 7 {
+			b = append(b, '-')
+		}
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(idLetters))))
+		if err != nil {
+			return "", err
+		}
+		b = append(b, idLetters[n.Int64()])
+	}
+	return string(b), nil
+}
+
+// clean puts text a person typed on one line, without control characters.
+func clean(s string, limit int) (string, bool) {
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+	return s, utf8.ValidString(s) && utf8.RuneCountInString(s) <= limit
+}
+
+// displayName is what others see until the person types another name.
+func displayName(u *auth.User) string {
+	if u.Name == u.Email {
+		name, _, _ := strings.Cut(u.Email, "@")
+		return name
+	}
+	return u.Name
+}
+
+func (s *Service) create(u *auth.User, title string, startsAt time.Time, invited []string) (Meeting, error) {
+	if u.Role == auth.RoleMeeting {
+		return Meeting{}, errGuest
+	}
+	title, ok := clean(title, maxTitle)
+	if !ok || len(invited) > maxInvited {
+		return Meeting{}, errBadRequest
+	}
+	if title == "" {
+		title = displayName(u) + " ile toplantı"
+	}
+	for _, id := range invited {
+		if _, ok := s.users.Get(id); !ok {
+			return Meeting{}, errBadRequest
+		}
+	}
+	id, err := newID()
+	if err != nil {
+		return Meeting{}, err
+	}
+	m := Meeting{ID: id, Title: title, HostID: u.ID, HostName: displayName(u), CreatedAt: s.now(), StartsAt: startsAt}
+	if err := s.store.CreateMeeting(m, invited); err != nil {
+		return Meeting{}, err
+	}
+	return m, nil
+}
+
+// find returns the meeting with an id from a request.
+func (s *Service) find(id string) (Meeting, error) {
+	if !meetingID.MatchString(id) {
+		return Meeting{}, ErrNotFound
+	}
+	return s.store.Meeting(id)
+}
+
+// hosts tells whether u runs the meeting: its creator, or an admin.
+func hosts(m Meeting, u *auth.User) bool { return m.HostID == u.ID || u.Role == auth.RoleAdmin }
+
+// hosted returns the meeting if u runs it.
+func (s *Service) hosted(id string, u *auth.User) (Meeting, error) {
+	m, err := s.find(id)
+	if err == nil && !hosts(m, u) {
+		err = errNotHost
+	}
+	return m, err
+}
+
+// mayEnter says why a user cannot be in a meeting; nil when they can.
+func (s *Service) mayEnter(m Meeting, user string) error {
+	if !m.EndedAt.IsZero() {
+		return errEnded
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.removed[m.ID][user] {
+		return errRemoved
+	}
+	return nil
+}
+
+var deviceID = regexp.MustCompile(`^[a-z0-9]{8,32}$`)
+
+// identity names a person's device in a room: one account can be in the same
+// meeting from a computer and a phone.
+func identity(user, device string) string { return user + ":" + device }
+
+func userOf(identity string) string {
+	user, _, _ := strings.Cut(identity, ":")
+	return user
+}
+
+// about is what the others' panels learn about a person, next to the name the
+// person typed: only the server can write it.
+type about struct {
+	Email string `json:"email"`
+	Host  bool   `json:"host"`
+	Guest bool   `json:"guest"`
+}
+
+// join lets u in under a name and returns what LiveKit lets in.
+func (s *Service) join(ctx context.Context, id string, u *auth.User, name, device string) (string, string, error) {
+	m, err := s.find(id)
+	if err != nil {
+		return "", "", err
+	}
+	name, ok := clean(name, maxName)
+	if !ok || !deviceID.MatchString(device) {
+		return "", "", errBadRequest
+	}
+	if name == "" {
+		name = displayName(u)
+	}
+	if hosts(m, u) && !m.EndedAt.IsZero() {
+		// The host comes back: the meeting goes on.
+		if err := s.store.SetEnded(m.ID, time.Time{}); err != nil {
+			return "", "", err
+		}
+		m.EndedAt = time.Time{}
+	}
+	if err := s.mayEnter(m, u.ID); err != nil {
+		return "", "", err
+	}
+	if _, err := s.live(ctx); err != nil {
+		return "", "", err
+	}
+	metadata, err := json.Marshal(about{Email: u.Email, Host: hosts(m, u), Guest: u.Role == auth.RoleMeeting})
+	if err != nil {
+		return "", "", err
+	}
+	who := identity(u.ID, device)
+	token, err := s.media.sign(tokenClaims{
+		Name:     name,
+		Metadata: string(metadata),
+		Video:    grant{Room: m.ID, RoomJoin: true},
+	}, who, joinTTL, s.now())
+	if err != nil {
+		return "", "", err
+	}
+	return token, who, s.store.SetJoined(m.ID, u.ID, s.now())
+}
+
+// live returns how many people are in each room that is open.
+func (s *Service) live(ctx context.Context) (map[string]int, error) {
+	s.mu.Lock()
+	if s.rooms != nil && s.now().Sub(s.roomsAt) < roomsMaxAge {
+		defer s.mu.Unlock()
+		return s.rooms, nil
+	}
+	s.mu.Unlock()
+
+	rooms, err := s.media.rooms(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.opts.Log.Warnw("Meeting server does not answer", "url", s.opts.LiveKitURL, "error", err)
+		}
+		return nil, errMedia
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rooms, s.roomsAt = rooms, s.now()
+	return rooms, nil
+}
+
+// say adds a line to the chat and shows it to everybody in the meeting.
+func (s *Service) say(ctx context.Context, id string, u *auth.User, name, text string) (Message, error) {
+	m, err := s.joined(id, u)
+	if err != nil {
+		return Message{}, err
+	}
+	if err := s.mayEnter(m, u.ID); err != nil {
+		return Message{}, err
+	}
+	name, ok := clean(name, maxName)
+	text = strings.TrimSpace(text)
+	if !ok || text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxText {
+		return Message{}, errBadRequest
+	}
+	if name == "" {
+		name = displayName(u)
+	}
+	msg := Message{UserID: u.ID, Name: name, Text: text, SentAt: s.now().UTC().Truncate(time.Millisecond)}
+	if msg.ID, err = s.store.AddMessage(m.ID, msg); err != nil {
+		return Message{}, err
+	}
+	data, err := json.Marshal(msg)
+	if err != nil {
+		return Message{}, err
+	}
+	// It is saved: whoever does not get it now reads it when they come in again.
+	if err := s.media.sendData(ctx, m.ID, chatTopic, data); err != nil {
+		s.opts.Log.Warnw("Chat message saved but not shown at once", "meeting", m.ID, "error", err)
+	}
+	return msg, nil
+}
+
+// joined returns the meeting if u has been in it: the chat is theirs to read.
+func (s *Service) joined(id string, u *auth.User) (Meeting, error) {
+	m, err := s.find(id)
+	if err != nil {
+		return m, err
+	}
+	in, err := s.store.HasJoined(m.ID, u.ID)
+	if err == nil && !in {
+		err = errNotJoined
+	}
+	return m, err
+}
+
+// remove puts a person out, with all their devices, until the meeting ends.
+func (s *Service) remove(ctx context.Context, m Meeting, user string) error {
+	if u, ok := s.users.Get(user); user == m.HostID || ok && hosts(m, u) {
+		return errNotHost
+	}
+	s.mu.Lock()
+	if s.removed[m.ID] == nil {
+		s.removed[m.ID] = map[string]bool{}
+	}
+	s.removed[m.ID][user] = true
+	s.mu.Unlock()
+	return s.putOut(ctx, m.ID, user)
+}
+
+// putOut disconnects a user's devices from a room.
+func (s *Service) putOut(ctx context.Context, room, user string) error {
+	people, err := s.media.participants(ctx, room)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, who := range people {
+		if userOf(who) == user {
+			found = true
+			err = errors.Join(err, s.media.removeParticipant(ctx, room, who))
+		}
+	}
+	if !found {
+		return errNobody
+	}
+	return err
+}
+
+// end closes the meeting for everybody. Its chat stays readable.
+func (s *Service) end(ctx context.Context, m Meeting) error {
+	if err := s.store.SetEnded(m.ID, s.now()); err != nil {
+		return err
+	}
+	return s.closeRoom(ctx, m.ID)
+}
+
+func (s *Service) closeRoom(ctx context.Context, id string) error {
+	s.mu.Lock()
+	delete(s.removed, id)
+	s.rooms = nil
+	s.mu.Unlock()
+	if err := s.media.deleteRoom(ctx, id); err != nil && !errors.Is(err, errNobody) {
+		return err
+	}
+	return nil
+}
+
+// AccountRemoved puts a deleted account out of the meetings it is in.
+func (s *Service) AccountRemoved(user string) {
+	if s == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rooms, err := s.media.rooms(ctx)
+	for room := range rooms {
+		if e := s.putOut(ctx, room, user); e != nil && !errors.Is(e, errNobody) {
+			err = errors.Join(err, e)
+		}
+	}
+	if err != nil {
+		s.opts.Log.Warnw("Could not put a deleted account out of its meetings", "user", user, "error", err)
+	}
+}
+
+// view is a meeting as the panel shows it.
+type view struct {
+	ID       string     `json:"id"`
+	Title    string     `json:"title"`
+	HostName string     `json:"host_name"`
+	IsHost   bool       `json:"is_host"`
+	Created  time.Time  `json:"created_at"`
+	Starts   *time.Time `json:"starts_at"`
+	Ended    *time.Time `json:"ended_at"`
+	// People is how many devices are in it now; 0 when nobody is.
+	People int `json:"people"`
+}
+
+func viewOf(m Meeting, u *auth.User, rooms map[string]int) view {
+	at := func(t time.Time) *time.Time {
+		if t.IsZero() {
+			return nil
+		}
+		t = t.UTC()
+		return &t
+	}
+	return view{
+		ID: m.ID, Title: m.Title, HostName: m.HostName, IsHost: hosts(m, u),
+		Created: m.CreatedAt.UTC(), Starts: at(m.StartsAt), Ended: at(m.EndedAt), People: rooms[m.ID],
+	}
+}
+
+// person is somebody who can be invited.
+type person struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+func (s *Service) people(besides string) []person {
+	out := []person{}
+	for _, u := range s.users.List() {
+		if u.ID != besides {
+			out = append(out, person{ID: u.ID, Name: displayName(u), Email: u.Email})
+		}
+	}
+	slices.SortFunc(out, func(a, b person) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}

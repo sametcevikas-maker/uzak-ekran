@@ -1,0 +1,492 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ConnectionState, Track, type Participant, type Room } from 'livekit-client';
+import {
+  Check,
+  Hand,
+  Link2,
+  Loader2,
+  Maximize2,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Minimize2,
+  MonitorUp,
+  MonitorX,
+  PhoneOff,
+  Settings,
+  Smile,
+  Users,
+  Video,
+  VideoOff,
+  Volume2,
+  type LucideIcon,
+} from 'lucide-react';
+import { ChatPanel, PeoplePanel } from '@/components/meeting/SidePanels';
+import { DeviceChoice, Sound, type DeviceKind } from '@/components/meeting/media';
+import { aboutOf, handOf, nameOf, pictureOf, Tile, type Source } from '@/components/meeting/Tile';
+import { COMPACT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
+import { REACTIONS, useMeetingChat, useReactions, useRoomChanges, useScreenOn } from '@/hooks/useMeetingRoom';
+import { copyText } from '@/lib/enrollment';
+import { deviceProblem, devicesAllowed, endMeeting, gridColumns, meetingLink, raiseHand, screenShareAllowed, visiblePeople } from '@/lib/meetings';
+import { useAppStore } from '@/store';
+
+/** Tiles on the screen at once; the others are heard, and listed. */
+const MAX_TILES = 16;
+const MAX_TILES_COMPACT = 6;
+
+type Panel = 'chat' | 'people' | null;
+type Menu = 'reactions' | 'devices' | 'leave' | null;
+
+/** A meeting this person is in. `small`: a window in the corner, next to the rest of the panel. */
+export function MeetingRoom({
+  id,
+  room,
+  name,
+  title,
+  small,
+  onSmall,
+  onLeave,
+}: {
+  id: string;
+  room: Room;
+  name: string;
+  title: string;
+  small: boolean;
+  onSmall: (small: boolean) => void;
+  onLeave: () => void;
+}) {
+  useRoomChanges(room);
+  useScreenOn();
+  const compact = useMediaQuery(COMPACT_QUERY);
+  const user = useAppStore((s) => s.auth.user);
+  const secureUrl = useAppStore((s) => s.meetingList?.secureUrl ?? '');
+  const setPrefs = useAppStore((s) => s.setMeetingPrefs);
+  const addNotification = useAppStore((s) => s.addNotification);
+  const chat = useMeetingChat(room, id, name);
+  const reactions = useReactions(room);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [menu, setMenu] = useState<Menu>(null);
+  const [pinned, setPinned] = useState<{ identity: string; source: Source } | null>(null);
+  const [read, setRead] = useState(0);
+
+  const me = room.localParticipant;
+  const others = Array.from(room.remoteParticipants.values()).sort((a, b) => (a.joinedAt?.getTime() ?? 0) - (b.joinedAt?.getTime() ?? 0));
+  const people: Participant[] = [me, ...others];
+  const isHost = aboutOf(me).host;
+  const handUp = !!handOf(me);
+
+  const shares = others.filter((p) => pictureOf(p, Track.Source.ScreenShare));
+  const newest = shares[shares.length - 1]?.identity;
+  // A screen that somebody starts to share is what everybody should look at.
+  useEffect(() => {
+    if (newest) setPinned(null);
+  }, [newest]);
+  const pinnedPerson = pinned && people.find((p) => p.identity === pinned.identity);
+  const pinHolds = pinnedPerson && (pinned.source === Track.Source.Camera || pictureOf(pinnedPerson, pinned.source));
+  const main = pinHolds
+    ? { participant: pinnedPerson, source: pinned.source }
+    : newest
+      ? { participant: shares[shares.length - 1], source: Track.Source.ScreenShare as Source }
+      : null;
+
+  // What was there on arrival is not news, nor what came while the chat was open.
+  const lastId = chat.messages[chat.messages.length - 1]?.id ?? 0;
+  const chatOpen = panel === 'chat' && !small;
+  useEffect(() => {
+    if (chatOpen) setRead(lastId);
+  }, [chatOpen, lastId]);
+  const seen = chat.arrival === null ? Infinity : Math.max(read, chat.arrival);
+  const unread = chatOpen ? 0 : chat.messages.filter((m) => m.id > seen && m.userId !== user?.id).length;
+
+  const failed = (title: string, error: unknown, message = error instanceof Error ? error.message : 'Bilinmeyen hata.') =>
+    addNotification({ type: 'warning', title, message });
+
+  const toggleMicrophone = async () => {
+    const on = !me.isMicrophoneEnabled;
+    setPrefs({ microphone: on });
+    await me.setMicrophoneEnabled(on).catch((e: unknown) => failed('Mikrofon', e, deviceProblem(e, 'Mikrofon')));
+  };
+  const toggleCamera = async () => {
+    const on = !me.isCameraEnabled;
+    setPrefs({ camera: on });
+    await me.setCameraEnabled(on).catch((e: unknown) => failed('Kamera', e, deviceProblem(e, 'Kamera')));
+  };
+  const toggleShare = async () => {
+    // Sharing the computer's sound would send the others' voices back to them,
+    // unless the browser can leave this page's own sound out.
+    const ownSoundLeftOut = 'restrictOwnAudio' in navigator.mediaDevices.getSupportedConstraints();
+    const sound = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    try {
+      await me.setScreenShareEnabled(!me.isScreenShareEnabled, {
+        audio: ownSoundLeftOut ? { ...sound, ...{ restrictOwnAudio: true } } : sound,
+        systemAudio: ownSoundLeftOut ? 'include' : 'exclude',
+        selfBrowserSurface: 'include', // a remote computer open in this panel is worth showing
+        surfaceSwitching: 'include',
+        contentHint: 'detail',
+      });
+    } catch (error) {
+      // Closing the browser's own window for choosing a screen is no error.
+      if (!(error instanceof Error && error.name === 'NotAllowedError')) failed('Ekran paylaşılamadı', error);
+    }
+  };
+  const toggleHand = () => raiseHand(id, !handUp).catch((e: unknown) => failed('El kaldırılamadı', e));
+
+  const chooseDevice = async (kind: DeviceKind, device: string) => {
+    setPrefs(kind === 'audioinput' ? { microphoneId: device } : kind === 'videoinput' ? { cameraId: device } : { speakerId: device });
+    await room.switchActiveDevice(kind, device).catch((e: unknown) => failed('Aygıt değiştirilemedi', e));
+  };
+
+  const endForAll = async () => {
+    try {
+      await endMeeting(id);
+      onLeave();
+    } catch (error) {
+      failed('Toplantı bitirilemedi', error);
+    }
+  };
+
+  const sounds = others.flatMap((p) =>
+    p.getTrackPublications().flatMap((pub) => (pub.kind === Track.Kind.Audio && pub.track ? [<Sound key={pub.trackSid} track={pub.track} />] : [])),
+  );
+  const reconnecting = room.state !== ConnectionState.Connected && room.state !== ConnectionState.Disconnected;
+  const mayUseDevices = devicesAllowed();
+
+  if (small) {
+    const speaker = others.filter((p) => p.lastSpokeAt).sort((a, b) => b.lastSpokeAt!.getTime() - a.lastSpokeAt!.getTime())[0];
+    const shown = main ?? { participant: speaker ?? others[0] ?? me, source: Track.Source.Camera as Source };
+    return (
+      <div className="cursor-move p-1.5">
+        {sounds}
+        <div className="aspect-video">
+          <Tile participant={shown.participant} source={shown.source} emoji={reactions.shown[shown.participant.identity]} />
+        </div>
+        <div className="mt-1.5 flex items-center justify-center gap-2 compact:gap-1">
+          {mayUseDevices && (
+            <SmallButton label={me.isMicrophoneEnabled ? 'Mikrofonu kapat' : 'Mikrofonu aç'} icon={me.isMicrophoneEnabled ? Mic : MicOff} off={!me.isMicrophoneEnabled} onClick={() => void toggleMicrophone()} />
+          )}
+          {me.isScreenShareEnabled && <SmallButton label="Ekran paylaşımını durdur" icon={MonitorX} off onClick={() => void toggleShare()} />}
+          <SmallButton label="Toplantıyı büyüt" icon={Maximize2} badge={unread} onClick={() => onSmall(false)} />
+          <SmallButton label="Ayrıl" icon={PhoneOff} off onClick={onLeave} />
+        </div>
+      </div>
+    );
+  }
+
+  const openPanel = (which: Panel) => {
+    setPanel(panel === which ? null : which);
+    setMenu(null);
+  };
+  const openMenu = (which: Menu) => setMenu(menu === which ? null : which);
+  const hands = people.filter(handOf).length;
+
+  return (
+    <div className="flex h-full flex-col">
+      {sounds}
+      <header className="flex shrink-0 items-center gap-2 px-4 py-2 compact:px-2">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate font-medium">{title}</h2>
+          <p className="text-sm text-muted-foreground">
+            <Clock since={room.localParticipant.joinedAt} /> · {people.length} kişi
+          </p>
+        </div>
+        <CopyLink link={meetingLink(id, secureUrl)} compact={compact} />
+        <button
+          type="button"
+          onClick={() => onSmall(true)}
+          className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-accent"
+          title="Toplantı köşede sürerken panelin geri kalanını kullanın"
+          aria-label="Küçült"
+        >
+          <Minimize2 className="h-5 w-5" />
+          {!compact && 'Küçült'}
+        </button>
+      </header>
+
+      {reconnecting && (
+        <Banner>
+          <Loader2 className="h-4 w-4 animate-spin" /> Bağlantı koptu, yeniden bağlanılıyor…
+        </Banner>
+      )}
+      {!room.canPlaybackAudio && others.length > 0 && (
+        <Banner>
+          Tarayıcı sesi durdurdu.
+          <button type="button" onClick={() => void room.startAudio()} className="inline-flex items-center gap-1 rounded-md bg-black/20 px-2 py-1 font-medium hover:bg-black/30">
+            <Volume2 className="h-4 w-4" /> Sesi aç
+          </button>
+        </Banner>
+      )}
+      {me.isScreenShareEnabled && (
+        <Banner>
+          Ekranınızı paylaşıyorsunuz.
+          <button type="button" onClick={() => void toggleShare()} className="rounded-md bg-black/20 px-2 py-1 font-medium hover:bg-black/30">
+            Durdur
+          </button>
+        </Banner>
+      )}
+
+      <div className="relative flex min-h-0 flex-1 gap-2 px-2">
+        <Stage
+          main={main}
+          people={people}
+          limit={compact ? MAX_TILES_COMPACT : MAX_TILES}
+          compact={compact}
+          reactions={reactions.shown}
+          pinned={pinHolds ? pinned : null}
+          onPin={setPinned}
+          onMore={() => setPanel('people')}
+        />
+        {panel && (
+          <aside className="flex w-80 shrink-0 flex-col rounded-xl border border-border bg-card compact:absolute compact:inset-0 compact:z-10 compact:w-auto compact:rounded-none compact:border-0">
+            {panel === 'chat' ? (
+              <ChatPanel messages={chat.messages} error={chat.error} me={user?.id} onSend={chat.send} onClose={() => setPanel(null)} />
+            ) : (
+              <PeoplePanel id={id} people={people} canManage={isHost} onClose={() => setPanel(null)} />
+            )}
+          </aside>
+        )}
+      </div>
+
+      <footer className="relative flex shrink-0 items-center justify-center gap-2 px-2 py-3 compact:gap-1.5 compact:py-2">
+        {menu && <div className="fixed inset-0 z-10" onClick={() => setMenu(null)} aria-hidden="true" />}
+        {menu === 'reactions' && (
+          <Popup>
+            <div className="flex gap-1">
+              {REACTIONS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => {
+                    reactions.react(emoji);
+                    setMenu(null);
+                  }}
+                  className="rounded-lg p-2 text-2xl hover:bg-accent"
+                  aria-label={`Tepki: ${emoji}`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          </Popup>
+        )}
+        {menu === 'devices' && (
+          <Popup>
+            <div className="w-72 p-2">
+              <DeviceChoice
+                chosen={{
+                  audioinput: room.getActiveDevice('audioinput'),
+                  videoinput: room.getActiveDevice('videoinput'),
+                  audiooutput: room.getActiveDevice('audiooutput'),
+                }}
+                onChoose={(kind, device) => void chooseDevice(kind, device)}
+                refresh={`${me.isMicrophoneEnabled} ${me.isCameraEnabled}`}
+              />
+            </div>
+          </Popup>
+        )}
+        {menu === 'leave' && (
+          <Popup>
+            <div className="flex flex-col gap-1">
+              <button type="button" onClick={onLeave} className="rounded-lg px-4 py-2 text-left hover:bg-accent">
+                Yalnız ben ayrılayım
+              </button>
+              <button type="button" onClick={() => void endForAll()} className="rounded-lg px-4 py-2 text-left text-red-400 hover:bg-accent">
+                Toplantıyı herkes için bitir
+              </button>
+            </div>
+          </Popup>
+        )}
+
+        {mayUseDevices && (
+          <>
+            <BarButton label={me.isMicrophoneEnabled ? 'Mikrofonu kapat' : 'Mikrofonu aç'} icon={me.isMicrophoneEnabled ? Mic : MicOff} off={!me.isMicrophoneEnabled} onClick={() => void toggleMicrophone()} />
+            <BarButton label={me.isCameraEnabled ? 'Kamerayı kapat' : 'Kamerayı aç'} icon={me.isCameraEnabled ? Video : VideoOff} off={!me.isCameraEnabled} onClick={() => void toggleCamera()} />
+          </>
+        )}
+        {screenShareAllowed() && (
+          <BarButton label={me.isScreenShareEnabled ? 'Ekran paylaşımını durdur' : 'Ekran paylaş'} icon={me.isScreenShareEnabled ? MonitorX : MonitorUp} on={me.isScreenShareEnabled} onClick={() => void toggleShare()} />
+        )}
+        <BarButton label={handUp ? 'Elini indir' : 'El kaldır'} icon={Hand} on={handUp} onClick={() => void toggleHand()} />
+        <BarButton label="Tepki gönder" icon={Smile} on={menu === 'reactions'} onClick={() => openMenu('reactions')} />
+        <BarButton label="Yazışma" icon={MessageSquare} on={panel === 'chat'} badge={unread} onClick={() => openPanel('chat')} />
+        <BarButton label="Katılanlar" icon={Users} on={panel === 'people'} badge={hands} onClick={() => openPanel('people')} />
+        {mayUseDevices && !compact && <BarButton label="Kamera, mikrofon ve hoparlör seç" icon={Settings} on={menu === 'devices'} onClick={() => openMenu('devices')} />}
+        <BarButton label="Ayrıl" icon={PhoneOff} off onClick={isHost ? () => openMenu('leave') : onLeave} />
+      </footer>
+    </div>
+  );
+}
+
+/** The pictures: everybody the same size, or one large and the others beside it. */
+function Stage({
+  main,
+  people,
+  limit,
+  compact,
+  reactions,
+  pinned,
+  onPin,
+  onMore,
+}: {
+  main: { participant: Participant; source: Source } | null;
+  people: Participant[];
+  limit: number;
+  compact: boolean;
+  reactions: ReturnType<typeof useReactions>['shown'];
+  pinned: { identity: string; source: Source } | null;
+  onPin: (pin: { identity: string; source: Source } | null) => void;
+  onMore: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 1280, height: 720 });
+  const measure = useCallback(() => {
+    const element = box.current;
+    if (element && element.clientWidth > 0) setSize({ width: element.clientWidth, height: element.clientHeight });
+  }, []);
+  useEffect(() => {
+    measure();
+    const observer = new ResizeObserver(measure);
+    if (box.current) observer.observe(box.current);
+    return () => observer.disconnect();
+  }, [measure]);
+
+  const isMain = (p: Participant) => main?.source === Track.Source.Camera && main.participant.identity === p.identity;
+  const beside = people.filter((p) => !isMain(p));
+  const shown = visiblePeople(beside, limit);
+  const more = beside.length - shown.length;
+  const tile = (p: Participant) => (
+    <Tile
+      participant={p}
+      emoji={reactions[p.identity]}
+      onPin={people.length > 1 ? () => onPin({ identity: p.identity, source: Track.Source.Camera }) : undefined}
+    />
+  );
+  const rest = more > 0 && (
+    <button type="button" onClick={onMore} className="absolute bottom-2 right-2 rounded-md bg-black/60 px-2 py-1 text-sm text-white hover:bg-black/80">
+      +{more} kişi daha
+    </button>
+  );
+
+  if (main) {
+    const sideways = !compact || size.width > size.height;
+    return (
+      <div ref={box} className={`relative flex min-w-0 flex-1 gap-2 ${sideways ? '' : 'flex-col'}`}>
+        <div className="min-h-0 min-w-0 flex-1">
+          <Tile
+            participant={main.participant}
+            source={main.source}
+            emoji={reactions[main.participant.identity]}
+            pinned={!!pinned}
+            onPin={() => onPin(pinned ? null : { identity: main.participant.identity, source: main.source })}
+          />
+        </div>
+        {shown.length > 0 && (
+          <div className={`flex shrink-0 gap-2 overflow-auto scrollbar-hide ${sideways ? 'w-52 flex-col compact:w-36' : 'h-24'}`}>
+            {shown.map((p) => (
+              <div key={p.identity} className={`aspect-video shrink-0 p-0.5 ${sideways ? 'w-full' : 'h-full'}`}>
+                {tile(p)}
+              </div>
+            ))}
+          </div>
+        )}
+        {rest}
+      </div>
+    );
+  }
+
+  const columns = gridColumns(shown.length, size.width, size.height);
+  return (
+    <div ref={box} className="relative min-w-0 flex-1">
+      <div className="grid h-full gap-2 p-0.5" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: 'minmax(0, 1fr)' }}>
+        {shown.map((p) => (
+          <div key={p.identity} className="min-h-0 min-w-0">
+            {tile(p)}
+          </div>
+        ))}
+      </div>
+      {rest}
+    </div>
+  );
+}
+
+function BarButton({ label, icon: Icon, on, off, badge = 0, onClick }: { label: string; icon: LucideIcon; on?: boolean; off?: boolean; badge?: number; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={badge > 0 ? `${label} (${badge})` : label}
+      title={label}
+      className={`relative z-20 flex h-12 w-12 shrink items-center justify-center rounded-full transition-colors compact:h-11 compact:w-11 compact:min-w-9 ${
+        off ? 'bg-red-600 text-white hover:bg-red-700' : on ? 'bg-primary text-primary-foreground' : 'bg-secondary hover:bg-secondary/70'
+      }`}
+    >
+      <Icon className="h-5 w-5" />
+      {badge > 0 && <Badge count={badge} />}
+    </button>
+  );
+}
+
+function SmallButton({ label, icon: Icon, off, badge = 0, onClick }: { label: string; icon: LucideIcon; off?: boolean; badge?: number; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={badge > 0 ? `${label} (${badge} yeni mesaj)` : label}
+      title={label}
+      className={`relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-full ${off ? 'bg-red-600 text-white hover:bg-red-700' : 'bg-secondary hover:bg-secondary/70'}`}
+    >
+      <Icon className="h-4 w-4" />
+      {badge > 0 && <Badge count={badge} />}
+    </button>
+  );
+}
+
+const Badge = ({ count }: { count: number }) => (
+  <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-500 px-1 text-center text-xs font-semibold leading-5 text-white" aria-hidden="true">
+    {count}
+  </span>
+);
+
+const Popup = ({ children }: { children: React.ReactNode }) => (
+  <div className="absolute bottom-full left-1/2 z-20 mb-1 max-w-[calc(100vw-1rem)] -translate-x-1/2 rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-2xl">{children}</div>
+);
+
+const Banner = ({ children }: { children: React.ReactNode }) => (
+  <div role="status" className="mx-2 mb-2 flex shrink-0 items-center justify-center gap-3 rounded-lg bg-yellow-400 px-3 py-1.5 text-sm text-black">
+    {children}
+  </div>
+);
+
+function CopyLink({ link, compact }: { link: string; compact: boolean }) {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copy = async () => {
+    setState((await copyText(link)) ? 'copied' : 'failed');
+    setTimeout(() => setState('idle'), 4000);
+  };
+  return (
+    <button type="button" onClick={copy} className="inline-flex min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-accent" title={link} aria-label="Toplantı linkini kopyala">
+      {state === 'copied' ? <Check className="h-5 w-5 shrink-0" /> : <Link2 className="h-5 w-5 shrink-0" />}
+      {state === 'failed' ? <span className="select-all truncate">{link}</span> : !compact && (state === 'copied' ? 'Kopyalandı' : 'Linki kopyala')}
+    </button>
+  );
+}
+
+/** How long this person has been in. */
+function Clock({ since }: { since?: Date }) {
+  const start = useRef(since?.getTime() || Date.now());
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - start.current) / 1000));
+  const two = (n: number) => String(n).padStart(2, '0');
+  const hours = Math.floor(seconds / 3600);
+  return (
+    <span className="tabular-nums">
+      {hours > 0 && `${hours}:`}
+      {two(Math.floor(seconds / 60) % 60)}:{two(seconds % 60)}
+    </span>
+  );
+}

@@ -247,7 +247,8 @@ export function PrivateScreen({
     return () => document.removeEventListener('fullscreenchange', update);
   }, []);
   const toggleFullscreen = () => {
-    const request = document.fullscreenElement ? document.exitFullscreen() : rootRef.current?.requestFullscreen();
+    // The page, not this element: a meeting's small window and the notices are outside it.
+    const request = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
     request?.catch((error: unknown) => console.warn('Full screen refused', error));
   };
 

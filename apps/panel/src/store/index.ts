@@ -4,6 +4,7 @@ import type { Computer, ConnectionState, FileTransfer, ClipboardItem, Screenshot
 import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
 import type { MeshAccess } from '@/lib/meshAccess';
 import type { TouchMode } from '@/hooks/useTouchControl';
+import type { MeetingList, MeetingPrefs } from '@/lib/meetings';
 
 // Polyfill for crypto.randomUUID (Node.js < 14.17 / older browsers)
 if (typeof globalThis.crypto === 'undefined') {
@@ -80,7 +81,7 @@ interface AppState {
   // UI State
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
-  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy' | 'mesh' | 'enrollment' | 'recordings';
+  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy' | 'mesh' | 'enrollment' | 'recordings' | 'meetings';
   setActiveView: (view: AppState['activeView']) => void;
   selectedComputerId: string | null;
   setSelectedComputerId: (id: string | null) => void;
@@ -99,7 +100,21 @@ interface AppState {
   /** The gestures were explained once on this device. */
   touchHintSeen: boolean;
   setTouchHintSeen: (seen: boolean) => void;
+  // Meetings, from GET /meetings
+  meetingList: MeetingList | null;
+  meetingListError: string | null;
+  setMeetingList: (list: MeetingList) => void;
+  setMeetingListError: (error: string | null) => void;
+  /** The meeting that is open: in its lobby, or joined. */
+  meetingId: string | null;
+  setMeetingId: (id: string | null) => void;
+  /** How this browser last joined a meeting. */
+  meetingPrefs: MeetingPrefs;
+  setMeetingPrefs: (prefs: Partial<MeetingPrefs>) => void;
 }
+
+/** Signed in with an account that may use the computers, not only meetings. */
+export const mayUseComputers = (state: AppState) => state.auth.authenticated && state.auth.user?.role !== 'meeting';
 
 const defaultSettings: Settings = {
   theme: 'dark',
@@ -144,7 +159,7 @@ export const useAppStore = create<AppState>()(
         // Auth
         auth: defaultAuth,
         setAuth: (auth) => set((state) => ({ auth: { ...state.auth, ...auth } })),
-        logout: () => set({ auth: defaultAuth, meshAccess: null, meshAccessError: null }),
+        logout: () => set({ auth: defaultAuth, meshAccess: null, meshAccessError: null, meetingList: null, meetingListError: null }),
 
         // Computers
         computers: [],
@@ -259,6 +274,14 @@ export const useAppStore = create<AppState>()(
         setTouchMode: (mode) => set({ touchMode: mode }),
         touchHintSeen: false,
         setTouchHintSeen: (seen) => set({ touchHintSeen: seen }),
+        meetingList: null,
+        meetingListError: null,
+        setMeetingList: (list) => set({ meetingList: list, meetingListError: null }),
+        setMeetingListError: (error) => set({ meetingListError: error }),
+        meetingId: null,
+        setMeetingId: (id) => set({ meetingId: id }),
+        meetingPrefs: { microphone: true, camera: true },
+        setMeetingPrefs: (prefs) => set((state) => ({ meetingPrefs: { ...state.meetingPrefs, ...prefs } })),
       }),
       {
         name: 'uzek-panel-storage',
@@ -279,6 +302,7 @@ export const useAppStore = create<AppState>()(
           privateVideo: state.privateVideo,
           touchMode: state.touchMode,
           touchHintSeen: state.touchHintSeen,
+          meetingPrefs: state.meetingPrefs,
         }),
       }
     ),

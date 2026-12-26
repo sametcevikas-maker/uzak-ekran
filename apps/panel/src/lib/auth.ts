@@ -26,6 +26,7 @@ function toUser(u: TokenResponse['user']): User {
     id: u.id,
     email: u.email,
     name: u.name || u.email.split('@')[0],
+    role: u.role,
     twoFactorEnabled: false,
     createdAt: new Date().toISOString(),
   };

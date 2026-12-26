@@ -351,3 +351,28 @@ func TestDesktopFromEnv(t *testing.T) {
 		t.Error("an address without a port was accepted")
 	}
 }
+
+func TestMeetingsEnv(t *testing.T) {
+	t.Setenv("UZEK_LIVEKIT_URL", "http://livekit:7880")
+	t.Setenv("UZEK_LIVEKIT_SECRET", "")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("server:\n  port: 8080\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Meetings.Enabled() {
+		t.Error("meetings are on without a secret")
+	}
+	t.Setenv("UZEK_LIVEKIT_SECRET", strings.Repeat("s", 32))
+	t.Setenv("UZEK_PUBLIC_PANEL_URL", "https://panel.example")
+	if cfg, err = Load(path); err != nil || !cfg.Meetings.Enabled() || cfg.Meetings.Key != "uzek" {
+		t.Errorf("%+v, %v", cfg.Meetings, err)
+	}
+	t.Setenv("UZEK_PUBLIC_PANEL_URL", "http://panel.example")
+	if _, err = Load(path); err == nil {
+		t.Error("an http address was accepted for the secure one")
+	}
+}

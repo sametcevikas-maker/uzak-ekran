@@ -3,7 +3,7 @@
 # duman testi. CI'daki "Docker Build Test" işi bunu çalıştırır; yerelde de olur:
 #
 #   cd infra/docker
-#   docker compose up -d --build control-plane derp panel
+#   docker compose up -d --build control-plane derp panel   # toplantılar için: livekit
 #   UZEK_ADMIN_EMAIL=... UZEK_ADMIN_PASSWORD=... UZEK_ENROLLMENT_KEY=... ./e2e-smoke.sh
 #
 # Değişkenler compose'a verilenlerle aynı olmalı. Adresler farklıysa
@@ -110,6 +110,19 @@ key_id=$(json_field id)
 check "tek kullanımlık anahtarı iptal, panel üzerinden" 200 "$(one_time -X DELETE "$keys_url/$key_id")"
 node_id="$node_id-2"
 check "ajan kaydı, iptal edilmiş anahtarla" 401 "$(register -H "X-Enrollment-Key: $one_time_key")"
+
+# Toplantılar (ADR-010): yalnız sır verildiyse açıktır
+if [ -n "${UZEK_LIVEKIT_SECRET:-}" ]; then
+  meetings_url="$PANEL_URL/api/control-plane/meetings"
+  check "toplantı açma, panel üzerinden" 201 "$(one_time -X POST -d '{"title":"e2e"}' "$meetings_url")"
+  meeting_id=$(json_field id)
+  # Katılma, LiveKit yanıt vermezse 503 döner
+  check "toplantıya katılma izni" 200 "$(one_time -X POST -d '{"name":"e2e","device":"e2edevice"}' "$meetings_url/$meeting_id/join")"
+  meeting_token=$(json_field token)
+  check "LiveKit izni kabul ediyor, control-plane üzerinden" 200 "$(http "$CP_URL/livekit/rtc/validate?access_token=$meeting_token")"
+  check "LiveKit yönetimi dışarıdan kapalı" 404 "$(http -X POST "$CP_URL/livekit/twirp/livekit.RoomService/ListRooms?access_token=$meeting_token")"
+  check "toplantıyı silme" 204 "$(one_time -X DELETE "$meetings_url/$meeting_id")"
+fi
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures kontrol başarısız"

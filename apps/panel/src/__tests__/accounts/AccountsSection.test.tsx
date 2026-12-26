@@ -66,6 +66,16 @@ describe('AccountsSection', () => {
     await waitFor(() => expect(screen.queryByText('phone@example.com')).toBeNull());
   });
 
+  it('adds an account that only joins meetings', async () => {
+    render(<AccountsSection />);
+    await screen.findByText('admin@test');
+    fireEvent.change(screen.getByLabelText('Adı (isteğe bağlı)'), { target: { value: ' Ayşe Kaya ' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Yalnız toplantı/ }));
+    fill('ayse@example.com', 'long-password');
+    await screen.findByText('ayse@example.com');
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ email: 'ayse@example.com', password: 'long-password', name: 'Ayşe Kaya', role: 'meeting' });
+  });
+
   it('shows why an account was not added', async () => {
     render(<AccountsSection />);
     await screen.findByText('admin@test');

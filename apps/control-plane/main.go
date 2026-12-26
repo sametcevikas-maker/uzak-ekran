@@ -33,6 +33,7 @@ import (
 	"uzek.local/control-plane/internal/config"
 	"uzek.local/control-plane/internal/derp"
 	"uzek.local/control-plane/internal/desktop"
+	"uzek.local/control-plane/internal/meetings"
 	"uzek.local/control-plane/internal/mesh"
 	"uzek.local/control-plane/internal/node"
 	"uzek.local/control-plane/internal/policy"
@@ -988,6 +989,31 @@ func main() {
 		_, ok := userStore.Get(id)
 		return ok
 	})
+	var meetingRooms *meetings.Service // nil without a media server or a database
+	switch {
+	case !cfg.Meetings.Enabled():
+		log.Infow("Meetings are off (set UZEK_LIVEKIT_URL and UZEK_LIVEKIT_SECRET to turn them on)")
+	case cfg.Storage.Path == "":
+		log.Warnw("Meetings are off: they need storage.path / UZEK_DB_PATH")
+	default:
+		path := store.MeetingsPath(cfg.Storage.Path)
+		db, err := store.OpenMeetings(path)
+		if err != nil {
+			log.Fatalw("Cannot open the meetings database", "path", path, "error", err)
+		}
+		defer db.Close()
+		meetingRooms, err = meetings.New(db, userStore, meetings.Options{
+			LiveKitURL: cfg.Meetings.LiveKitURL,
+			Key:        cfg.Meetings.Key,
+			Secret:     cfg.Meetings.Secret,
+			SecureURL:  cfg.Meetings.SecureURL,
+			Log:        log,
+		})
+		if err != nil {
+			log.Fatalw("Invalid meetings configuration", "error", err)
+		}
+		log.Infow("Meetings are on", "livekit", cfg.Meetings.LiveKitURL, "path", path)
+	}
 	if err := cfg.Auth.CheckEnrollmentKey(); err != nil {
 		log.Fatalw("Invalid enrollment key", "error", err)
 	}
@@ -1469,9 +1495,18 @@ func main() {
 		return ok
 	})
 
+	// Meetings (internal/meetings): panel users, and guests who see nothing else.
+	inMeetings := router.Group("/api/v1")
+	inMeetings.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindUser, auth.KindMeeting))
+	meetingRooms.RegisterRoutes(inMeetings)
+	if meetingRooms != nil {
+		router.Any(meetings.ProxyPath+"/*path", meetingRooms.ProxyHandler())
+	}
+
 	// Panel login/refresh (public) and /auth/me
 	auth.RegisterUserRoutes(router.Group("/api/v1"), authMgr, userStore, log)
 	auth.RegisterAccountRoutes(router.Group("/api/v1"), authMgr, userStore, func(userID string) {
+		go meetingRooms.AccountRemoved(userID)
 		// Close the deleted account's signaling sockets ("user:<id>:<sid>").
 		var open []*socket.Socket
 		bridge.mu.RLock()
@@ -1486,9 +1521,9 @@ func main() {
 		}
 	}, log)
 
-	// REST API: any valid access token
+	// REST API: computers and panel users
 	api := router.Group("/api/v1")
-	api.Use(authMgr.GinMiddleware())
+	api.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindNode, auth.KindUser))
 	{
 		api.GET("/derp/map", derp.GetMapHandler(derpMap))
 	}

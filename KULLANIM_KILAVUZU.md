@@ -43,6 +43,7 @@
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
 | ⏻ **Uyandırma** | Uyuyan bilgisayarı kartındaki "Uyandır" düğmesiyle açar; aynı ağda açık bir bilgisayar gerekir |
 | ⏺️ **Oturum kaydı** | Uzak ekranı videoya kaydeder; panelde, telefonda da izlenir (sessiz) |
+| 🎥 **Toplantılar** | Panelde görüntülü ve sesli toplantı, ekran paylaşımı, yazışma; telefondan da katılınır, bilgisayarlarla çalışırken köşede sürer |
 | 🔄 **Panelden güncelleme** | Bilgisayar kartında "Güncelle": paket doğrulanarak kurulur, yeni ajan bağlanamazsa geri alınır |
 | 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta meshd ajanın içinde gelir; Linux için systemd servisli arşiv. İki PC arası saha testinde NAT arkasından doğrudan bağlandı |
 | ⚡ **Tek Dosya EXE** | ~205 MB, self-contained, .NET runtime dahil |
@@ -124,7 +125,7 @@ Ajan `%ProgramFiles%\UzakEkran` altına kurulur ve oturum açılışında kendil
 ### 3. Panel'den Bağlanın
 1. Tarayıcıda `http://100.79.207.62:3001` açın
 2. Control plane'de tanımlı hesapla giriş yapın (`UZEK_ADMIN_EMAIL` / `UZEK_ADMIN_PASSWORD` ya da `config.yaml` içindeki `auth.users`)
-   - Başka bir e-postayla da girmek isterseniz bu hesapla **Ayarlar → Giriş hesapları → Yeni hesap** bölümünden e-posta ve şifre ekleyin. Eklenen hesap bütün bilgisayarlara bağlanabilir ama hesap ekleyip silemez; silinen hesabın oturumu kapanır (açık bir görüntü bağlantısı kapatılana kadar sürebilir).
+   - Başka bir e-postayla da girmek isterseniz bu hesapla **Ayarlar → Giriş hesapları → Yeni hesap** bölümünden e-posta ve şifre ekleyin. Eklenen hesap bütün bilgisayarlara bağlanabilir (**Yalnız toplantı** işaretliyse yalnız toplantılara katılır, bilgisayarları görmez) ama hesap ekleyip silemez; silinen hesabın oturumu kapanır (açık bir görüntü bağlantısı kapatılana kadar sürebilir).
 3. Listede PC2 (SAMETCEVIK) çıkacak
 4. **"Connect"** butonuna basın → uzak masaüstü açılır
 
@@ -546,6 +547,58 @@ yandaki düğmelerle indirin ya da silin.
 
 Tasarım: [ADR-009](docs/adr/009-oturum-kaydi.md).
 
+### 2d. Toplantılar
+
+Kenar çubuğundaki **Toplantılar** sayfasından açılır.
+
+- **Hemen başlat** toplantıyı açar. **Planla** ile ad, gün ve saat verip kimlerin göreceğini seçersiniz;
+  seçtikleriniz toplantıyı kendi panellerinde görür; paneli açık olan, 5 dakika kala ve biri girince
+  uyarı alır.
+- **Daveti kopyala** adı, saati ve linki kopyalar; mesajla ya da e-postayla siz gönderirsiniz. Katılan
+  kişinin panelde hesabı olmalıdır. Bilgisayarlarınızı görmesini istemediğiniz kişiye **Ayarlar → Giriş
+  hesapları → Yeni hesap** bölümünde **Yalnız toplantı** işaretli bir hesap açın.
+- Girmeden önce kendi görüntünüzü görür, kamera, mikrofon ve hoparlör seçersiniz. Mikrofon çalışıyorsa
+  konuşunca yeşil çubuk oynar.
+- Odada: mikrofon, kamera, ekran paylaşma, el kaldırma, tepki, yazışma, katılanlar. Bir görüntünün
+  köşesindeki raptiye onu büyütür.
+- **Küçült** toplantıyı köşeye alır; bu sırada paneli ve uzak bilgisayarları kullanırsınız. Küçük pencere
+  sürüklenir.
+- Uzak bir bilgisayarı göstermek için onu panelde açıp ekran paylaşırken o sekmeyi seçin.
+- Toplantıyı açan kişi (ve yönetici) mikrofon kapatır, kişi çıkarır, **Ayrıl** düğmesinden toplantıyı
+  herkes için bitirir. Çıkarılan kişi toplantı bitene kadar giremez.
+- Yazışma toplantı bitince de Toplantılar sayfasından okunur; toplantıyı silmek yazışmasını da siler.
+- iPhone ve iPad ekran paylaşamaz, paylaşılanı görür. Toplantı kaydı henüz yok.
+
+#### Sunucuda açmak
+
+1. `infra/docker/.env`:
+
+   ```bash
+   COMPOSE_PROFILES=toplanti
+   UZEK_LIVEKIT_SECRET=...            # openssl rand -hex 32
+   UZEK_LIVEKIT_NODE_IP=100.x.y.z     # katılanların sunucuya ulaştığı IP (ör. Tailscale IP'si)
+   ```
+
+2. Panele https adresi verin; tarayıcılar kamera ve mikrofonu http'de açmaz. Tailscale ile (yönetim
+   sayfasında **DNS → HTTPS Certificates → Enable HTTPS** bir kez açılır; bilgisayarın adı herkese açık
+   sertifika kayıtlarında görünür), sunucuda:
+
+   ```bash
+   tailscale serve --bg http://127.0.0.1:3000
+   tailscale serve --bg --set-path /socket.io http://127.0.0.1:8080/socket.io
+   tailscale serve --bg --set-path /api/v1 http://127.0.0.1:8080/api/v1
+   tailscale serve --bg --set-path /livekit http://127.0.0.1:8080/livekit
+   tailscale serve status             # https adresini yazar
+   ```
+
+   Adres yalnız Tailscale ağınızdan açılır. Başka bir https sunucusu kullanıyorsanız aynı dört yolu
+   aynı adreslere yönlendirin (WebSocket dahil).
+
+3. O adresi `UZEK_PUBLIC_PANEL_URL=https://...` olarak `.env`'e yazın ve `docker compose up -d --build`
+   çalıştırın. Güvenlik duvarında UDP 7882 ve TCP 7881 açık olmalı.
+
+Kapatmak için `UZEK_LIVEKIT_SECRET`'ı boşaltın. Tasarım: [ADR-010](docs/adr/010-toplanti.md).
+
 ### 3. Çoklu Monitör Desteği
 
 Bağlandığınız bilgisayarda birden çok ekran varsa üst çubukta, içinde ekran numarası yazan bir ekran
@@ -687,6 +740,9 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 | Kayıt izlenirken `Kayıt okunamadı` | Kaydın durduğu bilgisayar kapandı ya da bağlantısı koptu | Bilgisayar açılınca **Tekrar dene**; kaldığı yerden sürer |
 | **Uyandır**: `Aynı ağda açık başka bir bilgisayar yok` | O ağda çalışan ajan yok ya da bilgisayarlar ayrı ağlarda (ör. farklı Wi-Fi) | Aynı ağda bir bilgisayarı açık tutun |
 | **Uyandır**: sinyal gitti ama `Açılmadı` | Bilgisayar tamamen kapalı, kablosuzda ya da uyandırma ayarı kapalı | [Uyandırma](#7-uyuyan-bilgisayarı-uyandırma) adımları |
+| Toplantı: `Bu adres şifreli (https) olmadığı için` | Panel http adresinden açık | Https adresini açın; yoksa [Toplantılar](#2d-toplantılar) "Sunucuda açmak" 2. adım |
+| Toplantı: `Toplantı sunucusu yanıt vermiyor` | LiveKit çalışmıyor ya da sırrı control plane'inkinden farklı | `docker compose ps livekit`, `docker compose logs livekit`; ikisi de sırrı `.env`'den alır |
+| Toplantıya girilemiyor: `Toplantı sunucusuna bağlanılamadı` | Katılan `UZEK_LIVEKIT_NODE_IP` adresine ulaşamıyor ya da portlar kapalı | IP'yi ve güvenlik duvarında UDP 7882 / TCP 7881'i denetleyin; katılan Tailscale'e bağlı olmalı |
 | Normal bağlantıda `Bilgisayarın ekranı kilitli` | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
 | `Input not working` | İzin eksikliği | Yönetici olarak çalıştırın, UAC ayarları |
@@ -767,6 +823,9 @@ turnutils_uclient -u user -w pass turn.example.com
 | 3001 | TCP/HTTP | Panel (Next.js; `npm run dev` varsayılanı 3000) | Gelen |
 | 3389 | TCP | Özel mod: sunucudan uzak bilgisayara RDP | Uzak bilgisayarda gelen |
 | 4822 | TCP | guacd (yalnız Docker ağı içinde; **yayınlamayın**, kimlik doğrulaması yok) | — |
+| 7882 | UDP | Toplantılar: görüntü ve ses (LiveKit) | Gelen |
+| 7881 | TCP | Toplantılar: UDP'nin geçmediği ağlar için | Gelen |
+| 7880 | TCP | LiveKit yönetimi (yalnız Docker ağı içinde; **yayınlamayın**) | — |
 | 3478 | UDP/TCP | STUN | Gelen/Giden |
 | 3478 | UDP/TCP | TURN | Gelen/Giden |
 | 5349 | TCP/TLS | TURNS | Gelen/Giden |

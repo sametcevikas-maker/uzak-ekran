@@ -28,6 +28,10 @@ services:
       # Panelin özel modu (docs/adr/007). .env'de boş tanımlanırsa mod kapanır.
       - UZEK_GUACD_ADDR=${UZEK_GUACD_ADDR-guacd:4822}
       - UZEK_DESKTOP_KEYBOARD=${UZEK_DESKTOP_KEYBOARD:-}
+      # Toplantılar (docs/adr/010): sır boşken kapalıdır
+      - UZEK_LIVEKIT_URL=http://livekit:7880
+      - UZEK_LIVEKIT_SECRET=${UZEK_LIVEKIT_SECRET:-}
+      - UZEK_PUBLIC_PANEL_URL=${UZEK_PUBLIC_PANEL_URL:-}
     volumes:
       - ./config/control-plane.yaml:/app/config.yaml:ro
       - control-plane-data:/app/data
@@ -57,6 +61,37 @@ services:
     restart: unless-stopped
     networks:
       - guacd-network
+
+  # Toplantıların görüntü ve sesini dağıtan sunucu (docs/adr/010). Yalnız
+  # .env'de COMPOSE_PROFILES=toplanti varken başlar.
+  livekit:
+    image: livekit/livekit-server:v1.14.1
+    profiles: [toplanti]
+    environment:
+      LIVEKIT_KEYS: "uzek: ${UZEK_LIVEKIT_SECRET:-}"
+      LIVEKIT_CONFIG: |
+        # Sinyal ve yönetim. Yayınlamayın: tarayıcılar buna control plane
+        # üzerinden, yalnız kendi toplantıları için ulaşır.
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          # Tarayıcıların bu sunucuya ulaştığı IP; kapsayıcınınki onlara yaramaz.
+          node_ip: ${UZEK_LIVEKIT_NODE_IP:-127.0.0.1}
+          use_external_ip: false
+    ports:
+      - "7882:7882/udp"
+      # UDP'nin geçmediği ağlar için
+      - "7881:7881"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:7880/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - uzek-network
 
   # DERP Relay
   derp:

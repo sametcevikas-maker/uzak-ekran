@@ -236,7 +236,7 @@ func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, log *z
 			return
 		}
 		switch claims.Kind {
-		case KindUser:
+		case KindUser, KindMeeting:
 			// The user must still exist (removed users cannot refresh).
 			u, ok := users.Get(claims.Subject)
 			if !ok {
@@ -265,7 +265,7 @@ func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, log *z
 		}
 	})
 
-	g.GET("/auth/me", m.GinMiddleware(), RequireKind(KindUser), func(c *gin.Context) {
+	g.GET("/auth/me", m.GinMiddleware(), RequireKind(KindUser, KindMeeting), func(c *gin.Context) {
 		v, _ := c.Get(CtxClaims)
 		claims := v.(*Claims)
 		u, ok := users.Get(claims.Subject)
