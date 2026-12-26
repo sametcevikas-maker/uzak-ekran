@@ -194,6 +194,21 @@ func (p *peer) directAddr(now time.Time) (netip.AddrPort, bool) {
 	return p.best, true
 }
 
+// lastWorking returns the direct path that answered most recently, however
+// long ago and even during a ban: the one to try when the relay is down too.
+// An idle peer stops checking its paths, so without this its answer to a
+// handshake that did arrive directly would be lost in the dead relay.
+func (p *peer) lastWorking() netip.AddrPort {
+	var last netip.AddrPort
+	var at time.Time
+	for ap, c := range p.candidates {
+		if c.lastPong.After(at) {
+			last, at = ap, c.lastPong
+		}
+	}
+	return last
+}
+
 // chooseBest picks the trusted candidate with the lowest latency, keeping
 // the current one unless another is clearly faster.
 func (p *peer) chooseBest(now time.Time) {

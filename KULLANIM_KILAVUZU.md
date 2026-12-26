@@ -767,7 +767,9 @@ açık olabilir; WireGuard açıkken Tailscale kapanır.
 5. Modemde UDP 51820 portunu o bilgisayara yönlendirin (komut yerel adresini yazar). İnternet
    sağlayıcınız ortak IP (CGNAT) veriyorsa bu yol çalışmaz.
 6. Uygulamada bağlantıyı açın ve tarayıcıda `http://<sunucunun mesh adresi>:3000` adresine gidin.
-   Açılmıyorsa sunucunun güvenlik duvarında bu porta izin verin.
+   Açılmıyorsa sunucunun güvenlik duvarında bu porta ve 8080'e (canlı bağlantı) izin verin.
+   Toplantı ve aramaların görüntüsü ile sesi bu adresten geçmez; sunucunun toplantı adresi başka bir ağdaysa
+   o ağdan bağlanın.
 
 Kaybolan telefonu `meshctl telefon sil "Ayşe iPhone"` ile ya da **Mesh Ağı** sayfasında onayını
 kaldırarak kesin. O telefonda açık kalmış panel oturumu bununla kapanmaz.

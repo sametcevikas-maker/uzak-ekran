@@ -426,9 +426,13 @@ func (b *Bind) sendToPeer(k key.Public, bufs [][]byte) error {
 		}
 	}
 	var dc *derpConn
+	var lastResort netip.AddrPort
 	discover := false
 	if !direct {
 		dc = b.derpConnLocked(p.derpURL(b.opts.HomeDERP))
+		if dc == nil || !dc.isConnected() {
+			lastResort = p.lastWorking()
+		}
 		discover = now.Sub(p.lastDiscovery) >= DiscoveryInterval
 		if discover {
 			p.lastDiscovery = now
@@ -447,9 +451,21 @@ func (b *Bind) sendToPeer(k key.Public, bufs [][]byte) error {
 		}
 		return nil
 	}
+	if lastResort.IsValid() {
+		for _, buf := range bufs {
+			if err := b.sendUDP(lastResort, buf); err != nil {
+				return err
+			}
+		}
+	}
 	if dc == nil {
+		if lastResort.IsValid() {
+			return nil
+		}
 		return errors.New("magicbind: no direct path and no DERP server for peer")
 	}
+	// Also when it is down: it may be about to come back, and WireGuard drops
+	// what arrives twice.
 	for _, buf := range bufs {
 		dc.send(k, buf)
 	}

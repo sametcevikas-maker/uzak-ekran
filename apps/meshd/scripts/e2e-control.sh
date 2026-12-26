@@ -52,6 +52,14 @@ fail() {
   exit 1
 }
 
+# Girdide $1 geçiyor mu. "| grep -q" ilk eşleşmede çıkar; yazan komut o sırada
+# SIGPIPE ile ölürse pipefail doğru sonucu hata sayar (yük altında ~%2).
+has() {
+  local in
+  in=$(cat)
+  grep -q -- "$1" <<<"$in"
+}
+
 CP_PORT=${CP_PORT:-18080}
 DERP_PORT=${DERP_PORT:-18081}
 STUN_PORT=${STUN_PORT:-13478}
@@ -172,8 +180,8 @@ pending=$(curl -fsS "$CP/api/v1/mesh/nodes" -H "Authorization: Bearer $TOKEN" | 
   jqf "sorted(n['node_id'] for n in d['nodes'] if not n['approved']) if d['require_approval'] else 'onay kapalı'")
 [ "$pending" = "$(python3 -c "import sys; print(sorted(sys.argv[1:]))" "$A_ID" "$B_ID")" ] || fail "onay bekleyen listesi yanlış: $pending"
 grep -q "waiting for approval" "$WORK/meshd-a.log" || fail "meshd onay beklediğini yazmadı"
-"$WORK/meshctl" -addr "$A_API" status | grep -q "ONAY BEKLİYOR" || fail "meshctl onay beklediğini göstermedi"
-curl -fsS "http://$A_API/metrics" | grep -q '^uzakmesh_pending_approval 1$' || fail "/metrics onay beklediğini vermedi"
+"$WORK/meshctl" -addr "$A_API" status | has "ONAY BEKLİYOR" || fail "meshctl onay beklediğini göstermedi"
+curl -fsS "http://$A_API/metrics" | has '^uzakmesh_pending_approval 1$' || fail "/metrics onay beklediğini vermedi"
 # Düğüm token'ı kendini onaylayamaz (yalnız panel kullanıcısı)
 NOAUTH_CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$CP/api/v1/mesh/nodes/$A_ID/approve")
 [ "$NOAUTH_CODE" = 401 ] || fail "token'sız onay $NOAUTH_CODE döndü"
@@ -317,7 +325,7 @@ wait_log u "create a new one-time key"
 kill "$U_PID"; wait "$U_PID" 2>/dev/null || true
 used_by=$(curl -fsS "$CP/api/v1/enrollment-keys" -H "$AUTHZ" | jqf "[k['used_by'] for k in d['keys'] if k['label']=='e2e-t'][0]")
 [ "$used_by" = "$T_ID" ] || fail "anahtarı kullanan düğüm yanlış: $used_by"
-curl -fsS "$CP/api/v1/enrollment-keys" -H "$AUTHZ" | grep -q "$one_time" && fail "anahtar listesi anahtarın kendisini gösteriyor"
+curl -fsS "$CP/api/v1/enrollment-keys" -H "$AUTHZ" | has "$one_time" && fail "anahtar listesi anahtarın kendisini gösteriyor"
 kill "$T_PID"; wait "$T_PID" 2>/dev/null || true
 start_meshd t ""; T_PID=$LAST_PID
 [ "$(pending_id $T_API)" = "$T_ID" ] || fail "kayıtlı düğüm anahtarsız yeniden kaydolamadı"
@@ -327,7 +335,7 @@ curl -fsS -X DELETE "$CP/api/v1/nodes/$T_ID" -H "$AUTHZ" >/dev/null || fail "dü
 kill "$T_PID"; wait "$T_PID" 2>/dev/null || true
 start_meshd t "$ENROLL_KEY"; T_PID=$LAST_PID
 wait_log t "unblock it"
-curl -fsS "$CP/api/v1/nodes" -H "$AUTHZ" | grep -q "$T_ID" && fail "silinen düğüm kendini geri kaydetti"
+curl -fsS "$CP/api/v1/nodes" -H "$AUTHZ" | has "$T_ID" && fail "silinen düğüm kendini geri kaydetti"
 block=$(curl -fsS "$CP/api/v1/blocked-nodes" -H "$AUTHZ" | jqf "[b['id'] for b in d['nodes'] if b['node_id']=='$T_ID'][0]")
 curl -fsS -X DELETE "$CP/api/v1/blocked-nodes/$block" -H "$AUTHZ" >/dev/null || fail "engel kaldırılamadı"
 [ "$(pending_id $T_API)" = "$T_ID" ] || fail "engeli kalkan düğüm geri dönmedi"
@@ -372,7 +380,7 @@ kill "$A_PID"; wait "$A_PID" 2>/dev/null || true
 "$WORK/meshd" -config "$WORK/a.json" >>"$WORK/meshd-a.log" 2>&1 &
 A_PID=$!; PIDS+=("$A_PID")
 phone_ping "$B_IP" 20s || fail "geçit yeniden başlayınca telefon bağlanamadı"
-telefon | tee "$WORK/telefon-liste.txt" | grep -q "Ayşe iPhone .*hazır" || fail "telefon listesi: $(cat "$WORK/telefon-liste.txt")"
+telefon | tee "$WORK/telefon-liste.txt" | has "Ayşe iPhone .*hazır" || fail "telefon listesi: $(cat "$WORK/telefon-liste.txt")"
 mesh_approve "$P_ID" revoke
 sleep 1
 phone_ping "$B_IP" 2s >/dev/null 2>&1 && fail "onayı geri alınan telefon mesh'e girdi"
@@ -415,11 +423,11 @@ JSON
   [ "$pc" = 2 ] || fail "C eşlerini görmedi ($pc)"
   C_IP=$(status $C_API | jqf "d['addresses'][0].split('/')[0]")
   [ "$(status $C_API | jqf "d['tun']")" = "$TUN_NAME" ] || fail "C TUN kipinde değil"
-  ip -4 addr show dev "$TUN_NAME" | grep -q "inet $C_IP/32" || fail "$TUN_NAME üzerinde $C_IP/32 yok"
+  ip -4 addr show dev "$TUN_NAME" | has "inet $C_IP/32" || fail "$TUN_NAME üzerinde $C_IP/32 yok"
   for dst in "$A_IP" "$B_IP"; do
-    ip route show dev "$TUN_NAME" | grep -q "^$dst " || fail "$dst için $TUN_NAME rotası yok"
+    ip route show dev "$TUN_NAME" | has "^$dst " || fail "$dst için $TUN_NAME rotası yok"
   done
-  ip route show dev "$TUN_NAME" | grep -q "100.64.0.0/10" && fail "tüm mesh aralığı TUN'a yönlendirilmiş (yalnız eşler olmalı)"
+  ip route show dev "$TUN_NAME" | has "100.64.0.0/10" && fail "tüm mesh aralığı TUN'a yönlendirilmiş (yalnız eşler olmalı)"
   ping -c 3 -W 2 "$B_IP" >"$WORK/ping-c-b.txt" 2>&1 || fail "çekirdek ping'i C -> B geçmedi: $(cat "$WORK/ping-c-b.txt")"
   tail -1 "$WORK/ping-c-b.txt"
   ok=False
@@ -472,10 +480,10 @@ JSON
     fail "systemd servisindeki meshd eşlerini görmedi ($pc)"
   fi
   D_IP=$(status $D_API | jqf "d['addresses'][0].split('/')[0]")
-  ip -4 addr show dev uzakmesh0 | grep -q "inet $D_IP/32" || fail "uzakmesh0 üzerinde $D_IP/32 yok"
+  ip -4 addr show dev uzakmesh0 | has "inet $D_IP/32" || fail "uzakmesh0 üzerinde $D_IP/32 yok"
   ping -c 3 -W 2 "$B_IP" >"$WORK/ping-d-b.txt" 2>&1 || fail "systemd: çekirdek ping'i D -> B geçmedi: $(cat "$WORK/ping-d-b.txt")"
   tail -1 "$WORK/ping-d-b.txt"
-  /usr/local/bin/meshctl -addr "$D_API" status | grep -q "$B_IP" || fail "meshctl status B'yi göstermedi"
+  /usr/local/bin/meshctl -addr "$D_API" status | has "$B_IP" || fail "meshctl status B'yi göstermedi"
   [ "$(sudo -n stat -c %a /var/lib/uzakmesh)" = 700 ] || fail "/var/lib/uzakmesh 0700 değil"
   [ "$(systemctl show -p NoNewPrivileges --value uzakmesh)" = yes ] || fail "servis kısıtlamaları uygulanmamış"
   sudo -n "$pdir/kur.sh" kaldir >>"$WORK/kur.log" 2>&1 || fail "kur.sh kaldir başarısız"

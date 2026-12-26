@@ -281,3 +281,52 @@ func TestSocketBuffersAreEnlarged(t *testing.T) {
 		t.Fatalf("receive buffer is %d bytes, system default %d", got, def)
 	}
 }
+
+// With the relay down, a peer that has no trusted direct path is still sent
+// to over the path that answered last: after idling, and during a ban.
+func TestRelayDownUsesLastWorkingPath(t *testing.T) {
+	const wgResponsePacket = "\x02\x00\x00\x00response-to-a-handshake"
+	for _, tc := range []struct {
+		name string
+		derp string
+		ban  bool
+	}{
+		{"idle", "ws://127.0.0.1:1/derp", false},
+		{"banned", "ws://127.0.0.1:1/derp", true},
+		{"no relay configured", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := New(Options{PrivateKey: key.NewPrivate(), DiscoKey: key.NewPrivate(), HomeDERP: tc.derp})
+			t.Cleanup(b.Shutdown)
+			if _, _, err := b.Open(0); err != nil {
+				t.Fatal(err)
+			}
+			tp := newTestPeer(t, b)
+			now := time.Now()
+			b.mu.Lock()
+			p := b.peers[tp.node.Public()]
+			p.addCandidate(netip.MustParseAddrPort("127.0.0.1:9"), now)
+			p.addCandidate(netip.MustParseAddrPort("127.0.0.1:10"), now).lastPong = now.Add(-time.Hour)
+			p.addCandidate(netip.MustParseAddrPort(tp.conn.LocalAddr().String()), now).lastPong = now.Add(-2 * TrustWindow)
+			if tc.ban {
+				p.directBanUntil = now.Add(DirectBanDuration)
+			}
+			b.mu.Unlock()
+
+			if err := b.sendToPeer(tp.node.Public(), [][]byte{[]byte(wgResponsePacket)}); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, 2048)
+			tp.conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+			for {
+				n, err := tp.conn.Read(buf)
+				if err != nil {
+					t.Fatalf("the packet did not arrive over the last working path: %v", err)
+				}
+				if string(buf[:n]) == wgResponsePacket {
+					return
+				}
+			}
+		})
+	}
+}

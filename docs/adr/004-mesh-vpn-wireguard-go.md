@@ -63,6 +63,7 @@ Bu PR'ın kapsamı: userspace (gVisor netstack) modu, eşler JSON config'ten (ko
 
 - **Tek UDP soketi**: WireGuard, STUN ve disco aynı soketi paylaşır (STUN'un gördüğü dış adres, WireGuard'ın NAT eşlemesiyle aynıdır). Gelen paketler ilk baytlarına göre ayrılır: disco `UZDSC\x01` (0x55), STUN (üst iki bit 0 + magic cookie), geri kalanı WireGuard (tip 1-4).
 - **Sabit endpoint**: UAPI'de eşin endpoint'i node key'in hex'idir. WireGuard her zaman bu endpoint'e yazar; magicbind o an güvenilen doğrudan adresi ya da DERP'i seçer. WireGuard roaming'i `device.DisableSomeRoamingForBrokenMobileSemantics` ile kapalıdır; yolu yalnız bind seçer, oturumlar yol değişiminde kopmaz.
+- **DERP de yokken**: güvenilen doğrudan yol yoksa ve DERP bağlantısı kopuksa paketler en son yanıt veren doğrudan adrese de yollanır. Boştaki düğüm yollarını yoklamaz; bu olmadan doğrudan gelen el sıkışmaya yanıtı ölü relay'de kayboluyordu (27 Ara 2026, telefon denemesine hazırlıkta bulundu).
 - **engine**: wireguard-go cihazını `tun.Device` ya da gVisor netstack üzerinde çalıştırır. `SetPeers` UAPI farkını uygular (mevcut oturumlar korunur). `Status` yol bilgisini ve WireGuard istatistiklerini birleştirir.
 
 ## Protokoller
