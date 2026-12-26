@@ -169,7 +169,7 @@ describe('the recordings page', () => {
     await show(two);
     await press(/^İzle: OFISPC/);
     const player = () => document.querySelector('video') as HTMLVideoElement;
-    expect(player().src).toMatch(/\/api\/control-plane\/recordings\/play\/LINK\/OFISPC%202026-12-26%20\d\d\.\d\d\.mp4$/);
+    expect(player().src).toMatch(/^http:\/\/localhost:8080\/api\/v1\/recordings\/play\/LINK\/OFISPC%202026-12-26%20\d\d\.\d\d\.mp4$/);
     expect(player()).toHaveAttribute('controls');
 
     player().currentTime = 42;

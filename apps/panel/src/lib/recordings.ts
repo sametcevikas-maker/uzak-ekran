@@ -123,8 +123,14 @@ export function recordingFileName(recording: Recording, computerName: string): s
   return `${computerName.replace(/[\\/:*?"<>|%#]/g, '_')} ${time}.${recording.type === 'video/webm' ? 'webm' : 'mp4'}`;
 }
 
-/** An address a player can read the recording from; it works for a few hours after its last use. */
+/**
+ * An address a player can read the recording from; it works for a few hours
+ * after its last use. It goes straight to the control plane, as signaling does:
+ * the panel's own server stops passing a video on after 30 idle seconds without
+ * telling the browser, and a player paused for longer then waits forever.
+ */
 export async function recordingUrl(nodeId: string, recording: Recording, computerName: string): Promise<string> {
   const { link } = await request<{ link: string }>('POST', `${path(nodeId, recording.id)}/link`);
-  return `${API_BASE}/recordings/play/${link}/${encodeURIComponent(recordingFileName(recording, computerName))}`;
+  const server = (process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:8080').replace(/\/+$/, '');
+  return `${server}/api/v1/recordings/play/${link}/${encodeURIComponent(recordingFileName(recording, computerName))}`;
 }
