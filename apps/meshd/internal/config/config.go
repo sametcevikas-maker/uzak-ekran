@@ -63,6 +63,10 @@ type Config struct {
 	// TokenFile, when set, holds a node token written by the Windows agent;
 	// meshd then does not register itself.
 	TokenFile string `json:"token_file"`
+	// PhonePort is the UDP port for phones that use the WireGuard app
+	// (default 51820). It is open only while this node serves a phone
+	// ("meshctl telefon ekle").
+	PhonePort uint16 `json:"phone_port"`
 	// Hostname reported to the control plane (default: the OS hostname).
 	Hostname string `json:"hostname"`
 
@@ -277,6 +281,9 @@ func (c *Config) Keys() (node, disco key.Private, err error) {
 	disco, err = loadKey(c.DiscoKey, c.StateDir, "disco.key")
 	return
 }
+
+// KeyFile returns the private key kept in dir/name, generated on first use.
+func KeyFile(dir, name string) (key.Private, error) { return loadKey("", dir, name) }
 
 func loadKey(inline, dir, name string) (key.Private, error) {
 	if inline != "" {

@@ -379,7 +379,8 @@ ayırdığı kısayollar (`Ctrl+Alt+Del`, `Win+L` gibi) tarayıcıya ulaşmaz, *
 
 Ayrı bir uygulama yok: panel telefonun tarayıcısında (Safari, Chrome) açılır.
 
-1. Telefon sunucuya ulaşabilmeli: aynı ağda değilse Tailscale uygulamasını kurup aynı hesapla girin.
+1. Telefon sunucuya ulaşabilmeli: aynı ağda değilse Tailscale uygulamasını kurup aynı hesapla girin
+   ya da telefonu [mesh ağına ekleyin](#telefon-ve-tableti-meshe-ekleme).
 2. Tarayıcıda panel adresini açın (`http://<sunucu-adresi>:3000`) ve bilgisayardaki e-posta/parola ile girin.
 3. İsteğe bağlı: paylaş/menüden **Ana Ekrana Ekle**. Panel tarayıcı çubukları olmadan açılır.
    iPhone'da tam ekranın tek yolu budur. İlk açılışta yeniden giriş ister.
@@ -745,6 +746,32 @@ bağlantılara yalnız ping açıktır, diğer servisler (SMB, RDP) Windows güv
 genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 `"Mesh": { "WindowsFirewall": true }` (ACL yine uygulanır).
 
+#### Telefon ve tableti mesh'e ekleme
+
+Telefon, ücretsiz **WireGuard** uygulamasıyla (App Store, Google Play) sürekli açık duran bir
+bilgisayarınız üzerinden mesh'e girer. Gerçek telefonla henüz denenmedi. Telefonda aynı anda tek VPN
+açık olabilir; WireGuard açıkken Tailscale kapanır.
+
+1. Panelde **Cihaz Kaydı** > **Yeni anahtar** ile tek kullanımlık bir anahtar alın.
+2. Sürekli açık bilgisayarda, yönetici PowerShell'de (Linux'ta `sudo meshctl ...`):
+
+   ```powershell
+   & "$env:ProgramFiles\UzakEkran\mesh\meshctl.exe" telefon ekle "Ayşe iPhone" -anahtar UZK-... -adres ev.example.com
+   ```
+
+   `-adres` evinizin internetteki adresidir (alan adı ya da IP); yazmazsanız şu anki IP kullanılır ve
+   o değişince telefon bağlanamaz.
+3. Telefonda WireGuard > **+** > **Karekoddan oluştur** deyip ekrandaki kodu okutun. Kod bir anahtar
+   gibidir ve bir daha gösterilmez; ekran görüntüsünü saklamayın.
+4. Panelde **Mesh Ağı** sayfasında telefonu onaylayın.
+5. Modemde UDP 51820 portunu o bilgisayara yönlendirin (komut yerel adresini yazar). İnternet
+   sağlayıcınız ortak IP (CGNAT) veriyorsa bu yol çalışmaz.
+6. Uygulamada bağlantıyı açın ve tarayıcıda `http://<sunucunun mesh adresi>:3000` adresine gidin.
+   Açılmıyorsa sunucunun güvenlik duvarında bu porta izin verin.
+
+Kaybolan telefonu `meshctl telefon sil "Ayşe iPhone"` ile ya da **Mesh Ağı** sayfasında onayını
+kaldırarak kesin. O telefonda açık kalmış panel oturumu bununla kapanmaz.
+
 ---
 
 ## 🐛 Sorun Giderme
@@ -856,6 +883,7 @@ turnutils_uclient -u user -w pass turn.example.com
 | 7882 | UDP | Toplantılar: görüntü ve ses (LiveKit) | Gelen |
 | 7881 | TCP | Toplantılar: UDP'nin geçmediği ağlar için | Gelen |
 | 7880 | TCP | LiveKit yönetimi (yalnız Docker ağı içinde; **yayınlamayın**) | — |
+| 51820 | UDP | Mesh'e WireGuard uygulamasıyla giren telefonlar (yalnız telefon eklenmişse açılır) | Telefonların bağlandığı bilgisayarda gelen |
 | 3478 | UDP/TCP | STUN | Gelen/Giden |
 | 3478 | UDP/TCP | TURN | Gelen/Giden |
 | 5349 | TCP/TLS | TURNS | Gelen/Giden |

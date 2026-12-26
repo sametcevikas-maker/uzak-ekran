@@ -135,7 +135,7 @@ macOS ajanları ayrıca 4-6 hafta sürer.
 | Panel: Node testleri (dosya 17, pano 7, düzen 12) | 36 | ✅ |
 | Control plane (Go): `auth`, `node`, `mesh` (adres havuzu, ACL, login/poll, düğüm onayı, DERP doğrulama, yol raporları), ajan WebSocket yazma kilidi, kayıt anahtarı | 45 test fonksiyonu | ✅ |
 | DERP (Go): anahtar, STUN, röle sunucusu | 16 test fonksiyonu | ✅ |
-| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi, yol raporu, `meshctl` | 49 test fonksiyonu | ✅ |
+| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi, yol raporu, `meshctl`, telefonlar | 84 test fonksiyonu | ✅ |
 | Mesh uçtan uca, Linux: control plane + DERP + iki meshd (gerçek ikili dosyalar, TUN, systemd paketi, düğüm onayı, panel yol API'si) | `apps/meshd/scripts/e2e-control.sh` | ✅ |
 | Mesh uçtan uca, Windows: Wintun bağdaştırıcısı (CI "Mesh Windows E2E") | `apps/meshd/scripts/e2e-windows.ps1` | ✅ |
 | Windows ajan paketi (meshd + wintun gömülü tek dosya, CI "Agent Package") | `paketle.ps1` + gömülü paket testi | ✅ |
@@ -206,6 +206,10 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
      40 sn'den 1 sn'nin altına indi. Sahada yeniden ölçülecek; hedef 500 ms.
    - Hız ölçümü eklendi (`meshctl hiz`), Windows'un 64 KB'lik UDP tamponu büyütüldü (500 Mbit/s,
      50 ms'lik benzetimde TCP 205'ten 435 Mbit/s'ye çıktı). Gerçek PC'lerde ölçülmedi.
+   - Telefon ve tablet: resmi WireGuard uygulaması bir PC'nin meshd'si üzerinden mesh'e giriyor
+     ([ADR-012](docs/adr/012-telefon-gecidi.md)). Laboratuvarda düz WireGuard istemcisiyle denendi;
+     gerçek telefon, modemde port yönlendirme ve Windows'ta geçit denenmedi. Telefon panelin
+     bilgisayar listesinde de (çevrimdışı) görünüyor.
    - Ajan yönetici olarak (servis ya da yükseltilmiş) çalışmıyorsa mesh kapalı kalır.
      Windows'ta mesh bağdaştırıcısına gelen bağlantılar varsayılan olarak yalnız ping'e
      açık (`Agent:Mesh:WindowsFirewall`). Mesh, control plane'de kayıt anahtarı
@@ -248,7 +252,8 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    kullanan ajan varsa yenile, isteğe bağlı olarak git geçmişini temizle.
 5. **Mesh VPN** (Faz 1): saha testi yapıldı (PR #18); yeni düğüme yönetici onayı ve "boş
    ACL = reddet" ve tek kullanımlık kayıt anahtarı eklendi. Sıradakiler: hızı ve
-   ağ değişimindeki kesintiyi iki gerçek PC'de yeniden ölçmek, telefon ve tablet desteği.
+   ağ değişimindeki kesintiyi iki gerçek PC'de yeniden ölçmek, telefon bağlantısını (ADR-012)
+   gerçek bir telefonla denemek.
 6. **Kayıt anahtarı** (ADR-006): tek kullanımlık anahtar ve engelleme sürümünü canlı sunucuya
    kurmak (önce veritabanı yedeği), birkaç gün sonra ortak anahtarı kapatmak. Mesh durumunu da
    SQLite'a taşımak isteğe bağlı.

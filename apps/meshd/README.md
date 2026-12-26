@@ -15,10 +15,12 @@ devam eder. Tasarım ve gerekçeler: [ADR-004](../../docs/adr/004-mesh-vpn-wireg
 | `control` | Control plane bağlantısı: kayıt, login, uzun yoklama, anahtar döndürme |
 | `ostun` | Sistem TUN aygıtı (Windows Wintun, Linux tun, macOS utun), adres ve rota ayarı |
 | `filter` | Control plane ACL'ini alıcı düğümde uygulayan durum takipli paket filtresi |
+| `phones` | WireGuard uygulamasıyla bağlanan telefon ve tabletler: her telefona bir mesh düğümü ve ortak WireGuard portu ([ADR-012](../../docs/adr/012-telefon-gecidi.md)) |
+| `internal/phonesim` | Testlerde telefonun yerine geçen düz WireGuard istemcisi |
 | `internal/config` | JSON yapılandırma ve anahtar dosyaları |
 | `speedtest` | İki düğüm arasında tünel üzerinden UDP hız ölçümü (mesh adresinde 41113/udp) |
-| `cmd/meshd` | Komut satırı ve yerel durum API'si (`/status`, `/metrics`, `/ping`, `/speed`) |
-| `cmd/meshctl` | Durum aracı: `status`, `ping`, `hiz`, `metrics`, `version` |
+| `cmd/meshd` | Komut satırı ve yerel durum API'si (`/status`, `/metrics`, `/ping`, `/speed`, `/phones`) |
+| `cmd/meshctl` | Durum aracı: `status`, `ping`, `hiz`, `telefon`, `metrics`, `version` |
 
 Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içinde
 `replace uzek.local/derp => ../derp`).
@@ -33,6 +35,9 @@ Anahtar, STUN ve DERP protokolü `apps/derp` modülünden gelir (`go.mod` içind
   `policy` kullanın. Boş kural listesi hiçbir şeye izin vermez.
 - Ağ değişiminde (ör. Wi-Fi'dan hotspot'a) kesinti 12 Aralık saha testinde ~6 sn sürdü; sonradan
   eklenen hızlı DERP yenilemesi yalnız laboratuvarda ölçüldü (1 sn'nin altında).
+
+- Telefon ve tablet yalnız düz WireGuard istemcisiyle laboratuvarda denendi; gerçek telefonla ve
+  modemde port yönlendirmeyle denenmedi.
 
 İki gerçek PC ile saha testi betikleri ve ölçüm yöntemi: [scripts/saha/BENIOKU.md](scripts/saha/BENIOKU.md).
 
@@ -100,7 +105,8 @@ Testler:
 ## Durum, meshctl ve ölçümler
 
 `status_addr` (ajan ve paketlerde `127.0.0.1:41112`) yerel bir HTTP API'dir. Yalnız loopback
-Host adlarına yanıt verir; kimlik doğrulaması yoktur, bu yüzden loopback dışına açmayın.
+Host adlarına yanıt verir; `/phones`'u değiştirmek dışında kimlik doğrulaması yoktur, bu yüzden
+loopback dışına açmayın.
 
 | Uç | Ne verir |
 |----|----------|
@@ -108,6 +114,8 @@ Host adlarına yanıt verir; kimlik doğrulaması yoktur, bu yüzden loopback d�
 | `GET /metrics` | Aynısı Prometheus metin biçiminde |
 | `GET /ping?ip=` | userspace kipinde tünel üzerinden ICMP; TUN kipinde 503 (sistem ping'ini kullanın) |
 | `POST /speed?ip=` | O eşle hız ölçümü (~15 sn, JSON); `X-Uzak-Mesh` başlığı ister, böylece bir web sayfası başlatamaz |
+| `GET /phones` | Bu düğüm üzerinden bağlanan telefonlar |
+| `POST /phones`, `DELETE /phones/<ad>` | Telefon ekler (WireGuard ayarını bir kez verir) ya da siler. `X-Uzak-Mesh-Token` başlığında `state_dir/admin.token`'daki değeri ister; dosyayı yalnız yönetici okur ve her açılışta değişir |
 
 ```text
 $ meshctl status
@@ -146,6 +154,28 @@ kanıtlayan (çerez) ve tek bir istemciye yanıt verir; ACL'de udp/41113 açık 
 `uzakmesh_peer_{receive,transmit}_bytes_total`, `uzakmesh_peer_last_handshake_timestamp_seconds`,
 `uzakmesh_derp_connected`, `uzakmesh_control_connected`, `uzakmesh_filter_packets_total{verdict}`,
 `uzakmesh_node_key_expiry_timestamp_seconds`.
+
+## Telefon ve tabletler
+
+Telefon, resmi WireGuard uygulamasıyla bu düğüm üzerinden mesh'e girer
+([ADR-012](../../docs/adr/012-telefon-gecidi.md)). meshd eklenen her telefon için kendi içinde ayrı
+bir mesh düğümü çalıştırır; telefon panelde kendi adıyla görünür, onay bekler ve ACL ona ayrıca
+uygulanır. Yönetici (root) olarak:
+
+```text
+$ meshctl telefon ekle "Ayşe iPhone" -anahtar UZK-... -adres ev.example.com
+  (karekod)
+Ayşe iPhone eklendi. Sırayla: ...
+$ meshctl telefon
+TELEFON      ADRES       DURUM  SON BAĞLANTI      NEREDEN
+Ayşe iPhone  100.64.0.4  hazır  26.12.2026 18:05  198.51.100.9:4711
+$ meshctl telefon sil "Ayşe iPhone"
+```
+
+`-adres` telefonun internetten ulaşacağı ad ya da IP'dir (yoksa STUN'un gördüğü adres); modemde UDP
+51820 (`phone_port`) bu bilgisayara yönlendirilmelidir. Port yalnız en az bir telefon varken açıktır.
+Karekod telefonun özel anahtarını taşır ve bir kez gösterilir; `-png <dosya>` resme, `-metin` düz
+metne yazar. `state_dir` başka yerdeyse `-state` ile verin.
 
 ## Paketler ve kurulum
 
@@ -190,7 +220,8 @@ kapatmak için control plane'de `mesh.auto_approve: true` (`UZEK_MESH_AUTO_APPRO
 
 `apps/meshd/scripts/e2e-control.sh` bunu gerçek ikili dosyalarla dener (control plane,
 istemci doğrulamalı DERP, iki meshd): kayıt, onay bekleme ve onay, ping, ACL ile ping'in
-düşmesi, etiket kuralı, boş ACL, onayı geri alma, DERP'in tanımadığı anahtarı reddetmesi.
+düşmesi, etiket kuralı, boş ACL, onayı geri alma, DERP'in tanımadığı anahtarı reddetmesi, düz bir
+WireGuard istemcisinin telefon olarak eklenmesi, onaylanması ve silinmesi.
 CI'da da çalışır.
 
 ACL'i panelden ya da API'den değiştirin (`POST /api/v1/policy`); etiketler
@@ -262,6 +293,7 @@ olur. DERP yolunu görmek için B'nin UDP portunu güvenlik duvarında kapatın.
 | `control_url` | Control plane adresi; verilirse `addresses` ve `peers` yazılmaz |
 | `enrollment_key` | Kendi kaydı için anahtar: tek kullanımlık (`UZK-...`) ya da ortak (`UZEK_ENROLLMENT_KEY` ortam değişkeni de olur) |
 | `token_file` | Windows ajanının yazdığı düğüm token'ı; verilirse meshd kendini kaydetmez |
+| `phone_port` | Telefonların bağlandığı UDP portu (varsayılan 51820; yalnız telefon eklenmişse açılır) |
 | `hostname` | Control plane'e bildirilen ad (varsayılan: işletim sisteminin adı) |
 | `exclude_interfaces` | Arayüz adı desenlerinin listesi (büyük/küçük harf duyarsız, `*` joker). Bu arayüzlerin adresleri aday olarak ilan edilmez. `nil` (yoksa): işletim sistemine göre varsayılanlar (Linux: `docker*`, `br-*`, `veth*`, `virbr*`, `cni*`, `flannel*`; Windows: `vEthernet (WSL*`, `vEthernet (Default Switch)`, `vEthernet (DockerNAT)`). Boş liste `[]`: dışlama kapalı. Dolu liste: varsayılanların yerine geçer. |
 | `peers[]` | Yalnız control plane olmadan: `name`, `public_key`, `disco_key`, `allowed_ips`, isteğe bağlı `derp_url` ve `endpoints` |

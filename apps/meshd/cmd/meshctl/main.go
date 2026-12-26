@@ -5,6 +5,7 @@
 //	meshctl [-addr 127.0.0.1:41112] status [-json]   this node, DERP and peers
 //	meshctl [-addr ...] ping <mesh address>           ping through the tunnel
 //	meshctl [-addr ...] hiz <mesh address> [-json]    speed test with a peer
+//	meshctl [-addr ...] telefon [ekle|sil]            phones that use the WireGuard app
 //	meshctl [-addr ...] metrics                       Prometheus metrics
 //	meshctl version
 //
@@ -49,7 +50,7 @@ func main() {
 	fs := flag.NewFlagSet("meshctl", flag.ExitOnError)
 	fs.StringVar(&addr, "addr", addr, "meshd status API address (status_addr)")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "kullanım: meshctl [-addr host:port] status [-json] | ping <adres> | hiz <adres> [-json] | metrics | version\n")
+		fmt.Fprintf(fs.Output(), "kullanım: meshctl [-addr host:port] status [-json] | ping <adres> | hiz <adres> [-json] | telefon [ekle|sil] | metrics | version\n")
 		fs.PrintDefaults()
 	}
 	fs.Parse(os.Args[1:])
@@ -80,6 +81,8 @@ func main() {
 		}
 		hf.Parse(args[2:])
 		err = c.speed(os.Stdout, args[1], *asJSON)
+	case "telefon":
+		err = c.telefon(os.Stdout, args[1:])
 	case "metrics":
 		err = c.copy(os.Stdout, "/metrics")
 	case "version":
@@ -95,8 +98,9 @@ func main() {
 }
 
 type client struct {
-	base string
-	http *http.Client
+	base       string
+	http       *http.Client
+	adminToken string // for telefon ekle and sil
 }
 
 // status mirrors meshd's /status response.
