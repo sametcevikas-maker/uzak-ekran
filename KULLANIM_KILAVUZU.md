@@ -777,7 +777,7 @@ C:\ProgramData\UzakEkran\Logs\
 
 ```powershell
 # Control plane sağlık kontrolü:
-curl http://100.79.207.62:8080/health
+curl http://100.79.207.62:8080/healthz
 
 # WebSocket endpoint:
 curl -i -N -H "Connection: Upgrade" -H "Upgrade: websocket" http://100.79.207.62:8080/api/v1/ws

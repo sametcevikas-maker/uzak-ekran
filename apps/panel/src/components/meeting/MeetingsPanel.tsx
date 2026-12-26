@@ -11,10 +11,13 @@ import {
   deleteMeeting,
   fetchMessages,
   fetchPeople,
+  formatFullTime,
   formatMeetingTime,
   groupMeetings,
   invitation,
+  nextHalfHour,
   parseMeetingCode,
+  toTimeField,
   type ChatMessage,
   type Meeting,
   type Person,
@@ -142,7 +145,7 @@ function Section({ title, meetings, ...rest }: { title: string; meetings: Meetin
 /** Plans a meeting: a name, a time and who sees it in their own list. */
 function PlanForm({ onPlanned, onCancel }: { onPlanned: (meeting: Meeting) => void; onCancel: () => void }) {
   const [title, setTitle] = useState('');
-  const [when, setWhen] = useState('');
+  const [when, setWhen] = useState(() => toTimeField(nextHalfHour(new Date())));
   const [people, setPeople] = useState<Person[] | null>(null);
   const [invited, setInvited] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -156,7 +159,9 @@ function PlanForm({ onPlanned, onCancel }: { onPlanned: (meeting: Meeting) => vo
     e.preventDefault();
     const startsAt = when ? new Date(when) : null;
     if (!startsAt || Number.isNaN(startsAt.getTime())) return setError('Toplantının gününü ve saatini seçin.');
-    if (startsAt.getTime() < Date.now()) return setError('Seçtiğiniz saat geçmiş.');
+    const now = new Date();
+    // The minute that is running still counts: the field has no seconds.
+    if (startsAt.getTime() <= now.getTime() - 60_000) return setError(`${formatFullTime(startsAt)} geçmişte kaldı. Şu an ${formatFullTime(now)}.`);
     setBusy(true);
     setError('');
     try {
@@ -177,7 +182,7 @@ function PlanForm({ onPlanned, onCancel }: { onPlanned: (meeting: Meeting) => vo
         </label>
         <label className="block">
           <span className="mb-1 block text-sm font-medium">Ne zaman</span>
-          <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} required className={INPUT} />
+          <input type="datetime-local" value={when} min={toTimeField(new Date())} onChange={(e) => setWhen(e.target.value)} required className={INPUT} />
         </label>
       </div>
       {people && people.length > 0 && (

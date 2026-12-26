@@ -2,14 +2,17 @@ import { TextDecoder } from 'util';
 import { controlPlaneUrl } from '@/lib/controlPlane';
 import { meetingsToAnnounce } from '@/hooks/useMeetingList';
 import {
+  formatMeetingTime,
   gridColumns,
   groupMeetings,
   initials,
   invitation,
   mergeMessages,
+  nextHalfHour,
   parseChatPacket,
   parseMeetingCode,
   splitLinks,
+  toTimeField,
   visiblePeople,
   type ChatMessage,
   type Meeting,
@@ -115,4 +118,16 @@ test('a page over http uses the address that was built in', () => {
   process.env.NEXT_PUBLIC_SOCKET_URL = 'http://server:8080/';
   expect(controlPlaneUrl()).toBe('http://server:8080');
   delete process.env.NEXT_PUBLIC_SOCKET_URL;
+});
+
+it('offers the next full or half hour, also over midnight and new year', () => {
+  expect(toTimeField(nextHalfHour(new Date(2026, 11, 26, 16, 44, 9)))).toBe('2026-12-26T17:00');
+  expect(toTimeField(nextHalfHour(new Date(2026, 11, 26, 16, 0)))).toBe('2026-12-26T16:30');
+  expect(toTimeField(nextHalfHour(new Date(2026, 11, 31, 23, 30)))).toBe('2027-01-01T00:00');
+});
+
+it('writes the year of a meeting only when it is not this year', () => {
+  const year = new Date().getFullYear();
+  expect(formatMeetingTime(new Date(year, 5, 1, 9, 0).toISOString())).not.toContain(String(year));
+  expect(formatMeetingTime(new Date(year + 1, 5, 1, 9, 0).toISOString())).toContain(String(year + 1));
 });
