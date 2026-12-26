@@ -14,6 +14,9 @@ public class VideoScalingTests
     [InlineData(2560, 1080, 720, 1706, 720)]
     [InlineData(1280, 1024, 720, 900, 720)]
     [InlineData(1281, 721, 1080, 1280, 720)] // odd sizes are cropped to even
+    [InlineData(1080, 1920, 720, 720, 1280)] // a portrait screen: as many pixels as a landscape one
+    [InlineData(1080, 1920, 1080, 1080, 1920)]
+    [InlineData(1200, 1920, 720, 720, 1152)]
     public void FitKeepsAspectWithEvenSides(int w, int h, int max, int expectedW, int expectedH)
     {
         Assert.Equal((expectedW, expectedH), VideoScaling.Fit(w, h, max));

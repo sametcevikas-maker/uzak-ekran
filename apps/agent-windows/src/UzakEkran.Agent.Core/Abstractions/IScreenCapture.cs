@@ -43,9 +43,10 @@ public interface IScreenCapture : IDisposable
     IReadOnlyList<DisplayInfo> AvailableDisplays { get; }
 
     /// <summary>
-    /// Gets or sets the display index to capture.
+    /// Captures another display, from the next frame on.
     /// </summary>
-    int DisplayIndex { get; set; }
+    /// <param name="id">The <see cref="DisplayInfo.Id"/> of one of <see cref="AvailableDisplays"/>.</param>
+    void SelectDisplay(string id);
 
     /// <summary>
     /// Gets or sets whether to capture the mouse cursor.
@@ -91,9 +92,14 @@ public struct DisplayInfo
     public string Id { get; set; }
 
     /// <summary>
-    /// Display name.
+    /// The monitor's own name ("DELL U2419H"); empty when unknown.
     /// </summary>
     public string Name { get; set; }
+
+    /// <summary>
+    /// Whether this is a laptop's own screen.
+    /// </summary>
+    public bool IsBuiltIn { get; set; }
 
     /// <summary>
     /// Display bounds in virtual screen coordinates.

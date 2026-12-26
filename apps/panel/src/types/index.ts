@@ -1,3 +1,5 @@
+import type { RemoteDisplay } from '@/lib/displays';
+
 export interface Computer {
   id: string;
   name: string;
@@ -53,6 +55,9 @@ export interface ConnectionState {
   screenAvailable?: boolean;
   /** Remote Desktop shows the agent's Windows session: the private mode is open. */
   inRemoteDesktop?: boolean;
+  /** The computer's screens, and the id of the one in the picture; older agents do not tell. */
+  displays?: RemoteDisplay[];
+  shownDisplay?: string;
   /** The media path dropped for a moment and the browser is trying to get it back. */
   reconnecting?: boolean;
   peerId?: string;

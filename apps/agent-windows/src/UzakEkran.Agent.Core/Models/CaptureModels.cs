@@ -30,6 +30,19 @@ public interface ICapturer : IDisposable
     bool PointerDrawnByViewer { get => false; set { } }
 
     /// <summary>
+    /// The computer's screens, the main one first and then from left to right; empty when the
+    /// capturer does not tell.
+    /// </summary>
+    IReadOnlyList<DisplayInfo> AvailableDisplays => Array.Empty<DisplayInfo>();
+
+    /// <summary>
+    /// Captures the screen with this <see cref="DisplayInfo.Id"/> from the next frame on; the
+    /// choice stays until the next one. <see cref="CapturedFrame.MonitorId"/> tells which screen a
+    /// frame shows: another one while the chosen one is unplugged.
+    /// </summary>
+    void SelectDisplay(string id) { }
+
+    /// <summary>
     /// Starts screen capture.
     /// </summary>
     /// <param name="windowHandle">Window handle to capture.</param>
@@ -123,7 +136,7 @@ public class CapturedFrame : IDisposable
     public bool IsPlaceholder { get; set; }
 
     /// <summary>
-    /// Gets or sets the monitor ID this frame came from (for multi-monitor support).
+    /// The <see cref="DisplayInfo.Id"/> of the screen this frame shows; null for a stand-in.
     /// </summary>
     public string? MonitorId { get; set; }
 

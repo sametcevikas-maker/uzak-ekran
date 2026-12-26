@@ -742,12 +742,16 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private RTCDataChannel? _screenStateChannel;
     private const int ScreenStateIntervalMs = 500;
 
+    /// <summary>The id of the screen in the picture; null until the first frame.</summary>
+    private volatile string? _shownDisplay;
+
     /// <summary>
     /// Tells the panel whether the picture is the screen, so that it can say "locked" in words
     /// instead of showing the stand-in, and whether Remote Desktop shows this Windows session:
     /// then this picture is also the private mode's, which takes it from here because it is
-    /// smoother (docs/adr/007). Told once and at every change. A panel that does not know the
-    /// message, or its last byte, ignores it.
+    /// smoother (docs/adr/007). Also which screens the computer has, for the panel to choose from.
+    /// Told once and at every change. A panel that does not know a message, or its last byte,
+    /// ignores it.
     /// </summary>
     private async Task ReportScreenStateAsync(RTCDataChannel channel)
     {
@@ -758,6 +762,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         try
         {
             byte[]? told = null;
+            byte[]? toldDisplays = null;
             while (channel.readyState == RTCDataChannelState.open && _screenStateChannel == channel)
             {
                 var remote = _inRemoteDesktop();
@@ -773,6 +778,14 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     channel.send(state);
                     told = state;
                     _logger.LogInformation("Told the panel: screen available {Available}, shown in Remote Desktop {Remote}", state[1] == 1, remote);
+                }
+                var displays = _capturer.AvailableDisplays;
+                var list = DisplayMessages.List(displays, _shownDisplay);
+                if (displays.Count > 0 && (toldDisplays == null || !list.AsSpan().SequenceEqual(toldDisplays)))
+                {
+                    channel.send(list);
+                    toldDisplays = list;
+                    _logger.LogInformation("Told the panel: {Count} screens, {Display} in the picture", displays.Count, _shownDisplay);
                 }
                 await _screenStateChanged.WaitAsync(ScreenStateIntervalMs, _cts.Token);
             }
@@ -952,6 +965,17 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             case DataChannelMessageType.TextInput:
                 var text = System.Text.Encoding.UTF8.GetString(payload);
                 _inputInjector.InjectText(text);
+                break;
+            case DataChannelMessageType.SelectDisplay:
+                if (DisplayMessages.Selected(payload, _capturer.AvailableDisplays) is { } display)
+                {
+                    _logger.LogInformation("The panel chose screen {Display}", display.Id);
+                    _capturer.SelectDisplay(display.Id);
+                }
+                else
+                {
+                    _logger.LogWarning("The panel chose a screen this computer does not have");
+                }
                 break;
         }
     }
@@ -1936,9 +1960,11 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
             Volatile.Write(ref _lastCapturedFrame, frame);
         }
 
-        if (_screenAvailable == frame.IsPlaceholder)
+        var shown = frame.MonitorId ?? _shownDisplay; // a stand-in shows none
+        if (_screenAvailable == frame.IsPlaceholder || shown != _shownDisplay)
         {
             _screenAvailable = !frame.IsPlaceholder;
+            _shownDisplay = shown;
             if (_screenStateChanged.CurrentCount == 0) _screenStateChanged.Release();
         }
 
@@ -2299,6 +2325,12 @@ public enum DataChannelMessageType : byte
     /// then a byte, 1 while Remote Desktop shows this Windows session (the private mode).
     /// </summary>
     ScreenState = 0x31,
+
+    /// <summary>Agent to panel, on "input": the computer's screens; see <see cref="DisplayMessages"/>.</summary>
+    DisplayList = 0x32,
+
+    /// <summary>Panel to agent, on "input": show this screen; see <see cref="DisplayMessages"/>.</summary>
+    SelectDisplay = 0x33,
 }
 
 /// <summary>

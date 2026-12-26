@@ -25,6 +25,7 @@ import { FileTransferEngine, fileSource, type TransferInfo } from '@/lib/filetra
 import { isFileProtocolMessage, type DirectoryListing } from '@/lib/filetransfer/protocol';
 import { parseUriList } from '@/lib/filetransfer/uriList';
 import { TOUCH_QUERY } from '@/hooks/useMediaQuery';
+import { DISPLAY_LIST, parseDisplayList } from '@/lib/displays';
 import { withSmoothPlayback } from '@/lib/lowLatency';
 import { preferStereoOpus } from '@/lib/opusSdp';
 import {
@@ -593,6 +594,11 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
           });
           break;
         }
+        if (msgType === DISPLAY_LIST) {
+          const list = parseDisplayList(new Uint8Array(buffer, 1));
+          if (list) updateConnection(computerId, { displays: list.displays, shownDisplay: list.shown });
+          break;
+        }
         // Handle input acknowledgment or response
         console.log(`Input response from ${computerId}:`, msgType);
         break;
@@ -1029,6 +1035,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       error: undefined,
       screenAvailable: undefined,
       inRemoteDesktop: undefined,
+      displays: undefined,
+      shownDisplay: undefined,
     });
     await createPeerConnection(computerId, signalingUrl, authToken);
   };
