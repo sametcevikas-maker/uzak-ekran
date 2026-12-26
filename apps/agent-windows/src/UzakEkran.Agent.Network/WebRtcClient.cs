@@ -26,7 +26,6 @@ using UzakEkran.Agent.Synergy;
 using UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
 using EncodeIVideoEncoder = UzakEkran.Agent.Core.Abstractions.IVideoEncoder;
-using CoreEncodedFrame = UzakEkran.Agent.Core.Abstractions.EncodedFrame;
 using CoreMouseButton = UzakEkran.Agent.Core.Abstractions.MouseButton;
 using IAudioEncoder = UzakEkran.Agent.Core.Abstractions.IAudioEncoder;
 
@@ -103,6 +102,12 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private string? _reportedNetworks;
 
     public void AttachWakeOnLan(IWakeOnLanService service) => _wakeOnLan = service;
+
+    private RecordingRequests? _recordings;
+
+    /// <summary>Lets the panel list, watch and delete this computer's recordings.</summary>
+    public void AttachRecordings(IRecordingLibrary library) =>
+        _recordings = new RecordingRequests(library, _httpClient, GetAccessTokenAsync, _logger);
 
     /// <summary>
     /// Send Synergy data via the "synergy" data channel
@@ -211,6 +216,10 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         _bitrateController = bitrateController;
         _synergyManager = synergyManager;
         _sessionRecorder = sessionRecorder;
+        if (_sessionRecorder != null)
+        {
+            _sessionRecorder.StateChanged += WakeStateReport;
+        }
         _auth = authClient;
         _clipboardSync = clipboardSync;
         if (_clipboardSync != null)
@@ -321,6 +330,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             await SendRemoteDesktopInfoAsync();
             await SendAgentInfoAsync();
             _ = SendNetworksAsync(newConnection: true);
+            await SendRecordingInfoAsync();
 
             // Initialize WebRTC peer connection
             await InitializePeerConnectionAsync();
@@ -584,20 +594,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     _logger.LogInformation("First encoded video frame sent to peer ({Bytes} bytes)", sample.Length);
                 }
 
-                // Also send to session recorder if available
-                if (_sessionRecorder != null)
-                {
-                    var encodedFrame = new CoreEncodedFrame
-                    {
-                        Data = sample,
-                        IsKeyFrame = IsKeyFrame(videoSource.ActiveCodec, sample),
-                        Timestamp = DateTime.UtcNow,
-                        FrameNumber = sent,
-                        RtpTimestamp = _rtpTimestamp,
-                        RtpDuration = elapsedRtpUnits
-                    };
-                    _sessionRecorder.EnqueueFrame(encodedFrame);
-                }
+                _sessionRecorder?.AddFrame(VideoCodecNegotiation.CodecName(videoSource.ActiveCodec), sample, elapsedRtpUnits);
             }
             catch (Exception ex)
             {
@@ -762,6 +759,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         try
         {
             byte[]? told = null;
+            RecordingState? toldRecording = null;
             byte[]? toldDisplays = null;
             while (channel.readyState == RTCDataChannelState.open && _screenStateChannel == channel)
             {
@@ -779,6 +777,11 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     told = state;
                     _logger.LogInformation("Told the panel: screen available {Available}, shown in Remote Desktop {Remote}", state[1] == 1, remote);
                 }
+                if (_sessionRecorder?.State is { } recording && recording with { ElapsedMs = 0 } != toldRecording)
+                {
+                    channel.send(RecordingMessages.State(recording));
+                    toldRecording = recording with { ElapsedMs = 0 };
+                }
                 var displays = _capturer.AvailableDisplays;
                 var list = DisplayMessages.List(displays, _shownDisplay);
                 if (displays.Count > 0 && (toldDisplays == null || !list.AsSpan().SequenceEqual(toldDisplays)))
@@ -793,6 +796,19 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Stopped reporting the screen state");
+        }
+    }
+
+    /// <summary>Makes <see cref="ReportScreenStateAsync"/> look now.</summary>
+    private void WakeStateReport()
+    {
+        try
+        {
+            if (_screenStateChanged.CurrentCount == 0) _screenStateChanged.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            // Another thread did it in between.
         }
     }
 
@@ -975,6 +991,18 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                 else
                 {
                     _logger.LogWarning("The panel chose a screen this computer does not have");
+                }
+                break;
+            case DataChannelMessageType.RecordingControl:
+                if (payload.Length < 1 || _sessionRecorder == null) break;
+                if (payload[0] == 1)
+                {
+                    _sessionRecorder.Start();
+                    _videoSource?.ForceKeyFrame(); // a recording begins with one
+                }
+                else if (payload[0] == 0)
+                {
+                    _sessionRecorder.Stop();
                 }
                 break;
         }
@@ -1389,6 +1417,12 @@ private void HandleFileEnd(byte[] payload)
                     _ = HandleUpdate(msg.Version);
                 }
                 break;
+            case "recording-request":
+                if (fromServer && string.IsNullOrEmpty(msg.PeerId) && msg.Payload is { } recordingRequest)
+                {
+                    _ = _recordings?.HandleAsync(recordingRequest, _controlPlaneUrl);
+                }
+                break;
             case "wake":
                 if (fromServer && string.IsNullOrEmpty(msg.PeerId) && msg.Payload is { } wake)
                 {
@@ -1569,14 +1603,6 @@ private void HandleFileEnd(byte[] payload)
         }
         session.SendVideo(0, sample);
     }
-
-    /// <summary>True when an encoded frame of <paramref name="codec"/> is a keyframe.</summary>
-    public static bool IsKeyFrame(VideoCodecsEnum codec, byte[] sample) => codec switch
-    {
-        VideoCodecsEnum.H264 => H264Bitstream.IsKeyFrame(sample),
-        // VP8 frame tag: bit 0 of the first byte is 0 for a keyframe.
-        _ => sample.Length > 0 && (sample[0] & 0x01) == 0
-    };
 
     /// <summary>
     /// Adds the send-only Opus track when the panel's offer asks for audio. Done per offer,
@@ -1934,6 +1960,7 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
                     await SendRemoteDesktopInfoAsync();
                     await SendAgentInfoAsync();
                     _ = SendNetworksAsync(newConnection: true);
+                    await SendRecordingInfoAsync();
 
                     // Reset reconnect delay on successful reconnect
                     reconnectDelay = TimeSpan.FromMilliseconds(100);
@@ -2050,6 +2077,12 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         {
             _logger.LogWarning(ex, "Could not tell the control plane this computer's networks");
         }
+    }
+
+    /// <summary>Tells the control plane that this agent answers <see cref="RecordingRequests"/>.</summary>
+    private async Task SendRecordingInfoAsync()
+    {
+        if (_recordings != null) await SendSignalingMessage(new { type = "recording-info" });
     }
 
     /// <summary>Another computer on this network is asleep and the panel wants it.</summary>
@@ -2331,6 +2364,12 @@ public enum DataChannelMessageType : byte
 
     /// <summary>Panel to agent, on "input": show this screen; see <see cref="DisplayMessages"/>.</summary>
     SelectDisplay = 0x33,
+
+    /// <summary>Panel to agent, on "input": a byte, 1 to start recording and 0 to stop.</summary>
+    RecordingControl = 0x34,
+
+    /// <summary>Agent to panel, on "input": see <see cref="RecordingMessages"/>.</summary>
+    RecordingState = 0x35,
 }
 
 /// <summary>

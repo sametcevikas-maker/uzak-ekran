@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, ReactNode } fro
 import { io, type Socket } from 'socket.io-client';
 import { useAppStore } from '@/store';
 import { FAST_MOVE_LABEL, FAST_MOVE_OPTIONS, markFastChannelReady } from '@/lib/mouseMoves';
+import { parseRecordingStatus, recordingControl, recordingEndNotice, type RecordingStatus } from '@/lib/recordings';
 import type { ConnectionState, FileTransfer, ClipboardItem } from '@/types';
 import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
 import { deserialize, serialize, SynergyMessageType } from '@/lib/synergy/protocol';
@@ -41,6 +42,8 @@ import {
 const CLIPBOARD_MAX_BYTES = 16 * 1024 * 1024;
 /** Data-channel message size for clipboard chunks; 16 KiB works across browsers and SCTP stacks. */
 const CLIPBOARD_CHUNK_SIZE = 16 * 1024;
+/** How long a closed session stays open underneath, for its last message to get through. */
+const LINGER_MS = 1000;
 
 interface WebRTCContextValue {
   peerConnections: Map<string, RTCPeerConnection>;
@@ -48,6 +51,8 @@ interface WebRTCContextValue {
   connections: Map<string, ConnectionState>;
   connect: (computerId: string, signalingUrl: string, authToken: string) => Promise<void>;
   disconnect: (computerId: string) => void;
+  /** Starts or stops recording the computer's picture, on that computer. */
+  setRecording: (computerId: string, on: boolean) => void;
   sendInput: (computerId: string, data: ArrayBuffer) => void;
   sendFile: (computerId: string, data: ArrayBuffer) => void;
   sendClipboard: (computerId: string, data: ArrayBuffer) => void;
@@ -118,6 +123,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
   }
   const clipboardAssemblersRef = useRef<Map<string, ChunkAssembler>>(new Map());
   const clipboardTransferIdRef = useRef(Math.floor(Math.random() * 0xffffffff));
+  // Recordings this panel saw running, by computer. Kept across reconnects: one may end in between.
+  const recordingsRef = useRef<Map<string, RecordingStatus>>(new Map());
 
   // Store access
   const addFileTransfer = useAppStore((state) => state.addFileTransfer);
@@ -407,7 +414,7 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
    * With `onlyPc`, only that session is closed: a late event of a session
    * that was already replaced must not close the new one.
    */
-  const closeSession = (computerId: string, onlyPc?: RTCPeerConnection) => {
+  const closeSession = (computerId: string, onlyPc?: RTCPeerConnection, lingerMs = 0) => {
     const pc = peerConnectionsRef.current.get(computerId);
     if (onlyPc && pc !== onlyPc) return;
 
@@ -419,11 +426,16 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
     const channels = dataChannelsRef.current.get(computerId);
     dataChannelsRef.current.delete(computerId);
-    channels?.forEach((channel) => channel.close());
-
-    if (pc) {
-      peerConnectionsRef.current.delete(computerId);
-      pc.close();
+    peerConnectionsRef.current.delete(computerId);
+    const close = () => {
+      channels?.forEach((channel) => channel.close());
+      pc?.close();
+    };
+    if (lingerMs > 0 && pc) {
+      pc.onconnectionstatechange = null; // this session is history for the panel
+      setTimeout(close, lingerMs);
+    } else {
+      close();
     }
   };
 
@@ -563,6 +575,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     // From the agent: whether the picture is the screen, or Windows does not show it now;
     // then whether Remote Desktop shows that screen (the private mode)
     ScreenState = 0x31,
+    // From the agent: see lib/recordings
+    RecordingState = 0x35,
   }
 
   const handleDataChannelMessage = (computerId: string, label: string, data: any) => {
@@ -594,6 +608,10 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
           });
           break;
         }
+        if (msgType === DataChannelMessageType.RecordingState) {
+          handleRecordingStatus(computerId, parseRecordingStatus(new Uint8Array(buffer, 1)));
+            break;
+          }
         if (msgType === DISPLAY_LIST) {
           const list = parseDisplayList(new Uint8Array(buffer, 1));
           if (list) updateConnection(computerId, { displays: list.displays, shownDisplay: list.shown });
@@ -614,6 +632,32 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         break;
     }
   };
+
+  const handleRecordingStatus = (computerId: string, recording: RecordingStatus | null) => {
+    if (!recording) return;
+    updateConnection(computerId, { recording });
+    const known = recordingsRef.current.get(computerId);
+    if (recording.on) {
+      recordingsRef.current.set(computerId, recording);
+    } else if (known) {
+      recordingsRef.current.delete(computerId);
+      if (known.number === recording.number) notifyRecordingEnd(computerId, recording);
+    }
+  };
+
+  const notifyRecordingEnd = (computerId: string, recording: RecordingStatus) => {
+    const { computers, selectedComputerId, privateComputerId, setActiveView } = useAppStore.getState();
+    const name = computers.find((c) => c.id === computerId)?.name ?? computerId;
+    addNotification({
+      ...recordingEndNotice(recording, name),
+      // The remote screen would cover the page.
+      action: selectedComputerId || privateComputerId
+        ? undefined
+        : { label: 'Kayıtlara git', onClick: () => setActiveView('recordings') },
+    });
+  };
+
+  const setRecording = (computerId: string, on: boolean) => sendData(computerId, 'input', recordingControl(on));
 
   const handleSynergyMessage = (computerId: string, data: Uint8Array) => {
     try {
@@ -1035,6 +1079,7 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       error: undefined,
       screenAvailable: undefined,
       inRemoteDesktop: undefined,
+      recording: undefined,
       displays: undefined,
       shownDisplay: undefined,
     });
@@ -1042,7 +1087,10 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
   };
 
   const disconnect = (computerId: string) => {
-    closeSession(computerId);
+    // Closing the window ends its recording; the agent would wait two minutes for a viewer.
+    const recording = recordingsRef.current.get(computerId);
+    if (recording) setRecording(computerId, false);
+    closeSession(computerId, undefined, recording ? LINGER_MS : 0);
     updateConnection(computerId, { status: 'disconnected' });
   };
 
@@ -1148,6 +1196,7 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     connections,
     connect,
     disconnect,
+    setRecording,
     sendInput,
     sendFile,
     sendClipboard,

@@ -41,6 +41,7 @@ beforeEach(async () => {
       ticket="bilet"
       video={null}
       videoLive={false}
+      onRecord={jest.fn()}
       onConnected={onConnected}
       onEnd={onEnd}
       onSwitchToNormal={onSwitchToNormal}

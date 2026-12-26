@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
+  Circle,
   Clipboard,
   Copy,
   Film,
@@ -11,6 +12,7 @@ import {
   LockOpen,
   Maximize2,
   Minimize2,
+  Square,
   Volume2,
   VolumeX,
   X,
@@ -22,10 +24,12 @@ import { copyText } from '@/lib/enrollment';
 import { desktopSize } from '@/lib/privateDesktop';
 import { Keysym, isPasteKey, keysymEvents, shortcut } from '@/lib/privateInput';
 import { PrivateSession, loadGuacamole, type SessionEnd } from '@/lib/privateSession';
+import type { RecordingStatus } from '@/lib/recordings';
 import { agentMouseButton, pointerToVideo } from '@/lib/remoteInput';
 import { useAppStore } from '@/store';
 import { SoftKeyboard, type SoftKeyboardHandle } from './SoftKeyboard';
 import { TouchBar } from './TouchBar';
+import { RecordingIndicator } from './RecordingIndicator';
 
 /** Height of the bar above the remote desktop (Tailwind h-12). */
 export const PRIVATE_BAR_HEIGHT = 48;
@@ -41,6 +45,9 @@ interface PrivateScreenProps {
   /** The normal mode's video of this desktop, and whether it shows it now; see useSessionVideo. */
   video: HTMLVideoElement | null;
   videoLive: boolean;
+  /** Recording, while the agent's video is there; undefined when it cannot. */
+  recording?: RecordingStatus;
+  onRecord: (on: boolean) => void;
   /** The remote desktop is on the screen. */
   onConnected: () => void;
   /** The session is over, whoever ended it. */
@@ -56,6 +63,8 @@ export function PrivateScreen({
   ticket,
   video,
   videoLive,
+  recording,
+  onRecord,
   onConnected,
   onEnd,
   onSwitchToNormal,
@@ -270,6 +279,9 @@ export function PrivateScreen({
     sessionRef.current?.wheel(e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1));
   };
 
+  // It records the agent's video, which is not there on the sign-in screen.
+  const canRecord = !!recording && (videoLive || recording.on);
+
   const barButton = 'flex h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-accent transition-colors disabled:opacity-50';
   /** Buttons that leave the keyboard with the remote desktop. */
   const keepFocus = (e: React.MouseEvent) => e.preventDefault();
@@ -301,6 +313,13 @@ export function PrivateScreen({
               icon: Film,
               onSelect: () => setPrivateVideo(!privateVideo),
             },
+            ...(canRecord
+              ? [
+                  recording?.on
+                    ? { label: 'Kaydı durdur', icon: Square, onSelect: () => onRecord(false) }
+                    : { label: 'Kaydı başlat (sessiz video)', icon: Circle, onSelect: () => onRecord(true) },
+                ]
+              : []),
             { label: 'Normal bağlantıya geç', icon: LockOpen, onSelect: () => setLeaving('switch') },
           ]}
           onHide={() => setBarHidden(true)}
@@ -351,6 +370,18 @@ export function PrivateScreen({
             >
               <Film className="h-5 w-5" />
             </button>
+            {canRecord && (
+              <button
+                type="button"
+                onMouseDown={keepFocus}
+                onClick={() => onRecord(!recording?.on)}
+                className={`${barButton} ${recording?.on ? 'bg-red-500/15' : ''}`}
+                aria-label={recording?.on ? 'Kaydı durdur' : 'Kaydı başlat'}
+                title={recording?.on ? 'Kaydı durdur' : 'Ekranı kaydet (ses kaydedilmez)'}
+              >
+                {recording?.on ? <Square className="h-5 w-5 fill-red-500 text-red-500" /> : <Circle className="h-5 w-5 fill-red-500 text-red-500" />}
+              </button>
+            )}
             <button
               type="button"
               onMouseDown={keepFocus}
@@ -383,6 +414,8 @@ export function PrivateScreen({
           onWheel={handleWheel}
           onContextMenu={(e) => e.preventDefault()}
         />
+
+        <RecordingIndicator status={recording} />
 
         {/* The pointer a finger moves; its tip is at the top left corner. */}
         <div ref={cursorRef} className="touch-cursor" style={{ display: 'none' }} aria-hidden="true">

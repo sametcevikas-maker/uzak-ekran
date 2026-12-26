@@ -2,7 +2,7 @@
 
 import { useAppStore } from '@/store';
 import { pendingMeshNodes } from '@/lib/meshAccess';
-import { LayoutDashboard, Settings, Download, Clipboard, Camera, Monitor, Network, KeyRound, ChevronLeft, ChevronRight } from 'lucide-react';
+import { LayoutDashboard, Settings, Download, Clipboard, Camera, Film, Monitor, Network, KeyRound, ChevronLeft, ChevronRight } from 'lucide-react';
 
 const NAV_ITEMS = [
   { id: 'computers', label: 'Bilgisayarlar', icon: LayoutDashboard },
@@ -12,6 +12,7 @@ const NAV_ITEMS = [
   { id: 'mesh', label: 'Mesh Ağı', icon: Network },
   { id: 'enrollment', label: 'Cihaz Kaydı', icon: KeyRound },
   { id: 'screenshots', label: 'Ekran Görüntüleri', icon: Camera },
+  { id: 'recordings', label: 'Kayıtlar', icon: Film },
   { id: 'settings', label: 'Ayarlar', icon: Settings },
 ] as const;
 

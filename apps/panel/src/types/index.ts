@@ -1,3 +1,4 @@
+import type { RecordingStatus } from '@/lib/recordings';
 import type { RemoteDisplay } from '@/lib/displays';
 
 export interface Computer {
@@ -55,6 +56,8 @@ export interface ConnectionState {
   screenAvailable?: boolean;
   /** Remote Desktop shows the agent's Windows session: the private mode is open. */
   inRemoteDesktop?: boolean;
+  /** Whether the agent records what this session shows; undefined from agents that cannot. */
+  recording?: RecordingStatus;
   /** The computer's screens, and the id of the one in the picture; older agents do not tell. */
   displays?: RemoteDisplay[];
   shownDisplay?: string;

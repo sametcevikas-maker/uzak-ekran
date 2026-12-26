@@ -19,8 +19,7 @@
   bağlantısı, klavye/fare, ortak pano (metin, HTML, RTF, görsel), dosya transferi
   (devam ettirilebilir, BLAKE3 doğrulamalı), Explorer "Gönder" menüsü, KVM (kenardan
   geçiş, imleç aktarımı, çoklu ekran düzeni).
-- **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:**
-  oturum kaydı, uzak yazıcı.
+- **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:** uzak yazıcı.
 - **Ses (13 Aralık, PR #29):** uzak PC'nin sesi (WASAPI loopback → Opus 48 kHz stereo) WebRTC ses izi
   olarak panele geliyor; panel tarayıcıda çalıyor, otomatik oynatma engellenirse "sesi aç"
   düğmesi çıkıyor. SIPSorcery → Chromium uçtan uca testinde stereo doğru çözüldü, gecikme
@@ -37,6 +36,10 @@
   seçeneği (PR #26), 3 sn'de bir tam kare ve panelde alım istatistikleri (PR #27), anahtar
   kare aralığı ve ses iş parçacığı önceliği (PR #35) eklendi. Kurulum ve ayarlar
   [KULLANIM_KILAVUZU.md](KULLANIM_KILAVUZU.md)'nda.
+- **Oturum kaydı (26 Aralık):** uzak ekran panelden kaydediliyor, kayıt panelde (telefonda da) izleniyor.
+  Ajan izleyiciye gönderdiği H.264/VP8 akışını yeniden kodlamadan MP4/WebM dosyasına yazıyor; dosya o
+  bilgisayarda kalıyor ([ADR-009](docs/adr/009-oturum-kaydi.md)). Konteynerde uçtan uca denendi, gerçek
+  PC'de denenmedi.
 - **Mesh VPN (Faz 1):** 12 Aralık'ta veri düzlemi Go `meshd` + resmi wireguard-go olarak yeniden
   yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)); NAT delme ve DERP yedeği testlerde
   çalışıyor. Control plane'den kayıt, adres, eş listesi ve ACL alıyor; ACL düğümde paket
@@ -197,8 +200,8 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
      (`UZEK_ENROLLMENT_KEY`) tanımlı değilse kapalıdır.
    - macOS kodu bir Mac'te denenmedi; deb/rpm/msi paketi ve imzalama yok (Faz 6).
 3. **Bağlanmamış Faz 5 parçaları.** Yazıcı servisini panelden ya da control plane'den tetikleyen
-   bir yol yok. Paketli ajanda ffmpeg yok, bu yüzden oturum kaydı hata veriyor (saha testinde
-   görüldü).
+   bir yol yok. (Saha testinde görülen "ffmpeg yok" kayıt hatası giderildi: kayıt artık ffmpeg
+   kullanmıyor, [ADR-009](docs/adr/009-oturum-kaydi.md).)
 4. **Control plane durumu.** `storage.path` ayarlıysa düğüm kaydı (kimlik, açık anahtar, panel
    etiketleri) ve panelden kaydedilen politika bir SQLite dosyasında kalıyor
    ([ADR-005](docs/adr/005-control-plane-kalici-depolama.md),
@@ -380,8 +383,8 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
   aday adres olarak ilan ediliyor, mesh yolu Tailscale tüneline biniyordu; Teredo/vEthernet
   yüzünden sık gelen "ağ arayüzü değişti" olayı bütün yolları sıfırlıyor, 4 dakikada 9 yol
   değişimine yol açıyordu (artık çalışan doğrudan yol korunuyor).
-- Testte bulunup açık kalanlar: [Bilinen sorunlar](#bilinen-sorunlar) 3 (pakette ffmpeg yok).
-  Docker köprüsü adresi ve DERP STUN portu 14 Aralık'ta giderildi.
+- Testte bulunan Docker köprüsü adresi ve DERP STUN portu 14 Aralık'ta, pakette ffmpeg olmaması
+  26 Aralık'ta giderildi.
 
 ---
 
@@ -460,7 +463,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 
 | Özellik | Açıklama | Öncelik | Durum |
 |---------|----------|---------|-------|
-| **5.1 Session Recording** | MP4/WebM kayıt, timestamped events, replay | Yüksek | 🟡 Ajanda ffmpeg ile kayıt + oynatıcı (artık gerçek VP8 kareleri alıyor, denenmedi); panelden kontrol yok |
+| **5.1 Session Recording** | MP4/WebM kayıt, timestamped events, replay | Yüksek | ✅ Panelden başlat/durdur, sürerken kırmızı işaret, **Kayıtlar** sayfasında izleme, indirme, silme; gönderilen akış MP4/WebM'e yazılır ([ADR-009](docs/adr/009-oturum-kaydi.md)). Ses ve olay (tuş/fare) kaydı yok; gerçek PC'de denenmedi |
 | **5.2 Wake-on-LAN** | Magic packet via local peers, subnet router | Yüksek | ✅ Çevrimdışı kartta "Uyandır": control plane aynı ağdaki açık ajana magic packet gönderttirir (gerçek uyuyan PC'de denenmedi). Aynı ağda açık ajan yoksa uyandırılamaz; subnet router 5.6'ya bağlı |
 | **5.3 Multi-Monitor** | Per-monitor stream, unified layout, per-monitor quality | Yüksek | ✅ Panelde ve telefonda ekran seçimi, tek akış seçilen ekrana geçer, fare onu izler (PR 65; gerçek iki ekranlı PC'de denenmedi). Aynı anda birden çok ekran ve ekran başına kalite yok |
 | **5.4 Audio Forwarding** | Opus low-latency, virtual audio device (VB-Cable/PipeWire) | Orta | 🟡 WASAPI loopback → Opus (Concentus 2.x) → WebRTC ses izi, panelde oynatma (13 Ara); gerçek PC'de Tailscale üzerinden doğrulandı (19 Ara); sanal ses aygıtı yok |
@@ -471,7 +474,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **5.9 Device Posture** | OS version, disk encryption, firewall status | Düşük | 🧱 Yalnızca modeller |
 | **5.10 Audit Log** | Tamper-proof (sigstore), SIEM export | Düşük | 🧱 Yalnızca modeller |
 
-**Kalan:** ekran seçimini iki ekranlı PC'de deneme, uyandırmayı gerçek PC'de deneme, kayıt için panel kontrolleri (1-2 gün), uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
+**Kalan:** ekran seçimini iki ekranlı PC'de deneme, uyandırmayı ve oturum kaydını gerçek PC'de deneme, uzak yazıcı (~1 hafta), posture + audit log (~1 hafta); subnet router ve exit node Faz 1 bittikten sonra (2+ hafta).
 
 ---
 

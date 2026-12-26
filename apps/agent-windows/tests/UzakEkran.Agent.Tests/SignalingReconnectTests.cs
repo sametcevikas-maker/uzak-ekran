@@ -373,6 +373,58 @@ public class SignalingReconnectTests
         }
     }
 
+    [Fact]
+    public async Task ThePanelRecords_AndIsToldHowThatGoes()
+    {
+        var recorder = new FakeRecorder();
+        using var server = new SignalingServer();
+        var client = CreateClient(recorder: recorder);
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            using var panel = CreatePanel();
+            var (input, told) = await ConnectAsync(connection, panel);
+
+            // Both sides open an "input" channel and each is told, so a state may come twice.
+            using var cts = new CancellationTokenSource(Timeout);
+            async Task ToldAsync(string expected)
+            {
+                var message = Encoding.UTF8.GetBytes(expected).Prepend((byte)DataChannelMessageType.RecordingState).ToArray();
+                while (!message.SequenceEqual(await told.ReadAsync(cts.Token)))
+                {
+                }
+            }
+
+            await ToldAsync("""{"number":0,"on":false,"running":false,"elapsedMs":0,"end":null,"saved":null}""");
+            input.send(new byte[] { (byte)DataChannelMessageType.RecordingControl, 1 });
+            await ToldAsync("""{"number":1,"on":true,"running":true,"elapsedMs":1500,"end":null,"saved":null}""");
+            input.send(new byte[] { (byte)DataChannelMessageType.RecordingControl, 0 });
+            await ToldAsync("""{"number":1,"on":false,"running":false,"elapsedMs":2500,"end":"stopped","saved":"20261225-100000"}""");
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    private sealed class FakeRecorder : ISessionRecorder
+    {
+        public RecordingState State { get; private set; } = new(0, false, false, 0);
+        public event Action? StateChanged;
+
+        public void Start() => Change(new RecordingState(1, true, true, 1500));
+        public void Stop() => Change(new RecordingState(1, false, false, 2500, RecordingEnd.Stopped, "20261225-100000"));
+        public void AddFrame(string codec, byte[] frame, uint elapsed) { }
+
+        private void Change(RecordingState state)
+        {
+            State = state;
+            StateChanged?.Invoke();
+        }
+    }
+
     /// <summary>
     /// Connects the panel to the agent. Returns its "input" channel, open, and everything the
     /// agent tells on that channel and on its own one.
@@ -441,7 +493,7 @@ public class SignalingReconnectTests
         Assert.Contains("a=candidate:", firstSection);
     }
 
-    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null, ICapturer? capturer = null, Func<bool>? inRemoteDesktop = null, IInputInjection? input = null)
+    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null, ICapturer? capturer = null, Func<bool>? inRemoteDesktop = null, IInputInjection? input = null, ISessionRecorder? recorder = null)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var agent = new AgentConfig
@@ -459,6 +511,7 @@ public class SignalingReconnectTests
             input ?? DispatchProxy.Create<IInputInjection, NoInput>(),
             new HttpClient(),
             authClient: auth,
+            sessionRecorder: recorder,
             inRemoteDesktop: inRemoteDesktop);
     }
 
