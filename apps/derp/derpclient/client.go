@@ -6,8 +6,11 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -47,6 +50,7 @@ type Pong struct{ Data uint64 }
 // Close may be called from any goroutine; Recv from a single goroutine.
 type Client struct {
 	conn      *websocket.Conn
+	local     netip.Addr
 	pub       key.Public
 	serverKey key.Public
 	info      derpproto.ServerInfo
@@ -60,9 +64,21 @@ type Client struct {
 // Dial connects to the DERP server at url (http, https, ws or wss; the path
 // is usually derpproto.Path) and authenticates as priv.
 func Dial(ctx context.Context, url string, priv key.Private, opts Options) (*Client, error) {
+	var local atomic.Pointer[netip.Addr] // of the last TCP connection made: the one in use
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	httpClient := &http.Client{
 		Transport: &http.Transport{
-			Proxy:             http.ProxyFromEnvironment,
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				c, err := dialer.DialContext(ctx, network, addr)
+				if err == nil {
+					if ta, ok := c.LocalAddr().(*net.TCPAddr); ok {
+						a := ta.AddrPort().Addr().Unmap()
+						local.Store(&a)
+					}
+				}
+				return c, err
+			},
 			TLSClientConfig:   opts.TLSConfig,
 			ForceAttemptHTTP2: false,
 		},
@@ -122,8 +138,13 @@ func Dial(ctx context.Context, url string, priv key.Private, opts Options) (*Cli
 		wt = 5 * time.Second
 	}
 	cctx, cancel := context.WithCancel(context.Background())
+	var localAddr netip.Addr
+	if a := local.Load(); a != nil {
+		localAddr = *a
+	}
 	return &Client{
 		conn:      conn,
+		local:     localAddr,
 		pub:       priv.Public(),
 		serverKey: serverPub,
 		info:      info,
@@ -138,6 +159,11 @@ func (c *Client) PublicKey() key.Public { return c.pub }
 
 // ServerPublicKey returns the server's key from the handshake.
 func (c *Client) ServerPublicKey() key.Public { return c.serverKey }
+
+// LocalAddr returns the local IP address the connection was made from. When
+// the machine no longer has it (it moved to another network), the
+// connection is dead even though TCP may take minutes to notice.
+func (c *Client) LocalAddr() netip.Addr { return c.local }
 
 // ServerInfo returns what the server said about itself.
 func (c *Client) ServerInfo() derpproto.ServerInfo { return c.info }
@@ -215,4 +241,13 @@ func (c *Client) Close() error {
 		c.cancel()
 	})
 	return err
+}
+
+// Abort drops the connection without the closing handshake, for a
+// connection that no longer answers (Close would wait for it).
+func (c *Client) Abort() {
+	c.closeOnce.Do(func() {
+		_ = c.conn.CloseNow()
+		c.cancel()
+	})
 }

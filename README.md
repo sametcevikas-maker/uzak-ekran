@@ -204,7 +204,8 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [x] Yeni düğüme yönetici onayı (panelde "Mesh Ağı" sayfası), boş ACL = reddet
 - [x] Tek kullanımlık, süreli kayıt anahtarı; panelden silinen bilgisayarı engelleme ([ADR-006](docs/adr/006-tek-kullanimlik-kayit-anahtari.md), 22 Ara)
 - [x] Docker/WSL sanal bağdaştırıcı adreslerini aday dışı bırakma (`exclude_interfaces`); DERP STUN portunu ayarlanabilir yapma (`UZEK_DERP_STUN`) (14 Ara)
-- [ ] Mesh üzerinden hız ölçümü; ağ değişiminde kesintiyi ~6 sn'den 500 ms'nin altına indirme
+- [x] Hız ölçümü (`meshctl hiz <mesh adresi>`), Windows'un küçük UDP tamponunu büyütme (26 Ara; sahada ölçülmedi)
+- [x] Ağ değişince DERP bağlantısını hemen yenileme: laboratuvarda kesinti 40 sn'den 1 sn'nin altına indi (26 Ara; sahada denenmedi)
 - [ ] macOS cihazda deneme
 
 #### Mesh VPN saha testi (12 Aralık 2026)
@@ -222,8 +223,9 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - Testte bulunup düzeltilenler (PR #18): Tailscale'in IPv6 aralığı aday adres sayılıyordu
   (mesh yolu Tailscale tüneline biniyordu); ağ arayüzü değişim olayları çalışan yolu
   sıfırlıyordu (4 dakikada 9 yol değişimi).
-- Açık kalanlar: hotspot düzeninde yoldan bağımsız ~%24 düzenli ping kaybı (büyük olasılıkla
-  yerel Wi-Fi, doğrulanmadı); Wi-Fi'dan hotspot'a geçişte ~6 sn kesinti; hız testi yapılmadı.
+- Hotspot düzeninde görülen ~%24 "ping kaybı" gerçek değildi: Windows'un ping'i 1 sn'nin altındaki
+  zaman aşımını 500 ms'lik tiklerle sayıyor (ayrıntı saha betiğinin belgesinde).
+- Açık kalanlar: Wi-Fi'dan hotspot'a geçişteki ~6 sn kesintinin düzeltmesi ve hız sahada ölçülmedi.
 
 ### 🟡 Faz 2: Remote Desktop Core (plan: Hafta 6-10 · gerçek: 1-7 Ara 2026)
 - [x] Capture Pipeline Abstraction

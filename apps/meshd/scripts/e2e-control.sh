@@ -372,6 +372,9 @@ JSON
   for _ in $(seq 20); do ok=$(ping_ok $B_API "$C_IP"); [ "$ok" = True ] && break; sleep 0.5; done
   [ "$ok" = True ] || fail "B -> C ping geçmedi (çekirdek yanıt vermedi)"
   "$WORK/meshctl" -addr "$C_API" ping "$B_IP" >/dev/null || fail "meshctl ping TUN kipinde sistem ping'ine geçmedi"
+  hiz=$("$WORK/meshctl" -addr "$C_API" hiz "$B_IP" -json 2>&1) || fail "meshctl hiz C -> B: $hiz"
+  [ "$(echo "$hiz" | jqf "d['down']['mbps'] > 20 and d['up']['mbps'] > 20")" = True ] || fail "tek makinede hız 20 Mbit/s'nin altında: $hiz"
+  echo "hız C (TUN) <-> B: $(echo "$hiz" | jqf "'indirme %.0f, yükleme %.0f Mbit/s' % (d['down']['mbps'], d['up']['mbps'])")"
   sudo -n kill "$(cat "$WORK/c.pid")"; rm -f "$WORK/c.pid" 2>/dev/null || sudo -n rm -f "$WORK/c.pid"
   for _ in $(seq 30); do ip link show "$TUN_NAME" >/dev/null 2>&1 || break; sleep 0.2; done
   ip link show "$TUN_NAME" >/dev/null 2>&1 && fail "meshd kapanınca $TUN_NAME kaldırılmadı"

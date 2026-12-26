@@ -4,18 +4,20 @@
 #   Fazlar: dogal -> (istege bagli) ek engel -> tum UDP engelli (DERP) -> geri (dogrudan)
 #   -EkEngel   1. fazda karsi PC'de engellenecek uzak adresler (orn. Tailscale fd7a:115c:a1e0::/48)
 #   -SshHost   karsi PC'nin ssh adi (~/.ssh/config); o PC'de oturum yonetici olmali
-#   -Hiz       her fazin sonunda scp ile -HizMB (16) MB gonderip hiz olcer (karsi PC'nin mesh adresine, port 22;
-#              -SshHostKeyAlias: known_hosts'taki adi, mesh adresi icin ayni host anahtari kullanilir)
+#   -Hiz       her fazin sonunda "meshctl hiz" ile iki yonde hiz olcer (faz basina ~15 sn)
+# Windows'un ping'i 1 sn'nin altindaki zaman asimlarini 500 ms'lik tiklerle sayar: 800 ms istenince
+# yanit suresi bir tike denk gelen ping'ler erkenden "zaman asimi" olur (RTT/500 ms kadar sahte kayip).
+# Bu yuzden -PingZamanAsimi en az 1000'dir ve ping'ler birbirini beklemeden gonderilir.
 param(
     [Parameter(Mandatory = $true)][string]$Root,
     [Parameter(Mandatory = $true)][string]$SshHost,
-    [string]$SshHostKeyAlias = '',
     [string[]]$EkEngel = @('fd7a:115c:a1e0::/48'),
     [string]$EkEngelAdi = 'tailscale',
     [int]$FazSaniye = 45,
     [int]$DerpSaniye = 60,
+    [ValidateRange(1000, 10000)][int]$PingZamanAsimi = 2000,
     [switch]$Hiz,
-    [int]$HizMB = 16
+    [string]$Meshctl = ''
 )
 $ErrorActionPreference = 'Continue'
 $out = Join-Path $Root 'sonuc'
@@ -26,7 +28,7 @@ $pingCsv = Join-Path $out "olcum-$stamp-ping.csv"
 $statCsv = Join-Path $out "olcum-$stamp-yol.csv"
 "Olcum $(Get-Date -Format s) $env:COMPUTERNAME" | Set-Content -Encoding UTF8 $summary
 function Note([string]$text) { $line = ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss.fff'), $text); Add-Content -Path $summary -Value $line -Encoding UTF8; $line }
-"t_ms,faz,ok,rtt_ms" | Set-Content $pingCsv
+"t_ms,faz,ok,rtt_ms,durum" | Set-Content $pingCsv
 "t_ms,faz,path,addr,latency_ms,derp,candidates" | Set-Content $statCsv
 
 function Status { try { Invoke-RestMethod -TimeoutSec 2 'http://127.0.0.1:41112/status' } catch { $null } }
@@ -59,16 +61,10 @@ Note ("karsi dugum /status: " + ($r -join ''))
 # Yalniz bu betigin kurallari (UzakEkranMeshSaha-olcum-*) silinir
 $clean = "Get-NetFirewallRule -Name 'UzakEkranMeshSaha-olcum-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule"
 Remote "$clean; 'eski engeller temizlendi'" | ForEach-Object { Note $_ }
-if ($Hiz) {
-    # scp icin karsi PC'de 22/TCP'yi yalniz mesh bagdastiricisinda ve yalniz bu dugumun mesh adresinden ac
-    $myIp = (($s.addresses | Where-Object { $_ -like '*.*' } | Select-Object -First 1) -split '/')[0]
-    $ifn = $s.tun
-    Remote ("New-NetFirewallRule -Name 'UzakEkranMeshSaha-olcum-ssh' -DisplayName 'UzakEkranMeshSaha olcum ssh' -Direction Inbound " +
-        "-Protocol TCP -LocalPort 22 -InterfaceAlias '$ifn' -RemoteAddress '$myIp' -Action Allow -Profile Any | Out-Null; 'ssh kurali ($myIp -> 22, $ifn)'") | ForEach-Object { Note $_ }
-}
+if (-not $Meshctl) { $Meshctl = Join-Path (Join-Path $Root 'ajan') 'meshctl.exe' }
+if ($Hiz -and -not (Test-Path $Meshctl)) { Note "HATA: -Hiz icin meshctl.exe gerekli, yok: $Meshctl (-Meshctl <yol>)"; exit 4 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
-$pinger = New-Object System.Net.NetworkInformation.Ping
 $script:samples = New-Object System.Collections.Generic.List[object]
 $script:paths = New-Object System.Collections.Generic.List[object]
 $script:phases = New-Object System.Collections.Generic.List[object]
@@ -77,13 +73,14 @@ function RunPhase([string]$faz, [int]$seconds) {
     $start = $sw.ElapsedMilliseconds
     $script:phases.Add([pscustomobject]@{ faz = $faz; start = $start })
     Note "--- faz $faz ($seconds sn)"
+    $pending = New-Object System.Collections.Generic.List[object]
     $i = 0
     while (($sw.ElapsedMilliseconds - $start) -lt ($seconds * 1000)) {
         $t0 = $sw.ElapsedMilliseconds
-        $ok = 0; $rtt = ''
-        try { $rep = $pinger.Send($peerIp, 800); if ($rep.Status -eq 'Success') { $ok = 1; $rtt = $rep.RoundtripTime } } catch { }
-        $script:samples.Add([pscustomobject]@{ t = $t0; faz = $faz; ok = $ok; rtt = $rtt })
-        "$t0,$faz,$ok,$rtt" | Add-Content $pingCsv
+        $ping = New-Object System.Net.NetworkInformation.Ping
+        $task = $null
+        try { $task = $ping.SendPingAsync($peerIp, $PingZamanAsimi) } catch { }
+        $pending.Add([pscustomobject]@{ t = $t0; ping = $ping; task = $task })
         if (($i % 5) -eq 0) {
             $st = Status
             $p = if ($st) { @($st.peers) | Select-Object -First 1 } else { $null }
@@ -96,18 +93,27 @@ function RunPhase([string]$faz, [int]$seconds) {
         $wait = 200 - ($sw.ElapsedMilliseconds - $t0)
         if ($wait -gt 0) { Start-Sleep -Milliseconds $wait }
     }
+    foreach ($x in $pending) {
+        $ok = 0; $rtt = ''; $durum = 'hata'
+        if ($x.task) {
+            try {
+                $rep = $x.task.Result
+                $durum = "$($rep.Status)"
+                if ($durum -eq 'Success') { $ok = 1; $rtt = $rep.RoundtripTime }
+            } catch { }
+        }
+        $x.ping.Dispose()
+        $script:samples.Add([pscustomobject]@{ t = $x.t; faz = $faz; ok = $ok; rtt = $rtt })
+        "$($x.t),$faz,$ok,$rtt,$durum" | Add-Content $pingCsv
+    }
 }
 
 function SpeedTest([string]$faz) {
     if (-not $Hiz) { return }
-    $f = Join-Path $Root "hiz-${HizMB}mb.bin"
-    if (-not (Test-Path $f)) { $b = New-Object byte[] ($HizMB * 1MB); (New-Object Random).NextBytes($b); [IO.File]::WriteAllBytes($f, $b) }
-    $st = Status; $p = @($st.peers) | Select-Object -First 1
-    $opts = @('-q', '-o', 'BatchMode=yes', '-o', "HostName=$peerIp")
-    if ($SshHostKeyAlias) { $opts += @('-o', "HostKeyAlias=$SshHostKeyAlias") }
-    $t = Measure-Command { $res = scp @opts $f "${SshHost}:hiz-mesh-saha.bin" 2>&1 }
-    if ($LASTEXITCODE -eq 0) { Note ("hiz ($faz, yol $($p.path) $($p.addr)): $HizMB MB {0:N1} sn = {1:N1} Mbit/s" -f $t.TotalSeconds, ($HizMB * 8 * 1.048576 / $t.TotalSeconds)) }
-    else { Note ("hiz ($faz) HATA: " + ($res -join ' ')) }
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8 # meshctl UTF-8 yazar
+    $out = @(& $Meshctl hiz $peerIp 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -eq 0) { foreach ($l in ($out | Select-Object -Skip 1)) { Note "hiz ($faz): $l" } }
+    else { Note ("hiz ($faz) HATA: " + ($out -join ' ')) }
 }
 
 RunPhase 'dogal' $FazSaniye
@@ -123,7 +129,7 @@ SpeedTest 'udp-engelli'
 Unblock 'udp' | ForEach-Object { Note $_ }
 RunPhase 'geri' $DerpSaniye
 SpeedTest 'geri'
-Remote "$clean; Remove-Item `$HOME\hiz-mesh-saha.bin -ErrorAction SilentlyContinue; 'tum engeller kalkti'" | ForEach-Object { Note $_ }
+Remote "$clean; 'tum engeller kalkti'" | ForEach-Object { Note $_ }
 
 # --- ozet
 Note '=== OZET'

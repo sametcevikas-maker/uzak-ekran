@@ -182,8 +182,16 @@ control_url: "http://127.0.0.1:$cpPort"
     Write-Host "== B -> A ping (gelen trafik, güvenlik duvarı)"
     if (-not (ApiPing $bApi $aIp)) { Fail "B, A'ya ping atamadı" }
 
-    Write-Host "== meshctl ve /metrics"
     $meshctl = Join-Path $work "bin\meshctl.exe"
+    Write-Host "== hız ölçümü A (Wintun) -> B, iki yön"
+    $hiz = & $meshctl -addr $aApi hiz $bIp -json 2>&1 | Out-String
+    try { $h = $hiz | ConvertFrom-Json } catch { Fail "meshctl hiz: $hiz" }
+    Write-Host ("indirme {0:N0} Mbit/s (kayıp %{1:N1}), yükleme {2:N0} Mbit/s (kayıp %{3:N1}), gecikme {4:N1} ms" -f $h.down.mbps, $h.down.loss_percent, $h.up.mbps, $h.up.loss_percent, $h.idle_ms)
+    if ($h.down.mbps -lt 20 -or $h.up.mbps -lt 20) { Fail "tek makinede hız 20 Mbit/s'nin altında: $hiz" }
+    $cpu0 = (Get-Process -Id $a.Id).TotalProcessorTime; Start-Sleep -Seconds 5; $cpu1 = (Get-Process -Id $a.Id).TotalProcessorTime
+    Write-Host ("boştaki meshd: bir çekirdeğin %{0:N1}'i" -f (($cpu1 - $cpu0).TotalSeconds / 5 * 100))
+
+    Write-Host "== meshctl ve /metrics"
     $out = & $meshctl -addr $aApi status 2>&1 | Out-String
     Write-Host $out
     if ($out -cnotmatch [regex]::Escape($bIp)) { Fail "meshctl status B'yi göstermedi" }

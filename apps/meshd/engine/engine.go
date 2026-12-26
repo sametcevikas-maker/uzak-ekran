@@ -310,6 +310,47 @@ func (e *Engine) SetPeers(peers []Peer) error {
 	return nil
 }
 
+// peerByAddr returns the peer that owns mesh address a. e.mu must be held.
+func (e *Engine) peerByAddr(a netip.Addr) (Peer, bool) {
+	for _, p := range e.peers {
+		for _, ip := range p.AllowedIPs {
+			if ip.Contains(a) {
+				return p, true
+			}
+		}
+	}
+	return Peer{}, false
+}
+
+// IsPeerAddr reports whether a is a peer's mesh address.
+func (e *Engine) IsPeerAddr(a netip.Addr) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := e.peerByAddr(a)
+	return ok
+}
+
+// PathTo returns the path traffic to mesh address a takes now
+// (magicbind.PathDirect, PathDERP or PathNone) and, for a direct path, the
+// peer's UDP address.
+func (e *Engine) PathTo(a netip.Addr) (path, addr string) {
+	e.mu.Lock()
+	p, ok := e.peerByAddr(a)
+	e.mu.Unlock()
+	if !ok {
+		return magicbind.PathNone, ""
+	}
+	for _, ps := range e.bind.Status().Peers {
+		if ps.NodeKey == p.NodeKey {
+			if ps.Path == magicbind.PathDirect {
+				return ps.Path, ps.Addr.String()
+			}
+			return ps.Path, ""
+		}
+	}
+	return magicbind.PathNone, ""
+}
+
 // PeerStatus combines WireGuard and path state for one peer.
 type PeerStatus struct {
 	magicbind.PeerStatus

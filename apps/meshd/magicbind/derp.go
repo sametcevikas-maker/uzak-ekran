@@ -2,7 +2,10 @@ package magicbind
 
 import (
 	"context"
+	"net/netip"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"uzek.local/derp/derpclient"
@@ -18,6 +21,10 @@ const (
 	derpMaxBackoff     = 10 * time.Second
 	derpDialTimeout    = 10 * time.Second
 	derpPeerGoneLogGap = 30 * time.Second
+	derpMinBackoff     = 100 * time.Millisecond
+	// derpProbeTimeout is how long a connection has to answer a Ping sent
+	// because the network changed under it.
+	derpProbeTimeout = 2 * time.Second
 )
 
 // derpConn keeps one connection to a DERP server up, reconnecting with
@@ -31,6 +38,8 @@ type derpConn struct {
 	sendCh chan derpOut
 	stop   chan struct{}
 	once   sync.Once
+	// netChange carries the machine's addresses after they changed.
+	netChange chan []netip.Addr
 
 	mu          sync.Mutex
 	connected   bool
@@ -64,6 +73,7 @@ func (b *Bind) derpConnLocked(url string) *derpConn {
 			home:        url == b.opts.HomeDERP,
 			sendCh:      make(chan derpOut, derpSendQueue),
 			stop:        make(chan struct{}),
+			netChange:   make(chan []netip.Addr, 1),
 			lastUsed:    time.Now(),
 			peerGoneLog: make(map[key.Public]time.Time),
 		}
@@ -130,30 +140,38 @@ func (d *derpConn) isConnected() bool {
 	return d.connected
 }
 
+// networkChanged tells the connection which addresses the machine has now.
+// A connection made from an address that is gone is dead, but TCP would
+// retransmit into the void for minutes before saying so.
+func (d *derpConn) networkChanged(addrs []netip.Addr) {
+	for {
+		select {
+		case d.netChange <- addrs:
+			return
+		default:
+		}
+		select {
+		case <-d.netChange: // replace the older news
+		default:
+		}
+	}
+}
+
 func (d *derpConn) run() {
 	defer d.b.wg.Done()
-	backoff := 100 * time.Millisecond
+	backoff := derpMinBackoff
 	for {
 		select {
 		case <-d.stop:
 			return
 		default:
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), derpDialTimeout)
-		go func() {
-			select {
-			case <-d.stop:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-		c, err := derpclient.Dial(ctx, d.url, d.b.opts.PrivateKey, derpclient.Options{
-			TLSConfig: d.b.opts.DERPTLS,
-			Token:     d.b.opts.DERPToken,
-			ServerKey: d.b.derpServerKey(d.url),
-		})
-		cancel()
+		c, moved, err := d.dial()
 		if err != nil {
+			if moved {
+				backoff = derpMinBackoff
+				continue
+			}
 			d.mu.Lock()
 			first := d.lastErr == nil || d.lastErr.Error() != err.Error()
 			d.lastErr = err
@@ -165,11 +183,13 @@ func (d *derpConn) run() {
 			case <-d.stop:
 				return
 			case <-time.After(backoff):
+				backoff = min(backoff*2, derpMaxBackoff)
+			case <-d.netChange:
+				backoff = derpMinBackoff
 			}
-			backoff = min(backoff*2, derpMaxBackoff)
 			continue
 		}
-		backoff = 100 * time.Millisecond
+		backoff = derpMinBackoff
 		d.mu.Lock()
 		d.connected, d.lastErr, d.connectedAt = true, nil, time.Now()
 		d.mu.Unlock()
@@ -181,12 +201,49 @@ func (d *derpConn) run() {
 	}
 }
 
+// dial makes one connection attempt. moved: the attempt was given up
+// because the network changed meanwhile.
+func (d *derpConn) dial() (c *derpclient.Client, moved bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), derpDialTimeout)
+	watch := make(chan bool, 1)
+	go func() {
+		select {
+		case <-d.stop:
+			cancel()
+		case <-d.netChange:
+			cancel()
+			watch <- true
+			return
+		case <-ctx.Done():
+		}
+		watch <- false
+	}()
+	c, err = derpclient.Dial(ctx, d.url, d.b.opts.PrivateKey, derpclient.Options{
+		TLSConfig: d.b.opts.DERPTLS,
+		Token:     d.b.opts.DERPToken,
+		ServerKey: d.b.derpServerKey(d.url),
+	})
+	cancel()
+	if moved = <-watch; moved && err == nil {
+		// It may have been made from the network we just left.
+		c.Abort()
+		return nil, true, context.Canceled
+	}
+	return c, moved, err
+}
+
 // serve runs one connection until it fails or the conn is stopped.
 func (d *derpConn) serve(c *derpclient.Client) {
-	defer c.Close()
+	stopped := false
+	defer func() {
+		if stopped {
+			c.Close()
+		} else {
+			c.Abort()
+		}
+	}()
 	recvErr := make(chan error, 1)
-	var lastPong time.Time
-	var pongMu sync.Mutex
+	var pongs atomic.Uint64 // data of the last Pong
 	go func() {
 		for {
 			m, err := c.Recv()
@@ -200,19 +257,24 @@ func (d *derpConn) serve(c *derpclient.Client) {
 			case *derpclient.PeerGone:
 				d.peerGone(m.Key)
 			case *derpclient.Pong:
-				pongMu.Lock()
-				lastPong = time.Now()
-				pongMu.Unlock()
+				pongs.Store(m.Data)
 			}
 		}
 	}()
 
 	keepalive := time.NewTicker(derpKeepalive)
 	defer keepalive.Stop()
-	var pingSent time.Time
+	var pinged uint64 // data of the last Ping
+	var deadline <-chan time.Time
+	ping := func(timeout time.Duration) error {
+		pinged++
+		deadline = time.After(timeout)
+		return c.Ping(pinged)
+	}
 	for {
 		select {
 		case <-d.stop:
+			stopped = true
 			return
 		case err := <-recvErr:
 			d.b.logf("magicbind: DERP %s connection lost: %v", d.url, err)
@@ -222,16 +284,24 @@ func (d *derpConn) serve(c *derpclient.Client) {
 				d.b.logf("magicbind: DERP %s send failed: %v", d.url, err)
 				return
 			}
-		case now := <-keepalive.C:
-			pongMu.Lock()
-			lp := lastPong
-			pongMu.Unlock()
-			if !pingSent.IsZero() && lp.Before(pingSent) && now.Sub(pingSent) > derpPongTimeout {
-				d.b.logf("magicbind: DERP %s stopped answering, reconnecting", d.url)
+		case addrs := <-d.netChange:
+			if la := c.LocalAddr(); la.IsValid() && !slices.Contains(addrs, la) {
+				d.b.logf("magicbind: DERP %s: our address %s is gone, reconnecting", d.url, la)
 				return
 			}
-			pingSent = now
-			if err := c.Ping(uint64(now.UnixNano())); err != nil {
+			if err := ping(derpProbeTimeout); err != nil {
+				return
+			}
+		case <-keepalive.C:
+			if deadline == nil {
+				if err := ping(derpPongTimeout); err != nil {
+					return
+				}
+			}
+		case <-deadline:
+			deadline = nil
+			if pongs.Load() != pinged {
+				d.b.logf("magicbind: DERP %s stopped answering, reconnecting", d.url)
 				return
 			}
 		}
