@@ -42,6 +42,7 @@
 | 🔐 **Güvenli Bağlantı** | Panelde kullanıcı girişi; ajan kaydı **ECDSA P-256** imzalı; JWT erişim/yenileme token'ları |
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
 | ⏻ **Uyandırma** | Uyuyan bilgisayarı kartındaki "Uyandır" düğmesiyle açar; aynı ağda açık bir bilgisayar gerekir |
+| ⏺️ **Oturum kaydı** | Uzak ekranı videoya kaydeder; panelde, telefonda da izlenir (sessiz) |
 | 🔄 **Panelden güncelleme** | Bilgisayar kartında "Güncelle": paket doğrulanarak kurulur, yeni ajan bağlanamazsa geri alınır |
 | 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta meshd ajanın içinde gelir; Linux için systemd servisli arşiv. İki PC arası saha testinde NAT arkasından doğrudan bağlandı |
 | ⚡ **Tek Dosya EXE** | ~205 MB, self-contained, .NET runtime dahil |
@@ -360,6 +361,7 @@ Bilgisayarda uzak ekranın üst çubuğunda soldan sağa:
 | Hoparlör | Uzak bilgisayarın sesini açar/kapatır |
 | Grafik | Bağlantı istatistiklerini gösterir/gizler |
 | Köşeler | Tarayıcıyı tam ekran yapar (çıkış: `Esc`) |
+| Kırmızı nokta | Kaydı başlatır/durdurur ([Oturum Kaydı](#2c-oturum-kaydı)) |
 | Kamera | Ekran görüntüsünü PNG olarak indirir; sayfa yenilenene kadar **Ekran Görüntüleri**'nde de durur |
 
 Telefonda bunların yerine dokunmatik çubuk çıkar (aşağıda).
@@ -517,6 +519,31 @@ sırada kaydedilir). Aynı ağda açık başka bir bilgisayar yoksa sinyal gönd
 - Sesi tamamen kapatmak için ajanda `Agent:Audio:Enabled` = `false`; tek kanal (daha az bant) için `Agent:Audio:Channels` = `1`
 - Görüntünün sol altındaki bağlantı istatistiklerinde "ses N kbps" görünür; ses çalarken ajan logunda 10 sn'de bir `Audio 10s` satırı yazılır
 
+### 2c. Oturum Kaydı
+
+Uzak ekranda gördüğünüzü videoya kaydeder. Yalnız siz başlatınca çalışır.
+
+- **Bilgisayarda**: uzak ekranın üst çubuğundaki kırmızı nokta başlatır, aynı düğme durdurur.
+- **Telefonda**: çubuktaki dokunma biçimi simgesi → **Kaydı başlat (sessiz video)**.
+- Sürerken görüntünün köşesinde kırmızı işaret ve süre durur.
+- Bağlantı penceresini kapatmak kaydı bitirir. Bağlantı koparsa kayıt bekler (o süre videoya girmez) ve
+  2 dakikada dönmezseniz biter; sayfayı yenilemek bitirmez.
+
+Kenar çubuğundaki **Kayıtlar** sayfası bütün bilgisayarların kayıtlarını listeler: satıra basın izleyin,
+yandaki düğmelerle indirin ya da silin.
+
+- Kayıtlar alındıkları bilgisayarda durur (`C:\ProgramData\UzakEkran\Recordings`). İzlemek için o
+  bilgisayarın açık olması gerekir; saklamak istediğinizi indirin.
+- Kendiliğinden silinmezler. Diskte 2 GB'tan az yer kalınca süren kayıt durur.
+- Ses, tuşlar ve fare kaydedilmez; ekranda görünen her şey kaydedilir. Uzak bilgisayarın kendi ekranında
+  kayıt işareti çıkmaz.
+- **Özel mod**da yalnız **Akıcı görüntü** açıkken kaydedilir.
+- Donanım kodlayıcısı olmayan bilgisayarın kaydı WebM olur; iPhone'da iOS 17.4 ya da yenisi ister.
+- Bir bilgisayarda kaydı kapatmak için ajanda `Agent:Recording:Enabled` = `false`; başka klasör için
+  `Agent:Recording:RecordingDirectory`.
+
+Tasarım: [ADR-009](docs/adr/009-oturum-kaydi.md).
+
 ### 3. Çoklu Monitör Desteği
 
 ```json
@@ -646,6 +673,8 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 | `Bu bilgisayar panelden silinmiş` | Panelden silinen bilgisayar engellenir | Panelde **Cihaz Kaydı** > **Engeli kaldır** |
 | Özel mod: `Windows girişi reddetti` / `bağlantıyı kabul etmedi` | PIN yazıldı, parola yanlış ya da hesap yalnız Windows Hello'ya izin veriyor | Hesabın parolasını yazın; [Özel Mod](#6-özel-mod-karşı-ekran-kilitli) 3. adım |
 | Özel mod: `Bilgisayara ulaşılamıyor` | Kapalı, uykuda ya da giriş ekranında Tailscale bağlı değil | [Özel Mod](#6-özel-mod-karşı-ekran-kilitli) 4. adım; adres değiştiyse pencerede elle yazın |
+| **Kayıtlar**: `Kayıt için ajanının güncellenmesi gereken` | O bilgisayardaki ajan kayıttan önceki sürüm | Kartındaki **Güncelle** ya da `kur.cmd` |
+| Kayıt izlenirken `Kayıt okunamadı` | Kaydın durduğu bilgisayar kapandı ya da bağlantısı koptu | Bilgisayar açılınca **Tekrar dene**; kaldığı yerden sürer |
 | **Uyandır**: `Aynı ağda açık başka bir bilgisayar yok` | O ağda çalışan ajan yok ya da bilgisayarlar ayrı ağlarda (ör. farklı Wi-Fi) | Aynı ağda bir bilgisayarı açık tutun |
 | **Uyandır**: sinyal gitti ama `Açılmadı` | Bilgisayar tamamen kapalı, kablosuzda ya da uyandırma ayarı kapalı | [Uyandırma](#7-uyuyan-bilgisayarı-uyandırma) adımları |
 | Normal bağlantıda `Bilgisayarın ekranı kilitli` | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |

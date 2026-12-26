@@ -18,7 +18,7 @@ apps/
 │   │   ├── UzakEkran.Agent.Synergy/   # KVM: kenar geçişi, imleç aktarımı, düzen, kısayol
 │   │   ├── UzakEkran.Agent.FileTransfer/ # Dosya transferi protokol v2, BLAKE3
 │   │   ├── UzakEkran.Agent.Mesh/      # meshd.exe'yi başlatır, düğüm token'ını verir (MeshdSupervisor); meshd.exe+wintun.dll gömülü (bundle/, paketle.ps1); eski C# mesh kodu taslak/'ta
-│   │   ├── UzakEkran.Agent.Recording/ # Oturum kaydı (ffmpeg)
+│   │   ├── UzakEkran.Agent.Recording/ # Oturum kaydı: gönderilen H.264/VP8 akışını MP4/WebM'e yazar (ADR-009)
 │   │   ├── UzakEkran.Agent.WakeOnLan/ # Ağ bilgisi (LocalNetworks), magic packet; isteği control plane internal/wake yollar
 │   │   ├── UzakEkran.Agent.Print/     # Uzak yazıcı (iskelet)
 │   │   ├── UzakEkran.Agent.Core/      # Shared models, config, abstractions
@@ -26,7 +26,7 @@ apps/
 │   ├── tests/              # Encode, FileTransfer, Input, Mesh, Synergy (xUnit)
 │   └── taslak/             # Kenara alınmış taslak kod (derlenmez)
 ├── agent-macos/            # Swift iskeleti
-├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007)
+├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007); internal/recordings: kayıtları ajandan okuyup oynatıcıya verir
 ├── derp/                   # Go DERP relay + STUN (paketler: key, stun, derpproto, derpclient, derpserver)
 ├── meshd/                  # Go mesh VPN servisi: wireguard-go + magicbind (NAT delme, DERP yedeği); meshctl, /metrics; packaging/ (systemd); ADR-004
 └── panel/                  # Web Dashboard (Next.js 14, React 18)

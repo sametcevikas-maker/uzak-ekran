@@ -219,8 +219,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
   (mesh yolu Tailscale tüneline biniyordu); ağ arayüzü değişim olayları çalışan yolu
   sıfırlıyordu (4 dakikada 9 yol değişimi).
 - Açık kalanlar: hotspot düzeninde yoldan bağımsız ~%24 düzenli ping kaybı (büyük olasılıkla
-  yerel Wi-Fi, doğrulanmadı); Wi-Fi'dan hotspot'a geçişte ~6 sn kesinti; hız testi yapılmadı;
-  pakette ffmpeg olmadığı için oturum kaydı hata veriyor.
+  yerel Wi-Fi, doğrulanmadı); Wi-Fi'dan hotspot'a geçişte ~6 sn kesinti; hız testi yapılmadı.
 
 ### 🟡 Faz 2: Remote Desktop Core (plan: Hafta 6-10 · gerçek: 1-7 Ara 2026)
 - [x] Capture Pipeline Abstraction
@@ -258,7 +257,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] Dinlenme halinde şifreleme (age/rage)
 
 ### 🟡 Faz 5: Gelişmiş Özellikler (plan: Hafta 17-22 · gerçek: 11 Ara 2026, ajan kodu)
-- [ ] Session Recording (ajanda ffmpeg kaydı var; panel kontrolü yok)
+- [x] Oturum kaydı: panelden başlatılır ve durdurulur, **Kayıtlar** sayfasında izlenir ([ADR-009](docs/adr/009-oturum-kaydi.md); sessiz video; gerçek PC'de denenmedi)
 - [x] Wake-on-LAN (panelde "Uyandır"; sinyali aynı ağdaki açık ajan gönderir; gerçek uyuyan PC'de denenmedi)
 - [ ] Multi-Monitor (yakalayıcı var; akışa ve panele bağlı değil)
 - [x] Audio Forwarding (WASAPI + Opus WebRTC ses izi olarak panele bağlandı, 13 Ara; gerçek PC'de Tailscale üzerinden doğrulandı, 19 Ara)
@@ -358,6 +357,7 @@ master korumalıdır: doğrudan push ve force-push kapalı, değişiklikler PR i
 - [Kullanım Kılavuzu](KULLANIM_KILAVUZU.md) - Kurulum ve kullanım
 - [ADR-004: Mesh VPN veri düzlemi, Go `meshd` + wireguard-go](docs/adr/004-mesh-vpn-wireguard-go.md) · [meshd](apps/meshd/README.md) · [Mesh saha testi](apps/meshd/scripts/saha/BENIOKU.md)
 - [ADR-007: Özel mod, Windows Uzak Masaüstü üzerinden](docs/adr/007-ozel-mod-windows-uzak-masaustu.md)
+- [ADR-009: Oturum kaydı izleyiciye giden akıştan yazılır](docs/adr/009-oturum-kaydi.md)
 - [ADR 003: Mesh VPN ilk tasarımı](docs/adr/003-mesh-vpn-design.md) (veri düzlemi kararlarının yerini ADR-004 aldı)
 - [Mesh VPN güvenliği](docs/SECURITY_MESH_VPN.md) · [Çapraz platform Mesh VPN](docs/CROSS_PLATFORM_MESH_VPN.md)
 - [Donanım kodlayıcı test rehberi](HARDWARE_TEST_GUIDE.md)
