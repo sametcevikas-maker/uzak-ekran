@@ -110,7 +110,7 @@ describe('EnrollmentPanel', () => {
     const section = (await screen.findByText('Engellenen bilgisayarlar (1)')).closest('section') as HTMLElement;
     expect(calls).toContainEqual({ url: '/nodes/PC%2F1', method: 'DELETE', body: null });
     expect(within(section).getByText('PC/1')).toBeInTheDocument();
-    expect(await screen.findByText('Kayıtlı bilgisayarlar (0)')).toBeInTheDocument();
+    expect(await screen.findByText('Kayıtlı cihazlar (0)')).toBeInTheDocument();
 
     await waitFor(() => expect(within(section).getByRole('button')).toBeEnabled());
     fireEvent.click(within(section).getByRole('button', { name: 'PC/1: engeli kaldır' }));

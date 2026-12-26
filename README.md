@@ -206,7 +206,7 @@ Karar: [ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md), Go `meshd` + resmi wire
 - [x] Docker/WSL sanal bağdaştırıcı adreslerini aday dışı bırakma (`exclude_interfaces`); DERP STUN portunu ayarlanabilir yapma (`UZEK_DERP_STUN`) (14 Ara)
 - [x] Hız ölçümü (`meshctl hiz <mesh adresi>`), Windows'un küçük UDP tamponunu büyütme (26 Ara; sahada ölçülmedi)
 - [x] Ağ değişince DERP bağlantısını hemen yenileme: laboratuvarda kesinti 40 sn'den 1 sn'nin altına indi (26 Ara; sahada denenmedi)
-- [x] Telefon ve tablet: resmi WireGuard uygulaması, bir PC'nin meshd'si üzerinden (`meshctl telefon ekle`, [ADR-012](docs/adr/012-telefon-gecidi.md); 26 Ara, laboratuvarda; gerçek telefonda denenmedi)
+- [x] Telefon ve tablet: resmi WireGuard uygulaması, bir PC'nin meshd'si üzerinden (`meshctl telefon ekle`, [ADR-012](docs/adr/012-telefon-gecidi.md); 27 Ara iPhone'la aynı Wi-Fi'da denendi; dışarıdan denenmedi)
 - [ ] macOS cihazda deneme
 
 #### Mesh VPN saha testi (12 Aralık 2026)

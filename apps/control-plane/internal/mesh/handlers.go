@@ -29,6 +29,8 @@ type HandlerOptions struct {
 	Disabled string
 	// Reports keeps the nodes' path reports; nil creates one.
 	Reports *Reports
+	// OnLogin, when set, is told the operating system a node logged in with.
+	OnLogin func(nodeID, os string)
 }
 
 const maxBody = 64 << 10
@@ -186,6 +188,9 @@ func loginHandler(o HandlerOptions) gin.HandlerFunc {
 			}
 			writeError(c, err)
 			return
+		}
+		if o.OnLogin != nil {
+			o.OnLogin(id, req.OS)
 		}
 		if nm.Self.PendingApproval {
 			o.Log.Infow("Mesh login, waiting for approval in the panel", "node_id", id, "addresses", nm.Self.Addresses)
