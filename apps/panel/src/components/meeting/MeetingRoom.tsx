@@ -47,7 +47,8 @@ type Menu = 'reactions' | 'devices' | 'leave' | null;
 /**
  * A meeting this person is in. `small`: a window in the corner, next to the
  * rest of the panel. `chatId`: it is a call in this conversation, which then
- * takes the place of the meeting's own chat.
+ * takes the place of the meeting's own chat. `unheard`: this person came in
+ * without a microphone and has not been told yet.
  */
 export function MeetingRoom({
   id,
@@ -55,6 +56,7 @@ export function MeetingRoom({
   name,
   title,
   chatId,
+  unheard,
   small,
   onSmall,
   onLeave,
@@ -64,6 +66,7 @@ export function MeetingRoom({
   name: string;
   title: string;
   chatId?: string;
+  unheard: boolean;
   small: boolean;
   onSmall: (small: boolean) => void;
   onLeave: () => void;
@@ -72,7 +75,9 @@ export function MeetingRoom({
   useScreenOn();
   const compact = useMediaQuery(COMPACT_QUERY);
   const user = useAppStore((s) => s.auth.user);
-  const secureUrl = useAppStore((s) => s.meetingList?.secureUrl ?? '');
+  const meetingsUrl = useAppStore((s) => s.meetingList?.secureUrl);
+  const chatUrl = useChatStore((s) => s.overview?.secureUrl);
+  const secureUrl = meetingsUrl || chatUrl || '';
   const setPrefs = useAppStore((s) => s.setMeetingPrefs);
   const addNotification = useAppStore((s) => s.addNotification);
   const talk = useChatStore((s) => chatOf(s, chatId ?? null));
@@ -239,6 +244,26 @@ export function MeetingRoom({
             <Volume2 className="h-4 w-4" /> Sesi aç
           </button>
         </Banner>
+      )}
+      {!mayUseDevices ? (
+        <Banner>
+          Sizi duymuyorlar: bu adres şifreli (https) değil.
+          {secureUrl && (
+            <a href={chatId ? secureUrl : meetingLink(id, secureUrl)} className="rounded-md bg-black/20 px-2 py-1 font-medium hover:bg-black/30">
+              Güvenli adresi aç
+            </a>
+          )}
+        </Banner>
+      ) : (
+        unheard &&
+        !me.isMicrophoneEnabled && (
+          <Banner>
+            Mikrofonunuz kapalı, sizi duymuyorlar.
+            <button type="button" onClick={() => void toggleMicrophone()} className="inline-flex items-center gap-1 rounded-md bg-black/20 px-2 py-1 font-medium hover:bg-black/30">
+              <Mic className="h-4 w-4" /> Mikrofonu aç
+            </button>
+          </Banner>
+        )
       )}
       {me.isScreenShareEnabled && (
         <Banner>

@@ -17,6 +17,7 @@ export function IncomingCall() {
   const me = useAppStore((s) => s.auth.user?.id);
   // Whoever is talking already sees it; a ring would go to the others too.
   const quiet = useAppStore((s) => !!s.meetingId);
+  const secureUrl = useChatStore((s) => s.overview?.secureUrl ?? '');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -45,7 +46,16 @@ export function IncomingCall() {
           </p>
         </div>
       </div>
-      {!devicesAllowed() && <p className="mt-3 text-sm text-yellow-400">Bu adres şifreli (https) olmadığı için mikrofon ve kamera açılamaz: siz duyarsınız, sizi duymazlar.</p>}
+      {!devicesAllowed() && (
+        <p className="mt-3 text-sm text-yellow-400">
+          Bu adres şifreli (https) olmadığı için mikrofon ve kamera açılamaz: siz duyarsınız, sizi duymazlar.{' '}
+          {secureUrl && (
+            <a href={secureUrl} className="font-medium underline">
+              Güvenli adresi aç
+            </a>
+          )}
+        </p>
+      )}
       <div className="mt-4 flex gap-2">
         <button type="button" disabled={busy} onClick={() => void act(refuseCall(chat.id))} className={`${button} bg-red-600 hover:bg-red-700`}>
           <PhoneOff className="h-6 w-6" />

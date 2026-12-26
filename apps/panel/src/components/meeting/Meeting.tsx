@@ -40,7 +40,7 @@ const warn = (title: string, message: string) => useAppStore.getState().addNotif
 export default function Meeting({ id }: { id: string }) {
   const setMeetingId = useAppStore((s) => s.setMeetingId);
   const call = useAppStore((s) => s.meetingCall);
-  const [joined, setJoined] = useState<{ room: Room; name: string; title: string } | null>(null);
+  const [joined, setJoined] = useState<{ room: Room; name: string; title: string; unheard: boolean } | null>(null);
   const [ended, setEnded] = useState<{ text: string; back: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -119,7 +119,8 @@ export default function Meeting({ id }: { id: string }) {
         warn(`${what} gönderilemiyor`, deviceProblem(err, what));
       });
     }
-    setJoined({ room, name: entrance.name, title: entrance.title });
+    // The lobby has shown whether the microphone is on; a call has nothing before it that could.
+    setJoined({ room, name: entrance.name, title: entrance.title, unheard: !!call && !entrance.microphone });
     setBusy(false);
     return true;
   };
@@ -149,7 +150,7 @@ export default function Meeting({ id }: { id: string }) {
       onPointerDown={small ? drag.start : undefined}
     >
       {joined ? (
-        <MeetingRoom id={id} room={joined.room} name={joined.name} title={joined.title} chatId={call?.chatId} small={small} onSmall={setSmall} onLeave={leave} />
+        <MeetingRoom id={id} room={joined.room} name={joined.name} title={joined.title} chatId={call?.chatId} unheard={joined.unheard} small={small} onSmall={setSmall} onLeave={leave} />
       ) : call && (over || ended?.back === false) ? (
         <CallOver text={over || ended!.text} onClose={close} />
       ) : ended ? (
