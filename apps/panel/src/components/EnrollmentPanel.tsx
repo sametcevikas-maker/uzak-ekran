@@ -43,7 +43,7 @@ function Notice({ children }: { children: React.ReactNode }) {
 }
 
 /** A button that asks once more before it acts. */
-function ConfirmButton({
+export function ConfirmButton({
   label,
   confirmLabel,
   name,

@@ -164,6 +164,10 @@ oluşturur ve control plane'e kaydolur. Ayrıntılar: [Kullanım Kılavuzu](KULL
 Önemli ortam değişkenleri: `UZEK_ADMIN_EMAIL`, `UZEK_ADMIN_PASSWORD`, `UZEK_JWT_SECRET`,
 `UZEK_ENROLLMENT_KEY`, `UZEK_REQUIRE_NODE_SIGNATURE`, `UZEK_CONTROL_PLANE_URL` (ajan).
 
+Başka giriş hesabı panelden eklenir: yönetici hesabıyla **Ayarlar → Giriş hesapları**
+(kalıcı depolama gerekir). Eklenen hesap bütün bilgisayarlara bağlanabilir ama hesap
+ekleyip silemez.
+
 Yeni bilgisayar kayıt anahtarı ister: panelde "Cihaz Kaydı" sayfasında üretilen tek kullanımlık
 anahtar (`UZK-...`) ya da tanımlıysa sunucunun ortak anahtarı (`UZEK_ENROLLMENT_KEY`). Kayıtlı
 bilgisayar imzasıyla tanınır, anahtar gerekmez. Ayrıntı, kayıt modları ve yükseltme:

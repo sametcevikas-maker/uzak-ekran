@@ -903,6 +903,7 @@ func main() {
 	// memory, as it used to.
 	persistCtx, stopPersist := context.WithCancel(context.Background())
 	persistDone := make(chan struct{})
+	var accountSettings auth.SettingsStore // nil without a database
 	if cfg.Storage.Path == "" {
 		close(persistDone)
 		log.Warnw("storage.path / UZEK_DB_PATH is not set: nodes, node tags and policy edits are kept in memory and are lost on a restart")
@@ -913,6 +914,7 @@ func main() {
 		}
 		defer db.Close()
 		registry.SetPersister(db)
+		accountSettings = db
 		n, err := registry.Load()
 		if err != nil {
 			log.Fatalw("Cannot load nodes from the database", "path", cfg.Storage.Path, "error", err)
@@ -974,6 +976,18 @@ func main() {
 	if err != nil {
 		log.Fatalw("Failed to load panel users", "error", err)
 	}
+	if accountSettings != nil {
+		if n, err := userStore.Load(accountSettings, log); err != nil {
+			// The built-in accounts keep working; adding accounts stays off.
+			log.Errorw("Saved panel accounts not loaded", "error", err)
+		} else if n > 0 {
+			log.Infow("Panel accounts loaded from the database", "accounts", n)
+		}
+	}
+	authMgr.SetUserExists(func(id string) bool {
+		_, ok := userStore.Get(id)
+		return ok
+	})
 	if err := cfg.Auth.CheckEnrollmentKey(); err != nil {
 		log.Fatalw("Invalid enrollment key", "error", err)
 	}
@@ -1457,6 +1471,20 @@ func main() {
 
 	// Panel login/refresh (public) and /auth/me
 	auth.RegisterUserRoutes(router.Group("/api/v1"), authMgr, userStore, log)
+	auth.RegisterAccountRoutes(router.Group("/api/v1"), authMgr, userStore, func(userID string) {
+		// Close the deleted account's signaling sockets ("user:<id>:<sid>").
+		var open []*socket.Socket
+		bridge.mu.RLock()
+		for nodeID, cli := range bridge.socketIOConns {
+			if strings.HasPrefix(nodeID, "user:"+userID+":") {
+				open = append(open, cli)
+			}
+		}
+		bridge.mu.RUnlock()
+		for _, cli := range open {
+			cli.Disconnect(true)
+		}
+	}, log)
 
 	// REST API: any valid access token
 	api := router.Group("/api/v1")

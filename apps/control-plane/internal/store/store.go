@@ -100,7 +100,7 @@ func Open(path string) (*DB, error) {
 		sqlDB.Close()
 		return nil, err
 	}
-	_ = os.Chmod(path, 0o600) // best effort; holds public keys and policy, no secrets
+	_ = os.Chmod(path, 0o600) // best effort; holds public keys, policy and panel password hashes
 	return d, nil
 }
 

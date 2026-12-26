@@ -124,6 +124,7 @@ Ajan `%ProgramFiles%\UzakEkran` altına kurulur ve oturum açılışında kendil
 ### 3. Panel'den Bağlanın
 1. Tarayıcıda `http://100.79.207.62:3001` açın
 2. Control plane'de tanımlı hesapla giriş yapın (`UZEK_ADMIN_EMAIL` / `UZEK_ADMIN_PASSWORD` ya da `config.yaml` içindeki `auth.users`)
+   - Başka bir e-postayla da girmek isterseniz bu hesapla **Ayarlar → Giriş hesapları → Yeni hesap** bölümünden e-posta ve şifre ekleyin. Eklenen hesap bütün bilgisayarlara bağlanabilir ama hesap ekleyip silemez; silinen hesabın oturumu kapanır (açık bir görüntü bağlantısı kapatılana kadar sürebilir).
 3. Listede PC2 (SAMETCEVIK) çıkacak
 4. **"Connect"** butonuna basın → uzak masaüstü açılır
 
