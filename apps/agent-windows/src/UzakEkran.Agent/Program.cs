@@ -34,7 +34,6 @@ using CoreIVideoEncoder = UzakEkran.Agent.Core.Abstractions.IVideoEncoder;
 using CoreIInputInjection = UzakEkran.Agent.Core.Abstractions.IInputInjection;
 using UzakEkran.Agent.Synergy.Models;
 using UzakEkran.Agent.Synergy.Protocol;
-using UzakEkran.Agent.Updater;
 
 namespace UzakEkran.Agent;
 
@@ -164,7 +163,6 @@ internal sealed class Program
             });
             builder.Services.Configure<InputConfig>(builder.Configuration.GetSection("Agent:Input"));
             builder.Services.Configure<NetworkConfig>(builder.Configuration.GetSection("Agent:Network"));
-            builder.Services.Configure<UpdaterConfig>(builder.Configuration.GetSection("Agent:Updater"));
             builder.Services.Configure<LoggingConfig>(builder.Configuration.GetSection("Agent:Logging"));
             builder.Services.Configure<SynergyConfig>(builder.Configuration.GetSection("Agent:Synergy"));
             builder.Services.Configure<ClipboardSyncConfig>(builder.Configuration.GetSection("Agent:Clipboard"));
@@ -275,7 +273,6 @@ internal sealed class Program
                 audioConfig: sp.GetRequiredService<IOptions<AudioConfig>>().Value));
             // Register WebRtcClient as ISynergyTransport for SynergyManager
             builder.Services.AddSingleton<ISynergyTransport>(sp => sp.GetRequiredService<WebRtcClient>());
-            builder.Services.AddSingleton<AutoUpdater>();
             builder.Services.AddHostedService<AgentHostedService>();
 
             // Windows Service support
@@ -294,6 +291,7 @@ internal sealed class Program
             // "synergy" data-channel messages reach the manager.
             host.Services.GetRequiredService<WebRtcClient>()
                 .AttachSynergyManager(host.Services.GetRequiredService<SynergyManager>());
+            host.Services.GetRequiredService<WebRtcClient>().AttachSelfUpdate(new SelfUpdate());
 
             // Shared clipboard (roadmap 3.4-3.6): watch the local clipboard for the agent's lifetime.
             host.Services.GetRequiredService<ClipboardSyncService>().Start();
@@ -634,7 +632,6 @@ internal sealed class AgentHostedService : IHostedService
 {
     private readonly ILogger<AgentHostedService> _logger;
     private readonly WebRtcClient _webRtcClient;
-    private readonly AutoUpdater _updater;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly AgentConfig _config;
     private readonly ControlPlaneAuthClient _auth;
@@ -646,7 +643,6 @@ internal sealed class AgentHostedService : IHostedService
     public AgentHostedService(
         ILogger<AgentHostedService> logger,
         WebRtcClient webRtcClient,
-        AutoUpdater updater,
         IHostApplicationLifetime lifetime,
         Microsoft.Extensions.Options.IOptions<AgentConfig> config,
         ControlPlaneAuthClient auth,
@@ -658,7 +654,6 @@ internal sealed class AgentHostedService : IHostedService
         _multiMonitorConfig = multiMonitorConfig?.Value;
         _logger = logger;
         _webRtcClient = webRtcClient;
-        _updater = updater;
         _lifetime = lifetime;
         _config = config.Value;
     }
@@ -758,9 +753,6 @@ internal sealed class AgentHostedService : IHostedService
 
             _logger.LogInformation("Agent connected successfully");
 
-            // Start auto-updater
-            _updater.Start(_config.Updater);
-
             // Subscribe to events
             _webRtcClient.Connected += peerId => _logger.LogInformation("Peer connected: {PeerId}", peerId);
             _webRtcClient.Disconnected += peerId => _logger.LogWarning("Peer disconnected: {PeerId}", peerId);
@@ -780,7 +772,6 @@ internal sealed class AgentHostedService : IHostedService
             try { await _runTask.WaitAsync(cancellationToken); } catch (OperationCanceledException) { }
         }
 
-        _updater.Stop();
         await _webRtcClient.DisconnectAsync();
 
         _logger.LogInformation("Agent stopped");

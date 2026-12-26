@@ -11,7 +11,7 @@
      dosyaları gömülü kaynak olarak alır; ajan ilk açılışta onları
      %ProgramFiles%\UzakEkran\mesh\ altına çıkarır.
   3. Çıktı (varsayılan apps\agent-windows\dist): <Cikti>\UzakEkran-Agent-<sürüm>-win-x64.zip (UzakEkran.Agent.exe,
-     appsettings.json, meshctl.exe, kurulum betiği kur.cmd + kur.ps1) ve yanında .sha256 dosyası.
+     appsettings.json, meshctl.exe, kurulum betiği kur.cmd + kur.ps1, güncelleyici guncelle.ps1) ve yanında .sha256 dosyası.
 
   -MeshsizPaket ile meshd gömülmez (Go gerekmez); o pakette mesh kapalı kalır.
 
@@ -73,7 +73,7 @@ if ($ayarMetni -match '"test-') { throw "paket appsettings.json'da yer tutucu ka
 
 # Kurulum betiği: kur.cmd (çift tık) ajanı %ProgramFiles%\UzakEkran'a kurar ve oturum
 # açılışında başlatır; ayrıntı kur.ps1'de.
-Copy-Item (Join-Path $agentDir "kur.ps1"), (Join-Path $agentDir "kur.cmd") $publish
+Copy-Item (Join-Path $agentDir "kur.ps1"), (Join-Path $agentDir "kur.cmd"), (Join-Path $agentDir "guncelle.ps1") $publish
 
 $zipName = "UzakEkran-Agent-$Surum-win-x64.zip"
 $zip = Join-Path $Cikti $zipName

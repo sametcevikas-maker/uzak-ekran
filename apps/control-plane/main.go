@@ -28,6 +28,7 @@ import (
 	"google.golang.org/grpc/health"
 	healthgrpc "google.golang.org/grpc/health/grpc_health_v1"
 
+	"uzek.local/control-plane/internal/agentupdate"
 	"uzek.local/control-plane/internal/auth"
 	"uzek.local/control-plane/internal/config"
 	"uzek.local/control-plane/internal/derp"
@@ -808,6 +809,12 @@ const testPageHTML = `<!DOCTYPE html>
 </body>
 </html>`
 
+// serverOnly reports whether agents take this message from the control plane
+// only, so that no peer may have it relayed to them.
+func serverOnly(msgType string) bool {
+	return msgType == "update" || msgType == "desktop-release"
+}
+
 func main() {
 	var configPath string
 	var hashPassword, resetSavedPolicy bool
@@ -1032,17 +1039,21 @@ func main() {
 		socketIONodeIDs: make(map[*socket.Socket]string),
 	}
 	agents := newAgentConns()
+	sendToAgent := func(nodeID string, message []byte) bool {
+		ws := agents.get(nodeID)
+		return ws != nil && ws.WriteMessage(websocket.TextMessage, message) == nil
+	}
+
+	// Updating a computer's agent from the panel (internal/agentupdate).
+	updates := agentupdate.New(registry, agentupdate.Options{SendToAgent: sendToAgent, Log: log})
 
 	// Private mode: Windows Remote Desktop in the panel (internal/desktop).
 	desktops := desktop.New(registry, desktop.Options{
 		GuacdAddr:      cfg.Desktop.GuacdAddr,
 		Security:       cfg.Desktop.Security,
 		KeyboardLayout: cfg.Desktop.KeyboardLayout,
-		SendToAgent: func(nodeID string, message []byte) bool {
-			ws := agents.get(nodeID)
-			return ws != nil && ws.WriteMessage(websocket.TextMessage, message) == nil
-		},
-		Log: log,
+		SendToAgent:    sendToAgent,
+		Log:            log,
 	})
 
 	// A deleted node leaves the mesh and loses its signaling connection now,
@@ -1168,47 +1179,10 @@ func main() {
 		cli.On("answer", func(args ...any) { forwardSocketSignal("answer", args...) })
 		cli.On("ice-candidate", func(args ...any) { forwardSocketSignal("ice-candidate", args...) })
 
-		cli.On("peer-connected", func(args ...any) {
-			if len(args) == 0 {
-				return
-			}
-			msg, ok := args[0].(map[string]interface{})
-			if !ok {
-				return
-			}
-			if target, ok := msg["target"].(string); ok {
-				signalingNsp.To(socket.Room(target)).Emit("peer-connected", msg)
-
-				ws := agents.get(target)
-				if ws != nil {
-					jsonBytes, _ := json.Marshal(msg)
-					if err := ws.WriteMessage(websocket.TextMessage, jsonBytes); err != nil {
-						log.Warnw("Failed to forward peer-connected to legacy WebSocket", "target", target, "error", err)
-					}
-				}
-			}
-		})
-
-		cli.On("peer-disconnected", func(args ...any) {
-			if len(args) == 0 {
-				return
-			}
-			msg, ok := args[0].(map[string]interface{})
-			if !ok {
-				return
-			}
-			if target, ok := msg["target"].(string); ok {
-				signalingNsp.To(socket.Room(target)).Emit("peer-disconnected", msg)
-
-				ws := agents.get(target)
-				if ws != nil {
-					jsonBytes, _ := json.Marshal(msg)
-					if err := ws.WriteMessage(websocket.TextMessage, jsonBytes); err != nil {
-						log.Warnw("Failed to forward peer-disconnected to legacy WebSocket", "target", target, "error", err)
-					}
-				}
-			}
-		})
+		// Through the same function, so that a peer cannot choose the type: an
+		// agent takes "update" without a peerId for the server's own word.
+		cli.On("peer-connected", func(args ...any) { forwardSocketSignal("peer-connected", args...) })
+		cli.On("peer-disconnected", func(args ...any) { forwardSocketSignal("peer-disconnected", args...) })
 
 		cli.On("disconnect", func(reason ...any) {
 			log.Infof("Socket.IO signaling disconnected for node: %s, reason: %v", nodeID, reason)
@@ -1400,7 +1374,11 @@ func main() {
 		}
 
 
-		if desktops.HandleAgentMessage(nodeID, msgType, msg) {
+		if desktops.HandleAgentMessage(nodeID, msgType, msg) || updates.HandleAgentMessage(nodeID, msgType, msg) {
+			continue
+		}
+		if serverOnly(msgType) {
+			log.Warnw("Not relaying a message only the server may send", "from", nodeID, "type", msgType)
 			continue
 		}
 
@@ -1500,6 +1478,7 @@ func main() {
 		admin.POST("/policy", policy.UpdatePolicyHandler(policyEngine, authMgr))
 
 		desktops.RegisterRoutes(admin, router.Group("/api/v1"))
+		updates.RegisterRoutes(admin)
 	}
 
 	// Serve WebRTC test page at /test-webrtc-auto.html (same-origin, no CORS issues)

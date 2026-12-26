@@ -15,7 +15,6 @@ import { SettingsPanel } from '@/components/SettingsPanel';
 import { FileTransferPanel } from '@/components/FileTransferPanel';
 import { ClipboardPanel } from '@/components/ClipboardPanel';
 import { ScreenshotPanel } from '@/components/ScreenshotPanel';
-import { Toolbar } from '@/components/Toolbar';
 import { InviteModal } from '@/components/InviteModal';
 import { SynergyView } from '@/components/SynergyView';
 import { MeshAccessPanel } from '@/components/MeshAccessPanel';
@@ -119,9 +118,6 @@ export default function Dashboard() {
       <ConnectionModal />
       <PrivateDesktop />
       <InviteModal />
-
-      {/* Global Toolbar (shown when connected) */}
-      <Toolbar />
     </div>
   );
 }

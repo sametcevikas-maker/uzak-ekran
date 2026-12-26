@@ -178,7 +178,6 @@ internal sealed class FirstRunWizard
             Capture = new CaptureConfig(),
             Input = new InputConfig(),
             Network = new NetworkConfig(),
-            Updater = new UpdaterConfig(),
             Logging = new LoggingConfig()
         };
     }

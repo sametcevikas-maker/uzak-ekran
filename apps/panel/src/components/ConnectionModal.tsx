@@ -21,7 +21,7 @@ import { useTouchControl, type TouchMode } from '@/hooks/useTouchControl';
 import { useVisibleArea } from '@/hooks/useVisibleArea';
 import { SoftKeyboard, type SoftKeyboardHandle } from './SoftKeyboard';
 import { TouchBar } from './TouchBar';
-import { ChevronDown, X, Maximize2, Minimize2, Camera, Download, Clipboard, Monitor, Settings, Wifi, WifiOff, Volume2, VolumeX, RotateCcw, AlertTriangle, Activity, Lock } from 'lucide-react';
+import { ChevronDown, X, Maximize2, Minimize2, Camera, Monitor, Volume2, VolumeX, Activity, Lock } from 'lucide-react';
 
 interface ConnectionModalProps {
   // Controlled by store
@@ -33,15 +33,14 @@ export function ConnectionModal() {
     setSelectedComputerId,
     getComputer,
     addNotification,
+    addScreenshot,
     touchMode,
     setTouchMode,
     touchHintSeen,
     setTouchHintSeen,
     setPrivateComputerId,
   } = useAppStore();
-  const { peerConnections, dataChannels, connections, disconnect, sendInput, requestScreenshot, toggleFullscreen, setQuality } = useWebRTC();
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [quality, setQualityState] = useState<'low' | 'medium' | 'high'>('high');
+  const { peerConnections, dataChannels, connections, disconnect, sendInput } = useWebRTC();
   const [audioEnabled, setAudioEnabled] = useState(true);
   // The browser may refuse to start sound before the user clicks or types on the page.
   const [audioBlocked, setAudioBlocked] = useState(false);
@@ -197,39 +196,31 @@ export function ConnectionModal() {
     setSelectedComputerId(null);
   };
 
+  /** Saves the picture on screen as a PNG file, and lists it on the screenshots page. */
   const handleScreenshot = () => {
-    if (selectedComputerId) {
-      requestScreenshot(selectedComputerId);
-      addNotification({
-        type: 'success',
-        title: 'Ekran Görüntüsü',
-        message: 'Ekran görüntüsü panonuza kopyalandı.',
-      });
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    const ctx = video?.videoWidth ? canvas?.getContext('2d') : null;
+    if (!video || !canvas || !ctx || !selectedComputerId) {
+      addNotification({ type: 'warning', title: 'Ekran görüntüsü alınamadı', message: 'Henüz görüntü gelmedi.' });
+      return;
     }
-  };
-
-  const handleDownloadFrame = () => {
-    if (videoRef.current && canvasRef.current) {
-      const canvas = canvasRef.current;
-      const video = videoRef.current;
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(video, 0, 0);
-        const link = document.createElement('a');
-        link.download = `uzek-${computer?.name || 'screenshot'}-${Date.now()}.png`;
-        link.href = canvas.toDataURL('image/png');
-        link.click();
-      }
-    }
-  };
-
-  const handleQualityChange = (newQuality: 'low' | 'medium' | 'high') => {
-    setQualityState(newQuality);
-    if (selectedComputerId) {
-      setQuality(selectedComputerId, newQuality);
-    }
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    ctx.drawImage(video, 0, 0);
+    const dataUrl = canvas.toDataURL('image/png');
+    const link = document.createElement('a');
+    link.download = `uzek-${computer?.name || 'screenshot'}-${Date.now()}.png`;
+    link.href = dataUrl;
+    link.click();
+    addScreenshot({
+      id: crypto.randomUUID(),
+      computerId: selectedComputerId,
+      dataUrl,
+      timestamp: new Date().toISOString(),
+      width: canvas.width,
+      height: canvas.height,
+    });
   };
 
   const sendToInputChannel = (data: ArrayBuffer): boolean => {
@@ -409,18 +400,10 @@ export function ConnectionModal() {
 
   if (!selectedComputerId || !computer) return null;
 
-  const connectionQuality = connection?.quality || 'good';
-  const qualityColors = {
-    excellent: 'text-green-500',
-    good: 'text-blue-500',
-    fair: 'text-yellow-500',
-    poor: 'text-red-500',
-  };
-
   return (
     <div
       ref={rootRef}
-      className={`fixed inset-0 z-50 flex flex-col ${isFullscreen ? 'fullscreen' : ''}`}
+      className="fixed inset-0 z-50 flex flex-col"
       // Above the on-screen keyboard, which covers the page instead of resizing it.
       style={visibleArea ? { top: visibleArea.top, height: visibleArea.height, bottom: 'auto' } : undefined}
     >
@@ -463,40 +446,9 @@ export function ConnectionModal() {
               <p className="text-xs text-muted-foreground">{computer.hostname} · {computer.os}</p>
             </div>
           </div>
-
-          {/* Connection Quality */}
-          <div className="flex items-center gap-2 ml-4 px-3 py-1 rounded-full bg-muted">
-            <span
-              className={`w-2 h-2 rounded-full ${qualityColors[connectionQuality]}`}
-            />
-            <span className={`text-xs font-medium ${qualityColors[connectionQuality]}`}>
-              {connectionQuality}
-            </span>
-            {connection?.latency && (
-              <span className="text-xs text-muted-foreground">{connection.latency}ms</span>
-            )}
-            {connection?.bitrate && (
-              <span className="text-xs text-muted-foreground">{(connection.bitrate / 1_000_000).toFixed(1)} Mbps</span>
-            )}
-            {connection?.fps && (
-              <span className="text-xs text-muted-foreground">{connection.fps} fps</span>
-            )}
-          </div>
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Quality Selector */}
-          <select
-            value={quality}
-            onChange={(e) => handleQualityChange(e.target.value as any)}
-            className="px-2 py-1 text-sm border border-input rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring"
-            aria-label="Video kalitesi"
-          >
-            <option value="high">Yüksek (1080p/60fps)</option>
-            <option value="medium">Orta (720p/30fps)</option>
-            <option value="low">Düşük (480p/15fps)</option>
-          </select>
-
           {/* Audio Toggle */}
           <button
             onClick={toggleAudio}
@@ -515,34 +467,26 @@ export function ConnectionModal() {
             <Activity className="w-5 h-5" />
           </button>
 
-          {/* Fullscreen Toggle */}
-          <button
-            onClick={() => {
-              setIsFullscreen(!isFullscreen);
-              if (selectedComputerId) toggleFullscreen(selectedComputerId);
-            }}
-            className="p-2 rounded-lg hover:bg-accent transition-colors"
-            aria-label={isFullscreen ? 'Tam ekrandan çık' : 'Tam ekran'}
-          >
-            {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
-          </button>
+          {/* Full screen */}
+          {typeof document.documentElement.requestFullscreen === 'function' && (
+            <button
+              onClick={toggleBrowserFullscreen}
+              className="p-2 rounded-lg hover:bg-accent transition-colors"
+              aria-label={browserFullscreen ? 'Tam ekrandan çık' : 'Tam ekran'}
+              title={browserFullscreen ? 'Tam ekrandan çık' : 'Tam ekran'}
+            >
+              {browserFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
+            </button>
+          )}
 
           {/* Screenshot */}
           <button
             onClick={handleScreenshot}
             className="p-2 rounded-lg hover:bg-accent transition-colors"
-            aria-label="Ekran görüntüsü al"
+            aria-label="Ekran görüntüsü indir"
+            title="Ekran görüntüsü indir"
           >
             <Camera className="w-5 h-5" />
-          </button>
-
-          {/* Download Frame */}
-          <button
-            onClick={handleDownloadFrame}
-            className="p-2 rounded-lg hover:bg-accent transition-colors"
-            aria-label="Kare indir"
-          >
-            <Download className="w-5 h-5" />
           </button>
         </div>
       </div>
@@ -658,53 +602,6 @@ export function ConnectionModal() {
           send={(messages) => messages.forEach((m) => sendToInputChannel(m))}
         />
       )}
-
-      {/* Toolbar (Bottom) */}
-      {!touchDevice && <div className="h-14 bg-card/95 backdrop-blur-sm border-t border-border flex items-center justify-center gap-2 px-4 z-10">
-        <div className="flex items-center gap-1">
-          <kbd className="px-2 py-1 text-xs bg-muted rounded border border-border font-mono">Ctrl</kbd>
-          <span className="px-1 text-muted-foreground">+</span>
-          <kbd className="px-2 py-1 text-xs bg-muted rounded border border-border font-mono">Alt</kbd>
-          <span className="px-1 text-muted-foreground">+</span>
-          <kbd className="px-2 py-1 text-xs bg-muted rounded border border-border font-mono">Del</kbd>
-          <span className="px-2 text-muted-foreground">Task Manager</span>
-        </div>
-
-        <div className="w-px h-6 bg-border mx-2" />
-
-        <div className="flex items-center gap-1">
-          <kbd className="px-2 py-1 text-xs bg-muted rounded border border-border font-mono">Win</kbd>
-          <span className="px-1 text-muted-foreground">+</span>
-          <kbd className="px-2 py-1 text-xs bg-muted rounded border border-border font-mono">L</kbd>
-          <span className="px-2 text-muted-foreground">Kilitle</span>
-        </div>
-
-        <div className="w-px h-6 bg-border mx-2" />
-
-        <button
-          onClick={handleScreenshot}
-          className="p-2 rounded-lg hover:bg-accent transition-colors"
-          title="Ekran görüntüsü al"
-        >
-          <Camera className="w-5 h-5" />
-        </button>
-
-        <button
-          onClick={() => { if (selectedComputerId) toggleFullscreen(selectedComputerId); setIsFullscreen(!isFullscreen); }}
-          className="p-2 rounded-lg hover:bg-accent transition-colors"
-          title={isFullscreen ? 'Tam ekrandan çık' : 'Tam ekran'}
-        >
-          {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
-        </button>
-
-        <button
-          onClick={toggleAudio}
-          className="p-2 rounded-lg hover:bg-accent transition-colors"
-          title={audioEnabled ? 'Sesi kapat' : 'Sesi aç'}
-        >
-          {audioEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
-        </button>
-      </div>}
     </div>
   );
 }

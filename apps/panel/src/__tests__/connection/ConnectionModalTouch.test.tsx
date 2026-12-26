@@ -41,9 +41,7 @@ const open = (coarse: boolean) => {
     connections: new Map([[COMPUTER, { computerId: COMPUTER, status: 'connected' }]]),
     disconnect: jest.fn(),
     sendInput: jest.fn(),
-    requestScreenshot: jest.fn(),
     toggleFullscreen: jest.fn(),
-    setQuality: jest.fn(),
   });
   const view = render(<ConnectionModal />);
   const video = view.container.querySelector('video') as HTMLVideoElement;
@@ -142,6 +140,7 @@ describe('ConnectionModal on a laptop with a touchscreen', () => {
     tap(video, 195, 348);
     expect(sent).toEqual(['move 960,540', 'down 0', 'up 0']);
     expect(screen.queryByRole('button', { name: 'Klavyeyi aç' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Video kalitesi')).toBeInTheDocument();
+    // The desktop header, not the phone's bar.
+    expect(screen.getByLabelText('Ekran görüntüsü indir')).toBeInTheDocument();
   });
 });

@@ -1,8 +1,9 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, Download, Camera, Trash2, MoreVertical, AlertTriangle, CheckCircle, Loader2, Lock } from 'lucide-react';
+import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, FolderOpen, Trash2, MoreVertical, AlertTriangle, CheckCircle, Loader2, Lock, RefreshCw } from 'lucide-react';
 import type { Computer } from '@/types';
+import { agentUpdate } from '@/lib/agentUpdate';
 
 interface ComputerCardProps {
   computer: Computer;
@@ -12,13 +13,19 @@ interface ComputerCardProps {
   onPrivateConnect: () => void;
   onSelect: () => void;
   selected: boolean;
+  /** The newest agent release, "" when unknown. */
+  latestAgent: string;
+  onUpdate: (version: string) => void;
+  /** Opens the file transfer page for this computer. */
+  onFiles: () => void;
+  onRemove: () => void;
 }
 
-export function ComputerCard({ computer, connected, connecting, onConnect, onPrivateConnect, onSelect, selected }: ComputerCardProps) {
+export function ComputerCard({ computer, connected, connecting, onConnect, onPrivateConnect, onSelect, selected, latestAgent, onUpdate, onFiles, onRemove }: ComputerCardProps) {
   const [showMenu, setShowMenu] = useState(false);
   const [stats, setStats] = useState<Computer['stats']>();
+  // The whole menu with its button: a second press on the button closes it.
   const menuRef = useRef<HTMLDivElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
 
   // Close menu when clicking outside
   useEffect(() => {
@@ -67,81 +74,73 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
   };
 
-  const handleMenuClick = (e: React.MouseEvent, action: string) => {
+  const handleMenuClick = (e: React.MouseEvent, action: () => void) => {
     e.stopPropagation();
     setShowMenu(false);
-    switch (action) {
-      case 'screenshot':
-        // Request screenshot
-        break;
-      case 'download':
-        // Open file browser
-        break;
-      case 'remove':
-        if (confirm(`${computer.name} bilgisayarını panelden kaldırmak istediğinizden emin misiniz?`)) {
-          // Remove computer
-        }
-        break;
+    action();
+  };
+
+  const remove = () => {
+    if (
+      confirm(
+        `${computer.name} bilgisayarını kaldırmak istiyor musunuz?\n\nAjanı artık sunucuya bağlanamaz. Geri almak için: Cihaz Kaydı > Engeli kaldır.`,
+      )
+    ) {
+      onRemove();
     }
   };
 
+  const update = agentUpdate(computer, latestAgent);
+
   return (
     <div
-      ref={cardRef}
       className={`computer-card relative group ${connected ? 'connected' : ''} ${!computer.online ? 'disconnected' : ''} ${selected ? 'ring-2 ring-primary' : ''}`}
       onClick={onSelect}
     >
-      {/* Status Badge */}
-      <div className="absolute top-3 right-3 flex items-center gap-1">
-        <span className={`status-dot ${computer.online ? 'status-connected' : 'status-disconnected'}`} />
-        {connected && <span className="text-xs text-primary font-medium">Bağlı</span>}
-      </div>
-
       {/* Header */}
       <div className="flex items-start justify-between mb-4">
         <div className="flex items-center gap-3 min-w-0 flex-1">
-          <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
+          <div className="relative w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
             {getOsIcon()}
+            <span className={`status-dot absolute -top-0.5 -right-0.5 ${computer.online ? 'status-connected' : 'status-disconnected'}`} />
           </div>
           <div className="min-w-0">
-            <h3 className="font-semibold truncate">{computer.name}</h3>
-            <p className="text-sm text-muted-foreground truncate">{computer.hostname}</p>
+            <h3 className="font-semibold truncate" title={computer.name}>{computer.name}</h3>
+            <p className="text-sm text-muted-foreground truncate">
+              {connected && <span className="text-primary font-medium">Bağlı · </span>}
+              {computer.hostname}
+            </p>
           </div>
         </div>
 
-        {/* Menu */}
-        <div className="relative">
+        {/* Menu. Always visible: a phone has no pointer to hover with. */}
+        <div className="relative flex-shrink-0" ref={menuRef} onClick={(e) => e.stopPropagation()}>
           <button
             onClick={(e) => { e.stopPropagation(); setShowMenu(!showMenu); }}
-            className="p-1.5 rounded-lg hover:bg-accent transition-colors opacity-0 group-hover:opacity-100"
-            aria-label="Seçenekler"
+            className="p-1.5 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+            aria-label={`${computer.name}: seçenekler`}
+            aria-expanded={showMenu}
           >
             <MoreVertical className="w-4 h-4" />
           </button>
 
           {showMenu && (
-            <div
-              ref={menuRef}
-              className="absolute right-0 top-full mt-1 w-40 bg-card border border-border rounded-lg shadow-lg py-1 z-10 animate-slide-down"
-            >
+            <div className="absolute right-0 top-full mt-1 w-44 bg-card border border-border rounded-lg shadow-lg py-1 z-10 animate-slide-down">
+              {computer.online && (
+                <>
+                  <button
+                    onClick={(e) => handleMenuClick(e, onFiles)}
+                    className="w-full px-3 py-2 text-left text-sm flex items-center gap-2 hover:bg-accent"
+                  >
+                    <FolderOpen className="w-4 h-4" />
+                    Dosya aktarımı
+                  </button>
+                  <hr className="my-1 border-border" />
+                </>
+              )}
               <button
-                onClick={(e) => handleMenuClick(e, 'screenshot')}
-                className="w-full px-3 py-2 text-left text-sm flex items-center gap-2 hover:bg-accent"
-              >
-                <Camera className="w-4 h-4" />
-                Ekran Görüntüsü Al
-              </button>
-              <button
-                onClick={(e) => handleMenuClick(e, 'download')}
-                className="w-full px-3 py-2 text-left text-sm flex items-center gap-2 hover:bg-accent"
-              >
-                <Download className="w-4 h-4" />
-                Dosya Transferi
-              </button>
-              <hr className="my-1 border-border" />
-              <button
-                onClick={(e) => handleMenuClick(e, 'remove')}
-                className="w-full px-3 py-2 text-left text-sm flex items-center gap-2 hover:bg-accent text-destructive"
+                onClick={(e) => handleMenuClick(e, remove)}
+                className="w-full px-3 py-2 text-left text-sm flex items-center gap-2 hover:bg-accent text-red-600 dark:text-red-400"
               >
                 <Trash2 className="w-4 h-4" />
                 Kaldır
@@ -250,6 +249,34 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
         <div className="flex items-center gap-2 p-2 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800 dark:bg-yellow-950/40 dark:border-yellow-700 dark:text-yellow-200 text-xs mb-4">
           <AlertTriangle className="w-4 h-4 flex-shrink-0" />
           <span>Disk alanı kritik seviyede!</span>
+        </div>
+      )}
+
+      {/* Agent version and updating */}
+      {(update.version || update.note) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground mb-4">
+          {update.version && <span>Ajan {update.version}</span>}
+          {update.offer && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                if (confirm(`${computer.name}: ajan ${update.version} → ${update.offer} güncellensin mi?\n\nBağlantı yarım dakika kadar kesilir, açık oturum kapanır. Yeni sürüm bağlanamazsa eskisine dönülür.`)) {
+                  onUpdate(update.offer);
+                }
+              }}
+              className="px-2 py-1 rounded-lg border border-border font-medium text-foreground flex items-center gap-1 hover:bg-accent"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Güncelle ({update.offer})
+            </button>
+          )}
+          {update.note && (
+            <p className={`w-full flex items-start gap-1 ${update.note.tone === 'error' ? 'text-red-600 dark:text-red-400' : ''}`} role="status">
+              {update.note.tone === 'busy' && <Loader2 className="w-3 h-3 mt-0.5 flex-shrink-0 animate-spin" />}
+              {update.note.tone === 'error' && <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />}
+              <span>{update.note.text}</span>
+            </p>
+          )}
         </div>
       )}
 

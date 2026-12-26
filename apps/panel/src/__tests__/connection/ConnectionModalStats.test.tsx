@@ -30,9 +30,7 @@ const webrtc = (pc: unknown, status: string) => ({
   connections: new Map([[COMPUTER, { computerId: COMPUTER, status }]]),
   disconnect: jest.fn(),
   sendInput: jest.fn(),
-  requestScreenshot: jest.fn(),
   toggleFullscreen: jest.fn(),
-  setQuality: jest.fn(),
 });
 
 const tick = () =>

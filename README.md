@@ -14,11 +14,11 @@ tarihler ve kalan süre tahminleri için:
 |-----|----------|-------------|-------|----------------|
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
 | 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı ve tek kullanımlık kayıt anahtarı var | 1-2 gün (+ Mac'te deneme) |
-| 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12-19 Ara düzeltmeler) | 🟡 Windows, VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); H.264 donanım kodlayıcı PR #38'de, ABR sahada denenmedi | ~1 hafta |
+| 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12-19 Ara düzeltmeler) | 🟡 Windows, H.264 donanım ve VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); ABR sahada denenmedi | 2-3 gün |
 | 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | 5 Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan kodu; 13 Ara ses bağlandı) | 🟡 Kısmi (ses sahada doğrulandı) | 3-5 hafta |
-| 6 Otomatik Güncelleme | Hafta 23-25 | — | 🧱 İskelet | 2-3 hafta |
+| 6 Otomatik Güncelleme | Hafta 23-25 | 26 Ara 2026 (panelden güncelleme) | 🟡 Panelden güncelleme ve geri alma var, sahada denenmedi | ~1 hafta |
 | 7 Mobil & Web | Hafta 26-30 | — | ⬜ Başlanmadı | 6+ hafta |
 
 ✅ tamam · 🟡 kısmi · 🧱 iskelet/taslak · ⬜ başlanmadı. Windows için v1.0'a (Faz 0-5)
@@ -35,8 +35,8 @@ kalan iş yaklaşık **10-14 hafta** olarak tahmin ediliyor.
 > panele geliyor (PR #29). Ajan 13-19 Aralık'ta Tailscale üzerinden 3 PC'lik düzene geçirildi;
 > evin dışından bağlanmayı engelleyen dört hata giderildi (PR #28, #32, #34). Alıcının RTCP
 > kayıp raporlarıyla çalışan bit hızı denetimi PR #36'da bağlandı. PR #38 Media Foundation
-> H.264 donanım kodlayıcısını ekliyor (donanım yoksa ya da tarayıcı istemezse VP8); gerçek
-> Intel donanımında henüz denenmedi. Ayrıntı: [Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
+> H.264 donanım kodlayıcısını ekledi (donanım yoksa ya da tarayıcı istemezse VP8); gerçek
+> Intel donanımında 28-30 fps veriyor. Ayrıntı: [Bilinen sorunlar](PROJE_YOL_HARITASI.md#bilinen-sorunlar).
 
 ## 🎯 Proje Vizyonu
 
@@ -44,7 +44,7 @@ kalan iş yaklaşık **10-14 hafta** olarak tahmin ediliyor.
 - **Remote Desktop**: GPU-accelerated capture, düşük gecikme, çoklu platform (Windows/macOS/Linux/Web)
 - **KVM**: Tek klavye/fare ile çoklu bilgisayar kontrolü, clipboard sync (Synergy benzeri)
 - **Dosya Transferi**: Sürükle-bırak, resume, progress
-- **Otomatik Güncelleme**: İmzalı paketler, rollback, delta updates
+- **Otomatik Güncelleme**: Panelden güncelleme, doğrulanan paketler, geri alma; ileride delta güncelleme
 
 ## 🏗️ Mimari
 
@@ -228,7 +228,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] macOS: ScreenCaptureKit (Swift iskeleti var)
 - [x] Encoder Pipeline: VP8 (libvpx, yazılım)
 - [x] Kayıp tabanlı ABR: alıcının RTCP raporları bit hızı denetleyicisine bağlı (PR #36; sahada denenmedi)
-- [ ] Encoder Pipeline: H.264 donanım (MediaFoundation) — PR #38'de yazıldı, sahada denenmedi
+- [x] Encoder Pipeline: H.264 donanım (MediaFoundation; sahada 28-30 fps)
 - [x] WebRTC Integration (SIPSorcery + tarayıcı WebRTC, DataChannel'lar; PLI/FIR ile anahtar kare isteği)
 - [x] Input Injection: Windows SendInput (Unicode dahil; panelden mutlak fare konumu, sağ/orta tık, özel tuşlar)
 - [x] Web Client Panel (giriş, bilgisayar listesi, bağlantı penceresi)
@@ -268,12 +268,12 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] Device Posture / Audit Log (yalnızca modeller)
 - [x] Özel mod: karşı ekran kilitliyken yalnız panelden görülen Windows oturumu, giriş ekranındaki bilgisayara da bağlanır; Windows Uzak Masaüstü + guacd ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md), 23 Ara; gerçek Windows'ta çalıştı, Windows Home'da yok)
 
-### 🧱 Faz 6: Otomatik Güncelleme (plan: Hafta 23-25)
+### 🟡 Faz 6: Otomatik Güncelleme (plan: Hafta 23-25)
 - [ ] Code Signing Infrastructure (cosign/sigstore)
 - [ ] Delta Updates (bsdiff/zstd)
 - [ ] Update Channels (Stable/Beta/Alpha/Canary)
-- [ ] Rollback Engine
-- [ ] Agent Self-Update (ajanda indirme + imza doğrulaması var; güncelleme sunucusu yok)
+- [x] Güncelleme sonrası sağlık denetimi ve geri alma (sahada denenmedi)
+- [x] Panelden ajan güncelleme: GitHub release'i master CI koşusuna karşı doğrulanır ([ADR-008](docs/adr/008-ajan-kendini-gunceller.md); sahada denenmedi)
 
 ### ⬜ Faz 7: Mobil & Web (plan: Hafta 26-30)
 - [ ] iOS/iPadOS app (Swift + NetworkExtension)
