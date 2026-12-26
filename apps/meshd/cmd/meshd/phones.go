@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -23,6 +24,13 @@ const adminTokenFile = "admin.token"
 // adminTokenHeader carries the token. Being a custom header, it also keeps
 // web pages out (see speedHeader).
 const adminTokenHeader = "X-Uzak-Mesh-Token"
+
+// A client sends a random nonceHeader with GET /phones and checks proofHeader
+// (phones.Proof) before it sends the token or anything else that is secret.
+const (
+	nonceHeader = "X-Uzak-Mesh-Nonce"
+	proofHeader = "X-Uzak-Mesh-Proof"
+)
 
 func writeAdminToken(stateDir string) (string, error) {
 	var b [32]byte
@@ -75,6 +83,11 @@ func registerPhones(mux *http.ServeMux, lv *live) {
 		})
 	}
 	handle("GET /phones", false, func(w http.ResponseWriter, r *http.Request, m *phones.Manager) {
+		_, token := lv.getPhones()
+		nonce := r.Header.Get(nonceHeader)
+		if addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && nonce != "" && token != "" {
+			w.Header().Set(proofHeader, phones.Proof(token, nonce, addr.String()))
+		}
 		out := phonesResponse{Status: m.Status()}
 		if e, _, _ := lv.get(); e != nil {
 			for _, ap := range e.LocalEndpoints() {
@@ -112,8 +125,12 @@ func registerPhones(mux *http.ServeMux, lv *live) {
 	})
 	handle("DELETE /phones/{id}", true, func(w http.ResponseWriter, r *http.Request, m *phones.Manager) {
 		p, err := m.Remove(r.PathValue("id"))
-		if err != nil {
+		switch {
+		case errors.Is(err, phones.ErrNotFound):
 			writePhoneError(w, http.StatusNotFound, "not_found", err)
+			return
+		case err != nil:
+			writePhoneError(w, http.StatusInternalServerError, "not_forgotten", err)
 			return
 		}
 		writeJSON(w, p)

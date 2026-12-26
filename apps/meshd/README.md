@@ -115,7 +115,7 @@ loopback dışına açmayın.
 | `GET /ping?ip=` | userspace kipinde tünel üzerinden ICMP; TUN kipinde 503 (sistem ping'ini kullanın) |
 | `POST /speed?ip=` | O eşle hız ölçümü (~15 sn, JSON); `X-Uzak-Mesh` başlığı ister, böylece bir web sayfası başlatamaz |
 | `GET /phones` | Bu düğüm üzerinden bağlanan telefonlar |
-| `POST /phones`, `DELETE /phones/<ad>` | Telefon ekler (WireGuard ayarını bir kez verir) ya da siler. `X-Uzak-Mesh-Token` başlığında `state_dir/admin.token`'daki değeri ister; dosyayı yalnız yönetici okur ve her açılışta değişir |
+| `POST /phones`, `DELETE /phones/<ad>` | Telefon ekler (WireGuard ayarını bir kez verir) ya da siler. `X-Uzak-Mesh-Token` başlığında `state_dir/admin.token`'daki değeri ister; dosyayı yalnız yönetici okur ve her açılışta değişir. Yollamadan önce `GET /phones`'a `X-Uzak-Mesh-Nonce` ekleyip `X-Uzak-Mesh-Proof` yanıtını (`phones.Proof`) denetleyin |
 
 ```text
 $ meshctl status
@@ -174,8 +174,9 @@ $ meshctl telefon sil "Ayşe iPhone"
 
 `-adres` telefonun internetten ulaşacağı ad ya da IP'dir (yoksa STUN'un gördüğü adres); modemde UDP
 51820 (`phone_port`) bu bilgisayara yönlendirilmelidir. Port yalnız en az bir telefon varken açıktır.
-Karekod telefonun özel anahtarını taşır ve bir kez gösterilir; `-png <dosya>` resme, `-metin` düz
-metne yazar. `state_dir` başka yerdeyse `-state` ile verin.
+Karekod telefonun özel anahtarını taşır ve bir kez gösterilir; `-png <dosya>` yeni bir resim
+dosyasına (yalnız sizin okuyabildiğiniz bir klasör seçin), `-metin` düz metne yazar. `state_dir`
+başka yerdeyse `-state` ile verin.
 
 ## Paketler ve kurulum
 

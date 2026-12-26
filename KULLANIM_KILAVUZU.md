@@ -771,6 +771,8 @@ açık olabilir; WireGuard açıkken Tailscale kapanır.
 
 Kaybolan telefonu `meshctl telefon sil "Ayşe iPhone"` ile ya da **Mesh Ağı** sayfasında onayını
 kaldırarak kesin. O telefonda açık kalmış panel oturumu bununla kapanmaz.
+Telefonların bağlandığı bilgisayar çalınırsa panelde yalnız onu değil, üzerinden bağlanan **her
+telefonu da** silin: telefonların mesh anahtarları o bilgisayarda durur.
 
 ---
 

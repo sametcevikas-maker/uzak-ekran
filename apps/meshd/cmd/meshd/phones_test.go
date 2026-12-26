@@ -12,6 +12,36 @@ import (
 	"uzek.local/meshd/phones"
 )
 
+// GET /phones proves that the server knows the token, for the address the
+// client connected to.
+func TestPhonesProof(t *testing.T) {
+	m, err := phones.New(phones.Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lv := &live{}
+	lv.setPhones(m, "token")
+	srv := httptest.NewServer(statusMux(lv))
+	defer srv.Close()
+	addr := srv.Listener.Addr().String()
+	for _, nonce := range []string{"", "abc"} {
+		req, _ := http.NewRequest("GET", srv.URL+"/phones", nil)
+		req.Header.Set(nonceHeader, nonce)
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		want := ""
+		if nonce != "" {
+			want = phones.Proof("token", nonce, addr)
+		}
+		if got := res.Header.Get(proofHeader); got != want {
+			t.Errorf("nonce %q: proof %q, want %q", nonce, got, want)
+		}
+	}
+}
+
 // Letting a phone in or cutting one off needs the token that only an
 // administrator can read; other users and web pages do not have it.
 func TestPhonesNeedAdminToken(t *testing.T) {

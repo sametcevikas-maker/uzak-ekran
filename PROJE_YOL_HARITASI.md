@@ -135,7 +135,7 @@ macOS ajanları ayrıca 4-6 hafta sürer.
 | Panel: Node testleri (dosya 17, pano 7, düzen 12) | 36 | ✅ |
 | Control plane (Go): `auth`, `node`, `mesh` (adres havuzu, ACL, login/poll, düğüm onayı, DERP doğrulama, yol raporları), ajan WebSocket yazma kilidi, kayıt anahtarı | 45 test fonksiyonu | ✅ |
 | DERP (Go): anahtar, STUN, röle sunucusu | 16 test fonksiyonu | ✅ |
-| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi, yol raporu, `meshctl`, telefonlar | 84 test fonksiyonu | ✅ |
+| meshd (Go): disco, yol seçimi, 2-3 düğümlü mesh (netstack), paket filtresi, control istemcisi, yol raporu, `meshctl`, telefonlar | 87 test fonksiyonu | ✅ |
 | Mesh uçtan uca, Linux: control plane + DERP + iki meshd (gerçek ikili dosyalar, TUN, systemd paketi, düğüm onayı, panel yol API'si) | `apps/meshd/scripts/e2e-control.sh` | ✅ |
 | Mesh uçtan uca, Windows: Wintun bağdaştırıcısı (CI "Mesh Windows E2E") | `apps/meshd/scripts/e2e-windows.ps1` | ✅ |
 | Windows ajan paketi (meshd + wintun gömülü tek dosya, CI "Agent Package") | `paketle.ps1` + gömülü paket testi | ✅ |

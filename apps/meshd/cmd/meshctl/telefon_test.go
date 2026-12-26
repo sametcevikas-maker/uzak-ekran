@@ -4,19 +4,30 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"uzek.local/meshd/phones"
 )
 
 func TestTelefon(t *testing.T) {
 	const config = "[Interface]\nPrivateKey = x\n"
 	var added map[string]string
 	list := `{"port":51820,"phones":[],"public_address":"203.0.113.7","local_addresses":["192.168.1.20"]}`
+	prove := true
+	secrets := 0 // requests that carried the token
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Uzak-Mesh-Token") != "" {
+			secrets++
+		}
+		if nonce := r.Header.Get("X-Uzak-Mesh-Nonce"); nonce != "" && prove {
+			w.Header().Set("X-Uzak-Mesh-Proof", phones.Proof("secret", nonce, r.Context().Value(http.LocalAddrContextKey).(net.Addr).String()))
+		}
 		if r.Method != http.MethodGet && r.Header.Get("X-Uzak-Mesh-Token") != "secret" {
 			w.WriteHeader(http.StatusForbidden)
 			io.WriteString(w, `{"error":"admin token required","code":"admin_token"}`)
@@ -73,6 +84,17 @@ func TestTelefon(t *testing.T) {
 	if b, err := os.ReadFile(png); err != nil || !bytes.HasPrefix(b, []byte("\x89PNG")) {
 		t.Errorf("no picture: %v", err)
 	}
+	added = nil
+	if _, err := run("ekle", "e", "-anahtar", "UZK-1", "-state", dir, "-png", png); err == nil || added != nil {
+		t.Errorf("the code was to overwrite a file: %v, added %v", err, added)
+	}
+	failed := filepath.Join(dir, "yok.png")
+	if _, err := run("ekle", "e", "-state", dir, "-png", failed); err == nil {
+		t.Error("added without a key")
+	}
+	if _, err := os.Stat(failed); err == nil {
+		t.Error("an empty picture was left behind")
+	}
 	if out, err := run("ekle", "b", "-anahtar", "UZK-2", "-adres", "ev.example.com", "-state", dir, "-metin"); err != nil || out != config || added["endpoint"] != "ev.example.com" {
 		t.Errorf("text: %q, %v, endpoint %q", out, err, added["endpoint"])
 	}
@@ -95,6 +117,18 @@ func TestTelefon(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
+
+	// Somebody else listens on the port: nothing secret goes there.
+	prove, secrets, added = false, 0, nil
+	for _, args := range [][]string{{"ekle", "f", "-anahtar", "UZK-9", "-state", dir}, {"sil", "iPad", "-state", dir}} {
+		if _, err := run(args...); err == nil || !strings.Contains(err.Error(), "kanıtlayamadı") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if secrets != 0 || added != nil {
+		t.Errorf("an impostor got the token %d times and the request %v", secrets, added)
+	}
+	prove = true
 
 	other := t.TempDir()
 	os.WriteFile(filepath.Join(other, "admin.token"), []byte("old\n"), 0o600)

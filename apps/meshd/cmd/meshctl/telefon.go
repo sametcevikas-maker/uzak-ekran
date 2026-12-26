@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -79,11 +82,42 @@ func (c *client) telefon(w io.Writer, args []string) error {
 		}
 		return fmt.Errorf("meshd'nin durum klasörü okunamadı (%w): yönetici olarak çalıştırın; klasör başka yerdeyse -state ile verin", err)
 	}
-	c.adminToken = strings.TrimSpace(string(b))
+	token := strings.TrimSpace(string(b))
+	st, err := c.phonesProved(token)
+	if err != nil {
+		return err
+	}
+	c.adminToken = token
 	if args[0] == "sil" {
 		return c.phoneRemove(w, name)
 	}
-	return c.phoneAdd(w, name, *enrollmentKey, *endpoint, *png, *text)
+	return c.phoneAdd(w, st, name, *enrollmentKey, *endpoint, *png, *text)
+}
+
+// phonesProved is GET /phones from a server that proves to be the meshd that
+// wrote the token. Nothing secret may be sent before: any local user can
+// listen on the port while meshd is not running.
+func (c *client) phonesProved(token string) (*phonesStatus, error) {
+	nonce := rand.Text()
+	req, err := http.NewRequest(http.MethodGet, c.base+"/phones", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-Uzak-Mesh-Nonce", nonce)
+	var server string
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(i httptrace.GotConnInfo) { server = i.Conn.RemoteAddr().String() },
+	}))
+	var st phonesStatus
+	res, err := c.do(req, &st)
+	if err != nil {
+		return nil, err
+	}
+	want := phones.Proof(token, nonce, server)
+	if !hmac.Equal([]byte(res.Header.Get("X-Uzak-Mesh-Proof")), []byte(want)) {
+		return nil, fmt.Errorf("%s adresindeki program bu bilgisayarın meshd'si olduğunu kanıtlayamadı, ona anahtar yollanmadı: meshd çalışıyor mu, -addr ve -state doğru mu?", c.base)
+	}
+	return &st, nil
 }
 
 // call sends a phones API request and decodes the answer into out.
@@ -100,26 +134,33 @@ func (c *client) call(method, path string, body, out any) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("X-Uzak-Mesh-Token", c.adminToken)
+	if c.adminToken != "" {
+		req.Header.Set("X-Uzak-Mesh-Token", c.adminToken)
+	}
+	_, err = c.do(req, out)
+	return err
+}
+
+func (c *client) do(req *http.Request, out any) (*http.Response, error) {
 	hc := *c.http
 	hc.Timeout = 40 * time.Second
 	res, err := hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("meshd'ye ulaşılamadı (%s): çalışıyor mu? (%w)", c.base, err)
+		return nil, fmt.Errorf("meshd'ye ulaşılamadı (%s): çalışıyor mu? (%w)", c.base, err)
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(res.Body, maxBody))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if res.StatusCode != http.StatusOK {
 		var e struct{ Error, Code string }
 		if json.Unmarshal(b, &e) != nil {
-			return errors.New("bu meshd telefonları desteklemiyor; güncelleyin")
+			return nil, errors.New("bu meshd telefonları desteklemiyor; güncelleyin")
 		}
-		return phoneError(e.Code, clean(e.Error))
+		return nil, phoneError(e.Code, clean(e.Error))
 	}
-	return json.Unmarshal(b, out)
+	return res, json.Unmarshal(b, out)
 }
 
 func phoneError(code, msg string) error {
@@ -132,6 +173,8 @@ func phoneError(code, msg string) error {
 		return errors.New("bu meshd bir control plane'e bağlı değil; telefon eklenemez")
 	case "mesh_disabled":
 		return fmt.Errorf("control plane'de mesh kapalı (%s)", msg)
+	case "not_forgotten":
+		return fmt.Errorf("telefonun bağlantısı kesildi ama dosyası silinemedi; meshd yeniden başlayınca geri gelebilir. Panelde Mesh Ağı sayfasında onayını kaldırın (%s)", msg)
 	case "not_found":
 		return errors.New("bu adda bir telefon yok (meshctl telefon ile listeleyin)")
 	}
@@ -174,11 +217,7 @@ func (c *client) phoneList(w io.Writer) error {
 	return tw.Flush()
 }
 
-func (c *client) phoneAdd(w io.Writer, name, enrollmentKey, endpoint, png string, text bool) error {
-	var st phonesStatus
-	if err := c.call(http.MethodGet, "/phones", nil, &st); err != nil {
-		return err
-	}
+func (c *client) phoneAdd(w io.Writer, st *phonesStatus, name, enrollmentKey, endpoint, png string, text bool) (err error) {
 	guessed := false
 	if endpoint == "" && st.Endpoint == "" {
 		if st.PublicAddress == "" {
@@ -186,8 +225,22 @@ func (c *client) phoneAdd(w io.Writer, name, enrollmentKey, endpoint, png string
 		}
 		endpoint, guessed = st.PublicAddress, true
 	}
+	var picture *os.File
+	if png != "" {
+		// A new file, so that it gets this mode, and before the phone is
+		// added: the code is shown only once.
+		if picture, err = os.OpenFile(png, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
+			return fmt.Errorf("karekod dosyası oluşturulamadı, telefon eklenmedi: %w", err)
+		}
+		defer func() {
+			picture.Close()
+			if err != nil {
+				os.Remove(png)
+			}
+		}()
+	}
 	var added phones.Added
-	err := c.call(http.MethodPost, "/phones", phones.AddRequest{Name: name, EnrollmentKey: enrollmentKey, Endpoint: endpoint}, &added)
+	err = c.call(http.MethodPost, "/phones", phones.AddRequest{Name: name, EnrollmentKey: enrollmentKey, Endpoint: endpoint}, &added)
 	if err != nil {
 		return err
 	}
@@ -199,8 +252,8 @@ func (c *client) phoneAdd(w io.Writer, name, enrollmentKey, endpoint, png string
 	case text:
 		fmt.Fprint(w, added.Config)
 		return nil
-	case png != "":
-		if err := os.WriteFile(png, code.PNG(), 0o600); err != nil {
+	case picture != nil:
+		if _, err := picture.Write(code.PNG()); err != nil {
 			return fmt.Errorf("telefon eklendi ama karekod yazılamadı (%w): \"meshctl telefon sil %s\" deyip yeniden ekleyin", err, name)
 		}
 		fmt.Fprintf(w, "Karekod: %s (telefon okuduktan sonra silin; içinde telefonun gizli anahtarı var)\n", png)

@@ -50,7 +50,7 @@ Paketler meshd'nin içinde taşınır; işletim sisteminde IP yönlendirme ya da
 
 Karekoddaki `AllowedIPs` yalnız mesh aralıklarıdır; telefonun öteki trafiği VPN'e girmez.
 
-Yerel API'de telefon ekleyip silmek `state_dir/admin.token`'daki değeri ister. Bu dosyayı yalnız yönetici okuyabilir ve her açılışta değişir; aynı PC'deki başka bir kullanıcı ya da bir web sayfası telefon ekleyemez.
+Yerel API'de telefon ekleyip silmek `state_dir/admin.token`'daki değeri ister. Bu dosyayı yalnız yönetici okuyabilir ve her açılışta değişir; aynı PC'deki başka bir kullanıcı ya da bir web sayfası telefon ekleyemez. `meshctl` de anahtar yollamadan önce karşısındakinin gerçekten bu bilgisayarın meshd'si olduğunu denetler (`GET /phones` yanıtındaki HMAC kanıtı): meshd kapalıyken portunu başka bir kullanıcı dinliyor olabilir.
 
 ## Sonuçlar
 
@@ -65,7 +65,7 @@ Yerel API'de telefon ekleyip silmek `state_dir/admin.token`'daki değeri ister. 
 
 ### Kabul edilen riskler
 
-- **Geçidi ele geçiren, telefonların trafiğini görür ve onların adına konuşabilir.** Telefonun şifrelemesi geçitte biter; geçit güvenilen bir makine olmalı.
+- **Geçidi ele geçiren, telefonların trafiğini görür ve onların adına konuşabilir.** Telefonun şifrelemesi geçitte biter; geçit güvenilen bir makine olmalı. Geçidi panelden silmek telefonların düğümlerini silmez; çalınan bir geçitte her telefon panelde ayrıca silinmeli.
 - **Karekod bir anahtardır, süresi yoktur ve kopyalanabilir.** Kaybolan ya da ekran görüntüsü sızan telefon `meshctl telefon sil` ile ya da panelden onayı geri alınarak kesilir.
 - Telefonu mesh'ten silmek, o telefonda açık kalmış panel oturumunu kapatmaz.
 - Açık porta yapılan bir trafik seli geçidin internet hattını mesh ile paylaşır.

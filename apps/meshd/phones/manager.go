@@ -46,6 +46,8 @@ const addTimeout = 20 * time.Second
 var (
 	ErrNotFound = errors.New("phones: no such phone")
 	ErrInvalid  = errors.New("phones: invalid request")
+	// ErrNotForgotten: the phone's file could not be deleted.
+	ErrNotForgotten = errors.New("phones: disconnected, but its file could not be deleted")
 )
 
 // Options configures a Manager.
@@ -121,7 +123,9 @@ func New(o Options) (*Manager, error) {
 	m := &Manager{opts: o, logf: logf, phones: make(map[string]*phone)}
 	if b, err := os.ReadFile(filepath.Join(o.Dir, "settings.json")); err == nil {
 		if err := json.Unmarshal(b, &m.set); err != nil {
-			return nil, fmt.Errorf("phones: settings.json: %w", err)
+			// Phones do not need it to connect; the next Add asks again.
+			logf("phones: ignoring settings.json: %v", err)
+			m.set = settings{}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -242,7 +246,7 @@ func (m *Manager) newNode(p *phone, enr *control.Enroller) (*control.Node, error
 	o.StateDir = keys.StateDir
 	o.Hostname, o.OS = p.rec.Name, "telefon"
 	o.Engine.ListenPort = 0 // the fixed port belongs to this computer's node
-	o.Logf = func(f string, a ...any) { m.logf("phone "+p.rec.Name+": "+f, a...) }
+	o.Logf = func(f string, a ...any) { m.logf("phone %s: %s", p.rec.Name, fmt.Sprintf(f, a...)) }
 	o.Engine.Logf = o.Logf
 	o.OnEngine = nil
 	g, l := m.gateway(), p.link
@@ -407,7 +411,9 @@ func (m *Manager) Add(ctx context.Context, req AddRequest) (*Added, error) {
 	added := false
 	defer func() {
 		if !added {
-			m.drop(p)
+			if err := m.drop(p); err != nil {
+				m.logf("%v", err)
+			}
 		}
 	}()
 
@@ -431,7 +437,7 @@ func (m *Manager) Add(ctx context.Context, req AddRequest) (*Added, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(m.opts.Dir, p.id, "phone.json"), append(b, '\n'), 0o600); err != nil {
+	if err := writeFile(m.recordFile(p), append(b, '\n')); err != nil {
 		return nil, err
 	}
 	n, err := m.newNode(p, enr)
@@ -485,8 +491,27 @@ func (m *Manager) firstLogin(ctx context.Context, p *phone, enr *control.Enrolle
 	return out, nil
 }
 
-// drop undoes an Add or finishes a Remove.
-func (m *Manager) drop(p *phone) {
+// recordFile is what makes a phone known at the next start.
+func (m *Manager) recordFile(p *phone) string {
+	return filepath.Join(m.opts.Dir, p.id, "phone.json")
+}
+
+// writeFile replaces path as a whole: after a crash or on a full disk either
+// the old content or the new one is there.
+func writeFile(path string, b []byte) error {
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// drop undoes an Add or carries out a Remove. The phone is disconnected in
+// any case; an error means that it would be back after a restart.
+func (m *Manager) drop(p *phone) error {
+	// First, so that a crash in between does not bring the phone back. If
+	// this fails, so does RemoveAll below.
+	_ = os.Remove(m.recordFile(p))
 	m.halt(p)
 	m.mu.Lock()
 	delete(m.phones, p.id)
@@ -502,12 +527,17 @@ func (m *Manager) drop(p *phone) {
 		m.closeGateway() // no phones: no open port
 	}
 	if err := os.RemoveAll(filepath.Join(m.opts.Dir, p.id)); err != nil {
-		m.logf("phones: removing %s: %v", p.rec.Name, err)
+		if _, serr := os.Lstat(m.recordFile(p)); !errors.Is(serr, os.ErrNotExist) {
+			return fmt.Errorf("%w: %v", ErrNotForgotten, err)
+		}
+		m.logf("phones: removing the files of %s: %v", p.rec.Name, err)
 	}
+	return nil
 }
 
 // Remove disconnects a phone (by ID or name) and forgets it. Its entry in
-// the panel stays until a panel user deletes it there.
+// the panel stays until a panel user deletes it there. With ErrNotForgotten
+// the phone is disconnected, but only until the next start.
 func (m *Manager) Remove(idOrName string) (Phone, error) {
 	m.change.Lock()
 	defer m.change.Unlock()
@@ -521,7 +551,9 @@ func (m *Manager) Remove(idOrName string) (Phone, error) {
 			out.NodeID = p.node.State().NodeID
 		}
 		m.mu.Unlock()
-		m.drop(p)
+		if err := m.drop(p); err != nil {
+			return out, err
+		}
 		m.logf("phones: removed %s", p.rec.Name)
 		return out, nil
 	}
@@ -567,7 +599,7 @@ func (m *Manager) saveSettings(s settings) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(m.opts.Dir, "settings.json"), append(b, '\n'), 0o600); err != nil {
+	if err := writeFile(filepath.Join(m.opts.Dir, "settings.json"), append(b, '\n')); err != nil {
 		return err
 	}
 	m.mu.Lock()
