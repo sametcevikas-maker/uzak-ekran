@@ -3,6 +3,7 @@ package magicbind
 import (
 	"net"
 	"net/netip"
+	"runtime"
 	"testing"
 	"time"
 
@@ -258,5 +259,25 @@ func TestExcludedInterface(t *testing.T) {
 				t.Errorf("excludedInterface(%q, %v) = %v, want %v", tc.iface, tc.patterns, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSocketBuffersAreEnlarged(t *testing.T) {
+	c, err := listenUDP("udp4", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	plain, err := net.ListenUDP("udp4", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	got, def := receiveBuffer(t, c), receiveBuffer(t, plain)
+	t.Logf("receive buffer %d bytes, system default %d", got, def)
+	// Linux without CAP_NET_ADMIN stops at net.core.rmem_max, which may be
+	// the default.
+	if got < def || (runtime.GOOS == "windows" && got < socketBufferSize) {
+		t.Fatalf("receive buffer is %d bytes, system default %d", got, def)
 	}
 }

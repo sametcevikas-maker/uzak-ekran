@@ -53,6 +53,9 @@ var (
 	ActiveTimeout = 45 * time.Second
 	// STUNInterval is how often the public address is refreshed.
 	STUNInterval = 20 * time.Second
+	// interfaceInterval is how often the network interfaces are looked at
+	// for a change (a system call that costs milliseconds on Windows).
+	interfaceInterval = 250 * time.Millisecond
 	// tickInterval drives heartbeats and housekeeping.
 	tickInterval = 100 * time.Millisecond
 )
@@ -120,10 +123,15 @@ type Bind struct {
 	derps     map[string]*derpConn
 	derpKeys  map[string]key.Public // pinned relay keys by URL
 	stunTx    map[stun.TxID]string
+	stunAddrs map[string]netip.AddrPort // STUN server -> address found last
 	reflexive map[string]netip.AddrPort
 	localEPs  []netip.AddrPort
 	lastSTUN  time.Time
-	ifaceSig  string
+
+	// Network interfaces as last read by maybeRefreshEndpoints.
+	lastIfaces time.Time
+	ifaceSig   string
+	ifaceAddrs []netip.Addr
 
 	// indexes maps our WireGuard session indexes (from handshake messages
 	// we send) to the peer, so that transport packets can be attributed to
@@ -164,6 +172,7 @@ func New(opts Options) *Bind {
 		endpoints:     make(map[key.Public]*Endpoint),
 		derps:         make(map[string]*derpConn),
 		stunTx:        make(map[stun.TxID]string),
+		stunAddrs:     make(map[string]netip.AddrPort),
 		reflexive:     make(map[string]netip.AddrPort),
 		derpRecv:      make(chan derpPacket, 1024),
 		shutdown:      make(chan struct{}),
@@ -224,12 +233,12 @@ func (b *Bind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	default:
 	}
 
-	c4, err := net.ListenUDP("udp4", &net.UDPAddr{Port: int(port)})
+	c4, err := listenUDP("udp4", port)
 	if err != nil {
 		return nil, 0, fmt.Errorf("magicbind: listening on UDP port %d: %w", port, err)
 	}
 	actual := uint16(c4.LocalAddr().(*net.UDPAddr).Port)
-	c6, err := net.ListenUDP("udp6", &net.UDPAddr{Port: int(actual)})
+	c6, err := listenUDP("udp6", actual)
 	if err != nil {
 		b.logf("magicbind: IPv6 UDP unavailable: %v", err)
 		c6 = nil

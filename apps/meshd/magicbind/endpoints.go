@@ -53,9 +53,23 @@ func matchPattern(s, pat string) bool {
 }
 
 // maybeRefreshEndpoints re-runs STUN and re-reads interface addresses
-// periodically, and at once when the interfaces change.
+// periodically, and as soon as it sees the interfaces change (it looks
+// every interfaceInterval, and at once after the sockets were opened).
 func (b *Bind) maybeRefreshEndpoints(now time.Time) {
-	sig := interfaceSignature(b.excludeIfaces)
+	b.mu.Lock()
+	look := b.closeCh != nil && (b.lastSTUN.IsZero() || now.Sub(b.lastIfaces) >= interfaceInterval)
+	if look {
+		b.lastIfaces = now
+	}
+	b.mu.Unlock()
+	if !look {
+		return
+	}
+	ifaces, err := listInterfaces()
+	if err != nil {
+		return
+	}
+	sig := interfaceSignature(ifaces, b.excludeIfaces)
 	b.mu.Lock()
 	open := b.closeCh != nil
 	changed := sig != b.ifaceSig
@@ -70,12 +84,28 @@ func (b *Bind) maybeRefreshEndpoints(now time.Time) {
 	b.mu.Lock()
 	b.ifaceSig = sig
 	b.lastSTUN = now
+	b.ifaceAddrs = interfaceAddrs(ifaces, b.opts.IncludeLoopback, b.excludeIfaces)
 	b.mu.Unlock()
 
 	b.sendSTUN()
 	b.updateLocalEndpoints()
 	if changed {
+		b.derpNetworkChange(ifaces)
 		b.onNetworkChange()
+	}
+}
+
+// derpNetworkChange tells the relay connections about the machine's current
+// addresses.
+func (b *Bind) derpNetworkChange(ifaces []localInterface) {
+	var addrs []netip.Addr
+	for _, ifc := range ifaces {
+		addrs = append(addrs, ifc.addrs...)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, d := range b.derps {
+		d.networkChanged(addrs)
 	}
 }
 
@@ -105,23 +135,48 @@ func (b *Bind) onNetworkChange() {
 	}
 }
 
+// sendSTUN asks every STUN server for our public address. Names are looked
+// up in the background: right after a network change a lookup can take
+// seconds, and this runs on the goroutine that keeps the paths alive. Until
+// then the address found last time is used.
 func (b *Bind) sendSTUN() {
 	for _, srv := range b.opts.STUNServers {
-		ua, err := net.ResolveUDPAddr("udp", srv)
-		if err != nil {
-			continue
-		}
-		ap := ua.AddrPort()
-		ap = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
-		tx := stun.NewTxID()
 		b.mu.Lock()
-		if len(b.stunTx) > 64 {
-			clear(b.stunTx)
-		}
-		b.stunTx[tx] = srv
+		known := b.stunAddrs[srv]
 		b.mu.Unlock()
-		b.sendUDP(ap, stun.Request(tx))
+		if known.IsValid() {
+			b.sendSTUNTo(srv, known)
+		}
+		if known.IsValid() && known.String() == srv {
+			continue // an address, not a name
+		}
+		go func() {
+			ua, err := net.ResolveUDPAddr("udp", srv)
+			if err != nil {
+				return
+			}
+			ap := ua.AddrPort()
+			ap = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+			b.mu.Lock()
+			changed := b.stunAddrs[srv] != ap
+			b.stunAddrs[srv] = ap
+			b.mu.Unlock()
+			if changed {
+				b.sendSTUNTo(srv, ap)
+			}
+		}()
 	}
+}
+
+func (b *Bind) sendSTUNTo(srv string, ap netip.AddrPort) {
+	tx := stun.NewTxID()
+	b.mu.Lock()
+	if len(b.stunTx) > 64 {
+		clear(b.stunTx)
+	}
+	b.stunTx[tx] = srv
+	b.mu.Unlock()
+	b.sendUDP(ap, stun.Request(tx))
 }
 
 func (b *Bind) handleSTUN(pkt []byte) {
@@ -170,7 +225,6 @@ func (b *Bind) announceEndpoints() {
 // addresses and STUN results. (Addresses in Pongs are not used: a relaying
 // attacker could otherwise get its own address advertised to every peer.)
 func (b *Bind) updateLocalEndpoints() {
-	addrs := interfaceAddrs(b.opts.IncludeLoopback, b.excludeIfaces)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	port := b.port
@@ -184,7 +238,7 @@ func (b *Bind) updateLocalEndpoints() {
 	for _, a := range b.reflexive {
 		add(a)
 	}
-	for _, a := range addrs {
+	for _, a := range b.ifaceAddrs {
 		add(netip.AddrPortFrom(a, port))
 	}
 	if len(eps) > disco.MaxCallMeMaybeEndpoints {
@@ -220,37 +274,18 @@ func (b *Bind) LocalEndpoints() []netip.AddrPort {
 	return append([]netip.AddrPort(nil), b.localEPs...)
 }
 
-func interfaceAddrs(includeLoopback bool, excludePatterns []string) []netip.Addr {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil
-	}
+// interfaceAddrs returns the addresses of ifaces that peers might reach.
+func interfaceAddrs(ifaces []localInterface, includeLoopback bool, excludePatterns []string) []netip.Addr {
 	var out []netip.Addr
 	for _, ifc := range ifaces {
-		if ifc.Flags&net.FlagUp == 0 {
-			continue
-		}
-		if ifc.Flags&net.FlagLoopback != 0 && !includeLoopback {
+		if ifc.loopback && !includeLoopback {
 			continue
 		}
 		// Exclude virtual/synthetic interfaces by name
-		if excludedInterface(ifc.Name, excludePatterns) {
+		if excludedInterface(ifc.name, excludePatterns) {
 			continue
 		}
-		addrs, err := ifc.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			ipn, ok := a.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			ip, ok := netip.AddrFromSlice(ipn.IP)
-			if !ok {
-				continue
-			}
-			ip = ip.Unmap()
+		for _, ip := range ifc.addrs {
 			if ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
 				continue
 			}
@@ -264,8 +299,8 @@ func interfaceAddrs(includeLoopback bool, excludePatterns []string) []netip.Addr
 }
 
 // interfaceSignature changes when interfaces or their addresses change.
-func interfaceSignature(excludePatterns []string) string {
-	addrs := interfaceAddrs(true, excludePatterns)
+func interfaceSignature(ifaces []localInterface, excludePatterns []string) string {
+	addrs := interfaceAddrs(ifaces, true, excludePatterns)
 	s := make([]string, len(addrs))
 	for i, a := range addrs {
 		s[i] = a.String()

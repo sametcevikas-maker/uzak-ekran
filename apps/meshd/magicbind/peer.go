@@ -18,9 +18,11 @@ const (
 	// pingRate/pingBurst limit Pings answered per peer (token bucket).
 	pingRate  = 20.0
 	pingBurst = 40.0
-	// callMeMaybeInterval is the minimum gap between CallMeMaybes handled
-	// per peer.
-	callMeMaybeInterval = time.Second
+	// cmmRate/cmmBurst limit CallMeMaybes handled per peer. After a network
+	// change a peer sends two or three in a row (its new interface address
+	// at once, its new public address when STUN answers): all of them count.
+	cmmRate  = 1.0
+	cmmBurst = 4.0
 	// maxUnansweredDirectInits is how many WireGuard handshake initiations
 	// may go over a direct path without any WireGuard data coming back from
 	// the peer before the path is distrusted (see DirectBanDuration).
@@ -74,9 +76,8 @@ type peer struct {
 	lastSend      time.Time
 	lastDiscovery time.Time
 	lastHeartbeat time.Time
-	lastCMM       time.Time
-	pingTokens    float64
-	pingLast      time.Time
+	pings         tokenBucket
+	callMeMaybes  tokenBucket
 
 	// Handshake watchdog: recent handshake messages sent over the direct
 	// path, and until when the direct path is banned.
@@ -114,7 +115,8 @@ func newPeer(k key.Public, ep *Endpoint) *peer {
 		candidates:   make(map[netip.AddrPort]*candidate),
 		pending:      make(map[disco.TxID]pendingPing),
 		seenPings:    make(map[disco.TxID]time.Time),
-		pingTokens:   pingBurst,
+		pings:        tokenBucket{rate: pingRate, burst: pingBurst, tokens: pingBurst},
+		callMeMaybes: tokenBucket{rate: cmmRate, burst: cmmBurst, tokens: cmmBurst},
 	}
 }
 
@@ -222,14 +224,20 @@ func (p *peer) active(now time.Time) bool {
 	return !p.lastSend.IsZero() && now.Sub(p.lastSend) < ActiveTimeout
 }
 
-// allowPing takes a token from the peer's Ping budget.
-func (p *peer) allowPing(now time.Time) bool {
-	p.pingTokens = min(pingBurst, p.pingTokens+now.Sub(p.pingLast).Seconds()*pingRate)
-	p.pingLast = now
-	if p.pingTokens < 1 {
+// tokenBucket limits how often something is done for a peer.
+type tokenBucket struct {
+	rate, burst float64 // per second; at most
+	tokens      float64
+	last        time.Time
+}
+
+func (t *tokenBucket) allow(now time.Time) bool {
+	t.tokens = min(t.burst, t.tokens+now.Sub(t.last).Seconds()*t.rate)
+	t.last = now
+	if t.tokens < 1 {
 		return false
 	}
-	p.pingTokens--
+	t.tokens--
 	return true
 }
 
@@ -413,7 +421,7 @@ func (b *Bind) handleDisco(pkt []byte, src discoSource) {
 			return // replayed, or the clocks are far apart
 		}
 		b.mu.Lock()
-		if _, dup := p.seenPings[m.TxID]; dup || len(p.seenPings) >= maxSeenPings || !p.allowPing(now) {
+		if _, dup := p.seenPings[m.TxID]; dup || len(p.seenPings) >= maxSeenPings || !p.pings.allow(now) {
 			b.mu.Unlock()
 			return
 		}
@@ -463,11 +471,10 @@ func (b *Bind) handleDisco(pkt []byte, src discoSource) {
 			return // only accepted through the relay, which authenticates the node
 		}
 		b.mu.Lock()
-		if now.Sub(p.lastCMM) < callMeMaybeInterval {
+		if !p.callMeMaybes.allow(now) {
 			b.mu.Unlock()
 			return
 		}
-		p.lastCMM = now
 		var targets []netip.AddrPort
 		for _, ap := range m.Endpoints {
 			if !b.usableRemote(ap) {
