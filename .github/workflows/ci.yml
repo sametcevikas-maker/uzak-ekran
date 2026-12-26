@@ -318,7 +318,10 @@ jobs:
           # Güncelleme: kimlik korunur, anahtar .env biçimli dosyadan okunur
           $env_ = Join-Path $env:RUNNER_TEMP "ci.env"
           Set-Content $env_ "UZEK_ADMIN_EMAIL=x@y`nUZEK_ENROLLMENT_KEY=ci-ikinci-anahtar-0123456789"
+          # Panelden güncelleme öncesi kurulan PC'de güncelleyici görevi yoktur: güncelleme kurmalı.
+          Unregister-ScheduledTask -TaskName "UzakEkran Guncelle" -Confirm:$false
           & (Join-Path $paket "kur.ps1") -AnahtarDosyasi $env_ -BaslatmaYok
+          if (-not (Get-ScheduledTask -TaskName "UzakEkran Guncelle" -ErrorAction SilentlyContinue)) { throw "güncellemede güncelleyici görevi kurulmadı" }
           $b = (Get-Content -Raw $ayar | ConvertFrom-Json).Agent
           if ($b.NodeId -ne $a.NodeId -or $b.PrivateKey -ne $a.PrivateKey) { throw "güncellemede kimlik değişti" }
           if ($b.EnrollmentKey -ne "ci-ikinci-anahtar-0123456789") { throw "anahtar dosyasından okunmadı" }

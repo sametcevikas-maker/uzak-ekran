@@ -320,8 +320,9 @@ function New-AnahtarCifti {
 }
 
 $ayarYolu = Join-Path $Hedef "appsettings.json"
-$guncelleme = Test-Path $ayarYolu
-$sablon = if ($guncelleme) { $ayarYolu } else { Join-Path $Kaynak "appsettings.json" }
+# Adı -Guncelleme parametresinden ayrı olmalı: PowerShell büyük/küçük harf ayırmaz.
+$mevcutKurulum = Test-Path $ayarYolu
+$sablon = if ($mevcutKurulum) { $ayarYolu } else { Join-Path $Kaynak "appsettings.json" }
 if (-not (Test-Path $sablon)) { throw "$sablon yok." }
 $kok = Get-Content -Raw -Encoding UTF8 $sablon | ConvertFrom-Json
 $ajan = Get-AltNesne $kok "Agent"
@@ -388,7 +389,7 @@ $logLevel = Get-AltNesne $logging "LogLevel"
 if (-not (Get-Alan $logLevel "Default")) { Set-Alan $logLevel "Default" "Information" }
 
 $json = $kok | ConvertTo-Json -Depth 32
-if ($guncelleme) {
+if ($mevcutKurulum) {
     Copy-Item $ayarYolu "$ayarYolu.onceki" -Force
     Set-GizliDosya "$ayarYolu.onceki"
 }
@@ -501,6 +502,6 @@ if ($kp.ExitCode -ne 0) {
 
 if (-not $BaslatmaYok) { Start-Ajan }
 Write-Host ""
-Write-Host ("TAMAM: {0} {1}" -f ($(if ($guncelleme) { "güncellendi" } else { "kuruldu" })), $Hedef)
+Write-Host ("TAMAM: {0} {1}" -f ($(if ($mevcutKurulum) { "güncellendi" } else { "kuruldu" })), $Hedef)
 Write-Host ("Bilgisayar kimliği: {0}" -f (Get-Alan $ajan "NodeId"))
 Write-Host "Durdurmak: .\kur.ps1 -Durdur   Kaldırmak: .\kur.ps1 -Kaldir   (klasör: $Hedef)"
