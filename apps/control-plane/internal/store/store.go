@@ -95,6 +95,14 @@ func open(path string, steps []string) (*sql.DB, error) {
 			return nil, fmt.Errorf("store: creating %s: %w", dir, err)
 		}
 	}
+	// Holds public keys, policy, panel password hashes and conversations: for its
+	// owner only. SQLite gives the -wal and -shm files the mode it finds here.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("store: opening %s: %w", path, err)
+	}
+	f.Close()
+	_ = os.Chmod(path, 0o600) // a file from before; best effort
 	// One connection: writes are rare and short, and a single connection
 	// cannot hit SQLITE_BUSY against itself.
 	dsn := "file:" + filepath.ToSlash(path) +
@@ -109,7 +117,6 @@ func open(path string, steps []string) (*sql.DB, error) {
 		sqlDB.Close()
 		return nil, err
 	}
-	_ = os.Chmod(path, 0o600) // best effort; holds public keys, policy, panel password hashes, conversations
 	return sqlDB, nil
 }
 

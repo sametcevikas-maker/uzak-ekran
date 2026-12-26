@@ -39,6 +39,11 @@ func TestOpenCreatesSchemaAndIsIdempotent(t *testing.T) {
 	if v, err := db.SchemaVersion(); err != nil || v != len(migrations) {
 		t.Fatalf("schema version = %d, %v; want %d", v, err, len(migrations))
 	}
+	for _, f := range []string{path, path + "-wal", path + "-shm"} {
+		if info, err := os.Stat(f); err != nil || info.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("mode of %s: %v %v (want owner only)", f, info, err)
+		}
+	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -49,9 +54,6 @@ func TestOpenCreatesSchemaAndIsIdempotent(t *testing.T) {
 	defer db2.Close()
 	if v, _ := db2.SchemaVersion(); v != len(migrations) {
 		t.Fatalf("schema version after reopen = %d", v)
-	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm()&0o077 != 0 {
-		t.Fatalf("database file mode: %v %v (want owner only)", info, err)
 	}
 }
 

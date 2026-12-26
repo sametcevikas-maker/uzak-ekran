@@ -111,6 +111,9 @@ interface AppState {
   /** Set when the open meeting is a call: the conversation it is in, and whether to start with the camera. */
   meetingCall: { chatId: string; video: boolean } | null;
   openCall: (meetingId: string, call: { chatId: string; video: boolean }) => void;
+  /** A call that waits for an answer: go into it although nobody would hear this person? */
+  deafCall: { chatId: string; video: boolean } | null;
+  setDeafCall: (call: { chatId: string; video: boolean } | null) => void;
   /** The open meeting is a small window in the corner; the page under it can be seen. */
   meetingSmall: boolean;
   setMeetingSmall: (small: boolean) => void;
@@ -292,6 +295,8 @@ export const useAppStore = create<AppState>()(
         setMeetingId: (id) => set({ meetingId: id, meetingCall: null, meetingSmall: false }),
         meetingCall: null,
         openCall: (meetingId, call) => set({ meetingId, meetingCall: call, meetingSmall: false }),
+        deafCall: null,
+        setDeafCall: (call) => set({ deafCall: call }),
         meetingSmall: false,
         setMeetingSmall: (small) => set({ meetingSmall: small }),
         meetingPrefs: { microphone: true, camera: true },

@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import '@testing-library/jest-dom';
 import { jest } from '@jest/globals';
 import { ChatPage } from '@/components/chat/ChatPage';
+import { DeafCall } from '@/components/chat/DeafCall';
 import { IncomingCall } from '@/components/chat/IncomingCall';
 import { Sidebar } from '@/components/Sidebar';
 import { toChat, type ChatRow, type MessageRow } from '@/lib/chat';
@@ -26,6 +27,7 @@ beforeEach(() => {
   made = chatRow();
   refuse = null;
   window.confirm = () => true;
+  Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: () => undefined }, configurable: true }); // as over https
   useAppStore.setState({ auth: signedIn(), notifications: [], activeView: 'chat', meetingId: null, meetingCall: null, meetingSmall: false });
   useChatStore.getState().reset();
   useChatStore.setState({ live: true });
@@ -156,13 +158,6 @@ test('calling opens the meeting it is in', async () => {
 
 describe('a call that comes in', () => {
   const ringing = (rings = true) => chatRow({ call: { meeting: 'abc-defg-hij', by: 'u2', by_name: 'Ayşe', video: true, state: 'ringing', rings } });
-  beforeEach(() => {
-    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: () => undefined }, configurable: true });
-  });
-  afterEach(() => {
-    Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true });
-  });
-
   test('is answered with or without the camera', async () => {
     render(<IncomingCall />);
     show([ringing(false)]);
@@ -197,5 +192,25 @@ describe('a call that comes in', () => {
     expect(screen.getByRole('alertdialog')).toHaveTextContent('sizi duymazlar');
     expect(screen.queryByRole('button', { name: 'Görüntülü' })).toBeNull();
     expect(button('Dinle')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Güvenli adresi aç' })).toHaveAttribute('href', 'https://pc.example');
+  });
+
+  test('without https a call starts only when listening is enough', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true });
+    render(
+      <>
+        <ChatPage />
+        <DeafCall />
+      </>,
+    );
+    show([chatRow()]);
+    act(() => useChatStore.getState().open('c1'));
+    fireEvent.click(button('Sesli ara'));
+    const ask = within(screen.getByRole('dialog', { name: 'Bu adreste sizi duyamazlar' }));
+    expect(ask.getByRole('link', { name: 'Güvenli adresi aç' })).toHaveAttribute('href', 'https://pc.example');
+    expect(requests.filter((r) => r.includes('/call'))).toEqual([]);
+    fireEvent.click(ask.getByRole('button', { name: 'Yalnız dinle' }));
+    await waitFor(() => expect(useAppStore.getState().meetingId).toBe('abc-defg-hij'));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

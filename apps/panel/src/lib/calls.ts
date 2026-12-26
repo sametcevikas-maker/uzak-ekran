@@ -1,4 +1,5 @@
 import { answerCall, chatName, declineCall, endCall, startCall, type Chat, type Message } from '@/lib/chat';
+import { devicesAllowed } from '@/lib/meetings';
 import { useAppStore } from '@/store';
 import { chatOf, problemOf, useChatStore } from '@/store/chat';
 
@@ -10,9 +11,16 @@ const inCallOf = (chat: string) => {
   return !!meetingId && meetingCall?.chatId === chat;
 };
 
-/** Calls everybody in a conversation, or comes into the call that goes on there. */
-export async function placeCall(chat: string, video: boolean): Promise<void> {
+/**
+ * Calls everybody in a conversation, or comes into the call that goes on there.
+ * Where the browser opens no microphone it asks first (DeafCall), unless the
+ * person has said that listening is enough (`listen`).
+ */
+export async function placeCall(chat: string, video: boolean, listen = false): Promise<void> {
   if (inCallOf(chat)) return useAppStore.getState().setMeetingSmall(false);
+  const heard = devicesAllowed();
+  useAppStore.getState().setDeafCall(heard || listen ? null : { chatId: chat, video });
+  if (!heard && !listen) return;
   try {
     const meeting = await startCall(chat, video);
     useAppStore.getState().openCall(meeting, { chatId: chat, video });

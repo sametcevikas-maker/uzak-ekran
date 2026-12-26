@@ -261,12 +261,12 @@ function Head({ chat, onBack }: { chat: Chat; onBack?: () => void }) {
         </div>
       )}
       {mayCall && !devicesAllowed() && (
-        <p className="flex shrink-0 items-start gap-2 border-b border-border px-4 py-2 text-xs text-muted-foreground">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-yellow-500" />
+        <p className="flex shrink-0 items-start gap-2 border-b border-border bg-yellow-100 px-4 py-2 text-sm dark:bg-yellow-950/50">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-yellow-600 dark:text-yellow-400" />
           <span>
-            Bu adres şifreli (https) olmadığı için tarayıcı aramalarda mikrofon ve kameraya izin vermiyor.{' '}
+            Bu adreste aramalarda sizi duyamazlar: şifreli (https) olmadığı için tarayıcı mikrofonu ve kamerayı açmıyor.{' '}
             {secureUrl && (
-              <a href={secureUrl} className="text-primary underline">
+              <a href={secureUrl} className="font-medium underline">
                 Güvenli adresi aç
               </a>
             )}

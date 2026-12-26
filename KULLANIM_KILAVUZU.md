@@ -622,8 +622,8 @@ Kenar çubuğundaki **Sohbet** sayfasından açılır; yanındaki sayı okunmam�
 - **Yalnız toplantı** hesapları kişi listesini görmez ve sohbet açamaz; siz onlara yazınca yanıtlar.
 
 Aramalar için toplantıların [sunucuda açık](#sunucuda-açmak) olması ve panelin https adresinden açılması
-gerekir; yazışma ve dosya gönderme http adresinde de çalışır. Mesajlar ve dosyalar sunucuda, veritabanının
-yanında durur. Dosya sınırları `.env`'de `UZEK_CHAT_MAX_FILE_MB` ve `UZEK_CHAT_MAX_TOTAL_MB` ile değişir.
+gerekir; http adresinde yalnız dinlenir, panel aramadan önce uyarır. Yazışma ve dosya gönderme orada da
+çalışır. Mesajlar ve dosyalar sunucuda, veritabanının yanında durur. Dosya sınırları `.env`'de `UZEK_CHAT_MAX_FILE_MB` ve `UZEK_CHAT_MAX_TOTAL_MB` ile değişir.
 
 Tasarım: [ADR-011](docs/adr/011-sohbet.md).
 
@@ -801,6 +801,7 @@ telefonu da** silin: telefonların mesh anahtarları o bilgisayarda durur.
 | Toplantıya girilemiyor: `Toplantı sunucusuna bağlanılamadı` | Katılan `UZEK_LIVEKIT_NODE_IP` adresine ulaşamıyor ya da portlar kapalı | IP'yi ve güvenlik duvarında UDP 7882 / TCP 7881'i denetleyin; katılan Tailscale'e bağlı olmalı |
 | Sohbet: `Sunucuya yeniden bağlanılıyor…` geçmiyor | Https'i dağıtan sunucu WebSocket geçirmiyor | `/api/v1` yolunu [Toplantılar](#2d-toplantılar) "Sunucuda açmak" 2. adımdaki gibi yönlendirin; o zamana kadar mesajlar en geç 15 sn'de bir gelir |
 | Sohbet: `Sunucuda dosyalara ayrılan yer doldu` | Gönderilen dosyalar 20 GB'ı buldu | Eski dosyalı mesajları silin ya da `.env`'de `UZEK_CHAT_MAX_TOTAL_MB`'ı büyütün |
+| Aramada ya da toplantıda ses ve görüntü yok, yazışma çalışıyor | Panel http adresinden açık; tarayıcı orada mikrofonu ve kamerayı açmaz | İki cihazda da https adresini açın (Sohbet sayfasındaki **Güvenli adresi aç**), orada giriş yapıp mikrofona izin verin |
 | Arama düğmeleri yok | Sunucuda toplantılar kapalı | [Toplantılar](#2d-toplantılar) "Sunucuda açmak" |
 | Normal bağlantıda `Bilgisayarın ekranı kilitli` | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |

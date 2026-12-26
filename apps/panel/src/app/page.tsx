@@ -27,6 +27,7 @@ import { MeshView } from '@/components/MeshView';
 import { EnrollmentPanel } from '@/components/EnrollmentPanel';
 import { MeetingsPanel } from '@/components/meeting/MeetingsPanel';
 import { ChatPage } from '@/components/chat/ChatPage';
+import { DeafCall } from '@/components/chat/DeafCall';
 import { IncomingCall } from '@/components/chat/IncomingCall';
 import { Loader2, LogOut } from 'lucide-react';
 
@@ -145,6 +146,7 @@ export default function Dashboard() {
       <InviteModal />
       {/* After the others: a meeting stays on top of a remote computer. */}
       {meetingId && <Meeting key={meetingId} id={meetingId} />}
+      <DeafCall />
       <IncomingCall />
     </div>
   );
