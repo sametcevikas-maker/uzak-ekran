@@ -156,6 +156,7 @@ func runStatic(ctx context.Context, cfg *config.Config, nodeKey, discoKey key.Pr
 		return err
 	}
 	lv.set(e, tnet)
+	defer lv.set(nil, nil)
 	<-ctx.Done()
 	return nil
 }
@@ -254,17 +255,24 @@ func newEngine(cfg *config.Config, ec engine.Config) (*engine.Engine, *netstack.
 // live is what the status API shows; the engine changes when the control
 // plane rotates the node key.
 type live struct {
-	tun  string
-	mu   sync.Mutex
-	e    *engine.Engine
-	tnet *netstack.Net
-	node *control.Node
+	tun   string
+	mu    sync.Mutex
+	e     *engine.Engine
+	tnet  *netstack.Net
+	node  *control.Node
+	speed *speedServer // of e
 }
 
 func (l *live) set(e *engine.Engine, tnet *netstack.Net) {
+	var speed *speedServer
+	if e != nil {
+		speed = startSpeedServer(e, tnet)
+	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.e, l.tnet = e, tnet
+	old := l.speed
+	l.e, l.tnet, l.speed = e, tnet, speed
+	l.mu.Unlock()
+	old.close()
 }
 
 func (l *live) setNode(n *control.Node) {
@@ -319,6 +327,7 @@ type filterStats struct {
 //	GET /status           engine (and control plane) status as JSON
 //	GET /metrics          the same in the Prometheus text format
 //	GET /ping?ip=<addr>   ICMP echo to a mesh address through the tunnel (userspace)
+//	POST /speed?ip=<addr> speed test with a peer (speed.go)
 func statusMux(lv *live) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
@@ -385,6 +394,7 @@ func statusMux(lv *live) http.Handler {
 		}
 		json.NewEncoder(w).Encode(res)
 	})
+	mux.HandleFunc("POST /speed", speedHandler(lv))
 	return mux
 }
 

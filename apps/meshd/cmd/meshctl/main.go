@@ -4,6 +4,7 @@
 //
 //	meshctl [-addr 127.0.0.1:41112] status [-json]   this node, DERP and peers
 //	meshctl [-addr ...] ping <mesh address>           ping through the tunnel
+//	meshctl [-addr ...] hiz <mesh address> [-json]    speed test with a peer
 //	meshctl [-addr ...] metrics                       Prometheus metrics
 //	meshctl version
 //
@@ -33,6 +34,7 @@ import (
 
 	"uzek.local/meshd/control"
 	"uzek.local/meshd/engine"
+	"uzek.local/meshd/speedtest"
 )
 
 var version = "dev"
@@ -47,7 +49,7 @@ func main() {
 	fs := flag.NewFlagSet("meshctl", flag.ExitOnError)
 	fs.StringVar(&addr, "addr", addr, "meshd status API address (status_addr)")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "kullanım: meshctl [-addr host:port] status [-json] | ping <adres> | metrics | version\n")
+		fmt.Fprintf(fs.Output(), "kullanım: meshctl [-addr host:port] status [-json] | ping <adres> | hiz <adres> [-json] | metrics | version\n")
 		fs.PrintDefaults()
 	}
 	fs.Parse(os.Args[1:])
@@ -69,6 +71,15 @@ func main() {
 			os.Exit(2)
 		}
 		err = c.ping(os.Stdout, args[1])
+	case "hiz":
+		hf := flag.NewFlagSet("hiz", flag.ExitOnError)
+		asJSON := hf.Bool("json", false, "meshd's raw JSON")
+		if len(args) < 2 {
+			fs.Usage()
+			os.Exit(2)
+		}
+		hf.Parse(args[2:])
+		err = c.speed(os.Stdout, args[1], *asJSON)
 	case "metrics":
 		err = c.copy(os.Stdout, "/metrics")
 	case "version":
@@ -312,6 +323,85 @@ func (c *client) ping(w io.Writer, arg string) error {
 	}
 	fmt.Fprintf(w, "%s: yanıt %.2f ms (tünel üzerinden)\n", ip, r.RTT)
 	return nil
+}
+
+// speedResult mirrors meshd's POST /speed answer.
+type speedResult struct {
+	speedtest.Result
+	IP   string `json:"ip"`
+	Path string `json:"path"`
+	Addr string `json:"addr"`
+}
+
+// speed runs a speed test with the peer at arg.
+func (c *client) speed(w io.Writer, arg string, raw bool) error {
+	addr, err := netip.ParseAddr(arg)
+	if err != nil || !addr.Is4() {
+		return fmt.Errorf("%q geçerli bir mesh IPv4 adresi değil (örnek: meshctl hiz 100.64.0.2)", arg)
+	}
+	if !raw {
+		fmt.Fprintf(w, "%s ile hız ölçülüyor (yaklaşık 15 sn)...\n", addr)
+	}
+	req, err := http.NewRequest(http.MethodPost, c.base+"/speed?ip="+url.QueryEscape(addr.String()), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Uzak-Mesh", "meshctl")
+	long := *c.http
+	long.Timeout = 75 * time.Second
+	res, err := long.Do(req)
+	if err != nil {
+		return fmt.Errorf("meshd'ye ulaşılamadı (%s): %w", c.base, err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody))
+	if err != nil {
+		return err
+	}
+	msg := clean(strings.TrimSpace(string(body)))
+	switch res.StatusCode {
+	case http.StatusOK:
+	case http.StatusBadGateway:
+		return fmt.Errorf("%s yanıt vermedi: karşıdaki meshd eski olabilir ya da ACL udp/%d'e izin vermiyordur (%s)", addr, speedtest.Port, msg)
+	case http.StatusConflict:
+		return fmt.Errorf("başka bir hız ölçümü sürüyor, birazdan yeniden deneyin (%s)", msg)
+	case http.StatusNotFound:
+		return fmt.Errorf("%s adresinde bir eş yok ya da bu meshd hız ölçümünü bilmiyor (%s)", addr, msg)
+	default:
+		return fmt.Errorf("%s", msg)
+	}
+	if raw {
+		_, err = w.Write(body)
+		return err
+	}
+	var r speedResult
+	if err := json.Unmarshal(body, &r); err != nil {
+		return fmt.Errorf("beklenmeyen yanıt: %w", err)
+	}
+	printSpeed(w, &r)
+	return nil
+}
+
+func printSpeed(w io.Writer, r *speedResult) {
+	path := map[string]string{"direct": "doğrudan", "derp": "DERP rölesi"}[r.Path]
+	if path == "" {
+		path = "bilinmiyor"
+	}
+	if r.Addr != "" {
+		path += " " + clean(r.Addr)
+	}
+	fmt.Fprintf(w, "Yol:       %s\n", path)
+	fmt.Fprintf(w, "Gecikme:   %.1f ms (boşta)\n", r.IdleMs)
+	for _, d := range []struct {
+		name string
+		speedtest.Direction
+	}{{"İndirme", r.Down}, {"Yükleme", r.Up}} {
+		note := ""
+		if d.AtLimit {
+			note = "  (ölçümün üst sınırı)"
+		}
+		fmt.Fprintf(w, "%s:   %.1f Mbit/s, kayıp %%%.1f, yük altında gecikme %.1f ms%s\n", d.name, d.Mbps, d.LossPercent, d.LoadedMs, note)
+	}
 }
 
 func systemPing(w io.Writer, ip string) error {

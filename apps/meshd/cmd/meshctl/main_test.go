@@ -74,3 +74,34 @@ func TestPingAndErrors(t *testing.T) {
 		t.Fatalf("dead meshd: %v", err)
 	}
 }
+
+func TestSpeed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/speed" || r.Header.Get("X-Uzak-Mesh") == "" {
+			http.Error(w, "bad request", http.StatusForbidden)
+			return
+		}
+		if r.URL.Query().Get("ip") != "100.64.0.2" {
+			http.Error(w, "no answer", http.StatusBadGateway)
+			return
+		}
+		w.Write([]byte(`{"down":{"mbps":88.04,"loss_percent":0.5,"loaded_ms":51.8},"up":{"mbps":998,"at_limit":true},"idle_ms":51.5,"path":"derp"}`))
+	}))
+	defer srv.Close()
+	c := &client{base: srv.URL, http: srv.Client()}
+	var b bytes.Buffer
+	if err := c.speed(&b, "100.64.0.2", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"DERP rölesi", "51.5 ms (boşta)", "İndirme:   88.0 Mbit/s, kayıp %0.5", "Yükleme:   998.0 Mbit/s", "üst sınırı"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, b.String())
+		}
+	}
+	if err := c.speed(&b, "100.64.0.3", false); err == nil || !strings.Contains(err.Error(), "udp/41113") {
+		t.Errorf("peer that does not answer: %v", err)
+	}
+	if err := c.speed(&b, "pc2", false); err == nil {
+		t.Error("a name was accepted as an address")
+	}
+}
