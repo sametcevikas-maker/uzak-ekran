@@ -15,6 +15,7 @@
 #   sudo ./sunucu.sh guncelle         yeni sürümü indirir, yedek alır ve kurar
 #   sudo ./sunucu.sh geri-al          son güncellemeden önceki sürüme döner
 set -euo pipefail
+export LC_ALL=C.UTF-8 # aşağıda çıktısı okunan programlar çevrilmiş yazmasın
 cd "$(dirname "$(readlink -f "$0")")"
 
 YEDEKLER=/var/backups/uzak-ekran

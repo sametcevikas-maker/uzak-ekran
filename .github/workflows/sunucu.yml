@@ -1,0 +1,75 @@
+# Kiralık sunucu paketi (infra/sunucu): boş bir Ubuntu makinesinde gerçekten kurulur.
+name: Kiralık sunucu
+
+on:
+  pull_request:
+    branches: [main, master, develop]
+    paths:
+      - infra/**
+      - apps/control-plane/**
+      - apps/derp/**
+      - apps/meshd/**
+      - apps/panel/Dockerfile
+      - .github/workflows/sunucu.yml
+
+concurrency:
+  group: sunucu-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  kurulum:
+    name: Sunucu kurulumu
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: infra/sunucu
+    env:
+      ALAN: panel.deneme.test
+      # Sertifikayı Caddy kendisi imzalar (alan adı gerçek değil); meshd de ona güvensin.
+      COMPOSE_FILE: docker-compose.yml:/tmp/deneme.yml
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Stand-in for the domain and its certificate
+        run: |
+          shellcheck -S warning -e SC2120 sunucu.sh
+          echo "$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p') $ALAN" | sudo tee -a /etc/hosts
+          sed 's/^UZEK_DOMAIN=.*/&\nUZEK_CADDY_GLOBAL=local_certs/' .env.example > .env
+          cat > /tmp/deneme.yml <<'YML'
+          services:
+            meshd:
+              environment: {SSL_CERT_FILE: /caddy/caddy/pki/authorities/local/root.crt}
+              volumes: ["caddy-data:/caddy:ro"]
+          YML
+
+      - name: Install
+        run: sudo -E ./sunucu.sh kur --alan "$ALAN" --eposta ci@deneme.test
+
+      - name: Every part answers, also after a second install
+        run: |
+          sudo -E docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt /usr/local/share/ca-certificates/deneme.crt
+          sudo update-ca-certificates
+          sudo -E ./sunucu.sh kur | tail -40
+          sudo -E ./sunucu.sh durum
+
+      - name: Phone, backup, restore
+        run: |
+          sudo -E ./sunucu.sh telefon ekle deneme-telefon | tail -4
+          sudo -E ./sunucu.sh telefon | grep 'deneme-telefon .*hazır'
+          systemctl is-active uzak-ekran-yedek.timer
+          sudo systemctl start uzak-ekran-yedek.service
+          sudo -E ./sunucu.sh yedekle --hepsi
+          yedek=$(sudo sh -c 'ls -t /var/backups/uzak-ekran/*-hepsi.tar.gz | head -1')
+          sudo -E ./sunucu.sh geri-yukle "$yedek" --evet
+          sudo -E ./sunucu.sh telefon | grep 'deneme-telefon .*hazır'
+          sudo -E ./sunucu.sh telefon sil deneme-telefon
+
+      - name: Service logs
+        if: always()
+        run: sudo -E docker compose logs --no-color --tail 60
