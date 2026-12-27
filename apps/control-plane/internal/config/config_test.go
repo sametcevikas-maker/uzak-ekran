@@ -394,9 +394,26 @@ func TestChatLimits(t *testing.T) {
 	}
 }
 
+func TestMemberLimits(t *testing.T) {
+	load := func() (*Config, error) { c := &Config{}; return c, c.applyEnv() }
+	c, err := load()
+	if err != nil || c.Members != (MembersConfig{MaxComputers: 10, MaxAccounts: 10, MaxStorageMB: 1024}) {
+		t.Fatalf("%+v, %v", c.Members, err)
+	}
+	t.Setenv("UZEK_MEMBER_MAX_COMPUTERS", "3")
+	t.Setenv("UZEK_MEMBER_MAX_STORAGE_MB", "50")
+	if c, err = load(); err != nil || c.Members != (MembersConfig{MaxComputers: 3, MaxAccounts: 10, MaxStorageMB: 50}) {
+		t.Fatalf("%+v, %v", c.Members, err)
+	}
+	t.Setenv("UZEK_MEMBER_MAX_ACCOUNTS", "0")
+	if _, err = load(); err == nil {
+		t.Fatal("no accounts at all")
+	}
+}
+
 // Sign-up stays closed until the server's owner opens it (ADR-017).
 func TestSignUpEnv(t *testing.T) {
-	for _, name := range []string{"UZEK_SIGNUP", "UZEK_SMTP_ADDR", "UZEK_SMTP_USER", "UZEK_SMTP_PASSWORD", "UZEK_SMTP_FROM"} {
+	for _, name := range []string{"UZEK_SIGNUP", "UZEK_SMTP_ADDR", "UZEK_SMTP_USER", "UZEK_SMTP_PASSWORD", "UZEK_SMTP_FROM", "UZEK_NOTICE_FILE"} {
 		t.Setenv(name, "")
 	}
 	cfg, err := Load(filepath.Join(t.TempDir(), "missing.yaml"))
@@ -412,13 +429,14 @@ func TestSignUpEnv(t *testing.T) {
 	t.Setenv("UZEK_SMTP_USER", "u")
 	t.Setenv("UZEK_SMTP_PASSWORD", "p")
 	t.Setenv("UZEK_SMTP_FROM", "no-reply@example.com")
+	t.Setenv("UZEK_NOTICE_FILE", "/app/metinler/aydinlatma.md")
 	cfg, err = Load(filepath.Join(t.TempDir(), "missing.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := MailConfig{Addr: "smtp.example.com:587", User: "u", Password: "p", From: "no-reply@example.com"}
-	if !cfg.Auth.SignUp || cfg.Mail != want {
-		t.Errorf("from env: sign-up %v, mail %+v", cfg.Auth.SignUp, cfg.Mail)
+	if !cfg.Auth.SignUp || cfg.Mail != want || cfg.Auth.NoticeFile != "/app/metinler/aydinlatma.md" {
+		t.Errorf("from env: %+v, mail %+v", cfg.Auth, cfg.Mail)
 	}
 }
 

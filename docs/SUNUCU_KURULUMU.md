@@ -53,6 +53,16 @@ Yarıda kesilirse ya da `.env` değişirse aynı `kur` komutu yeniden çalışt�
 
 Panel oturumları taşınmaz, herkes yeniden giriş yapar. `.env`'deki yönetici parolası yeni sunucununkidir; panelden eklenen hesapların parolaları aynı kalır.
 
+## Üyeliği açmak
+
+Üyelik kapalı gelir. Açmadan önce kalan işler [ADR-017](adr/017-uyelik-ve-id-ile-izin.md)'de.
+
+1. `.env`'de `UZEK_SMTP_*` satırlarını doldurun (doğrulama ve şifre yenileme kodları postayla gider).
+2. Aydınlatma metnini hazırlayın: `cp ../docker/metinler/aydinlatma.ornek.md ../docker/metinler/aydinlatma.md`, `[DOLDURUN` yerlerini yazın, hukukçuya okutun. Kalan `[DOLDURUN` varsa metin gösterilmez. Dosya git'e ve yedeğe girmez, kopyasını saklayın.
+3. `UZEK_SIGNUP=true` yazıp `sudo ./sunucu.sh kur` çalıştırın. Üye başına sınırlar `UZEK_MEMBER_MAX_*` ile değişir.
+
+Metindeki **Google STUN satırı kalsın**: panel dış adresini bu sunucudan öğreniyor, ama bilgisayarlardaki ajan ve mesh hâlâ Google'ın STUN sunucusuna da soruyor.
+
 ## Günlük işler
 
 | Komut (`sudo ./sunucu.sh …`) | Ne yapar |

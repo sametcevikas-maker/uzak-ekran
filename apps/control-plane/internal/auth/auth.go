@@ -68,6 +68,8 @@ type Claims struct {
 	Email  string `json:"email,omitempty"`
 	Name   string `json:"name,omitempty"`
 	Role   string `json:"role,omitempty"`
+	// Password is User.passwordVersion when the token was made.
+	Password int `json:"pwv,omitempty"`
 }
 
 // TokenPair is what login, refresh and node registration hand out.
@@ -87,14 +89,14 @@ type Manager struct {
 	// exchanged, so a node deleted from the registry cannot renew its tokens.
 	nodeExists func(nodeID string) bool
 
-	// userKind, when set, is checked for every panel access token.
-	userKind func(userID string) string
+	// users, when set, is asked about every token of a person.
+	users *UserStore
 }
 
-// SetUserKind installs the check that rejects the access tokens of deleted
-// panel accounts, and those from before an account's role changed to or from
-// meetings only (UserStore.Kind).
-func (m *Manager) SetUserKind(fn func(userID string) string) { m.userKind = fn }
+// SetUsers lets the manager reject the tokens of deleted panel accounts, those
+// from before an account's password changed, and access tokens from before its
+// role changed to or from meetings only.
+func (m *Manager) SetUsers(users *UserStore) { m.users = users }
 
 // SetNodeExists installs the check used when refreshing node tokens.
 func (m *Manager) SetNodeExists(fn func(nodeID string) bool) { m.nodeExists = fn }
@@ -177,6 +179,7 @@ func (m *Manager) GenerateUserToken(u *User) (*TokenPair, error) {
 		Email:            u.Email,
 		Name:             u.Name,
 		Role:             u.Role,
+		Password:         u.passwordVersion,
 	})
 }
 
@@ -218,8 +221,10 @@ func (m *Manager) ValidateToken(tokenString string) (*Claims, error) {
 	if claims.Type != TypeAccess {
 		return nil, ErrInvalidToken
 	}
-	if claims.Kind != KindNode && m.userKind != nil && m.userKind(claims.Subject) != claims.Kind {
-		return nil, ErrInvalidToken
+	if claims.Kind != KindNode && m.users != nil {
+		if u, ok := m.users.current(claims); !ok || u.kind() != claims.Kind {
+			return nil, ErrInvalidToken
+		}
 	}
 	return claims, nil
 }

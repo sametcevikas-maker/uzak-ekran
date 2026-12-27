@@ -109,6 +109,7 @@ const MESSAGES: Record<string, string> = {
   no_recordings: 'Bu sunucuda toplantı kaydı kapalı.',
   recording_not_found: 'Kayıt bulunamadı; silinmiş olabilir.',
   recording: 'Bu kayıt sürüyor; önce kaydı durdurun.',
+  quota: 'Toplantıyı kuran kişinin üyeliğine ayrılan yer doldu; eski kayıtlar silinince yeniden kayıt yapılabilir.',
   disk_full: 'Sunucuda kayıt için yer yok: en az 2 GB boş yer gerekiyor.',
 };
 

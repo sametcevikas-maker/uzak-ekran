@@ -20,6 +20,7 @@ import (
 	"uzek.local/control-plane/internal/auth"
 	"uzek.local/control-plane/internal/companies"
 	"uzek.local/control-plane/internal/node"
+	"uzek.local/control-plane/internal/quota"
 	"uzek.local/control-plane/internal/sharing"
 )
 
@@ -29,6 +30,8 @@ type Guard struct {
 	Nodes     *node.Registry
 	Companies *companies.Store
 	Sharing   *sharing.Store
+	// Quota limits the companies of those who signed up. Nil: it does not.
+	Quota *quota.Quota
 	// NodesSignal lets computers send signaling messages to each other. Only
 	// for development without an enrollment key: the test page is a "computer".
 	NodesSignal bool
@@ -194,10 +197,39 @@ type companyJSON struct {
 	companies.Company
 	Accounts  int `json:"accounts"`
 	Computers int `json:"computers"`
+	// Limits and Storage, what is used of it in bytes, are told to a member
+	// about their own company.
+	Limits  *limitsJSON `json:"limits,omitempty"`
+	Storage *int64      `json:"storage,omitempty"`
+}
+
+type limitsJSON struct {
+	Computers int   `json:"computers"`
+	Accounts  int   `json:"accounts"`
+	Storage   int64 `json:"storage"`
 }
 
 func (g *Guard) view(c companies.Company) companyJSON {
-	return companyJSON{c, g.accountsIn(c.ID), len(g.Nodes.InCompany(c.ID))}
+	return companyJSON{Company: c, Accounts: g.accountsIn(c.ID), Computers: len(g.Nodes.InCompany(c.ID))}
+}
+
+// limited adds a company's limits, if it has any.
+func (g *Guard) limited(v companyJSON) companyJSON {
+	if g.Quota == nil {
+		return v
+	}
+	l, ok := g.Quota.Of(v.ID)
+	if !ok {
+		return v
+	}
+	v.Limits = &limitsJSON{l.Computers, l.Accounts, l.Storage}
+	used, err := g.Quota.Used(v.ID)
+	if err != nil {
+		g.Log.Errorw("Could not count what a company stores", "company", v.ID, "error", err)
+		return v
+	}
+	v.Storage = &used
+	return v
 }
 
 func (g *Guard) accountsIn(company string) int {
@@ -253,7 +285,10 @@ func (g *Guard) RegisterCompanyRoutes(users gin.IRouter) {
 		}
 		list := []companyJSON{}
 		for _, company := range g.Companies.List() {
-			if u.Operator() || u.Company == company.ID {
+			switch {
+			case u.Company == company.ID:
+				list = append(list, g.limited(g.view(company)))
+			case u.Operator():
 				list = append(list, g.view(company))
 			}
 		}

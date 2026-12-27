@@ -197,6 +197,28 @@ func TestOneTimeKeyEnrollsOneComputer(t *testing.T) {
 	s.wantRegister("second computer after a restart", pc2, key, 401, "enrollment_key", "used")
 }
 
+func TestAFullCompanyGetsNoMoreComputers(t *testing.T) {
+	s := newServer(t, "")
+	pc1, pc2 := newAgent(t, "pc-1"), newAgent(t, "pc-2")
+	s.reg.SetRoom(func(company string, has int) bool { return company != companies.Main || has < 1 })
+	key1, _ := s.newKey(0)
+	key2, id2 := s.newKey(0) // made while there was room
+	s.wantRegister("first computer", pc1, key1, 200, "", "")
+	s.wantRegister("one too many", pc2, key2, 403, "too_many_computers", "")
+	if k := s.listedKey(id2); k["status"] != "active" {
+		t.Errorf("the refused key: %v", k)
+	}
+	if code, out := s.panel(http.MethodPost, "/enrollment-keys", map[string]any{}); code != 422 || out["code"] != "too_many_computers" {
+		t.Errorf("another key: %d %v", code, out)
+	}
+	// Who is in stays in.
+	s.wantRegister("agent restart", pc1, "", 200, "", "")
+	if code, _ := s.panel(http.MethodDelete, "/nodes/pc-1", nil); code != 200 {
+		t.Fatalf("deleting: %d", code)
+	}
+	s.wantRegister("once there is room", pc2, key2, 200, "", "")
+}
+
 func TestExpiredAndRevokedKeys(t *testing.T) {
 	s := newServer(t, sharedKey)
 	pc := newAgent(t, "pc-1")

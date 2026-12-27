@@ -38,6 +38,7 @@ var statuses = []struct {
 	{errNoRecording, http.StatusNotFound, "recording_not_found"},
 	{errRecording, http.StatusConflict, "recording"},
 	{errDiskFull, http.StatusInsufficientStorage, "disk_full"},
+	{errQuota, http.StatusInsufficientStorage, "quota"},
 	{ErrNoFeed, http.StatusNotFound, "no_calendar"},
 }
 

@@ -21,3 +21,5 @@ func (s *Service) SetFreeSpace(free uint64) {
 }
 
 func (s *Service) SetNow(now func() time.Time) { s.now = now }
+
+func (s *Service) SetQuotaFull(full func(user string) bool) { s.opts.QuotaFull = full }

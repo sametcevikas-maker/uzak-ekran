@@ -1,7 +1,7 @@
 # ADR-017: E-postayla üyelik, hesaplar arasında ID ile izin
 
 **Durum**: Kabul edildi — 27 Aralık 2026
-**Kod**: `apps/control-plane/internal/auth/signup.go`, `internal/mailer`, `internal/sharing`, `internal/access/sharing.go`, `apps/panel/src/components/AuthScreen.tsx`, `components/sharing/`, `apps/agent-windows/kur.ps1` (`-Eposta`)
+**Kod**: `apps/control-plane/internal/auth/signup.go`, `auth/passwords.go`, `auth/notice.go`, `internal/quota`, `internal/mailer`, `internal/sharing`, `internal/access/sharing.go`, `apps/panel/src/components/AuthScreen.tsx`, `components/sharing/`, `apps/agent-windows/kur.ps1` (`-Eposta`)
 
 ---
 
@@ -32,6 +32,31 @@ Yeni bir kiracı türü eklenmedi. Üyelik bir firma ve onun ilk `company_admin`
 SMTP ayarlı değilse hesap hemen açılır ve "e-postası doğrulanmadı" diye işaretlenir; bu işaret izin isterken karşı tarafa da görünür. Yalnız kapalı ağda denemek içindir.
 
 Posta TLS'siz gönderilmez (465'te doğrudan, öbür portlarda STARTTLS zorunlu; yalnız aynı makinedeki sunucuya düz bağlanılır).
+
+### Şifre postadaki kodla yenilenir, Ayarlar'dan değişir
+
+`UZEK_SMTP_*` ayarlıysa giriş ekranında "Şifremi unuttum" vardır; üyelik kapalıyken de. Kod üyeliktekiyle aynıdır (15 dakika, 5 deneme). Bir e-postaya saatte 3, bir IP'den 10, toplam 100 istek kabul edilir. E-posta kayıtlı olmasa da cevap aynıdır; posta arka planda gittiği için cevabın süresi de bir şey söylemez.
+
+- Giriş yapmış kişi şifresini **Ayarlar → Profil**'den, şu ankini yazarak değiştirir.
+- Şifre değişince o hesabın bütün token'ları geçersiz olur: token'daki `pwv` hesabın şifre sürümüyle karşılaştırılır. Açık ekran, özel mod, sohbet ve sinyal bağlantıları kapanır, sahibine haber postası gider. Şifreyi çalan birini dışarı atmanın yolu budur. Süren bir toplantıdan çıkarmaz.
+- Kodla yenilemek e-postayı doğrulanmış da yapar.
+- Sunucu ayarındaki yönetici hesabının şifresi yalnız orada değişir; kod istenirse postada bu yazar.
+
+### Üye başına sınır vardır
+
+Kendi üye olan her hesap (ve firması) en çok 10 bilgisayar, 10 giriş hesabı ve 1 GB sohbet dosyası + toplantı kaydı tutabilir (`UZEK_MEMBER_MAX_COMPUTERS`, `UZEK_MEMBER_MAX_ACCOUNTS`, `UZEK_MEMBER_MAX_STORAGE_MB`). Sunucuyu işletenin açtığı firmalarda sınır yoktur. Üye ne kadar kullandığını **Ayarlar → Üyelik kullanımı**'nda görür.
+
+- Dosya gönderenin, kayıt toplantıyı açanın hesabından düşer. Yer dolunca yeni dosya alınmaz, süren kayıt durur; eskiler silinmez.
+- Sınır sonradan düşürülürse var olan bilgisayar ve hesaplar kalır, yenisi eklenmez.
+- Toplam sınırlar (`UZEK_CHAT_MAX_TOTAL_MB`, kayıtta 2 GB boş disk) ayrıca geçerlidir.
+
+### Aydınlatma metnini sunucuyu işleten yazar
+
+KVKK'ya göre metin veri sorumlusunun kimliğini, verilerin kime ve hangi ülkeye gittiğini söyler; bunları yalnız sunucuyu işleten bilir. Bu yüzden metin koda gömülmedi: taslağı `infra/docker/metinler/aydinlatma.ornek.md` dosyasıdır, doldurulup aynı klasöre `aydinlatma.md` adıyla konur (git'e girmez).
+
+- İçinde `[DOLDURUN` kalan metin gösterilmez. Üyelik metinsiz açıksa sunucu açılışta günlüğe uyarı yazar.
+- Metin giriş ve üyelik ekranından okunur. "Kabul ediyorum" kutusu **yoktur**: aydınlatma bir onay değildir, Kurul'un 2026/347 sayılı ilke kararı ikisinin karıştırılmamasını ister.
+- Taslak hukukçu görmeden kullanılmamalıdır.
 
 ### ID 9 hanelidir ve tek başına yetki vermez
 
@@ -71,10 +96,12 @@ Firmalara `kind` ve `signed_up`, hesaplara `phone` ve `unverified` alanları ekl
 
 1. İnternetten ulaşılan sunucu ve alan adı. Kurulumu hazır ([ADR-019](019-kiralik-sunucu.md)): https ve TURN dahil tek komut; sunucu henüz alınmadı.
 2. SMTP ayarı. Kendi alan adından gönderim için SPF ve DKIM kaydı.
-3. Aydınlatma metni ve kullanım koşulları (KVKK); üyenin kendi hesabını silmesi.
-4. Şifremi unuttum. Bugün şifreyi değiştirmenin yolu hesabı silip yeniden açmaktır.
-5. Üye başına kota: sohbet dosyaları, toplantı kaydı ve DERP trafiği bütün sunucuyla paylaşılıyor.
-6. Ajan kurulum paketini panelden indirme.
+3. Aydınlatma metninin doldurulup hukukçuya okutulması; kullanım koşulları.
+4. Üyenin kendi hesabını silmesi. Bugün sunucuyu işleten siler (**Ayarlar → Giriş hesapları**).
+5. Günlüklerin ve yedeklerin saklama süresi: Docker ve Loki günlükleri bugün kendiliğinden silinmiyor, metin ise süre ister.
+6. Bağlantı adresi bulmak için Google'ın STUN sunucusu kullanılıyor. Kiralık sunucuda panel kendi sunucumuza soruyor; ajan (`StunServers`) ve mesh (`derp.stun_servers`) da geçince metindeki yurt dışı alıcılardan biri kalkar.
+7. DERP ve TURN trafiğinde üye başına sınır yok.
+8. Ajan kurulum paketini panelden indirme.
 
 ## Sınırlar
 

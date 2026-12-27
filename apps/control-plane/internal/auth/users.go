@@ -43,6 +43,9 @@ type User struct {
 	// Unverified: the account was made without showing that the email is theirs.
 	Unverified   bool `json:"unverified,omitempty"`
 	passwordHash []byte
+	// passwordVersion grows with every new password, which ends the sessions
+	// from before it.
+	passwordVersion int
 }
 
 // DisplayName is what other people see: the name, or the part of the address
@@ -173,13 +176,13 @@ func (s *UserStore) Get(id string) (*User, bool) {
 	return u, ok
 }
 
-// Kind returns the kind of token an account may use now, "" when there is no
-// such account.
-func (s *UserStore) Kind(id string) string {
-	if u, ok := s.Get(id); ok {
-		return u.kind()
+// current returns the account of a token, unless its password has changed since.
+func (s *UserStore) current(c *Claims) (*User, bool) {
+	u, ok := s.Get(c.Subject)
+	if !ok || u.passwordVersion != c.Password {
+		return nil, false
 	}
-	return ""
+	return u, true
 }
 
 // Authenticate checks an email/password pair in roughly constant time.
@@ -273,8 +276,8 @@ func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, log *z
 		}
 		switch claims.Kind {
 		case KindUser, KindMeeting:
-			// The user must still exist (removed users cannot refresh).
-			u, ok := users.Get(claims.Subject)
+			// The user must still exist, with the password they signed in with.
+			u, ok := users.current(claims)
 			if !ok {
 				c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
 				return

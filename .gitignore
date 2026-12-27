@@ -93,3 +93,6 @@ apps/meshd/dist/
 
 # Dağıtım örneği: gerçek ayarlar (özel anahtar içerir) depoya girmez
 /apps/deploy-single/appsettings.json
+
+# Aydınlatma metni (sunucuyu işletenin adı ve adresi yazılı)
+/infra/docker/metinler/aydinlatma.md

@@ -194,7 +194,7 @@ func newAPI(t *testing.T) *api {
 	t.Cleanup(server.Close)
 	a.server = server.URL
 	a.tokens = auth.NewManager(config.AuthConfig{JWTSecret: strings.Repeat("s", 40), TokenExpiry: time.Hour, RefreshExpiry: time.Hour}, log)
-	a.tokens.SetUserKind(users.Kind)
+	a.tokens.SetUsers(users)
 	return a.restart()
 }
 

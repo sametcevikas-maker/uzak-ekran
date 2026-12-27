@@ -94,7 +94,7 @@ describe('settings page', () => {
     render(<SettingsPanel />);
     expect(screen.getByText('Tema')).toBeInTheDocument();
     expect(screen.getByText('Ortak panoyu senkronize et')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Şifreyi değiştir']);
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(screen.queryByText(/İki Faktörlü|Codec|Bant Genişliği/)).not.toBeInTheDocument();
   });

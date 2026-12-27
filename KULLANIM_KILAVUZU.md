@@ -550,6 +550,14 @@ Panel şifrenizi sorar ve bilgisayarı hesabınıza ekler. Hazır komut panelde 
 eklenen bilgisayarlar birbirine izin istemeden bağlanır. Başka bir hesapta kayıtlı bilgisayarı önce o hesabın
 panelinden silin.
 
+**Şifrenizi unuttuysanız:** giriş ekranında **Şifremi unuttum**'a basıp e-postanızı yazın, gelen 6 haneli kodla yeni
+şifre verin. Yazı görünmüyorsa sunucuda posta ayarı yoktur; yöneticinize başvurun. **Şifreyi değiştirmek:**
+**Ayarlar → Profil → Şifreyi değiştir**. İkisinde de öbür cihazlardaki oturumlar ve açık bağlantılar kapanır.
+
+**Sınırlar:** kendiniz üye olduysanız en çok 10 bilgisayar, 10 hesap ve 1 GB sohbet dosyası + toplantı kaydı
+tutabilirsiniz (sunucuyu işleten değiştirebilir). Ne kadar kullandığınız **Ayarlar → Üyelik kullanımı**'nda yazar;
+yer açmak için eski dosyalı mesajları, kayıtları ya da kullanmadığınız bilgisayarı silin.
+
 **Başka birinin bilgisayarına bağlanmak:**
 
 1. Karşı taraf size bilgisayarının 9 haneli ID'sini söyler (panelde bilgisayar kartında yazar).
@@ -570,7 +578,10 @@ bilgisayarı kullanan hesaplar kullanır.
 **Üyeliği açmak (sunucuyu işleten):** `infra/docker/.env` dosyasında `UZEK_SIGNUP=true` ve kod postası için
 `UZEK_SMTP_ADDR`, `UZEK_SMTP_USER`, `UZEK_SMTP_PASSWORD` (Gmail'de uygulama şifresi) ayarlayıp
 `docker compose up -d control-plane` çalıştırın. Posta ayarı yoksa kod istenmez, hesaplar "e-postası doğrulanmadı"
-diye işaretlenir. Üyelerin bilgisayarlarını siz de görmezsiniz. İnternete açmadan önce
+diye işaretlenir. Üyelerin bilgisayarlarını siz de görmezsiniz. Üye başına sınırlar `UZEK_MEMBER_MAX_COMPUTERS`,
+`UZEK_MEMBER_MAX_ACCOUNTS` ve `UZEK_MEMBER_MAX_STORAGE_MB` ile değişir. KVKK aydınlatma metni için
+`infra/docker/metinler/aydinlatma.ornek.md` dosyasını aynı klasöre `aydinlatma.md` adıyla kopyalayıp `[DOLDURUN: …]`
+yerlerini doldurun ve hukukçuya okutun; doldurulunca giriş ekranında kendiliğinden görünür. İnternete açmadan önce
 [eksikler listesine](docs/adr/017-uyelik-ve-id-ile-izin.md) bakın.
 
 ---

@@ -60,7 +60,9 @@
   kişisel ya da kurumsal hesabını kendisi açıyor, aynı hesabın bilgisayarları doğrudan, ayrı hesaplarınki ID ile
   izin alınarak bağlanıyor. Bilgisayar `kur.cmd -Eposta` ile, kayıt anahtarı üretmeden ekleniyor. Üyelik
   varsayılan olarak kapalı. İki bağımsız hesap ve dört ajanla uçtan uca denendi; gerçek bilgisayarda denenmedi.
-  Herkese açmadan önce kalanlar (sunucu ve alan adı, posta, KVKK metni, şifremi unuttum, kota) ADR'de.
+  28 Aralık'ta şifremi unuttum, şifre değiştirme, üye başına sınır ve KVKK aydınlatma metni taslağı eklendi.
+  Herkese açmadan önce kalanlar (sunucu ve alan adı, posta, metnin doldurulup hukukçuya okutulması, üyenin kendi
+  hesabını silmesi, günlük saklama süresi) ADR'de.
 - **Kiralık sunucu paketi (27 Aralık, [ADR-019](docs/adr/019-kiralik-sunucu.md)):** boş bir Ubuntu sunucuya tek
   komutla https'li panel, control plane, DERP, TURN, toplantı medyası ve telefon geçidi kuruluyor; eski sunucunun
   verisi tek dosyayla taşınıyor. Doğrudan yol açılmayınca görüntü artık sunucudan geçiyor. Konteynerde baştan sona

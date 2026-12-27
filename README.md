@@ -170,7 +170,8 @@ yetkisi ve bilgisayarları sonradan değiştirilebilir. Aynı sunucuyu kullanan 
 bölümünden eklenir ve birbirini görmez ([ADR-016](docs/adr/016-firma-ayrimi.md)).
 
 `UZEK_SIGNUP=true` ile isteyen giriş ekranından kendi hesabını açar; `UZEK_SMTP_*` ayarlıysa e-postasına gelen
-kodla. Ayrı hesaplar birbirinin bilgisayarına 9 haneli ID ile izin alarak bağlanır
+kodla. Aynı posta ayarı "Şifremi unuttum"u da açar. Kendi üye olanların bilgisayar, hesap ve dosya alanı sınırlıdır
+(`UZEK_MEMBER_MAX_*`). KVKK aydınlatma metninin taslağı `infra/docker/metinler/` klasöründedir. Ayrı hesaplar birbirinin bilgisayarına 9 haneli ID ile izin alarak bağlanır
 ([ADR-017](docs/adr/017-uyelik-ve-id-ile-izin.md)).
 
 Yeni bilgisayar kayıt anahtarı ister: panelde "Cihaz Kaydı" sayfasında üretilen tek kullanımlık
@@ -277,6 +278,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] VPN Subnet Router / Exit Node
 - [ ] SSH/K8s Integration
 - [x] E-postayla üyelik (kişisel, kurumsal) ve hesaplar arasında ID ile bağlanma izni ([ADR-017](docs/adr/017-uyelik-ve-id-ile-izin.md), 27 Ara; varsayılan kapalı, gerçek bilgisayarda denenmedi)
+- [x] Üyelik eksikleri: şifremi unuttum, şifre değiştirme, üye başına sınır, KVKK aydınlatma metni taslağı (ADR-017, 28 Ara; üyenin kendi hesabını silmesi yok)
 - [x] Kiralık sunucu paketi: tek komutla https, panel, DERP, TURN, toplantı ve telefon geçidi; eski sunucudan veri taşıma ([ADR-019](docs/adr/019-kiralik-sunucu.md), [kurulum](docs/SUNUCU_KURULUMU.md), 27 Ara; gerçek sunucuda denenmedi)
 - [x] Firmalar ve hesap başına bilgisayar izni: sunucu yöneticisi, firma yöneticisi, kullanıcı, yalnız toplantı ([ADR-016](docs/adr/016-firma-ayrimi.md), 27 Ara; gerçek bilgisayarda denenmedi)
 - [ ] Device Posture / Audit Log (yalnızca modeller)

@@ -164,6 +164,29 @@ func (a *archive) full() bool {
 	return err == nil && left < keepFree
 }
 
+// Stored returns what the recordings of some hosts take, in bytes.
+func (s *Service) Stored(hosts []string) (int64, error) {
+	if s == nil || s.archive == nil {
+		return 0, nil
+	}
+	a := s.archive
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var size int64
+	for id, r := range a.all {
+		if !slices.Contains(hosts, r.HostID) {
+			continue
+		}
+		size += r.Size
+		if r.End == "" { // it still grows
+			if info, err := os.Stat(a.video(id)); err == nil {
+				size += info.Size() - r.Size
+			}
+		}
+	}
+	return size, nil
+}
+
 // recording tells whether a meeting is being recorded.
 func (s *Service) recording(meeting string) bool {
 	if s.archive == nil {
@@ -210,6 +233,11 @@ func (s *Service) startRecording(ctx context.Context, m Meeting, u *auth.User) e
 	if a.full() {
 		return errDiskFull
 	}
+	// A recording is the host's, whoever starts it.
+	overQuota := func() bool { return s.opts.QuotaFull != nil && s.opts.QuotaFull(m.HostID) }
+	if overQuota() {
+		return errQuota
+	}
 	random := make([]byte, 10)
 	if _, err := rand.Read(random); err != nil {
 		return err
@@ -238,7 +266,7 @@ func (s *Service) startRecording(ctx context.Context, m Meeting, u *auth.User) e
 		return err
 	}
 	run, err := a.record(ctx, recorder.Options{
-		LiveKitURL: s.media.base, Path: a.video(id), MaxLength: maxRecording, Full: a.full, Log: s.opts.Log,
+		LiveKitURL: s.media.base, Path: a.video(id), MaxLength: maxRecording, Full: func() bool { return a.full() || overQuota() }, Log: s.opts.Log,
 		Token: func() (string, error) { return s.media.recorderToken(m.ID, id, s.now()) },
 	})
 	if err != nil {

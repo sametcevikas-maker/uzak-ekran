@@ -253,6 +253,35 @@ func TestACallIsRecordedByBothSidesForThemselves(t *testing.T) {
 	a.want(http.StatusNoContent, "", ayse, "DELETE", "/recordings/"+rec["id"].(string), "")
 }
 
+func TestRecordingsOfAFullCompany(t *testing.T) {
+	a, f := newRecorded(t)
+	host := a.admin()
+	id := a.create(host, `{"title":"","invited":[]}`)
+	a.join(host, id)
+	full := false
+	a.rooms.SetQuotaFull(func(user string) bool { return full && user == host.ID })
+	a.switched(host, id, true)
+	// What is being recorded counts already.
+	if size, err := a.rooms.Stored([]string{host.ID, "nobody"}); err != nil || size != 10 {
+		t.Errorf("stored: %d %v", size, err)
+	}
+	if size, _ := a.rooms.Stored([]string{"nobody"}); size != 0 {
+		t.Errorf("stored by nobody: %d", size)
+	}
+	if f.runs[0].options.Full() {
+		t.Error("full at once")
+	}
+	full = true
+	if !f.runs[0].options.Full() {
+		t.Error("the recording goes on past the limit")
+	}
+	a.switched(host, id, false)
+	a.want(http.StatusInsufficientStorage, "quota", host, "POST", "/"+id+"/recording", `{"on":true}`)
+	if size, _ := a.rooms.Stored([]string{host.ID}); size != 10 {
+		t.Errorf("stored afterwards: %d", size)
+	}
+}
+
 func TestARecordingThatCannotStart(t *testing.T) {
 	a, f := newRecorded(t)
 	id := a.create(a.admin(), `{"title":"","invited":[]}`)
