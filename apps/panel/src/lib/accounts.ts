@@ -61,7 +61,7 @@ const MESSAGES: Record<string, string> = {
   too_many: 'Daha fazla hesap eklenemez; önce birini silin.',
   account_not_found: 'Hesap bulunamadı (silinmiş olabilir).',
   builtin_account: 'Bu hesap sunucu ayarında tanımlı; buradan değiştirilemez.',
-  own_account: 'Kendi hesabınızı değiştiremezsiniz; başka bir yönetici yapabilir.',
+  own_account: 'Kendi yetkinizi ve firmanızı değiştiremezsiniz; başka bir yönetici yapabilir.',
   bad_role: 'Bu yetki bu firmada verilemez.',
   bad_computer: 'Seçilen bilgisayarlardan biri artık bu firmada değil. Sayfayı yenileyip yeniden seçin.',
   company_not_found: 'Firma bulunamadı (silinmiş olabilir).',
@@ -122,6 +122,9 @@ const toAccount = (u: ApiAccount): Account => ({
   builtin: !!u.builtin,
 });
 
+/** The name somebody was given, '' for an account that only has an email. */
+export const givenName = (u: Pick<Account, 'name' | 'email'>) => (u.name && u.name !== u.email ? u.name : '');
+
 /** The role with the computers it needs, as the control plane takes them. */
 const accessBody = ({ role, allComputers, computers }: Access) =>
   role === 'member' ? { role, all_computers: allComputers, computers: allComputers ? [] : computers } : { role };
@@ -150,9 +153,18 @@ export async function addAccount({ email, password, name, company, access }: New
   await request('/auth/users', json('POST', { email, password, ...(name ? { name } : {}), company, ...accessBody(access) }));
 }
 
+/** What to change about an account; what is left out stays as it is. */
+export interface AccountChange {
+  /** Empty: the account has no name any more. */
+  name?: string;
+  /** Another company, where the account has none of its old computers. */
+  company?: string;
+  access?: Access;
+}
+
 /** Takes effect at once, also for what the account has open. */
-export async function setAccess(id: string, access: Access): Promise<void> {
-  await request(`/auth/users/${encodeURIComponent(id)}`, json('PUT', accessBody(access)));
+export async function updateAccount(id: string, { access, ...rest }: AccountChange): Promise<void> {
+  await request(`/auth/users/${encodeURIComponent(id)}`, json('PUT', { ...rest, ...(access ? accessBody(access) : {}) }));
 }
 
 export async function deleteAccount(id: string): Promise<void> {

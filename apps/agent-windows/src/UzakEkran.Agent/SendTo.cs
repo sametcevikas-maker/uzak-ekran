@@ -1,9 +1,6 @@
 using System.IO.Pipes;
 using System.Runtime.Versioning;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
 using UzakEkran.Agent.FileTransfer;
@@ -16,93 +13,36 @@ namespace UzakEkran.Agent;
 /// to the running agent over a local named pipe; the agent offers the files to the
 /// connected panel, whose user accepts or declines them.
 /// </summary>
+/// <remarks>Files still need the panel user's approval, whoever sends them.</remarks>
 [SupportedOSPlatform("windows")]
-internal sealed class SendToPipeServer : BackgroundService
+internal sealed class SendToPipeServer(ILogger<SendToPipeServer> logger, FileTransferService files) : LocalPipeServer(SendToRequest.PipeName, logger)
 {
-    private readonly ILogger<SendToPipeServer> _logger;
-    private readonly FileTransferService _files;
-
-    public SendToPipeServer(ILogger<SendToPipeServer> logger, FileTransferService files)
+    protected override async Task AnswerAsync(NamedPipeServerStream pipe, CancellationToken ct)
     {
-        _logger = logger;
-        _files = files;
-    }
-
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        // The agent may run as a service (LocalSystem) while Explorer runs as the
-        // signed-in user, so any interactive user may connect; files still need the
-        // panel user's approval.
-        var security = new PipeSecurity();
-        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.InteractiveSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
-        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
-        security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!, PipeAccessRights.FullControl, AccessControlType.Allow));
-
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            NamedPipeServerStream? pipe = null;
-            try
-            {
-                pipe = NamedPipeServerStreamAcl.Create(
-                    SendToRequest.PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
-                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
-                await pipe.WaitForConnectionAsync(stoppingToken);
-                var connected = pipe;
-                pipe = null;
-                _ = Task.Run(() => ServeAsync(connected, stoppingToken), stoppingToken);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Send-to pipe failed; retrying");
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken).ContinueWith(_ => { });
-            }
-            finally
-            {
-                pipe?.Dispose();
-            }
-        }
-    }
-
-    private async Task ServeAsync(NamedPipeServerStream pipe, CancellationToken ct)
-    {
-        await using var owned = pipe;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var reader = new StreamReader(pipe, Encoding.UTF8, false, 4096, leaveOpen: true);
         var writer = new StreamWriter(pipe, new UTF8Encoding(false), 1024, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
-        try
+        var paths = await SendToRequest.ReadAsync(reader, ct);
+        if (paths == null)
         {
-            var paths = await SendToRequest.ReadAsync(reader, timeout.Token);
-            if (paths == null)
-            {
-                await writer.WriteLineAsync("ERR Geçersiz istek");
-                return;
-            }
-            var offered = 0;
-            var errors = new List<string>();
-            foreach (var path in SendToRequest.ExpandFolders(paths))
-            {
-                try
-                {
-                    _files.SendFile(path);
-                    offered++;
-                }
-                catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
-                {
-                    errors.Add($"{Path.GetFileName(path)}: {ex.Message}");
-                }
-            }
-            _logger.LogInformation("Send to: {Count} file(s) offered to the panel", offered);
-            await writer.WriteLineAsync(errors.Count == 0 ? $"OK {offered}" : $"ERR {string.Join("; ", errors)}");
+            await writer.WriteLineAsync("ERR Geçersiz istek");
+            return;
         }
-        catch (Exception ex)
+        var offered = 0;
+        var errors = new List<string>();
+        foreach (var path in SendToRequest.ExpandFolders(paths))
         {
-            _logger.LogWarning(ex, "Send-to request failed");
+            try
+            {
+                files.SendFile(path);
+                offered++;
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+            {
+                errors.Add($"{Path.GetFileName(path)}: {ex.Message}");
+            }
         }
+        logger.LogInformation("Send to: {Count} file(s) offered to the panel", offered);
+        await writer.WriteLineAsync(errors.Count == 0 ? $"OK {offered}" : $"ERR {string.Join("; ", errors)}");
     }
 }
 

@@ -117,21 +117,21 @@ describe('AccountsSection', () => {
     users.push({ id: 'u_veli', email: 'veli@test', role: 'member', company: 'main', computers: ['ev'] });
     render(<AccountsSection />);
     const edit = async () => {
-      fireEvent.click(await screen.findByRole('button', { name: 'veli@test: yetkisini değiştir' }));
-      return within(screen.getByRole('group', { name: 'veli@test: yetkisi' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'veli@test: düzenle' }));
+      return within(screen.getByRole('form', { name: 'veli@test: düzenle' }));
     };
     let form = await edit();
     expect(form.getByRole('checkbox', { name: 'ev' })).toBeChecked();
     fireEvent.click(form.getByRole('checkbox', { name: 'ev' }));
     fireEvent.click(form.getByRole('checkbox', { name: 'ofis' }));
     fireEvent.click(form.getByRole('button', { name: 'Kaydet' }));
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'veli@test: yetkisi' })).toBeNull());
-    expect(sent('PUT')).toEqual([{ url: '/auth/users/u_veli', method: 'PUT', body: { role: 'member', all_computers: false, computers: ['ofis'] } }]);
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'veli@test: düzenle' })).toBeNull());
+    expect(sent('PUT')).toEqual([{ url: '/auth/users/u_veli', method: 'PUT', body: { name: '', role: 'member', all_computers: false, computers: ['ofis'] } }]);
 
     form = await edit();
     fireEvent.click(form.getByRole('radio', { name: /Firma yöneticisi/ }));
     fireEvent.click(form.getByRole('button', { name: 'Kaydet' }));
-    await waitFor(() => expect(sent('PUT')[1]?.body).toEqual({ role: 'company_admin' }));
+    await waitFor(() => expect(sent('PUT')[1]?.body).toEqual({ name: '', role: 'company_admin' }));
   });
 
   it('puts an account in another company, with the computers of that one', async () => {
@@ -147,6 +147,46 @@ describe('AccountsSection', () => {
     expect(sent('POST')[0].body).toMatchObject({ company: 'c_1', computers: ['kuzey-pc'] });
   });
 
+  it('gives an account that is there already a name and another company', async () => {
+    companies.push({ id: 'c_1', name: 'Kuzey Ltd', accounts: 0, computers: 1 });
+    users.push({ id: 'u_veli', email: 'veli@test', name: 'veli@test', role: 'admin', company: 'main', all_computers: true });
+    render(<AccountsSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'veli@test: düzenle' }));
+    const form = within(screen.getByRole('form', { name: 'veli@test: düzenle' }));
+    expect(form.getByLabelText('Adı')).toHaveValue('');
+    fireEvent.change(form.getByLabelText('Adı'), { target: { value: ' Veli Kaya ' } });
+    fireEvent.change(form.getByLabelText('Firması'), { target: { value: 'c_1' } });
+    // Nobody runs the server from a customer's company.
+    expect(form.getByRole('radio', { name: /Firma yöneticisi/ })).toBeChecked();
+    fireEvent.click(form.getByRole('radio', { name: /Kullanıcı/ }));
+    expect(form.queryByRole('checkbox', { name: 'ofis' })).toBeNull();
+    fireEvent.click(form.getByRole('checkbox', { name: 'kuzey-pc' }));
+    fireEvent.click(form.getByRole('button', { name: 'Kaydet' }));
+    await waitFor(() => expect(screen.getByText('veli@test').closest('li')).toHaveTextContent('Veli Kaya · Kuzey Ltd · Kullanıcı · 1 bilgisayar'));
+    expect(sent('PUT')[0].body).toEqual({ name: 'Veli Kaya', company: 'c_1', role: 'member', all_computers: false, computers: ['kuzey-pc'] });
+  });
+
+  it('lets an admin change only the name of their own account', async () => {
+    users.push({ id: ME, email: 'ben@test', role: 'admin', company: 'main' });
+    render(<AccountsSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ben@test: düzenle' }));
+    expect(screen.queryByRole('button', { name: 'ben@test: Sil' })).toBeNull();
+    const form = within(screen.getByRole('form', { name: 'ben@test: düzenle' }));
+    expect(form.queryByRole('radio')).toBeNull();
+    fireEvent.change(form.getByLabelText('Adı'), { target: { value: 'Samet' } });
+    fireEvent.click(form.getByRole('button', { name: 'Kaydet' }));
+    await waitFor(() => expect(sent('PUT')[0]?.body).toEqual({ name: 'Samet' }));
+    // The panel asks who it is now.
+    await waitFor(() => expect(calls.some((c) => c.url === '/auth/refresh')).toBe(true));
+  });
+
+  it('says where another company comes from when there is only one', async () => {
+    users.push({ id: 'u_veli', email: 'veli@test', role: 'member', company: 'main' });
+    render(<AccountsSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'veli@test: düzenle' }));
+    expect(await screen.findByText(/önce aşağıdaki Firmalar bölümünden/)).toBeInTheDocument();
+  });
+
   it('keeps a company admin below who runs the server', async () => {
     users = [
       { id: 'u_op', email: 'isleten@test', role: 'admin', company: 'main' },
@@ -156,8 +196,7 @@ describe('AccountsSection', () => {
     useAppStore.setState({ auth: signedIn('company_admin') });
     render(<AccountsSection />);
     expect((await screen.findByText('veli@test')).closest('li')).toHaveTextContent('bütün bilgisayarlar');
-    expect(screen.getAllByRole('button', { name: /: yetkisini değiştir/ })).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'veli@test: yetkisini değiştir' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /: düzenle/ }).map((b) => b.getAttribute('aria-label'))).toEqual(['ben@test: düzenle', 'veli@test: düzenle']);
     expect(screen.queryByRole('radio', { name: /Sunucu yöneticisi/ })).toBeNull();
     expect(screen.queryByLabelText('Firması')).toBeNull();
   });

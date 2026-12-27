@@ -12,11 +12,24 @@ import (
 // nodeJSON is a node as the API shows it.
 type nodeJSON struct {
 	*Node
-	Company string `json:"company"`
+	Company  string    `json:"company"`
+	SignedIn *SignedIn `json:"signed_in,omitempty"`
 }
 
+// SignedIn is the panel account that is signed in in the program's window on a
+// computer. It is only shown; it gives nobody any rights.
+type SignedIn struct {
+	Email string `json:"email"`
+	// Name is empty for an account that has none.
+	Name string `json:"name,omitempty"`
+}
+
+// SignedInFunc returns what the caller of a request may know of who is signed
+// in on a computer, nil for nothing.
+type SignedInFunc func(c *gin.Context, nodeID string) *SignedIn
+
 // ListNodesHandler serves GET /api/v1/nodes: the nodes the caller may use.
-func ListNodesHandler(registry *Registry, visible func(c *gin.Context, nodeID string) bool) gin.HandlerFunc {
+func ListNodesHandler(registry *Registry, visible func(c *gin.Context, nodeID string) bool, signedIn SignedInFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		nodes := registry.List()
 		if c.Query("online_only") == "true" {
@@ -25,7 +38,7 @@ func ListNodesHandler(registry *Registry, visible func(c *gin.Context, nodeID st
 		out := []nodeJSON{}
 		for _, n := range nodes {
 			if visible(c, n.ID) {
-				out = append(out, nodeJSON{n, registry.companies.OfNode(n.PublicKey)})
+				out = append(out, nodeJSON{n, registry.companies.OfNode(n.PublicKey), signedIn(c, n.ID)})
 			}
 		}
 		c.JSON(http.StatusOK, gin.H{"nodes": out})
@@ -40,7 +53,7 @@ func RegisterNodeHandler(registry *Registry, authMgr *auth.Manager) gin.HandlerF
 	}
 }
 
-func GetNodeHandler(registry *Registry) gin.HandlerFunc {
+func GetNodeHandler(registry *Registry, signedIn SignedInFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
 		node, ok := registry.Get(id)
@@ -48,7 +61,7 @@ func GetNodeHandler(registry *Registry) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
 			return
 		}
-		c.JSON(http.StatusOK, nodeJSON{node, registry.companies.OfNode(node.PublicKey)})
+		c.JSON(http.StatusOK, nodeJSON{node, registry.companies.OfNode(node.PublicKey), signedIn(c, id)})
 	}
 }
 

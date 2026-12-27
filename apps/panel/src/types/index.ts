@@ -19,6 +19,8 @@ export interface Computer {
   metadata: Record<string, string>;
   /** ID of the company it belongs to (ADR-016). */
   company?: string;
+  /** The account that is signed in in the program's window there; its name is '' without one. */
+  signedIn?: { email: string; name: string };
   // Runtime state
   connected?: boolean;
   connectionQuality?: 'excellent' | 'good' | 'fair' | 'poor';

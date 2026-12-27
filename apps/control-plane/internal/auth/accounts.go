@@ -277,12 +277,22 @@ type NewAccount struct {
 	CreatedBy string
 }
 
+// cleanName returns a person's name as it is stored.
+func cleanName(name string) (string, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if utf8.RuneCountInString(name) > maxNameLength {
+		return "", ErrBadName
+	}
+	return name, nil
+}
+
 // Add creates an account. Its ID is random, not derived from the email, so
 // tokens of a deleted account stay dead when the email is added again.
 func (s *UserStore) Add(a NewAccount) (*User, error) {
-	email, password, name := normalizeEmail(a.Email), a.Password, strings.Join(strings.Fields(a.Name), " ")
-	if utf8.RuneCountInString(name) > maxNameLength {
-		return nil, ErrBadName
+	email, password := normalizeEmail(a.Email), a.Password
+	name, err := cleanName(a.Name)
+	if err != nil {
+		return nil, err
 	}
 	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email || len(email) > 254 {
 		return nil, ErrInvalidEmail
@@ -337,9 +347,18 @@ func (s *UserStore) Add(a NewAccount) (*User, error) {
 	return u, nil
 }
 
-// SetAccess changes what a panel-added account may do. It returns the account
-// as it was and as it is now.
-func (s *UserStore) SetAccess(id string, a Access) (before, after *User, err error) {
+// Change is what to change about an account. What is nil stays as it is.
+type Change struct {
+	// Name may be empty: the account has none then.
+	Name    *string
+	Company *string
+	Access  *Access
+}
+
+// Update changes a panel-added account. One that moves to another company loses
+// the computers it was given; Access, when set, is its access there. Update
+// returns the account as it was and as it is now.
+func (s *UserStore) Update(id string, c Change) (before, after *User, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before, ok := s.byID[id]
@@ -351,11 +370,25 @@ func (s *UserStore) SetAccess(id string, a Access) (before, after *User, err err
 	case s.settings == nil:
 		return nil, nil, ErrNoStorage
 	}
-	access, err := a.normalized(before.Company)
-	if err != nil {
+	changed := *before
+	if c.Name != nil {
+		name, err := cleanName(*c.Name)
+		if err != nil {
+			return nil, nil, err
+		}
+		changed.Name = orDefault(name, changed.Email)
+	}
+	access := Access{Role: before.Role, AllComputers: before.AllComputers, Computers: before.Computers}
+	if c.Company != nil && *c.Company != before.Company {
+		changed.Company = *c.Company
+		access.Computers = nil
+	}
+	if c.Access != nil {
+		access = *c.Access
+	}
+	if access, err = access.normalized(changed.Company); err != nil {
 		return nil, nil, err
 	}
-	changed := *before
 	changed.set(access)
 	s.add(&changed)
 	if err := s.save(); err != nil {
@@ -421,9 +454,9 @@ type AccountOptions struct {
 	Companies *companies.Store
 	// NodeCompany returns the company of a computer, false for an unknown one.
 	NodeCompany func(nodeID string) (string, bool)
-	// Changed is called after an account was added (before is nil), got other
-	// rights, or was deleted (after is nil). It closes what the account may no
-	// longer use, and tells the others.
+	// Changed is called after an account was added (before is nil), changed, or
+	// was deleted (after is nil). It closes what the account may no longer use,
+	// and tells the others.
 	Changed func(before, after *User)
 	Log     *zap.SugaredLogger
 }
@@ -487,16 +520,16 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		c.JSON(status, gin.H{"error": err.Error(), "code": code})
 	}
 
-	// managed is the account in the path, if by may change it.
-	managed := func(c *gin.Context, by *User) (*User, bool) {
+	// managed is the account in the path, if by may change it. own: also by's.
+	managed := func(c *gin.Context, by *User, own bool) (*User, bool) {
 		u, ok := users.Get(c.Param("id"))
 		switch {
 		case !ok || !by.Manages(u.Company):
 			fail(c, ErrNotFound)
 		case u.Builtin:
 			fail(c, ErrBuiltin)
-		case u.ID == by.ID:
-			c.JSON(http.StatusConflict, gin.H{"error": "nobody changes their own account", "code": "own_account"})
+		case u.ID == by.ID && !own:
+			c.JSON(http.StatusConflict, gin.H{"error": "nobody changes what they may do, or deletes themselves", "code": "own_account"})
 		case u.Operator() && !by.Operator():
 			notAdmin(c)
 		default:
@@ -511,6 +544,8 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		AllComputers bool     `json:"all_computers"`
 		Computers    []string `json:"computers"`
 	}
+	// given reports whether a request says anything about access.
+	given := func(a accessJSON) bool { return a.Role != "" || a.AllComputers || a.Computers != nil }
 	// access checks what by wants to allow an account of company.
 	access := func(c *gin.Context, by *User, company string, a accessJSON) (Access, bool) {
 		a.Role = orDefault(a.Role, RoleMember)
@@ -580,25 +615,45 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		c.JSON(http.StatusCreated, gin.H{"user": u})
 	})
 
+	// What a request leaves out stays as it is. An admin may give their own
+	// account a name, and only that.
 	r.PUT("/:id", func(c *gin.Context) {
 		by, ok := manager(c)
 		if !ok {
 			return
 		}
-		u, ok := managed(c, by)
-		if !ok {
-			return
+		var req struct {
+			Name    *string `json:"name"`
+			Company *string `json:"company"`
+			accessJSON
 		}
-		var req accessJSON
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body", "code": "bad_request"})
 			return
 		}
-		a, ok := access(c, by, u.Company, req)
+		u, ok := managed(c, by, req.Company == nil && !given(req.accessJSON))
 		if !ok {
 			return
 		}
-		before, after, err := users.SetAccess(u.ID, a)
+		change := Change{Name: req.Name, Company: req.Company}
+		company := u.Company
+		if req.Company != nil {
+			o.Companies.Edit.Lock()
+			defer o.Companies.Edit.Unlock()
+			company = *req.Company
+			if _, ok := o.Companies.Get(company); !ok || !by.Manages(company) {
+				fail(c, companies.ErrNotFound)
+				return
+			}
+		}
+		if given(req.accessJSON) {
+			a, ok := access(c, by, company, req.accessJSON)
+			if !ok {
+				return
+			}
+			change.Access = &a
+		}
+		before, after, err := users.Update(u.ID, change)
 		if err != nil {
 			fail(c, err)
 			return
@@ -606,7 +661,7 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		if o.Changed != nil {
 			o.Changed(before, after)
 		}
-		log.Infow("Panel account's access changed", "account", u.ID, "role", after.Role, "all_computers", after.AllComputers, "computers", len(after.Computers), "by", by.ID)
+		log.Infow("Panel account changed", "account", u.ID, "company", after.Company, "role", after.Role, "all_computers", after.AllComputers, "computers", len(after.Computers), "by", by.ID)
 		c.JSON(http.StatusOK, gin.H{"user": after})
 	})
 
@@ -615,7 +670,7 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		if !ok {
 			return
 		}
-		u, ok := managed(c, by)
+		u, ok := managed(c, by, false)
 		if !ok {
 			return
 		}

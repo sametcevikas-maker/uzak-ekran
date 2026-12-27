@@ -190,6 +190,27 @@ public class ControlPlaneAuthClientTests
         Assert.True(result.IsTransient);
     }
 
+    [Fact]
+    public void WhatTheWindowShowsIsSignedWithTheComputersKey()
+    {
+        using var client = CreateClient(new FakeControlPlane());
+        using var key = ECDsa.Create();
+        key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(client.PublicKey), out _);
+
+        var signature = Convert.FromBase64String(client.SignForWindow(1_800_000_000)!);
+
+        // The bytes of WindowSignedMessage in apps/control-plane/internal/node/enroll.go.
+        Assert.True(key.VerifyData("uzak-ekran-window\ntest-node\n1800000000"u8, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence));
+    }
+
+    [Fact]
+    public void WithoutAKeyThereIsNothingToShow()
+    {
+        var config = new AgentConfig { NodeId = NodeId, ControlPlaneUrl = "http://control-plane.test", PrivateKey = "x" };
+        using var client = new ControlPlaneAuthClient(config, new HttpClient(new FakeControlPlane()), NullLogger.Instance);
+        Assert.Null(client.SignForWindow(1_800_000_000));
+    }
+
     private static ControlPlaneAuthClient CreateClient(FakeControlPlane server, string enrollmentKey = "")
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

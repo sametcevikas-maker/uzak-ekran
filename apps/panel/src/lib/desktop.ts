@@ -29,13 +29,34 @@ export const inDesktopWindow = () => !!host();
 
 export const tellDesktop = (state: DesktopState) => host()?.postMessage({ type: 'state', ...state });
 
-/** Calls `act` for every order until the returned function is called. */
-export function onDesktopOrder(act: (order: DesktopOrder) => void): () => void {
+/** Which computer the window is on, signed by the agent there. The control plane takes it for some minutes. */
+export interface DesktopComputer {
+  type: 'computer';
+  id: string;
+  /** Unix seconds. */
+  at: number;
+  signature: string;
+}
+
+/** Calls `act` for every message of the window until the returned function is called. */
+function listen(act: (message: { type?: unknown }) => void): () => void {
   const window = host();
   const listener = ({ data }: { data: unknown }) => {
-    const order = data as DesktopOrder;
-    if ((order?.type === 'answer' || order?.type === 'refuse') && typeof order.call === 'string') act(order);
+    if (data && typeof data === 'object') act(data);
   };
   window?.addEventListener('message', listener);
   return () => window?.removeEventListener('message', listener);
 }
+
+export const onDesktopOrder = (act: (order: DesktopOrder) => void) =>
+  listen((message) => {
+    const order = message as DesktopOrder;
+    if ((order.type === 'answer' || order.type === 'refuse') && typeof order.call === 'string') act(order);
+  });
+
+/** The window says it when somebody has signed in, and again from time to time. */
+export const onDesktopComputer = (act: (computer: DesktopComputer) => void) =>
+  listen((message) => {
+    const computer = message as DesktopComputer;
+    if (computer.type === 'computer' && typeof computer.id === 'string') act(computer);
+  });

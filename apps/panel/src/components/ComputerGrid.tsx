@@ -32,8 +32,9 @@ export function ComputerGrid() {
 
   const computers = registered.filter((computer) => !isPhone(computer));
   const filteredComputers = computers.filter((computer) => {
-    const matchesSearch = computer.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      computer.hostname.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch = [computer.name, computer.hostname, computer.signedIn?.name, computer.signedIn?.email].some((text) =>
+      text?.toLowerCase().includes(searchQuery.toLowerCase()),
+    );
     const matchesStatus = showOffline || computer.online;
     return matchesSearch && matchesStatus && (!company || computer.company === company);
   });
