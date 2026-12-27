@@ -33,7 +33,7 @@ public sealed class WebViewFactAttribute : FactAttribute
 /// <summary>The window with its real browser, and a page that talks like the panel.</summary>
 public sealed class WebPanelViewTests : IDisposable
 {
-    private static readonly string Page = """
+    private const string Page = """
         <!doctype html><meta charset="utf-8"><title>panel</title><script>
         const post = (path, body) => fetch(path, { method: 'POST', body: JSON.stringify(body) });
         const say = (call) => chrome.webview.postMessage({ type: 'state', signedIn: true, unread: 0, busy: false, dark: true, call });
@@ -41,7 +41,12 @@ public sealed class WebPanelViewTests : IDisposable
         document.addEventListener('visibilitychange', () => post('/seen', !document.hidden));
         window.ring = () => say({ id: 'm1', name: 'Ayşe', detail: 'sesli arıyor…', listen: false });
         (async () => {
-          const sound = await new Audio('data:audio/wav;base64,WAVE').play().then(() => 'plays', (e) => e.name);
+          // As the voice of somebody in a call arrives.
+          const context = new AudioContext();
+          const voice = new Audio();
+          voice.srcObject = context.createMediaStreamDestination().stream;
+          const sound = await voice.play().then(() => 'plays', (e) => e.name);
+          await post('/diag', `context:${context.state} touched:${navigator.userActivation.hasBeenActive} stream:${sound} at:${Math.round(performance.now())}`);
           const microphone = await navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'open', (e) => e.name);
           await post('/facts', { hidden: document.hidden, notifications: Notification.permission, sound, microphone });
           new Notification('Ayşe', { body: 'Merhaba' }).onclick = () => post('/clicked', true);
@@ -49,7 +54,7 @@ public sealed class WebPanelViewTests : IDisposable
           setTimeout(window.ring, 500);
         })();
         </script>
-        """.Replace("WAVE", Convert.ToBase64String(Ringtone.Wave(2, 0.1)));
+        """;
 
     private readonly ITestOutputHelper _output;
     private readonly string _folder = Directory.CreateTempSubdirectory("uzek-webview-").FullName;
@@ -134,6 +139,7 @@ public sealed class WebPanelViewTests : IDisposable
         using var app = new DesktopContext(settings, _log, new PanelFinder(), back => new WebPanelView(Path.Combine(_folder, "WebView2"), back, _log), background: true);
 
         await Ui.Until(() => _posted.ContainsKey("/facts"), "the page runs", 60);
+        _output.WriteLine("facts: " + _posted.GetValueOrDefault("/diag") + " " + _posted["/facts"]);
         using var facts = JsonDocument.Parse(_posted["/facts"]);
         Assert.True(facts.RootElement.GetProperty("hidden").GetBoolean());
         Assert.Equal("granted", facts.RootElement.GetProperty("notifications").GetString());

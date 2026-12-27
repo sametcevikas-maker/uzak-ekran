@@ -54,7 +54,12 @@ jobs:
           UZEK_EXPECT_WEBVIEW2: '1'
         run: |
           $t = 'apps/agent-windows/tests/UzakEkran.Agent.Desktop.Tests/UzakEkran.Agent.Desktop.Tests.csproj'
-          dotnet test $t -c Release --no-build --filter "FullyQualifiedName~Deney" --logger "console;verbosity=detailed"
+          foreach ($i in 1..15) {
+            $f = if ($i % 3 -eq 0) { 'FullyQualifiedName~WebPanelView' } else { 'FullyQualifiedName~Desktop.Tests' }
+            $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = if ($i % 3 -eq 2) { '--autoplay-policy=no-user-gesture-required' } else { '' }
+            "=== tur $i $f $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+            dotnet test $t -c Release --no-build --filter $f --logger "console;verbosity=detailed" 2>&1 | Select-String 'FAIL|Total tests|Not within|Assert|Expected|Actual|facts:' | ForEach-Object Line
+          }
           exit 0
 
       # sln'deki bütün test projeleri (Synergy, Input, FileTransfer, Agent)
