@@ -149,8 +149,12 @@ public sealed class WebPanelViewTests : IDisposable
         await Ui.Until(() => _posted.ContainsKey("/order"), "the answer");
         Assert.Equal("""{"type":"answer","call":"m1","video":true}""", _posted["/order"]);
         await Ui.Until(() => _posted.GetValueOrDefault("/seen") == "true", "the page is seen");
+        app.Window.WindowState = FormWindowState.Minimized;
+        await Ui.Until(() => _posted["/seen"] == "false", "the page of a minimised window is hidden");
+        app.ShowWindow();
+        await Ui.Until(() => _posted["/seen"] == "true", "the page is seen again");
         app.Window.Close();
-        await Ui.Until(() => _posted["/seen"] == "false", "the page is hidden again");
+        await Ui.Until(() => _posted["/seen"] == "false", "the page of a closed window is hidden");
     });
 
     [WebViewFact]

@@ -50,7 +50,7 @@ internal sealed class PanelWindow : Form
         _ = page.Handle; // the browser can start before the window is ever shown
     }
 
-    /// <summary>Shows the page. It counts as hidden, to itself too, while the window is.</summary>
+    /// <summary>Shows the page as soon as the window is seen. Until then it counts as hidden, to itself too.</summary>
     public void ShowPage()
     {
         _cover.Visible = false;
@@ -75,7 +75,22 @@ internal sealed class PanelWindow : Form
 
     private void ShowPageIfSeen()
     {
-        if (_page is { IsDisposed: false }) _page.Visible = !_cover.Visible && WindowState != FormWindowState.Minimized;
+        if (_page is not { IsDisposed: false }) return;
+        var seen = Visible && !_cover.Visible && WindowState != FormWindowState.Minimized;
+        if (seen == _page.Visible) return;
+        _page.Visible = seen;
+        if (seen) ActiveControl = _page; // the keyboard goes back to the page
+    }
+
+    /// <summary>
+    /// The browser learns that nobody sees the page from its own control only. That control has to
+    /// go first: once the window is hidden, it no longer notices anything.
+    /// </summary>
+    protected override void SetVisibleCore(bool value)
+    {
+        if (!value && _page is { IsDisposed: false }) _page.Visible = false;
+        base.SetVisibleCore(value);
+        ShowPageIfSeen();
     }
 
     protected override void OnResize(EventArgs e)
@@ -90,7 +105,6 @@ internal sealed class PanelWindow : Form
         Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
-        if (_page is { Visible: true }) _page.Focus();
     }
 
     public void SetFullScreen(bool on)

@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Media;
 using System.Net;
 using System.Reflection;
 using System.Text;
@@ -16,41 +15,6 @@ public sealed class Deney(ITestOutputHelper output)
 {
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private void Say(string text) => output.WriteLine($"{_clock.Elapsed.TotalSeconds,7:0.000} {text}");
-
-    private void Step(string what, Action act, int seconds = 40)
-    {
-        var at = _clock.Elapsed;
-        var thread = new Thread(() => act()) { IsBackground = true };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        var ended = thread.Join(TimeSpan.FromSeconds(seconds));
-        Say($"{what}: {(ended ? $"{(_clock.Elapsed - at).TotalMilliseconds:0} ms" : $"HANGS after {seconds} s")}");
-    }
-
-    [Fact]
-    public void Sound()
-    {
-        var player = new SoundPlayer(new MemoryStream(Ringtone.Wave(3, 0.25)));
-        foreach (var wait in new[] { 200, 0, 200, 2000 })
-        {
-            Step("PlayLooping", player.PlayLooping);
-            Thread.Sleep(wait);
-            Step($"Stop after {wait} ms", player.Stop);
-        }
-        Step("all on one thread", () =>
-        {
-            for (var i = 0; i < 3; i++)
-            {
-                var at = _clock.Elapsed;
-                player.PlayLooping();
-                var started = _clock.Elapsed;
-                Thread.Sleep(200);
-                var stopping = _clock.Elapsed;
-                player.Stop();
-                Say($"  start {(started - at).TotalMilliseconds:0} ms, stop {(_clock.Elapsed - stopping).TotalMilliseconds:0} ms");
-            }
-        });
-    }
 
     [Fact]
     public Task Visibility() => Ui.Run(async () =>
@@ -77,12 +41,11 @@ public sealed class Deney(ITestOutputHelper output)
             }
         });
 
-        using var window = new Form { ClientSize = new Size(900, 700) };
+        using var window = new PanelWindow(SystemIcons.Application);
         using var web = new WebView2 { Dock = DockStyle.Fill };
-        web.Visible = false;
-        window.Controls.Add(web);
         _ = window.Handle;
-        _ = web.Handle;
+        window.SetPage(web);
+        window.ShowMessage("Bekleyin", "");
         await web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, folder));
         var core = web.CoreWebView2;
         var controller = (CoreWebView2Controller)typeof(WebView2).GetField("_coreWebView2Controller", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(web)!;
@@ -105,27 +68,26 @@ public sealed class Deney(ITestOutputHelper output)
         await Look("before any page");
         await Go("http://localhost:58123/");
         await Look("first page, never shown");
-        web.Visible = true;
-        await Look("control on, window hidden");
-        controller.IsVisible = false;
-        await Look("IsVisible=false once more");
-        controller.IsVisible = true;
-        controller.IsVisible = false;
-        await Look("IsVisible true, false");
-        await Go("http://localhost:58123/2");
-        await Look("next page, same server");
-        await Go("http://127.0.0.1:58123/3");
-        await Look("next page, other server");
-        core.Reload();
-        await Look("reloaded");
-        window.Show();
+        window.ShowPage();
+        await Look("ShowPage, window hidden");
+        window.BringUp();
         await Look("window shown");
         window.Hide();
         await Look("window hidden");
-        await Go("http://localhost:58123/4");
-        await Look("next page after that");
-        window.Show();
+        await Go("http://localhost:58123/2");
+        window.ShowPage();
+        await Look("next page, window hidden");
+        window.BringUp();
+        await Look("window shown again");
         window.WindowState = FormWindowState.Minimized;
         await Look("window minimised");
+        window.WindowState = FormWindowState.Normal;
+        await Look("window restored");
+        window.ShowMessage("Koptu", "", ("Dene", () => { }));
+        await Look("message in place of the page");
+        window.ShowPage();
+        await Look("page back");
+        window.Hide();
+        await Look("window hidden");
     });
 }
