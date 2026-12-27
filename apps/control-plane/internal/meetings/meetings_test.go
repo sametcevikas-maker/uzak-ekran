@@ -156,6 +156,11 @@ type api struct {
 	rooms  *meetings.Service
 	router *gin.Engine
 	url    string
+
+	db       *store.Meetings
+	plans    *store.Calendar
+	server   string // the media server's address
+	recorded string // the folder of recordings
 }
 
 func newAPI(t *testing.T) *api {
@@ -174,20 +179,41 @@ func newAPI(t *testing.T) *api {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	a := &api{t: t, users: users, media: &media{t: t, rooms: map[string][]string{}}, router: gin.New()}
-	server := httptest.NewServer(a.media)
-	t.Cleanup(server.Close)
-	a.tokens = auth.NewManager(config.AuthConfig{JWTSecret: strings.Repeat("s", 40), TokenExpiry: time.Hour, RefreshExpiry: time.Hour}, log)
-	a.tokens.SetUserExists(func(id string) bool { _, ok := users.Get(id); return ok })
-	a.rooms, err = meetings.New(db, users, meetings.Options{LiveKitURL: server.URL, Key: key, Secret: secret, SecureURL: "https://panel.test", Log: log})
+	plans, err := store.OpenCalendar(filepath.Join(t.TempDir(), "calendar.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { plans.Close() })
+	a := &api{
+		t: t, users: users, media: &media{t: t, rooms: map[string][]string{}},
+		db: db, plans: plans, recorded: filepath.Join(t.TempDir(), "meeting-recordings"),
+	}
+	server := httptest.NewServer(a.media)
+	t.Cleanup(server.Close)
+	a.server = server.URL
+	a.tokens = auth.NewManager(config.AuthConfig{JWTSecret: strings.Repeat("s", 40), TokenExpiry: time.Hour, RefreshExpiry: time.Hour}, log)
+	a.tokens.SetUserExists(func(id string) bool { _, ok := users.Get(id); return ok })
+	return a.restart()
+}
+
+// restart returns the control plane as it is after a restart.
+func (a *api) restart() *api {
+	a.t.Helper()
+	next := *a
+	a = &next
+	var err error
+	a.rooms, err = meetings.New(a.db, a.users, meetings.Options{
+		LiveKitURL: a.server, Key: key, Secret: secret, SecureURL: "https://panel.test", RecordingsDir: a.recorded, Calendar: a.plans, Log: zap.NewNop().Sugar(),
+	})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	a.router = gin.New()
 	g := a.router.Group("/api/v1", a.tokens.GinMiddleware(), auth.RequireKind(auth.KindUser, auth.KindMeeting))
-	a.rooms.RegisterRoutes(g)
+	a.rooms.RegisterRoutes(g, a.router.Group("/api/v1"))
 	a.router.GET(meetings.ProxyPath+"/*path", a.rooms.ProxyHandler())
 	panel := httptest.NewServer(a.router)
-	t.Cleanup(panel.Close)
+	a.t.Cleanup(panel.Close)
 	a.url = panel.URL
 	return a
 }
@@ -493,7 +519,7 @@ func TestWithoutAMediaServer(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	var off *meetings.Service
-	off.RegisterRoutes(router.Group("/api/v1"))
+	off.RegisterRoutes(router.Group("/api/v1"), router)
 	off.AccountRemoved("u_x")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/meetings", nil))

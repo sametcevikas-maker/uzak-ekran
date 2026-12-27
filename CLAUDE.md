@@ -26,7 +26,7 @@ apps/
 │   ├── tests/              # Encode, FileTransfer, Input, Mesh, Synergy (xUnit)
 │   └── taslak/             # Kenara alınmış taslak kod (derlenmez)
 ├── agent-macos/            # Swift iskeleti
-├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007); internal/recordings: kayıtları ajandan okuyup oynatıcıya verir; internal/meetings: toplantılar (ADR-010): izin, yazışma, LiveKit sinyalinin aktarılması; internal/chat: sohbet, dosya, arama (ADR-011), kendi WebSocket'i `/api/v1/chat/live`
+├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007); internal/recordings: kayıtları ajandan okuyup oynatıcıya verir; internal/meetings: toplantılar (ADR-010): izin, yazışma, LiveKit sinyalinin aktarılması; internal/recorder: toplantı kaydı (ADR-013), odaya gizli girer, VP8'i olduğu gibi, sesi karıştırıp WebM'e yazar; internal/calendar: tekrar kuralları ve iCalendar (ADR-014); internal/links: süreli imzalı dosya adresi; internal/chat: sohbet, dosya, arama (ADR-011), kendi WebSocket'i `/api/v1/chat/live`
 ├── derp/                   # Go DERP relay + STUN (paketler: key, stun, derpproto, derpclient, derpserver)
 ├── meshd/                  # Go mesh VPN servisi: wireguard-go + magicbind (NAT delme, DERP yedeği); meshctl, /metrics; phones/: WireGuard uygulamasıyla bağlanan telefonlar (ADR-012); packaging/ (systemd); ADR-004
 └── panel/                  # Web Dashboard (Next.js 14, React 18)
@@ -170,6 +170,6 @@ apps/meshd/scripts/paketle.sh <sürüm>      # Linux/macOS tar.gz (meshd, meshct
 - Cross-platform genişletme planında: macOS (ScreenCaptureKit), Linux (PipeWire/DRM), Web (WebRTC)
 - Panel'de **WebRTCProvider** browser-native WebRTC kullanıyor
 - Özel mod Windows Uzak Masaüstü'dür: guacd'nin kimlik doğrulaması yok, portunu yayınlama; 1.6.0'a yükseltme (ADR-007)
-- Toplantı görüntüsünü LiveKit dağıtır (compose profili `toplanti`): 7880 portunu yayınlama; toplantı ve sohbet veritabanları ayrı dosyada (`meetings.db`, `chat.db` + `chat-files/`): önceki sürüme dönülebilsin. "Yalnız toplantı" hesabı `KindMeeting` token'ı alır; yeni yollara `RequireKind(KindUser)` koy, onu yalnız toplantı yollarına ekle
+- Toplantı görüntüsünü LiveKit dağıtır (compose profili `toplanti`): 7880 portunu yayınlama; toplantı, takvim ve sohbet veritabanları ayrı dosyada (`meetings.db`, `calendar.db`, `chat.db` + `chat-files/`), kayıtlar `meeting-recordings/` klasöründe: önceki sürüme dönülebilsin. "Yalnız toplantı" hesabı `KindMeeting` token'ı alır; yeni yollara `RequireKind(KindUser)` koy, onu yalnız toplantı yollarına ekle
 - Panelde control plane'e doğrudan bağlanan kod adresi `lib/controlPlane.ts`'ten alır (https sayfasında kendi adresi)
 - Sinyal sunucusu control plane içinde (panel Socket.IO, ajan `/api/v1/ws`); TURN için coturn ayrı kurulur

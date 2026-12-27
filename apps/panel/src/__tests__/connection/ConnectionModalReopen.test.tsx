@@ -14,7 +14,7 @@ const connected = (pc: unknown, screenAvailable?: boolean) => {
     peerConnections: new Map([[COMPUTER, pc]]),
     dataChannels: new Map(),
     connections: new Map([[COMPUTER, { computerId: COMPUTER, status: 'connected', screenAvailable }]]),
-    disconnect: jest.fn(),
+    closeWindow: jest.fn(),
   };
   (useWebRTC as jest.Mock).mockReturnValue(context);
   return context;
@@ -74,7 +74,7 @@ it('says that the computer is locked instead of showing the stand-in picture', (
   act(() => void jest.advanceTimersByTime(5000));
   expect(screen.getByRole('status')).toHaveTextContent('ekranı kilitli');
   fireEvent.click(screen.getByRole('button', { name: 'Özel bağlan' }));
-  expect(context.disconnect).toHaveBeenCalledWith(COMPUTER);
+  expect(context.closeWindow).toHaveBeenCalledWith(COMPUTER);
   expect(useAppStore.getState()).toMatchObject({ selectedComputerId: null, privateComputerId: COMPUTER });
   jest.useRealTimers();
 });

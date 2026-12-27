@@ -10,6 +10,22 @@ const API_BASE = '/api/control-plane';
 /** The query parameter that opens a meeting: <panel>/?toplanti=abc-defg-hij */
 export const MEETING_PARAM = 'toplanti';
 
+/** When a planned meeting is held. */
+export interface Plan {
+  /** The first time. */
+  firstAt: string;
+  minutes: number;
+  /** Where the time of day stays the same all year: Europe/Istanbul. */
+  zone: string;
+  repeat: '' | 'daily' | 'weekly' | 'monthly';
+  /** 2: every other day, week or month. */
+  every: number;
+  /** Of a weekly one: 1 is Monday, 7 is Sunday. */
+  days: number[];
+  /** The last day there may be one, as 2027-01-31; '' for no end. */
+  until: string;
+}
+
 export interface Meeting {
   id: string;
   title: string;
@@ -17,12 +33,17 @@ export interface Meeting {
   /** This account runs the meeting: its creator, or an admin. */
   isHost: boolean;
   createdAt: string;
-  /** null for one started right away */
+  /** The time it is on, or next; the last one when all are over. null for one started right away. */
   startsAt: string | null;
+  plan: Plan | null;
   /** null until the host ends it */
   endedAt: string | null;
   /** How many devices are in it now. */
   people: number;
+  /** It is being recorded now. */
+  recording: boolean;
+  /** How many recordings of it this account can watch; known in the list only. */
+  recordings: number;
   /** Set for a call: the conversation it is in. */
   chatId: string | null;
 }
@@ -53,7 +74,7 @@ export interface ChatMessage {
   sentAt: string;
 }
 
-/** How this browser last joined a meeting. */
+/** How this browser last joined a meeting, and looks at them. */
 export interface MeetingPrefs {
   name?: string;
   microphone: boolean;
@@ -61,6 +82,8 @@ export interface MeetingPrefs {
   microphoneId?: string;
   cameraId?: string;
   speakerId?: string;
+  /** The page of meetings shows a calendar, not a list. */
+  calendar?: boolean;
 }
 
 export class MeetingError extends Error {
@@ -83,9 +106,14 @@ const MESSAGES: Record<string, string> = {
   bad_request: 'Sunucu bu bilgiyi kabul etmedi.',
   not_in_meeting: 'Bu kişi artık toplantıda değil.',
   media_down: 'Toplantı sunucusu yanıt vermiyor. Biraz sonra yeniden deneyin.',
+  no_recordings: 'Bu sunucuda toplantı kaydı kapalı.',
+  recording_not_found: 'Kayıt bulunamadı; silinmiş olabilir.',
+  recording: 'Bu kayıt sürüyor; önce kaydı durdurun.',
+  disk_full: 'Sunucuda kayıt için yer yok: en az 2 GB boş yer gerekiyor.',
 };
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Asks the control plane's /meetings API. */
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const token = await getValidAccessToken();
   if (!token) throw new MeetingError('Oturum kapalı.', 'signed_out', 401);
   let res: Response;
@@ -109,7 +137,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return answer as T;
 }
 
-interface MeetingRow {
+export interface MeetingRow {
   id: string;
   title: string;
   host_name: string;
@@ -118,18 +146,24 @@ interface MeetingRow {
   starts_at: string | null;
   ended_at: string | null;
   people: number;
+  recording?: boolean;
+  recordings?: number;
+  plan?: { first_at: string; minutes: number; zone: string; repeat: Plan['repeat']; every: number; days: number[]; until: string };
   chat_id?: string;
 }
 
-const toMeeting = (m: MeetingRow): Meeting => ({
+export const toMeeting = (m: MeetingRow): Meeting => ({
   id: m.id,
   title: m.title,
   hostName: m.host_name,
   isHost: m.is_host,
   createdAt: m.created_at,
   startsAt: m.starts_at,
+  plan: m.plan ? { firstAt: m.plan.first_at, minutes: m.plan.minutes, zone: m.plan.zone, repeat: m.plan.repeat, every: m.plan.every, days: m.plan.days, until: m.plan.until } : null,
   endedAt: m.ended_at,
   people: m.people,
+  recording: !!m.recording,
+  recordings: m.recordings ?? 0,
   chatId: m.chat_id ?? null,
 });
 
@@ -162,19 +196,18 @@ export async function fetchMeetings(): Promise<MeetingList> {
   };
 }
 
-/** What somebody with the link sees before joining. `name` is what the account is called. */
-export async function fetchMeeting(id: string): Promise<{ meeting: Meeting; name: string; secureUrl: string }> {
-  const body = await request<{ meeting: MeetingRow; name: string; secure_url: string }>('GET', at(id));
-  return { meeting: toMeeting(body.meeting), name: body.name, secureUrl: body.secure_url };
+/**
+ * What somebody with the link sees before joining. `name` is what the account is
+ * called; `invited` are the others who see the meeting, which only its host learns.
+ */
+export async function fetchMeeting(id: string): Promise<{ meeting: Meeting; name: string; secureUrl: string; invited: string[] }> {
+  const body = await request<{ meeting: MeetingRow; name: string; secure_url: string; invited?: string[] | null }>('GET', at(id));
+  return { meeting: toMeeting(body.meeting), name: body.name, secureUrl: body.secure_url, invited: body.invited ?? [] };
 }
 
-export async function createMeeting(title: string, startsAt: Date | null, invited: string[]): Promise<Meeting> {
-  const body = await request<{ meeting: MeetingRow }>('POST', '', {
-    title,
-    invited,
-    ...(startsAt ? { starts_at: startsAt.toISOString() } : {}),
-  });
-  return toMeeting(body.meeting);
+/** Opens one for right now; for later, see lib/calendar.ts. */
+export async function startMeeting(title: string): Promise<Meeting> {
+  return toMeeting((await request<{ meeting: MeetingRow }>('POST', '', { title })).meeting);
 }
 
 export async function fetchPeople(): Promise<Person[]> {
@@ -278,11 +311,12 @@ export function nextHalfHour(now: Date): Date {
 }
 
 /** What to paste into a mail or a message. */
-export const invitation = (m: Meeting, secureUrl: string) =>
-  [m.title, m.startsAt && formatMeetingTime(m.startsAt), meetingLink(m.id, secureUrl)].filter(Boolean).join('\n');
+export const invitation = (m: Meeting, secureUrl: string, repeats = '') =>
+  [m.title, m.startsAt && [formatMeetingTime(m.startsAt), repeats].filter(Boolean).join(' · '), meetingLink(m.id, secureUrl)].filter(Boolean).join('\n');
 
-/** A planned meeting stays among the coming ones this long after its time. */
+/** A planned meeting stays among the coming ones at least this long after its time. */
 const LATE_MS = 60 * 60_000;
+const stillComing = (m: Meeting, now: number) => !!m.startsAt && Date.parse(m.startsAt) + Math.max(LATE_MS, (m.plan?.minutes ?? 0) * 60_000) > now;
 
 /** The lists the meetings page shows, each in the order people look for things in it. */
 export function groupMeetings(meetings: Meeting[], now: number): { live: Meeting[]; coming: Meeting[]; past: Meeting[] } {
@@ -291,7 +325,7 @@ export function groupMeetings(meetings: Meeting[], now: number): { live: Meeting
   const past: Meeting[] = [];
   for (const m of meetings) {
     if (m.people > 0 && !m.endedAt) live.push(m);
-    else if (!m.endedAt && m.startsAt && Date.parse(m.startsAt) > now - LATE_MS) coming.push(m);
+    else if (!m.endedAt && stillComing(m, now)) coming.push(m);
     else past.push(m);
   }
   coming.sort((a, b) => Date.parse(a.startsAt!) - Date.parse(b.startsAt!));

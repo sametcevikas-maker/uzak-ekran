@@ -197,6 +197,12 @@ export function Lobby({ id, busy, error, onJoin, onClose }: { id: string; busy: 
                   )}
                 </>
               )}
+              {meeting?.recording && (
+                <p role="status" className="flex items-center gap-2 text-sm">
+                  <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+                  Bu toplantı şu an kaydediliyor.
+                </p>
+              )}
               {error && (
                 <p role="alert" className="flex items-start gap-2 text-sm text-red-400">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />

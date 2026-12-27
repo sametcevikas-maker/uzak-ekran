@@ -29,8 +29,11 @@ const meeting = (id: string, more: Partial<Meeting> = {}): Meeting => ({
   isHost: false,
   createdAt: at(-120),
   startsAt: null,
+  plan: null,
   endedAt: null,
   people: 0,
+  recording: false,
+  recordings: 0,
   chatId: null,
   ...more,
 });
@@ -66,7 +69,7 @@ test('a meeting is announced when somebody enters it, and shortly before its tim
   const { started, soon } = meetingsToAnnounce(before, now, NOW, new Set());
   expect(ids(started)).toEqual(['a', 'new']);
   expect(ids(soon)).toEqual(['c']);
-  expect(meetingsToAnnounce(now, now, NOW, new Set(['c'])).soon).toEqual([]);
+  expect(meetingsToAnnounce(now, now, NOW, new Set([`c ${at(4)}`])).soon).toEqual([]);
 });
 
 test('the invitation names the meeting, its time and the address where cameras work', () => {

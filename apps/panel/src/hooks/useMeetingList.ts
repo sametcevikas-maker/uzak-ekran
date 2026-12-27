@@ -8,12 +8,15 @@ const POLL_MS = 10_000;
 /** A planned meeting is announced this long before its time. */
 const REMIND_MS = 5 * 60_000;
 
+/** One that repeats is announced each time. */
+const timeOf = (m: Meeting) => `${m.id} ${m.startsAt}`;
+
 /** Meetings to announce now: ones that somebody entered since `before`, and planned ones about to start. */
 export function meetingsToAnnounce(before: Meeting[], now: Meeting[], time: number, reminded: Set<string>) {
   const known = new Map(before.map((m) => [m.id, m]));
   const started = now.filter((m) => m.people > 0 && !m.endedAt && !known.get(m.id)?.people);
   const soon = now.filter((m) => {
-    if (!m.startsAt || m.endedAt || m.people > 0 || reminded.has(m.id)) return false;
+    if (!m.startsAt || m.endedAt || m.people > 0 || reminded.has(timeOf(m))) return false;
     const left = Date.parse(m.startsAt) - time;
     return left > 0 && left <= REMIND_MS;
   });
@@ -45,7 +48,7 @@ export async function loadMeetings(): Promise<void> {
     };
     started.forEach((m) => announce(m, 'Toplantı başladı', `${m.title} (${m.hostName})`));
     soon.forEach((m) => {
-      reminded.add(m.id);
+      reminded.add(timeOf(m));
       announce(m, 'Toplantı birazdan başlıyor', `${m.title}, ${formatMeetingTime(m.startsAt!)}`);
     });
   } catch (err) {

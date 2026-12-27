@@ -668,6 +668,34 @@ describe('WebRTCProvider screen state', () => {
   });
 });
 
+describe('WebRTCProvider with a computer that a meeting shows', () => {
+  const session = async () => {
+    renderProvider();
+    const { pc } = await connect();
+    act(() => pc.setConnectionState('connected'));
+    act(() => ctx.setInMeeting(COMPUTER, true));
+    return pc;
+  };
+  afterEach(() => useAppStore.setState({ selectedComputerId: null }));
+
+  it('goes on when its window closes, and ends with the meeting', async () => {
+    const pc = await session();
+    act(() => ctx.closeWindow(COMPUTER));
+    expect(pc.close).not.toHaveBeenCalled();
+    act(() => ctx.setInMeeting(COMPUTER, false));
+    expect(pc.close).toHaveBeenCalled();
+  });
+
+  it('goes on after the meeting while its window is open', async () => {
+    const pc = await session();
+    useAppStore.setState({ selectedComputerId: COMPUTER });
+    act(() => ctx.setInMeeting(COMPUTER, false));
+    expect(pc.close).not.toHaveBeenCalled();
+    act(() => ctx.closeWindow(COMPUTER));
+    expect(pc.close).toHaveBeenCalled();
+  });
+});
+
 describe('WebRTCProvider recording', () => {
   const START = [0x34, 1];
   const STOP = [0x34, 0];

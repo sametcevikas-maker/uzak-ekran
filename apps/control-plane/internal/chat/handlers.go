@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/links"
 )
 
 var statuses = []struct {
@@ -263,7 +264,7 @@ func (s *Service) linkFile(c *gin.Context, u *auth.User) error {
 	if err != nil {
 		return err
 	}
-	c.JSON(http.StatusOK, gin.H{"link": s.link(f.ID)})
+	c.JSON(http.StatusOK, gin.H{"link": s.links.Link(f.ID, s.now())})
 	return nil
 }
 
@@ -295,19 +296,7 @@ func (s *Service) openFile(c *gin.Context) {
 	if f.Type != "" {
 		h.Set("Content-Type", f.Type)
 	}
-	http.ServeContent(slow{c.Writer, http.NewResponseController(c.Writer)}, c.Request, "", time.Time{}, in)
-}
-
-// slow gives a download as long as it needs while it moves.
-type slow struct {
-	http.ResponseWriter
-	conn *http.ResponseController
-}
-
-func (w slow) Write(p []byte) (int, error) {
-	// A paused player stops reading. When this runs out it asks again from where it was.
-	_ = w.conn.SetWriteDeadline(time.Now().Add(5 * time.Minute))
-	return w.ResponseWriter.Write(p)
+	http.ServeContent(links.Slow(c.Writer), c.Request, "", time.Time{}, in)
 }
 
 func (s *Service) editMessage(c *gin.Context, u *auth.User) error {

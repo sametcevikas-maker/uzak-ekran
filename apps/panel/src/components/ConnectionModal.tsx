@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useWebRTC } from './WebRTCProvider';
 import { useAppStore } from '@/store';
-import { agentKey, agentMouseButton, keyMessage, pointerToVideo, type AgentKey } from '@/lib/remoteInput';
+import type { InputPort } from '@/lib/remoteInput';
 import {
   inboundAudioCounters,
   inboundVideoCounters,
@@ -15,8 +15,9 @@ import {
   type ReceiveSummary,
 } from '@/lib/receiveStats';
 import { playWithoutBuffering } from '@/lib/lowLatency';
-import { FAST_MOVE_LABEL, MouseMoveSender, type MoveChannels } from '@/lib/mouseMoves';
+import { FAST_MOVE_LABEL, MouseMoveSender } from '@/lib/mouseMoves';
 import { TOUCH_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
+import { useRemoteInput } from '@/hooks/useRemoteInput';
 import { useTouchControl, type TouchMode } from '@/hooks/useTouchControl';
 import { useVisibleArea } from '@/hooks/useVisibleArea';
 import { selectDisplayMessage } from '@/lib/displays';
@@ -43,7 +44,7 @@ export function ConnectionModal() {
     setTouchHintSeen,
     setPrivateComputerId,
   } = useAppStore();
-  const { peerConnections, dataChannels, connections, disconnect, setRecording } = useWebRTC();
+  const { peerConnections, dataChannels, connections, closeWindow, setRecording } = useWebRTC();
   const [audioEnabled, setAudioEnabled] = useState(true);
   // The browser may refuse to start sound before the user clicks or types on the page.
   const [audioBlocked, setAudioBlocked] = useState(false);
@@ -200,7 +201,7 @@ export function ConnectionModal() {
 
   const handleClose = () => {
     if (selectedComputerId) {
-      disconnect(selectedComputerId);
+      closeWindow(selectedComputerId);
     }
     setSelectedComputerId(null);
   };
@@ -232,113 +233,37 @@ export function ConnectionModal() {
     });
   };
 
-  const sendToInputChannel = (data: ArrayBuffer): boolean => {
-    if (!selectedComputerId) return false;
-    const inputChannel = dataChannels.get(selectedComputerId)?.get('input');
-    if (inputChannel?.readyState !== 'open') return false;
-    inputChannel.send(data);
-    return true;
-  };
-
-  // Keys and buttons pressed on the remote computer, so that they can be released when
-  // the browser stops seeing them: otherwise a Windows key that opens the local Start
-  // menu, or Alt+Tab, leaves the key held down over there and every later key press
-  // becomes a shortcut.
-  const heldKeysRef = useRef(new Map<string, AgentKey>());
-  const heldButtonsRef = useRef(new Set<number>());
-
-  const releaseHeldInput = () => {
-    heldKeysRef.current.forEach((key) => sendToInputChannel(keyMessage(false, key)));
-    heldKeysRef.current.clear();
-    heldButtonsRef.current.forEach((button) => sendToInputChannel(new Uint8Array([0x03, button]).buffer));
-    heldButtonsRef.current.clear();
-  };
-  const releaseHeldInputRef = useRef(releaseHeldInput);
-  releaseHeldInputRef.current = releaseHeldInput;
-  const sendToInputChannelRef = useRef(sendToInputChannel);
-  sendToInputChannelRef.current = sendToInputChannel;
-
-  useEffect(() => {
-    // A button released outside the video (dragging out of it) still has to come up there.
-    const onWindowMouseUp = (e: MouseEvent) => {
-      if (e.target === videoRef.current) return;
-      const button = agentMouseButton(e.button);
-      if (button === null || !heldButtonsRef.current.has(button)) return;
-      heldButtonsRef.current.delete(button);
-      sendToInputChannelRef.current(new Uint8Array([0x03, button]).buffer);
+  const port = useMemo((): InputPort | null => {
+    if (!selectedComputerId) return null;
+    const input = () => dataChannels.get(selectedComputerId)?.get('input');
+    // One move per frame, the latest position; see lib/mouseMoves.
+    const moves = new MouseMoveSender(() => ({ reliable: input(), fast: dataChannels.get(selectedComputerId)?.get(FAST_MOVE_LABEL) }));
+    return {
+      send: (data) => {
+        const channel = input();
+        if (channel?.readyState !== 'open') return false;
+        channel.send(data);
+        return true;
+      },
+      move: (x, y) => moves.move(x, y),
+      moveNow: (x, y) => moves.sendNow(x, y),
     };
-    const onWindowBlur = () => releaseHeldInputRef.current();
-    window.addEventListener('mouseup', onWindowMouseUp);
-    window.addEventListener('blur', onWindowBlur);
-    return () => {
-      window.removeEventListener('mouseup', onWindowMouseUp);
-      window.removeEventListener('blur', onWindowBlur);
-      releaseHeldInputRef.current();
-    };
-  }, [selectedComputerId]);
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    // Keys go to the remote computer, not to the browser (Tab, Backspace, Space, F5...).
-    e.preventDefault();
-    if (audioBlocked && audioEnabled) playAudio();
-    const key = agentKey(e);
-    if (sendToInputChannel(keyMessage(true, key))) {
-      heldKeysRef.current.set(e.code || `vk${key.virtualKey}`, key);
-    }
-  };
-
-  const handleKeyUp = (e: React.KeyboardEvent) => {
-    e.preventDefault();
-    const id = e.code || `vk${e.keyCode}`;
-    // Release what was pressed, even if the layout changed in between.
-    const key = heldKeysRef.current.get(id) ?? agentKey(e);
-    heldKeysRef.current.delete(id);
-    sendToInputChannel(keyMessage(false, key));
-  };
+  }, [dataChannels, selectedComputerId]);
+  const input = useRemoteInput({
+    videoRef,
+    port,
+    // A click or a key lets the browser start sound it refused to autoplay.
+    onUse: () => {
+      if (audioBlocked && audioEnabled) playAudio();
+    },
+  });
 
   const handleDisplay = (id: string) => {
     // A button held down here would come up on the other screen.
-    releaseHeldInput();
-    sendToInputChannel(selectDisplayMessage(id));
+    input.release();
+    port?.send(selectDisplayMessage(id));
     // The keyboard goes on to the remote computer. A phone's keyboard has its own field.
     if (!touchDevice) videoRef.current?.focus();
-  };
-
-  // One move per frame, the latest position; see lib/mouseMoves.
-  const moveSenderRef = useRef<MouseMoveSender | null>(null);
-  const moveChannelsRef = useRef<MoveChannels>({});
-  moveChannelsRef.current = selectedComputerId
-    ? { reliable: dataChannels.get(selectedComputerId)?.get('input'), fast: dataChannels.get(selectedComputerId)?.get(FAST_MOVE_LABEL) }
-    : {};
-  if (!moveSenderRef.current) moveSenderRef.current = new MouseMoveSender(() => moveChannelsRef.current);
-
-  const pointerOnPicture = (e: React.MouseEvent<HTMLVideoElement>) => {
-    const video = videoRef.current;
-    if (!selectedComputerId || !video) return null;
-    // The video is letterboxed (object-fit: contain): map onto the picture, not the element.
-    return pointerToVideo(e.clientX, e.clientY, video.getBoundingClientRect(), video.videoWidth, video.videoHeight);
-  };
-
-  const pressButton = (button: number) => {
-    // MouseDown = 0x02; agent buttons: 0=left, 1=right, 2=middle
-    if (sendToInputChannel(new Uint8Array([0x02, button]).buffer)) {
-      heldButtonsRef.current.add(button);
-    }
-  };
-
-  const releaseButton = (button: number) => {
-    heldButtonsRef.current.delete(button);
-    sendToInputChannel(new Uint8Array([0x03, button]).buffer); // MouseUp = 0x03
-  };
-
-  /** Agent expects pixels (about 100 per wheel notch). */
-  const sendWheel = (deltaX: number, deltaY: number) => {
-    const data = new ArrayBuffer(9);
-    const view = new DataView(data);
-    view.setUint8(0, 4); // MouseWheel = 0x04
-    view.setInt32(1, Math.round(deltaX), true);
-    view.setInt32(5, Math.round(deltaY), true);
-    sendToInputChannel(data);
   };
 
   // A laptop with a touchscreen has no bar to pick a mode on: a tap clicks where it lands.
@@ -349,12 +274,7 @@ export function ConnectionModal() {
     cursorRef,
     mode,
     session: selectedComputerId ? pc ?? selectedComputerId : null,
-    output: {
-      move: (x, y) => moveSenderRef.current?.move(x, y),
-      moveNow: (x, y) => moveSenderRef.current?.sendNow(x, y),
-      button: (down, button) => (down ? pressButton(button) : releaseButton(button)),
-      wheel: (deltaY) => sendWheel(0, deltaY),
-    },
+    output: input.output,
     onTouchEnd: () => {
       // As with a click: the browser lets sound start now.
       if (audioBlocked && audioEnabled) playAudio();
@@ -373,47 +293,6 @@ export function ConnectionModal() {
     // The page, not this element: a meeting's small window and the notices are outside it.
     const request = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
     request?.catch((error: unknown) => console.warn('Full screen refused', error));
-  };
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLVideoElement>) => {
-    const point = pointerOnPicture(e);
-    if (point) moveSenderRef.current?.move(point.x, point.y);
-  };
-
-  /** The position right now, on the reliable channel, ahead of a press or release. */
-  const movePointerNow = (e: React.MouseEvent<HTMLVideoElement>) => {
-    const point = pointerOnPicture(e);
-    if (point) moveSenderRef.current?.sendNow(point.x, point.y);
-  };
-
-  const handleMouseDown = (e: React.MouseEvent<HTMLVideoElement>) => {
-    // Keyboard events only reach the video while it has focus.
-    videoRef.current?.focus();
-    // A click lets the browser start sound it refused to autoplay.
-    if (audioBlocked && audioEnabled) playAudio();
-    const button = agentMouseButton(e.button);
-    if (button === null) return;
-    // Press where the pointer is, even if no move was sent since it entered the picture.
-    movePointerNow(e);
-    pressButton(button);
-  };
-
-  const handleMouseUp = (e: React.MouseEvent<HTMLVideoElement>) => {
-    const button = agentMouseButton(e.button);
-    if (button === null) return;
-    // Release where the pointer is: a drag ends at the last position, not an older one.
-    movePointerNow(e);
-    releaseButton(button);
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLVideoElement>) => {
-    // Firefox may report lines or pages instead of pixels.
-    const scale = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1;
-    sendWheel(e.deltaX * scale, e.deltaY * scale);
-  };
-
-  const handleContextMenu = (e: React.MouseEvent) => {
-    e.preventDefault();
   };
 
   if (!selectedComputerId || !computer) return null;
@@ -550,14 +429,7 @@ export function ConnectionModal() {
           playsInline
           // Its sound plays in the <audio> below. Phones refuse to autoplay a video that is not muted.
           muted
-          onMouseMove={handleMouseMove}
-          onMouseDown={handleMouseDown}
-          onMouseUp={handleMouseUp}
-          onContextMenu={handleContextMenu}
-          onWheel={handleWheel}
-          onKeyDown={handleKeyDown}
-          onKeyUp={handleKeyUp}
-          onBlur={releaseHeldInput}
+          {...input.handlers}
           tabIndex={0}
           style={{ cursor: 'crosshair' }}
         />
@@ -648,7 +520,7 @@ export function ConnectionModal() {
           ref={keyboardRef}
           onOpenChange={setKeyboardOpen}
           visible={visibleArea?.keyboard ?? false}
-          send={(messages) => messages.forEach((m) => sendToInputChannel(m))}
+          send={(messages) => messages.forEach((m) => port?.send(m))}
         />
       )}
     </div>

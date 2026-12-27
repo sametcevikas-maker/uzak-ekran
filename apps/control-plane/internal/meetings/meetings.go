@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"regexp"
 	"slices"
@@ -20,6 +21,8 @@ import (
 	"go.uber.org/zap"
 
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/calendar"
+	"uzek.local/control-plane/internal/links"
 )
 
 const (
@@ -44,6 +47,14 @@ var (
 	errBadRequest = errors.New("bad request")
 	errNobody     = errors.New("nobody by that name is in the meeting")
 	errMedia      = errors.New("the meeting server does not answer")
+
+	errNoRecordings = errors.New("recordings are not set up on this server")
+	errNoRecording  = errors.New("no such recording")
+	errRecording    = errors.New("this is still being recorded")
+	errDiskFull     = errors.New("the server has no room for a recording")
+
+	// ErrNoFeed is an address of a calendar that nobody has (calendar.go).
+	ErrNoFeed = errors.New("no such calendar")
 )
 
 // Meeting is a meeting, whether planned, under way or over.
@@ -53,7 +64,7 @@ type Meeting struct {
 	HostID    string
 	HostName  string
 	CreatedAt time.Time
-	StartsAt  time.Time // zero for one started right away
+	StartsAt  time.Time // zero for one started right away; the first time of one that repeats
 	EndedAt   time.Time // zero until the host ends it
 }
 
@@ -75,10 +86,14 @@ type Store interface {
 	// MeetingsOf lists what a user hosts, is invited to or was in, latest first.
 	MeetingsOf(user string, limit int) ([]Meeting, error)
 	SetEnded(id string, at time.Time) error
+	// ChangeMeeting sets title, start and end, and who sees the meeting.
+	ChangeMeeting(m Meeting, people []string) error
 	DeleteMeeting(id string) error
 	SetJoined(id, user string, at time.Time) error
 	HasJoined(id, user string) (bool, error)
 	AddMessage(id string, msg Message) (int64, error)
+	// People returns who is invited or was in the meeting.
+	People(id string) ([]string, error)
 	// Messages returns the last ones, oldest first.
 	Messages(id string, limit int) ([]Message, error)
 }
@@ -99,7 +114,10 @@ type Options struct {
 	// SecureURL is the panel's https address, for people who opened it over
 	// http, where browsers give no camera and no microphone. May be empty.
 	SecureURL string
-	Log       *zap.SugaredLogger
+	// RecordingsDir is where recordings are kept; "" turns them off.
+	RecordingsDir string
+	Calendar      Calendar
+	Log           *zap.SugaredLogger
 }
 
 // Service is the panel's meetings. A nil *Service is one that is not set up.
@@ -109,12 +127,17 @@ type Service struct {
 	media *livekit
 	opts  Options
 	now   func() time.Time
+	// archive is the recordings (recordings.go); nil when they are off.
+	archive *archive
 	// callOf tells the calls of the chat (internal/chat) from meetings; see SetCalls.
 	callOf func(meeting, user string) (chat string, isCall, allowed bool)
 
+	links *links.Signer // to a meeting for another calendar
+
 	mu      sync.Mutex
-	removed map[string]map[string]bool // meeting -> users the host removed
-	rooms   map[string]int             // meeting -> people in it, as of roomsAt
+	plans   map[string]calendar.Plan        // by meeting (calendar.go)
+	removed map[string]map[string]time.Time // meeting -> users the host removed, until when; zero until it ends
+	rooms   map[string]int                  // meeting -> people in it, as of roomsAt
 	roomsAt time.Time
 }
 
@@ -124,11 +147,23 @@ func New(store Store, users Users, opts Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{
+	s := &Service{
 		store: store, users: users, media: media, opts: opts, now: time.Now,
 		callOf:  func(string, string) (string, bool, bool) { return "", false, false },
-		removed: map[string]map[string]bool{},
-	}, nil
+		removed: map[string]map[string]time.Time{},
+	}
+	if s.links, err = links.New(); err != nil {
+		return nil, err
+	}
+	if err := s.openCalendar(); err != nil {
+		return nil, err
+	}
+	if opts.RecordingsDir != "" {
+		if err := s.openArchive(opts.RecordingsDir); err != nil {
+			return nil, fmt.Errorf("recordings of meetings: %w", err)
+		}
+	}
+	return s, nil
 }
 
 // SetCalls gives the way to tell calls from meetings: a call is not listed, and
@@ -197,31 +232,34 @@ func clean(s string, limit int) (string, bool) {
 	return s, utf8.ValidString(s) && utf8.RuneCountInString(s) <= limit
 }
 
-func (s *Service) create(u *auth.User, title string, startsAt time.Time, invited []string) (Meeting, error) {
+func (s *Service) create(u *auth.User, req planRequest) (Meeting, error) {
 	if u.Role == auth.RoleMeeting {
 		return Meeting{}, errGuest
 	}
-	title, ok := clean(title, maxTitle)
-	if !ok || len(invited) > maxInvited {
+	title, ok := clean(req.Title, maxTitle)
+	if !ok || !s.invitable(req.Invited) {
 		return Meeting{}, errBadRequest
 	}
 	if title == "" {
 		title = u.DisplayName() + " ile toplantı"
 	}
-	for _, id := range invited {
-		if _, ok := s.users.Get(id); !ok {
-			return Meeting{}, errBadRequest
+	planned := !req.StartsAt.IsZero()
+	var plan calendar.Plan
+	var err error
+	if planned {
+		if plan, err = req.plan(); err != nil {
+			return Meeting{}, err
 		}
 	}
 	id, err := newID()
 	if err != nil {
 		return Meeting{}, err
 	}
-	m := Meeting{ID: id, Title: title, HostID: u.ID, HostName: u.DisplayName(), CreatedAt: s.now(), StartsAt: startsAt}
-	if err := s.store.CreateMeeting(m, invited); err != nil {
-		return Meeting{}, err
+	m := Meeting{ID: id, Title: title, HostID: u.ID, HostName: u.DisplayName(), CreatedAt: s.now(), StartsAt: plan.Start}
+	if err := s.store.CreateMeeting(m, req.Invited); err != nil || !planned {
+		return m, err
 	}
-	return m, nil
+	return m, s.setPlan(m.ID, plan)
 }
 
 // find returns the meeting with an id from a request.
@@ -254,10 +292,16 @@ func (s *Service) mayEnter(m Meeting, user string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.removed[m.ID][user] {
+	if s.isOut(m.ID, user) {
 		return errRemoved
 	}
 	return nil
+}
+
+// isOut tells whether the host has put a user out; s.mu is held.
+func (s *Service) isOut(meeting, user string) bool {
+	until, out := s.removed[meeting][user]
+	return out && (until.IsZero() || s.now().Before(until))
 }
 
 var deviceID = regexp.MustCompile(`^[a-z0-9]{8,32}$`)
@@ -318,6 +362,7 @@ func (s *Service) join(ctx context.Context, id string, u *auth.User, name, devic
 	if err != nil {
 		return "", "", err
 	}
+	s.watchable(m.ID, u.ID, true)
 	return token, who, s.store.SetJoined(m.ID, u.ID, s.now())
 }
 
@@ -388,17 +433,27 @@ func (s *Service) joined(id string, u *auth.User) (Meeting, error) {
 	return m, err
 }
 
-// remove puts a person out, with all their devices, until the meeting ends.
+// remove puts a person out, with all their devices, until the meeting ends, or
+// until the next time of one that repeats.
 func (s *Service) remove(ctx context.Context, m Meeting, user string) error {
 	if u, ok := s.users.Get(user); user == m.HostID || ok && hosts(m, u) {
 		return errNotHost
 	}
+	var until time.Time
+	if p, ok := s.plan(m); ok && p.Repeat != "" {
+		// Not one that starts any minute: people are here for that one.
+		p.Ended = s.now().Add(doorOpens)
+		if next, more := p.At(s.now()); more {
+			until = next.Add(-doorOpens)
+		}
+	}
 	s.mu.Lock()
 	if s.removed[m.ID] == nil {
-		s.removed[m.ID] = map[string]bool{}
+		s.removed[m.ID] = map[string]time.Time{}
 	}
-	s.removed[m.ID][user] = true
+	s.removed[m.ID][user] = until
 	s.mu.Unlock()
+	s.watchable(m.ID, user, false)
 	return s.putOut(ctx, m.ID, user)
 }
 
@@ -421,9 +476,17 @@ func (s *Service) putOut(ctx context.Context, room, user string) error {
 	return err
 }
 
-// end closes the meeting for everybody. Its chat stays readable.
+// end closes the meeting for everybody. Its chat stays readable. One that
+// repeats is over for this time only.
 func (s *Service) end(ctx context.Context, m Meeting) error {
-	if err := s.store.SetEnded(m.ID, s.now()); err != nil {
+	var err error
+	if p, ok := s.plan(m); ok && s.goesOn(m) {
+		p.Ended = s.now()
+		err = s.setPlan(m.ID, p)
+	} else {
+		err = s.store.SetEnded(m.ID, s.now())
+	}
+	if err != nil {
 		return err
 	}
 	return s.closeRoom(ctx, m.ID)
@@ -445,6 +508,9 @@ func (s *Service) AccountRemoved(user string) {
 	if s == nil {
 		return
 	}
+	if err := s.opts.Calendar.SetFeed(user, ""); err != nil {
+		s.opts.Log.Warnw("Could not delete a deleted account's calendar address", "user", user, "error", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	rooms, err := s.media.rooms(ctx)
@@ -460,20 +526,27 @@ func (s *Service) AccountRemoved(user string) {
 
 // view is a meeting as the panel shows it.
 type view struct {
-	ID       string     `json:"id"`
-	Title    string     `json:"title"`
-	HostName string     `json:"host_name"`
-	IsHost   bool       `json:"is_host"`
-	Created  time.Time  `json:"created_at"`
-	Starts   *time.Time `json:"starts_at"`
-	Ended    *time.Time `json:"ended_at"`
+	ID       string    `json:"id"`
+	Title    string    `json:"title"`
+	HostName string    `json:"host_name"`
+	IsHost   bool      `json:"is_host"`
+	Created  time.Time `json:"created_at"`
+	// Starts is the time that is on or next, or the last one when all are over.
+	Starts *time.Time `json:"starts_at"`
+	Ended  *time.Time `json:"ended_at"`
 	// People is how many devices are in it now; 0 when nobody is.
 	People int `json:"people"`
+	// Recording is true while it is being recorded.
+	Recording bool `json:"recording"`
+	// Recordings is how many this person can watch. Only in the list.
+	Recordings int `json:"recordings,omitempty"`
+	// Plan is missing for a meeting that was started at once.
+	Plan *planView `json:"plan,omitempty"`
 	// ChatID is the conversation this is a call of; "" for a meeting.
 	ChatID string `json:"chat_id,omitempty"`
 }
 
-func viewOf(m Meeting, u *auth.User, rooms map[string]int) view {
+func (s *Service) viewOf(m Meeting, u *auth.User, rooms map[string]int) view {
 	at := func(t time.Time) *time.Time {
 		if t.IsZero() {
 			return nil
@@ -481,10 +554,24 @@ func viewOf(m Meeting, u *auth.User, rooms map[string]int) view {
 		t = t.UTC()
 		return &t
 	}
-	return view{
+	v := view{
 		ID: m.ID, Title: m.Title, HostName: m.HostName, IsHost: hosts(m, u),
-		Created: m.CreatedAt.UTC(), Starts: at(m.StartsAt), Ended: at(m.EndedAt), People: rooms[m.ID],
+		Created: m.CreatedAt.UTC(), Ended: at(m.EndedAt), People: rooms[m.ID],
+		Recording: s.recording(m.ID),
 	}
+	if p, ok := s.plan(m); ok {
+		start, _ := p.At(s.now())
+		v.Starts, v.Plan = at(start), viewPlan(p)
+	}
+	return v
+}
+
+// when is what the list is sorted by.
+func (v view) when() time.Time {
+	if v.Starts != nil && v.Starts.After(v.Created) {
+		return *v.Starts
+	}
+	return v.Created
 }
 
 // person is somebody who can be invited.

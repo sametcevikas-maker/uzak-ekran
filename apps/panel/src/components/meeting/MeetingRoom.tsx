@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectionState, Track, type Participant, type Room } from 'livekit-client';
 import {
   Check,
+  Circle,
   Hand,
   Link2,
   Loader2,
@@ -12,11 +13,13 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  Monitor,
   MonitorUp,
   MonitorX,
   PhoneOff,
   Settings,
   Smile,
+  Square,
   Users,
   Video,
   VideoOff,
@@ -26,23 +29,28 @@ import {
 import { Conversation } from '@/components/chat/Conversation';
 import { ChatAvatar } from '@/components/chat/parts';
 import { ChatPanel, Head, PeoplePanel } from '@/components/meeting/SidePanels';
+import { computerOf, SharedComputer } from '@/components/meeting/SharedComputer';
 import { DeviceChoice, isMirrored, Picture, Sound, type DeviceKind } from '@/components/meeting/media';
 import { aboutOf, handOf, nameOf, pictureOf, Tile, type Source } from '@/components/meeting/Tile';
 import { COMPACT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { REACTIONS, useMeetingChat, useReactions, useRoomChanges, useScreenOn } from '@/hooks/useMeetingRoom';
+import { useMeetingRecording } from '@/hooks/useMeetingRecording';
+import { useComputerControl, useComputerShare, type ComputerShare } from '@/hooks/useSharedComputer';
 import { chatName, endCall, type Chat } from '@/lib/chat';
+import { isPhone } from '@/lib/computers';
 import { copyText } from '@/lib/enrollment';
 import { deviceProblem, devicesAllowed, endMeeting, gridColumns, meetingLink, raiseHand, screenShareAllowed, visiblePeople } from '@/lib/meetings';
 import { ring } from '@/lib/ringtone';
-import { useAppStore } from '@/store';
+import { mayUseComputers, useAppStore } from '@/store';
 import { chatOf, useChatStore } from '@/store/chat';
+import type { Computer } from '@/types';
 
 /** Tiles on the screen at once; the others are heard, and listed. */
 const MAX_TILES = 16;
 const MAX_TILES_COMPACT = 6;
 
 type Panel = 'chat' | 'people' | null;
-type Menu = 'reactions' | 'devices' | 'leave' | null;
+type Menu = 'share' | 'reactions' | 'devices' | 'leave' | null;
 
 /**
  * A meeting this person is in. `small`: a window in the corner, next to the
@@ -94,7 +102,16 @@ export function MeetingRoom({
   const isHost = aboutOf(me).host;
   const handUp = !!handOf(me);
 
-  const shares = others.filter((p) => pictureOf(p, Track.Source.ScreenShare));
+  // One of this person's computers, and whether they see it here too.
+  const share = useComputerShare(room);
+  const [preview, setPreview] = useState(true);
+  // A phone's keyboard leaves room for little more than the computer's picture.
+  const [typing, setTyping] = useState(false);
+  const computers = useAppStore((s) => s.computers);
+  const online = useAppStore(mayUseComputers) ? computers.filter((c) => c.online && !isPhone(c)) : [];
+  const sharingScreen = me.isScreenShareEnabled && !share.computer;
+
+  const shares = [...others, ...(share.live && preview ? [me] : [])].filter((p) => pictureOf(p, Track.Source.ScreenShare));
   const newest = shares[shares.length - 1]?.identity;
   // A screen that somebody starts to share is what everybody should look at.
   useEffect(() => {
@@ -108,6 +125,10 @@ export function MeetingRoom({
       ? { participant: shares[shares.length - 1], source: Track.Source.ScreenShare as Source }
       : null;
 
+  const mainComputer = main?.source === Track.Source.ScreenShare && computerOf(main.participant) !== null ? main.participant : null;
+  const theirs = mainComputer && !mainComputer.isLocal ? mainComputer : shares.filter((p) => !p.isLocal && computerOf(p) !== null).pop();
+  const theirControl = useComputerControl(room, theirs?.identity ?? '');
+
   // What was there on arrival is not news, nor what came while the chat was open.
   const lastId = chat.messages[chat.messages.length - 1]?.id ?? 0;
   const chatOpen = panel === 'chat' && !small;
@@ -117,6 +138,9 @@ export function MeetingRoom({
   const seen = chat.arrival === null ? Infinity : Math.max(read, chat.arrival);
   const news = talk ? talk.unread : chat.messages.filter((m) => m.id > seen && m.userId !== user?.id).length;
   const unread = chatOpen ? 0 : news;
+
+  const mayRecord = isHost || !!chatId; // a call is of all who are in it
+  const recording = useMeetingRecording(room, id, mayRecord);
 
   const failed = (title: string, error: unknown, message = error instanceof Error ? error.message : 'Bilinmeyen hata.') =>
     addNotification({ type: 'warning', title, message });
@@ -133,13 +157,20 @@ export function MeetingRoom({
     remember({ camera: on });
     await me.setCameraEnabled(on).catch((e: unknown) => failed('Kamera', e, deviceProblem(e, 'Kamera')));
   };
-  const toggleShare = async () => {
+  const stopSharing = () => (share.computer ? share.stop() : void shareScreen(false));
+  const shareComputer = (computer: Computer) => {
+    setMenu(null);
+    setPreview(true);
+    void share.start(computer);
+  };
+  const shareScreen = async (on: boolean) => {
+    setMenu(null);
     // Sharing the computer's sound would send the others' voices back to them,
     // unless the browser can leave this page's own sound out.
     const ownSoundLeftOut = 'restrictOwnAudio' in navigator.mediaDevices.getSupportedConstraints();
     const sound = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
     try {
-      await me.setScreenShareEnabled(!me.isScreenShareEnabled, {
+      await me.setScreenShareEnabled(on, {
         audio: ownSoundLeftOut ? { ...sound, ...{ restrictOwnAudio: true } } : sound,
         systemAudio: ownSoundLeftOut ? 'include' : 'exclude',
         selfBrowserSurface: 'include', // a remote computer open in this panel is worth showing
@@ -186,14 +217,20 @@ export function MeetingRoom({
     return (
       <div className="cursor-move p-1.5">
         {sounds}
-        <div className="aspect-video">
+        <div className="relative aspect-video">
+          {recording.on && (
+            <span className="absolute left-2 top-2 z-10 rounded bg-black/70 px-1.5 py-0.5 text-xs text-white">
+              <RecordingMark />
+            </span>
+          )}
           {calling ? <Calling chat={talk} ringing={ringing} me={me} userId={user?.id} small /> : <Tile participant={shown.participant} source={shown.source} emoji={reactions.shown[shown.participant.identity]} />}
         </div>
+        <ShareNews share={share} people={people} small />
         <div className="mt-1.5 flex items-center justify-center gap-2 compact:gap-1">
           {mayUseDevices && (
             <SmallButton label={me.isMicrophoneEnabled ? 'Mikrofonu kapat' : 'Mikrofonu aç'} icon={me.isMicrophoneEnabled ? Mic : MicOff} off={!me.isMicrophoneEnabled} onClick={() => void toggleMicrophone()} />
           )}
-          {me.isScreenShareEnabled && <SmallButton label="Ekran paylaşımını durdur" icon={MonitorX} off onClick={() => void toggleShare()} />}
+          {(sharingScreen || share.computer) && <SmallButton label="Paylaşımı durdur" icon={MonitorX} off onClick={stopSharing} />}
           <SmallButton label={chatId ? 'Aramayı büyüt' : 'Toplantıyı büyüt'} icon={Maximize2} badge={unread} onClick={() => onSmall(false)} />
           <SmallButton label="Ayrıl" icon={PhoneOff} off onClick={onLeave} />
         </div>
@@ -212,13 +249,38 @@ export function MeetingRoom({
   return (
     <div className="flex h-full flex-col">
       {sounds}
-      <header className="flex shrink-0 items-center gap-2 px-4 py-2 compact:px-2">
+      <header className={`flex shrink-0 items-center gap-2 px-4 py-2 compact:px-2 ${typing ? 'hidden' : ''}`}>
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-medium">{title}</h2>
           <p className="text-sm text-muted-foreground">
             <Clock since={room.localParticipant.joinedAt} /> · {people.length} kişi
+            {recording.on && (
+              <span className="text-foreground">
+                {' · '}
+                <RecordingMark />
+              </span>
+            )}
           </p>
         </div>
+        {mayRecord && !calling && (
+          <button
+            type="button"
+            onClick={() => void recording.toggle()}
+            disabled={recording.busy}
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-accent disabled:opacity-60"
+            title={recording.on ? 'Kaydı durdur' : `${chatId ? 'Aramayı' : 'Toplantıyı'} kaydet; içeridekiler bunu görür`}
+            aria-label={recording.on ? 'Kaydı durdur' : 'Kaydet'}
+          >
+            {recording.busy ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : recording.on ? (
+              <Square className="h-5 w-5 fill-red-500 text-red-500" />
+            ) : (
+              <Circle className="h-5 w-5 fill-red-500 text-red-500" />
+            )}
+            {!compact && (recording.on ? 'Kaydı durdur' : 'Kaydet')}
+          </button>
+        )}
         {!chatId && <CopyLink link={meetingLink(id, secureUrl)} compact={compact} />}
         <button
           type="button"
@@ -240,9 +302,9 @@ export function MeetingRoom({
       {!room.canPlaybackAudio && others.length > 0 && (
         <Banner>
           Tarayıcı sesi durdurdu.
-          <button type="button" onClick={() => void room.startAudio()} className="inline-flex items-center gap-1 rounded-md bg-black/20 px-2 py-1 font-medium hover:bg-black/30">
+          <BannerButton onClick={() => void room.startAudio()}>
             <Volume2 className="h-4 w-4" /> Sesi aç
-          </button>
+          </BannerButton>
         </Banner>
       )}
       {!mayUseDevices ? (
@@ -259,20 +321,32 @@ export function MeetingRoom({
         !me.isMicrophoneEnabled && (
           <Banner>
             Mikrofonunuz kapalı, sizi duymuyorlar.
-            <button type="button" onClick={() => void toggleMicrophone()} className="inline-flex items-center gap-1 rounded-md bg-black/20 px-2 py-1 font-medium hover:bg-black/30">
+            <BannerButton onClick={() => void toggleMicrophone()}>
               <Mic className="h-4 w-4" /> Mikrofonu aç
-            </button>
+            </BannerButton>
           </Banner>
         )
       )}
-      {me.isScreenShareEnabled && (
+      {recording.news && (
         <Banner>
-          Ekranınızı paylaşıyorsunuz.
-          <button type="button" onClick={() => void toggleShare()} className="rounded-md bg-black/20 px-2 py-1 font-medium hover:bg-black/30">
-            Durdur
-          </button>
+          Bu {chatId ? 'arama' : 'toplantı'} kaydediliyor. Söyledikleriniz, görüntünüz ve paylaştıklarınız kayda girer.
+          <BannerButton onClick={recording.dismiss}>Tamam</BannerButton>
         </Banner>
       )}
+      {sharingScreen && (
+        <Banner>
+          Ekranınızı paylaşıyorsunuz.
+          <BannerButton onClick={stopSharing}>Durdur</BannerButton>
+        </Banner>
+      )}
+      {share.computer && (
+        <Banner>
+          {share.live ? `${share.computer.name} bilgisayarını paylaşıyorsunuz.` : `${share.computer.name} bilgisayarına bağlanılıyor…`}
+          {share.live && !preview && <BannerButton onClick={() => setPreview(true)}>Burada göster</BannerButton>}
+          <BannerButton onClick={stopSharing}>Durdur</BannerButton>
+        </Banner>
+      )}
+      <ShareNews share={share} people={people} />
 
       <div className="relative flex min-h-0 flex-1 gap-2 px-2">
         {calling ? (
@@ -280,7 +354,23 @@ export function MeetingRoom({
         ) : (
           <Stage
             main={main}
-            people={people}
+            large={
+              mainComputer && (
+                <SharedComputer
+                  key={mainComputer.identity}
+                  participant={mainComputer}
+                  people={people}
+                  control={mainComputer.isLocal ? share.control : theirControl}
+                  share={mainComputer.isLocal ? share : undefined}
+                  typing={typing}
+                  onTyping={setTyping}
+                  onHide={mainComputer.isLocal ? () => setPreview(false) : undefined}
+                  pinned={!!pinHolds}
+                  onPin={!mainComputer.isLocal ? () => setPinned(pinHolds ? null : { identity: mainComputer.identity, source: Track.Source.ScreenShare }) : undefined}
+                />
+              )
+            }
+            people={typing ? [] : people}
             limit={compact ? MAX_TILES_COMPACT : MAX_TILES}
             compact={compact}
             reactions={reactions.shown}
@@ -305,8 +395,25 @@ export function MeetingRoom({
         )}
       </div>
 
-      <footer className="relative flex shrink-0 items-center justify-center gap-2 px-2 py-3 compact:gap-1.5 compact:py-2">
+      <footer className={`relative flex shrink-0 items-center justify-center gap-2 px-2 py-3 compact:gap-1.5 compact:py-2 ${typing ? 'hidden' : ''}`}>
         {menu && <div className="fixed inset-0 z-10" onClick={() => setMenu(null)} aria-hidden="true" />}
+        {menu === 'share' && (
+          <Popup>
+            <div className="flex max-h-[60vh] w-72 max-w-full flex-col gap-1 overflow-y-auto">
+              {screenShareAllowed() && (
+                <button type="button" onClick={() => void shareScreen(true)} className="flex items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-accent">
+                  <MonitorUp className="h-5 w-5 shrink-0" /> Bu cihazın ekranı, bir pencere ya da sekme
+                </button>
+              )}
+              <p className="px-3 pt-2 text-sm text-muted-foreground">Bilgisayarlarınızdan biri (izin verdiğiniz kişi kullanabilir)</p>
+              {online.map((computer) => (
+                <button key={computer.id} type="button" onClick={() => shareComputer(computer)} className="flex items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-accent">
+                  <Monitor className="h-5 w-5 shrink-0" /> <span className="truncate">{computer.name}</span>
+                </button>
+              ))}
+            </div>
+          </Popup>
+        )}
         {menu === 'reactions' && (
           <Popup>
             <div className="flex gap-1">
@@ -361,8 +468,12 @@ export function MeetingRoom({
             <BarButton label={me.isCameraEnabled ? 'Kamerayı kapat' : 'Kamerayı aç'} icon={me.isCameraEnabled ? Video : VideoOff} off={!me.isCameraEnabled} onClick={() => void toggleCamera()} />
           </>
         )}
-        {screenShareAllowed() && (
-          <BarButton label={me.isScreenShareEnabled ? 'Ekran paylaşımını durdur' : 'Ekran paylaş'} icon={me.isScreenShareEnabled ? MonitorX : MonitorUp} on={me.isScreenShareEnabled} onClick={() => void toggleShare()} />
+        {sharingScreen || share.computer ? (
+          <BarButton label="Paylaşımı durdur" icon={MonitorX} on onClick={stopSharing} />
+        ) : (
+          (screenShareAllowed() || online.length > 0) && (
+            <BarButton label="Ekran paylaş" icon={MonitorUp} on={menu === 'share'} onClick={online.length > 0 ? () => openMenu('share') : () => void shareScreen(true)} />
+          )
         )}
         <BarButton label={handUp ? 'Elini indir' : 'El kaldır'} icon={Hand} on={handUp} onClick={() => void toggleHand()} />
         <BarButton label="Tepki gönder" icon={Smile} on={menu === 'reactions'} onClick={() => openMenu('reactions')} />
@@ -374,6 +485,12 @@ export function MeetingRoom({
     </div>
   );
 }
+
+const RecordingMark = () => (
+  <span role="status" className="inline-flex items-center gap-1 whitespace-nowrap">
+    <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" aria-hidden="true" /> Kaydediliyor
+  </span>
+);
 
 /** While nobody else is there: who is called, and one's own camera. */
 function Calling({ chat, ringing, me, userId, small }: { chat: Chat; ringing: boolean; me: Participant; userId?: string; small?: boolean }) {
@@ -401,6 +518,7 @@ function Calling({ chat, ringing, me, userId, small }: { chat: Chat; ringing: bo
 /** The pictures: everybody the same size, or one large and the others beside it. */
 function Stage({
   main,
+  large,
   people,
   limit,
   compact,
@@ -410,6 +528,8 @@ function Stage({
   onMore,
 }: {
   main: { participant: Participant; source: Source } | null;
+  /** Shown for `main` in place of its plain tile. */
+  large: React.ReactNode;
   people: Participant[];
   limit: number;
   compact: boolean;
@@ -453,13 +573,15 @@ function Stage({
     return (
       <div ref={box} className={`relative flex min-w-0 flex-1 gap-2 ${sideways ? '' : 'flex-col'}`}>
         <div className="min-h-0 min-w-0 flex-1">
-          <Tile
-            participant={main.participant}
-            source={main.source}
-            emoji={reactions[main.participant.identity]}
-            pinned={!!pinned}
-            onPin={() => onPin(pinned ? null : { identity: main.participant.identity, source: main.source })}
-          />
+          {large || (
+            <Tile
+              participant={main.participant}
+              source={main.source}
+              emoji={reactions[main.participant.identity]}
+              pinned={!!pinned}
+              onPin={() => onPin(pinned ? null : { identity: main.participant.identity, source: main.source })}
+            />
+          )}
         </div>
         {shown.length > 0 && (
           <div className={`flex shrink-0 gap-2 overflow-auto scrollbar-hide ${sideways ? 'w-52 flex-col compact:w-36' : 'h-24'}`}>
@@ -534,6 +656,46 @@ const Popup = ({ children }: { children: React.ReactNode }) => (
 
 const Banner = ({ children }: { children: React.ReactNode }) => (
   <div role="status" className="mx-2 mb-2 flex shrink-0 items-center justify-center gap-3 rounded-lg bg-yellow-400 px-3 py-1.5 text-sm text-black">
+    {children}
+  </div>
+);
+
+const BannerButton = ({ onClick, children }: { onClick: () => void; children: React.ReactNode }) => (
+  <button type="button" onClick={onClick} className="inline-flex shrink-0 items-center gap-1 rounded-md bg-black/20 px-2 py-1 font-medium hover:bg-black/30">
+    {children}
+  </button>
+);
+
+/** To whoever shares a computer: who uses it now, and who would like to. */
+function ShareNews({ share, people, small }: { share: ComputerShare; people: Participant[]; small?: boolean }) {
+  const { controller } = share.control;
+  const user = people.find((p) => p.identity === controller);
+  const nameFor = (identity: string) => {
+    const person = people.find((p) => p.identity === identity);
+    return person ? nameOf(person) : 'Biri';
+  };
+  const Row = small ? SmallNews : Banner;
+  return (
+    <>
+      {user && !user.isLocal && (
+        <Row>
+          <span className="min-w-0">{nameOf(user)} bilgisayarınızı kullanıyor.</span>
+          <BannerButton onClick={() => share.give(null)}>Kontrolü geri al</BannerButton>
+        </Row>
+      )}
+      {share.requests.map((identity) => (
+        <Row key={identity}>
+          <span className="min-w-0">{nameFor(identity)}, {share.computer?.name} bilgisayarının fare ve klavyesini kullanmak istiyor.</span>
+          <BannerButton onClick={() => share.give(identity)}>İzin ver</BannerButton>
+          <BannerButton onClick={() => share.refuse(identity)}>Reddet</BannerButton>
+        </Row>
+      ))}
+    </>
+  );
+}
+
+const SmallNews = ({ children }: { children: React.ReactNode }) => (
+  <div role="status" className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg bg-yellow-400 p-2 text-xs text-black">
     {children}
   </div>
 );

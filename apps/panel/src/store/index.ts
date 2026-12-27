@@ -125,9 +125,12 @@ interface AppState {
 /** Signed in with an account that may use the computers, not only meetings. */
 export const mayUseComputers = (state: AppState) => state.auth.authenticated && state.auth.user?.role !== 'meeting';
 
-/** The page to show: an account for meetings only has just its meetings and its conversations. */
+/** The pages of an account for meetings only. */
+export const MEETING_VIEWS: AppState['activeView'][] = ['chat', 'meetings', 'recordings'];
+
+/** The page to show. */
 export const shownView = (state: AppState): AppState['activeView'] =>
-  mayUseComputers(state) || state.activeView === 'chat' ? state.activeView : 'meetings';
+  mayUseComputers(state) || MEETING_VIEWS.includes(state.activeView) ? state.activeView : 'meetings';
 
 const defaultSettings: Settings = {
   theme: 'dark',

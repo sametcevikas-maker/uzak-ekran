@@ -55,6 +55,12 @@ type grant struct {
 	RoomList   bool   `json:"roomList,omitempty"`
 	RoomCreate bool   `json:"roomCreate,omitempty"`
 	RoomAdmin  bool   `json:"roomAdmin,omitempty"`
+
+	// For the recorder, which only listens and which nobody sees. nil is "yes".
+	CanPublish     *bool `json:"canPublish,omitempty"`
+	CanPublishData *bool `json:"canPublishData,omitempty"`
+	Hidden         bool  `json:"hidden,omitempty"`
+	Recorder       bool  `json:"recorder,omitempty"`
 }
 
 type tokenClaims struct {
@@ -73,6 +79,14 @@ func (l *livekit) sign(c tokenClaims, identity string, ttl time.Duration, now ti
 		ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte(l.secret))
+}
+
+// recorderToken lets the recorder of a recording into a room.
+func (l *livekit) recorderToken(room, recording string, now time.Time) (string, error) {
+	no := false
+	return l.sign(tokenClaims{Video: grant{
+		Room: room, RoomJoin: true, CanPublish: &no, CanPublishData: &no, Hidden: true, Recorder: true,
+	}}, identity(recorderName, recording), joinTTL, now)
 }
 
 // check reads a token a browser brought. LiveKit renews tokens itself while
@@ -145,7 +159,7 @@ func (l *livekit) rooms(ctx context.Context) (map[string]int, error) {
 	return rooms, nil
 }
 
-// participants returns the identities in a room.
+// participants returns the identities of the people in a room.
 func (l *livekit) participants(ctx context.Context, room string) ([]string, error) {
 	var out struct {
 		Participants []struct {
@@ -157,7 +171,9 @@ func (l *livekit) participants(ctx context.Context, room string) ([]string, erro
 	}
 	who := make([]string, 0, len(out.Participants))
 	for _, p := range out.Participants {
-		who = append(who, p.Identity)
+		if userOf(p.Identity) != recorderName {
+			who = append(who, p.Identity)
+		}
 	}
 	return who, nil
 }

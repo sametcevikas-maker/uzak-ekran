@@ -1003,12 +1003,21 @@ func main() {
 			log.Fatalw("Cannot open the meetings database", "path", path, "error", err)
 		}
 		defer db.Close()
+		planPath := store.CalendarPath(cfg.Storage.Path)
+		plans, err := store.OpenCalendar(planPath)
+		if err != nil {
+			log.Fatalw("Cannot open the calendar database", "path", planPath, "error", err)
+		}
+		defer plans.Close()
 		meetingRooms, err = meetings.New(db, userStore, meetings.Options{
 			LiveKitURL: cfg.Meetings.LiveKitURL,
 			Key:        cfg.Meetings.Key,
 			Secret:     cfg.Meetings.Secret,
 			SecureURL:  cfg.Meetings.SecureURL,
-			Log:        log,
+
+			RecordingsDir: store.MeetingRecordingsDir(cfg.Storage.Path),
+			Calendar:      plans,
+			Log:           log,
 		})
 		if err != nil {
 			log.Fatalw("Invalid meetings configuration", "error", err)
@@ -1536,7 +1545,7 @@ func main() {
 	// guests who see nothing else.
 	inMeetings := router.Group("/api/v1")
 	inMeetings.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindUser, auth.KindMeeting))
-	meetingRooms.RegisterRoutes(inMeetings)
+	meetingRooms.RegisterRoutes(inMeetings, router.Group("/api/v1"))
 	chats.RegisterRoutes(inMeetings, router.Group("/api/v1"))
 	if meetingRooms != nil {
 		router.Any(meetings.ProxyPath+"/*path", meetingRooms.ProxyHandler())
@@ -1658,6 +1667,7 @@ func main() {
 			return ctx.Err()
 		case sig := <-sigCh:
 			log.Infof("Received signal %s, shutting down...", sig)
+			meetingRooms.Close() // saves what is being recorded
 			grpcServer.GracefulStop()
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()

@@ -45,6 +45,20 @@ tarayıcı ◄══ UDP 7882 / TCP 7881 ══► LiveKit                    (g
 
 Mesaj control plane'e gönderilir, saklanır, sonra LiveKit ile odaya yayılır. Odadaki herkes veri gönderebildiği için panel yalnız **göndereni olmayan** (sunucudan gelen) mesajı gösterir; başkasının adına yazılamaz. Sonradan giren öncekileri okur, toplantı bitince de okunur. Tepkiler (👍) saklanmaz, doğrudan gider.
 
+### Toplantıda bilgisayar paylaşma ve kontrol verme
+
+```
+uzak bilgisayar ◄══ oturum (ajan ↔ tarayıcı) ══► paylaşanın paneli ══ekran izi "computer:<ad>"══► LiveKit ══► herkes
+       ▲                                              │  yalnız izin verilen kişinin fare ve klavyesi
+       └──────────────────────────────────────────────┴◄── veri kanalı "computer-input" ◄── o kişi
+```
+
+- Bilgisayarla tek oturum paylaşanınkidir. Kontrol eden kişi bilgisayara bağlanmaz, adresini ve iznini görmez; "yalnız toplantı" hesabı da kontrol isteyebilir.
+- Aynı anda bir kişi kontrol eder. İzni paylaşan verir ve istediği an geri alır; kontrol geçince basılı kalan tuşlar bırakılır.
+- Komutu kimin gönderdiğini LiveKit söyler, mesajın içindekine bakılmaz. Paylaşan panel izinli kişi dışındakini atar.
+- Konum, görüntünün oranı olarak gider: LiveKit zayıf bağlantıya küçük görüntü yollayabilir.
+- Görüntü paylaşanın tarayıcısından geçer: paylaşan ayrılırsa ya da sekmeyi kapatırsa biter. Bilgisayarın görüntüsünü doğrudan LiveKit'e göndermek ajana ikinci bir bağlantı ve kodlama getirirdi.
+
 ### "Yalnız toplantı" hesabı
 
 O güne kadar her panel hesabı bütün bilgisayarlara bağlanabiliyordu. Toplantıya çağrılan kişiye bunu vermemek için `meeting` rolü eklendi: token'ının türü (`KindMeeting`) ayrıdır, `RequireKind(KindUser)` isteyen her yol ve Socket.IO onu geri çevirir. Yeni bir yol eklenirse varsayılan olarak kapalıdır.
@@ -63,10 +77,11 @@ Https sayfası, imaja derlenmiş `http://…:8080` adresine bağlanamaz. Panel h
 
 - Uçtan uca şifreleme yoktur: görüntü ve ses tarayıcı ile LiveKit arasında şifrelidir, sunucu açıp dağıtır.
 - Tek LiveKit sunucusu. Yayılan tek IP (`node_ip`) olduğundan katılanların hepsi o adrese ulaşabilmelidir.
-- Hesapsız misafir, toplantı kaydı, arka plan bulanıklaştırma ve takvim yoktur.
+- Hesapsız misafir ve arka plan bulanıklaştırma yoktur.
+- Kayıt [ADR-013](013-toplanti-kaydi.md)'te, tekrarlayan toplantılar ve takvim [ADR-014](014-takvim.md)'tedir.
 - iPhone ve iPad'de tarayıcıdan ekran paylaşılamaz (izlenir).
 - Bilgisayarın sesi, toplantının kendi sesini geri göndermemek için yalnız tarayıcı bunu ayırabiliyorsa paylaşılır (`restrictOwnAudio`); öbürlerinde sekme sesi paylaşılır.
 
 ## Doğrulama
 
-Gerçek LiveKit 1.14.1, control plane ve panelle konteynerde, üç Chromium (biri telefon boyutunda, biri "yalnız toplantı" hesabıyla) ile denendi: karşılıklı görüntü ve ses, ekran paylaşımı, yazışma, el kaldırma, susturma, çıkarma, sayfa yenileme, http'den izleme, https yönlendirmesi. Control plane ve LiveKit toplantı sırasında yeniden başlatıldı; katılanlar kendiliğinden geri döndü. Kamera ve mikrofon sahteydi: gerçek cihazda, iPhone'da ve ev ağı dışından denenmedi.
+Gerçek LiveKit 1.14.1, control plane ve panelle konteynerde, üç Chromium (biri telefon boyutunda, biri "yalnız toplantı" hesabıyla) ile denendi: karşılıklı görüntü ve ses, ekran paylaşımı, yazışma, el kaldırma, susturma, çıkarma, sayfa yenileme, http'den izleme, https yönlendirmesi. Control plane ve LiveKit toplantı sırasında yeniden başlatıldı; katılanlar kendiliğinden geri döndü. Kamera ve mikrofon sahteydi. Bilgisayar paylaşma gerçek `WebRtcClient` ile, sahte bir ekranla denendi; gerçek Windows bilgisayarla denenmedi.

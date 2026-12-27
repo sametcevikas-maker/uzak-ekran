@@ -51,6 +51,10 @@ interface WebRTCContextValue {
   connections: Map<string, ConnectionState>;
   connect: (computerId: string, signalingUrl: string, authToken: string) => Promise<void>;
   disconnect: (computerId: string) => void;
+  /** The computer's window closes: ends the session, unless a meeting still shows it. */
+  closeWindow: (computerId: string) => void;
+  /** A meeting begins or stops showing the computer. Ends the session when nothing else uses it. */
+  setInMeeting: (computerId: string, on: boolean) => void;
   /** Starts or stops recording the computer's picture, on that computer. */
   setRecording: (computerId: string, on: boolean) => void;
   sendInput: (computerId: string, data: ArrayBuffer) => void;
@@ -1086,6 +1090,19 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     await createPeerConnection(computerId, signalingUrl, authToken);
   };
 
+  // Computers that a meeting shows: their session goes on without a window.
+  const inMeetingRef = useRef(new Set<string>());
+
+  const closeWindow = (computerId: string) => {
+    if (!inMeetingRef.current.has(computerId)) disconnect(computerId);
+    else if (recordingsRef.current.has(computerId)) setRecording(computerId, false);
+  };
+
+  const setInMeeting = (computerId: string, on: boolean) => {
+    if (on) inMeetingRef.current.add(computerId);
+    else if (inMeetingRef.current.delete(computerId) && useAppStore.getState().selectedComputerId !== computerId) disconnect(computerId);
+  };
+
   const disconnect = (computerId: string) => {
     // Closing the window ends its recording; the agent would wait two minutes for a viewer.
     const recording = recordingsRef.current.get(computerId);
@@ -1196,6 +1213,8 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     connections,
     connect,
     disconnect,
+    closeWindow,
+    setInMeeting,
     setRecording,
     sendInput,
     sendFile,

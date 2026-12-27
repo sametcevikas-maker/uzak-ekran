@@ -50,6 +50,11 @@ type Meetings struct{ db *sql.DB }
 // is at path.
 func MeetingsPath(path string) string { return filepath.Join(filepath.Dir(path), "meetings.db") }
 
+// MeetingRecordingsDir is where the recordings of meetings are.
+func MeetingRecordingsDir(path string) string {
+	return filepath.Join(filepath.Dir(path), "meeting-recordings")
+}
+
 // OpenMeetings opens (creating it if needed) the meetings file at path.
 func OpenMeetings(path string) (*Meetings, error) {
 	db, err := open(path, meetingMigrations)
@@ -125,6 +130,23 @@ func (m *Meetings) MeetingsOf(user string, limit int) ([]meetings.Meeting, error
 	return out, rows.Err()
 }
 
+// ChangeMeeting implements meetings.Store.
+func (m *Meetings) ChangeMeeting(mt meetings.Meeting, people []string) error {
+	return inTx(m.db, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE meetings SET title = ?, starts_at = ?, ended_at = ? WHERE id = ?`,
+			mt.Title, unixMillis(mt.StartsAt), unixMillis(mt.EndedAt), mt.ID); err != nil {
+			return err
+		}
+		for _, user := range people {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO people (meeting_id, user_id) VALUES (?, ?)`, mt.ID, user); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`DELETE FROM people WHERE meeting_id = ? AND user_id NOT IN (SELECT value FROM json_each(?))`, mt.ID, mustJSON(people))
+		return err
+	})
+}
+
 // SetEnded implements meetings.Store.
 func (m *Meetings) SetEnded(id string, at time.Time) error {
 	_, err := m.db.Exec(`UPDATE meetings SET ended_at = ? WHERE id = ?`, unixMillis(at), id)
@@ -152,6 +174,24 @@ func (m *Meetings) HasJoined(id, user string) (bool, error) {
 		return false, nil
 	}
 	return joined > 0, err
+}
+
+// People implements meetings.Store.
+func (m *Meetings) People(id string) ([]string, error) {
+	rows, err := m.db.Query(`SELECT user_id FROM people WHERE meeting_id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var user string
+		if err := rows.Scan(&user); err != nil {
+			return nil, err
+		}
+		out = append(out, user)
+	}
+	return out, rows.Err()
 }
 
 // AddMessage implements meetings.Store.
