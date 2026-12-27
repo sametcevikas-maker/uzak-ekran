@@ -65,5 +65,5 @@ Exe ortak olduğu için ajan güncellenirken pencere kapanır ve sonunda aynı d
 
 - Pencere, simge, arama penceresi ve zil: gerçek WinForms kodu Wine'da, sahte sayfayla.
 - Gerçek WebView2: Windows CI'da, panel gibi konuşan küçük bir sayfayla (gizliyken arama, izinler, bildirim, yanıtın sayfaya ulaşması); kurulumun görevi, kısayolu ve paketten açılması kurulum testinde.
-- Panel tarafı: gerçek control plane ve LiveKit ile, gizli bir Chromium sayfasında @@SURE@@.
+- Panel tarafı: gerçek control plane ve LiveKit ile, gizli bir Chromium sayfasında. 21 dakika gizli kaldıktan sonra (oturum anahtarı arada yenilendi) mesaj ve arama ~50 ms'de ulaştı; yanıtlama, reddetme ve iki yönde ses çalıştı.
 - Gerçek bir bilgisayarda, gerçek arama ile denenmedi.
