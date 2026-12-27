@@ -98,6 +98,8 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
   };
 
   const update = agentUpdate(computer, latestAgent);
+  // Who may not update it is only told that it is being updated now.
+  const note = onUpdate || update.note?.tone === 'busy' ? update.note : undefined;
 
   return (
     <div
@@ -281,7 +283,7 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
       )}
 
       {/* Agent version and updating */}
-      {(update.version || update.note) && (
+      {(update.version || note) && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground mb-4">
           {update.version && <span>Ajan {update.version}</span>}
           {update.offer && onUpdate && (
@@ -298,11 +300,11 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
               Güncelle ({update.offer})
             </button>
           )}
-          {update.note && (
-            <p className={`w-full flex items-start gap-1 ${update.note.tone === 'error' ? 'text-red-600 dark:text-red-400' : ''}`} role="status">
-              {update.note.tone === 'busy' && <Loader2 className="w-3 h-3 mt-0.5 flex-shrink-0 animate-spin" />}
-              {update.note.tone === 'error' && <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />}
-              <span>{update.note.text}</span>
+          {note && (
+            <p className={`w-full flex items-start gap-1 ${note.tone === 'error' ? 'text-red-600 dark:text-red-400' : ''}`} role="status">
+              {note.tone === 'busy' && <Loader2 className="w-3 h-3 mt-0.5 flex-shrink-0 animate-spin" />}
+              {note.tone === 'error' && <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />}
+              <span>{note.text}</span>
             </p>
           )}
         </div>
