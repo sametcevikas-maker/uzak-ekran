@@ -122,7 +122,8 @@ function KeyRow({ k, company, busy, onRevoke }: { k: EnrollmentKey; company: str
  * computers (delete) and the deleted ones (let back in).
  */
 export function EnrollmentPanel() {
-  const computers = useAppStore((s) => s.computers);
+  const listed = useAppStore((s) => s.computers);
+  const computers = listed.filter((c) => !c.shared);
   const setComputers = useAppStore((s) => s.setComputers);
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [blocked, setBlocked] = useState<BlockedComputer[]>([]);

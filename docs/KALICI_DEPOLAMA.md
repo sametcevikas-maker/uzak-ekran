@@ -13,6 +13,7 @@ Ek servis gerekmez.
 | Panelden kaydedilen politika (ACL kuralları, `tag_owners`, subnet router, exit node) | `settings` tablosu, `policy` anahtarı |
 | Panelden eklenen giriş hesapları (parola özetiyle) | `settings` tablosu (`panel_users`); "yalnız toplantı" hesapları (`meeting_users`) ve bilgisayarları kısıtlı ya da başka firmadan olanlar (`company_users`) ayrı satırda: eski sürüm onları tanımaz, giremezler |
 | Firmalar; hangi bilgisayarın ve anahtarın hangi firmanın olduğu | `settings` tablosu, `companies` anahtarı |
+| Hesap ve bilgisayar ID'leri, bağlanma istekleri ve başka hesaplara verilen izinler | `settings` tablosu, `sharing` anahtarı (ADR-017); üyelik kodları saklanmaz |
 | Hangi bilgisayardaki pencerede hangi hesabın açık olduğu | `settings` tablosu, `signed_in` anahtarı; yalnız gösterilir |
 | Toplantılar, kimlerin çağrıldığı ve yazışmaları ([ADR-010](adr/010-toplanti.md)) | ayrı dosya: `uzek.db`'nin yanında `meetings.db` |
 | Toplantıların süresi, tekrarı, iptal edilen günleri; telefon takvimi adresleri ([ADR-014](adr/014-takvim.md)) | ayrı dosya: `calendar.db` |

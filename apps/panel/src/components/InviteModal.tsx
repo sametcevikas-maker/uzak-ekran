@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Check, Copy, KeyRound, Loader2, X } from 'lucide-react';
 import {
+  accountInstallCommand,
   copyText,
   createEnrollmentKey,
   ENROLLMENT_CHANGED,
@@ -61,6 +62,7 @@ export function InviteModal() {
   const [error, setError] = useState<string | null>(null);
   const { companies } = useCompanies();
   const own = useAppStore((s) => s.auth.user?.company) ?? MAIN_COMPANY;
+  const email = useAppStore((s) => s.auth.user?.email);
   const [chosenCompany, setCompany] = useState('');
   const company = companies.find((c) => c.id === (chosenCompany || own));
 
@@ -183,6 +185,15 @@ export function InviteModal() {
               {busy && <Loader2 className="w-4 h-4 animate-spin" />}
               Anahtar oluştur
             </button>
+            {email && (
+              <div className="space-y-2 border-t border-border pt-4">
+                <p className="text-sm text-muted-foreground">
+                  Bilgisayarın başındaysanız anahtar gerekmez: ajan paketinin klasöründe bu komutu çalıştırın, panel
+                  şifrenizi orada sorar ve bilgisayarı {companies.length > 1 ? 'kendi firmanıza' : 'hesabınıza'} ekler.
+                </p>
+                <CopyBox label="Hesabınızla kurulum" text={accountInstallCommand(CONTROL_PLANE_URL, email)} />
+              </div>
+            )}
           </form>
         ) : (
           <div className="space-y-5">

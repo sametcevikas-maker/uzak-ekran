@@ -4,7 +4,8 @@ import { isOperator, mayManage, useAppStore } from '@/store';
 import { useWebRTC } from './WebRTCProvider';
 import { ComputerCard } from './ComputerCard';
 import { MoveComputerDialog } from './MoveComputerDialog';
-import { MonitorOff, Plus, WifiOff, Search } from 'lucide-react';
+import { PLAIN, PRIMARY } from '@/components/chat/parts';
+import { MonitorOff, MonitorUp, Plus, WifiOff, Search } from 'lucide-react';
 import { useState } from 'react';
 import type { Computer } from '@/types';
 import { useConnectComputer, useOpenComputer } from '@/hooks/useOpenComputer';
@@ -14,6 +15,7 @@ import { refreshComputers } from '@/hooks/useComputerList';
 import { isPhone } from '@/lib/computers';
 import { requestAgentUpdate } from '@/lib/agentUpdate';
 import { deleteComputer } from '@/lib/enrollment';
+import { CONNECT_BY_ID } from '@/lib/sharing';
 
 export function ComputerGrid() {
   const { computers: registered, selectedComputerId, setSelectedComputerId, setPrivateComputerId, addNotification, setActiveView, setTransferTargetId } = useAppStore();
@@ -25,6 +27,7 @@ export function ComputerGrid() {
   const [showOffline, setShowOffline] = useState(true);
   const manager = useAppStore(mayManage);
   const operator = useAppStore(isOperator);
+  const sharing = useAppStore((s) => !!s.sharing?.available);
   const { companies, labelOf } = useCompanies();
   const mayMove = operator && companies.length > 1;
   const [company, setCompany] = useState('');
@@ -104,6 +107,13 @@ export function ComputerGrid() {
     }
   };
 
+  const byId = sharing && (
+    <button type="button" onClick={() => window.dispatchEvent(new Event(CONNECT_BY_ID))} className={PLAIN}>
+      <MonitorUp className="w-4 h-4" />
+      ID ile bağlan
+    </button>
+  );
+
   const handleAddComputer = () => {
     // This will open the invite modal
     const event = new CustomEvent('open-invite-modal');
@@ -118,7 +128,10 @@ export function ComputerGrid() {
             <MonitorOff className="w-8 h-8 text-muted-foreground" />
           </div>
           <h2 className="text-xl font-semibold mb-2">Size henüz bilgisayar verilmedi</h2>
-          <p className="text-muted-foreground">Yöneticiniz hesabınıza bilgisayar ekleyince burada görünür.</p>
+          <p className="mb-6 text-muted-foreground">
+            Yöneticiniz hesabınıza bilgisayar ekleyince burada görünür. {sharing && 'Başkasının bilgisayarına ID’siyle bağlanabilirsiniz.'}
+          </p>
+          {byId}
         </div>
       </div>
     );
@@ -133,15 +146,15 @@ export function ComputerGrid() {
           </div>
           <h2 className="text-xl font-semibold mb-2">Henüz bilgisayar eklenmemiş</h2>
           <p className="text-muted-foreground mb-6">
-            Yeni bir bilgisayar eklemek için aşağıdaki butona tıklayın.
+            {sharing ? 'Kendi bilgisayarınızı ekleyin ya da başkasının bilgisayarına ID’siyle bağlanın.' : 'Yeni bir bilgisayar eklemek için aşağıdaki butona tıklayın.'}
           </p>
-          <button
-            onClick={handleAddComputer}
-            className="px-6 py-2.5 bg-primary text-primary-foreground rounded-lg font-medium hover:bg-primary/90 transition-colors flex items-center gap-2 mx-auto"
-          >
-            <Plus className="w-4 h-4" />
-            Bilgisayar Ekle
-          </button>
+          <div className="flex flex-wrap justify-center gap-3">
+            <button onClick={handleAddComputer} className={PRIMARY}>
+              <Plus className="w-4 h-4" />
+              Bilgisayar Ekle
+            </button>
+            {byId}
+          </div>
         </div>
       </div>
     );
@@ -197,6 +210,8 @@ export function ComputerGrid() {
             Çevrimdışılarını göster
           </label>
 
+          {byId}
+
           {manager && (
             <button
               onClick={handleAddComputer}
@@ -228,10 +243,10 @@ export function ComputerGrid() {
               selected={selectedComputerId === computer.id}
               latestAgent={latestAgent}
               company={labelOf(computer.company)}
-              onUpdate={manager ? (version) => handleUpdate(computer, version) : undefined}
+              onUpdate={manager && !computer.shared ? (version) => handleUpdate(computer, version) : undefined}
               onFiles={() => handleFiles(computer)}
-              onMove={mayMove ? () => setMoving(computer) : undefined}
-              onRemove={manager ? () => handleRemove(computer) : undefined}
+              onMove={mayMove && !computer.shared ? () => setMoving(computer) : undefined}
+              onRemove={manager && !computer.shared ? () => handleRemove(computer) : undefined}
             />
           ))}
 

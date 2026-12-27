@@ -166,6 +166,17 @@ describe('AccountsSection', () => {
     expect(sent('PUT')[0].body).toEqual({ name: 'Veli Kaya', company: 'c_1', role: 'member', all_computers: false, computers: ['kuzey-pc'] });
   });
 
+  it('leaves who signed up in the company of their own', async () => {
+    companies.push({ id: 'c_1', name: 'Kuzey Ltd', accounts: 0, computers: 1 }, { id: 'c_2', name: 'Can Ak', accounts: 1, computers: 1, signed_up: true });
+    users.push({ id: 'u_veli', email: 'veli@test', role: 'member', company: 'main' }, { id: 'u_can', email: 'can@test', role: 'company_admin', company: 'c_2' });
+    render(<AccountsSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'can@test: düzenle' }));
+    expect(within(screen.getByRole('form', { name: 'can@test: düzenle' })).queryByLabelText('Firması')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'veli@test: düzenle' }));
+    const choices = within(within(screen.getByRole('form', { name: 'veli@test: düzenle' })).getByLabelText('Firması')).getAllByRole('option');
+    expect(choices.map((o) => o.textContent)).toEqual(['Ana firma', 'Kuzey Ltd']);
+  });
+
   it('lets an admin change only the name of their own account', async () => {
     users.push({ id: ME, email: 'ben@test', role: 'admin', company: 'main' });
     render(<AccountsSection />);

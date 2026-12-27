@@ -3,16 +3,20 @@
 import { useState } from 'react';
 import { AccessFields } from '@/components/AccessFields';
 import { INPUT, PLAIN, PRIMARY } from '@/components/chat/parts';
+import { useCompanies } from '@/hooks/useCompanies';
 import { givenName, type Access, type Account, type AccountChange } from '@/lib/accounts';
 import { isOperator, useAppStore } from '@/store';
 
 export const NO_ACCESS: Access = { role: 'member', allComputers: false, computers: [] };
 
-/** Which company an account is in. Only who runs the server has a choice, once there are several. */
+/**
+ * Which company an account is in. Only who runs the server has a choice, once there are several;
+ * those who signed up by themselves stay in their own.
+ */
 export function CompanyField({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const operator = useAppStore(isOperator);
-  const companies = useAppStore((s) => s.companies);
-  if (!operator || !companies || companies.length < 2) return null;
+  const { companies } = useCompanies();
+  if (!operator || companies.length < 2 || !companies.some((c) => c.id === value)) return null;
   return (
     <label className="block">
       <span className="block text-sm font-medium mb-1">Firması</span>
@@ -42,7 +46,9 @@ export function AccountEditor({ account, own, busy, onSave, onCancel }: AccountE
   const [company, setCompany] = useState(account.company);
   const given: Access = { role: account.role, allComputers: account.allComputers, computers: account.computers };
   const [access, setAccess] = useState(given);
-  const onlyCompany = useAppStore((s) => isOperator(s) && s.companies?.length === 1);
+  const { companies } = useCompanies();
+  const operator = useAppStore(isOperator);
+  const onlyCompany = operator && companies.length === 1 && companies[0].id === account.company;
 
   /** Another company has other computers, and who runs the server is only in the main one. */
   function move(id: string) {

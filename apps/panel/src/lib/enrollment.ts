@@ -176,6 +176,11 @@ export function installCommand(controlPlaneUrl: string, key: string): string {
   return `.\\kur.cmd -ControlPlaneUrl ${controlPlaneUrl} -KayitAnahtari ${key}`;
 }
 
+/** The same for somebody with an account: asks for its password on that computer instead of a key. */
+export function accountInstallCommand(controlPlaneUrl: string, email: string): string {
+  return `.\\kur.cmd -ControlPlaneUrl ${controlPlaneUrl} -Eposta ${email}`;
+}
+
 /** PowerShell command (administrator) that gives an installed agent a new key. */
 export function registerCommand(key: string): string {
   return `& "$env:ProgramFiles\\UzakEkran\\UzakEkran.Agent.exe" register --enrollment-key ${key} --save`;

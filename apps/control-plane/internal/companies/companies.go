@@ -32,8 +32,15 @@ const (
 	// control plane from before companies must still open the database.
 	settingsKey = "companies"
 
-	maxCompanies  = 200
-	maxNameLength = 60
+	maxCompanies = 5000
+	// maxNameLength leaves room for a registered name ("... Sanayi ve Ticaret
+	// Limited Şirketi").
+	maxNameLength = 120
+
+	// KindPersonal is the "company" of one person who signed up for themselves,
+	// KindCompany that of anybody else.
+	KindPersonal = "personal"
+	KindCompany  = "company"
 )
 
 var (
@@ -44,6 +51,7 @@ var (
 	ErrTooMany   = errors.New("too many companies")
 	ErrMain      = errors.New("the main company cannot be deleted")
 	ErrInUse     = errors.New("the company still has accounts or computers")
+	ErrBadKind   = errors.New("the kind is personal or company")
 )
 
 // Settings is where the companies are kept (internal/store).
@@ -58,6 +66,11 @@ type Company struct {
 	Name      string     `json:"name"`
 	CreatedBy string     `json:"created_by,omitempty"`
 	CreatedAt *time.Time `json:"created_at,omitempty"`
+	// Kind is KindPersonal or KindCompany; empty means the latter.
+	Kind string `json:"kind,omitempty"`
+	// SignedUp: somebody made it by signing up (ADR-017), not who runs the
+	// server. Its computers are nobody else's, not even the server admin's.
+	SignedUp bool `json:"signed_up,omitempty"`
 }
 
 // state is what is saved. It is replaced as a whole, never changed in place.
@@ -149,6 +162,12 @@ func (s *Store) save(st state) error {
 	return nil
 }
 
+// SignedUp reports whether a company was made by somebody signing up.
+func (s *Store) SignedUp(id string) bool {
+	c, _ := s.Get(id)
+	return c.SignedUp
+}
+
 // CanStore reports whether companies can be added.
 func (s *Store) CanStore() bool {
 	s.mu.RLock()
@@ -188,15 +207,31 @@ func (st *state) get(id string) (Company, bool) {
 	return st.Companies[i], true
 }
 
-// checkName returns the name as it is saved. except is the company that may
-// already have it.
-func (st *state) checkName(name, except string) (string, error) {
+// cleanName returns the name as it is saved.
+func cleanName(name string) (string, error) {
 	name = strings.Join(strings.Fields(name), " ")
 	if name == "" || utf8.RuneCountInString(name) > maxNameLength {
 		return "", ErrBadName
 	}
+	return name, nil
+}
+
+// CheckName reports whether a company could have this name.
+func CheckName(name string) error {
+	_, err := cleanName(name)
+	return err
+}
+
+// checkName is cleanName for a name that has to be the only one. except is the company that may
+// already have it.
+func (st *state) checkName(name, except string) (string, error) {
+	name, err := cleanName(name)
+	if err != nil {
+		return "", err
+	}
 	for _, c := range st.Companies {
-		if c.ID != except && strings.EqualFold(c.Name, name) {
+		// Names of those who signed up may repeat, and take none away.
+		if c.ID != except && !c.SignedUp && strings.EqualFold(c.Name, name) {
 			return "", ErrNameTaken
 		}
 	}
@@ -205,17 +240,36 @@ func (st *state) checkName(name, except string) (string, error) {
 
 // Add creates a company.
 func (s *Store) Add(name, by string) (Company, error) {
+	return s.add(Company{Name: name, CreatedBy: by})
+}
+
+// SignUp creates the company of somebody who signed up. Its name may be one
+// that exists: two people can have the same, and nobody learns from an error
+// who else uses the server.
+func (s *Store) SignUp(name, kind, by string) (Company, error) {
+	if kind != KindPersonal && kind != KindCompany {
+		return Company{}, ErrBadKind
+	}
+	return s.add(Company{Name: name, CreatedBy: by, Kind: kind, SignedUp: true})
+}
+
+func (s *Store) add(c Company) (Company, error) {
 	id := make([]byte, 6)
 	if _, err := rand.Read(id); err != nil {
 		return Company{}, err
 	}
 	now := time.Now().UTC()
-	c := Company{ID: "c_" + hex.EncodeToString(id), CreatedBy: by, CreatedAt: &now}
+	c.ID, c.CreatedAt = "c_"+hex.EncodeToString(id), &now
 	err := s.change(func(st *state) (err error) {
 		if len(st.Companies) >= maxCompanies {
 			return ErrTooMany
 		}
-		if c.Name, err = st.checkName(name, ""); err != nil {
+		if c.SignedUp {
+			c.Name, err = cleanName(c.Name)
+		} else {
+			c.Name, err = st.checkName(c.Name, "")
+		}
+		if err != nil {
 			return err
 		}
 		st.Companies = append(st.Companies, c)

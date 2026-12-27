@@ -36,7 +36,7 @@ function ComputerRecordings() {
   const [playing, setPlaying] = useState<{ computer: Computer; recording: Recording } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
 
-  const recorders = computers.filter(canRecord);
+  const recorders = computers.filter((c) => !c.shared && canRecord(c));
   const online = recorders.filter((c) => c.online);
 
   const load = useCallback(async (id: string) => {

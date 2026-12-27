@@ -160,6 +160,7 @@ describe('InviteModal', () => {
       return b;
     }));
     const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/^\.\\kur\.cmd -ControlPlaneUrl http:\/\/localhost:8080 -Eposta \S+@\S+$/)).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText(/Hangi bilgisayar/), { target: { value: '  ofis ' } });
     fireEvent.change(within(dialog).getByLabelText('Geçerlilik süresi'), { target: { value: '3600' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Anahtar oluştur' }));

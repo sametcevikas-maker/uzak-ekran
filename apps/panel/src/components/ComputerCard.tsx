@@ -1,10 +1,12 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, FolderOpen, Trash2, MoreVertical, AlertTriangle, Building2, Loader2, Lock, RefreshCw, UserRound } from 'lucide-react';
+import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, FolderOpen, Trash2, MoreVertical, AlertTriangle, Share2, Building2, Loader2, Lock, RefreshCw, UserRound } from 'lucide-react';
 import type { Computer } from '@/types';
 import { agentUpdate } from '@/lib/agentUpdate';
 import { canWake } from '@/lib/wake';
+import { untilText } from '@/lib/sharing';
+import { NumberTag } from '@/components/sharing/parts';
 import { WakeButton } from './WakeButton';
 
 interface ComputerCardProps {
@@ -124,6 +126,14 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
                 <Building2 className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
                 <span className="truncate" title={company}>
                   {company}
+                </span>
+              </p>
+            )}
+            {computer.shared && (
+              <p className="flex items-center gap-1 text-sm text-muted-foreground">
+                <Share2 className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+                <span className="truncate" title={`${computer.shared.owner} izin verdi, ${untilText(computer.shared.expiresAt)}`}>
+                  {computer.shared.owner} · {untilText(computer.shared.expiresAt)}
                 </span>
               </p>
             )}
@@ -253,11 +263,17 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
       )}
 
       {/* Info Row */}
-      <div className="flex items-center justify-between text-xs text-muted-foreground mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground mb-4">
         <span className="flex items-center gap-1">
           <Wifi className="w-3 h-3" />
           {computer.online ? 'Çevrimiçi' : 'Çevrimdışı'}
         </span>
+        {computer.number && !stats && (
+          <span className="flex items-center gap-1" title="Başka bir hesap bu ID ile bağlanma izni ister">
+            ID
+            <NumberTag number={computer.number} name={computer.name} />
+          </span>
+        )}
         {stats && (
           <span className="flex items-center gap-1">
             <span>↑</span>
@@ -359,7 +375,7 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
           </button>
         )}
         {/* Works without the agent, so also at the Windows sign-in screen. */}
-        {computer.os.toLowerCase() === 'windows' && (
+        {computer.os.toLowerCase() === 'windows' && !computer.shared && (
           <button
             onClick={(e) => { e.stopPropagation(); onPrivateConnect(); }}
             className="flex-1 whitespace-nowrap py-2 px-3 rounded-lg border border-border font-medium transition-colors flex items-center justify-center gap-2 hover:bg-accent"

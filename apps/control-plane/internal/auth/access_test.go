@@ -85,6 +85,14 @@ func TestNameAndCompanyOfAnAccountCanBeChanged(t *testing.T) {
 	bossID, boss := a.must(admin, "boss@beta.com", `,"role":"company_admin","company":"`+beta.ID+`"`)
 	workerID, worker := a.must(boss, "worker@beta.com", `,"computers":["beta-pc"]`)
 	secondID, second := a.must(admin, "second@x.com", `,"role":"admin"`)
+	own, err := a.firms.SignUp("Can", companies.KindPersonal, "can@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	can, err := a.users.Add(NewAccount{Email: "can@x.com", Password: "some-password", Company: own.ID, Access: Access{Role: RoleCompanyAdmin}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	in := func(company, more string) string { return `{"company":"` + company + `"` + more + `}` }
 
 	for _, c := range []struct {
@@ -102,6 +110,9 @@ func TestNameAndCompanyOfAnAccountCanBeChanged(t *testing.T) {
 		{"another company, by a company's admin", workerID, boss, in(companies.Main, ""), 404, "company_not_found"},
 		{"no such company", workerID, admin, in("nope", ""), 404, "company_not_found"},
 		{"a server admin taking the role along", secondID, admin, in(beta.ID, ""), 400, "bad_role"},
+		{"into the company of somebody who signed up", workerID, admin, in(own.ID, ""), 409, "signed_up"},
+		{"out of the company of somebody who signed up", can.ID, admin, in(companies.Main, ""), 409, "signed_up"},
+		{"the name of somebody who signed up", can.ID, admin, in(own.ID, `,"name":"Can"`), 200, ""},
 		{"a computer of the old company", workerID, admin, in(companies.Main, `,"computers":["beta-pc"]`), 400, "bad_computer"},
 	} {
 		status, body := a.call(http.MethodPut, "/auth/users/"+c.id, c.token, c.body)

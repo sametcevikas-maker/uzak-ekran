@@ -15,6 +15,7 @@ import (
 	"uzek.local/control-plane/internal/auth"
 	"uzek.local/control-plane/internal/companies"
 	"uzek.local/control-plane/internal/node"
+	"uzek.local/control-plane/internal/sharing"
 	"uzek.local/control-plane/internal/store"
 )
 
@@ -23,11 +24,13 @@ import (
 // members who were given pc-1 and beta-1.
 type server struct {
 	*Guard
-	t      *testing.T
-	beta   string
-	ids    map[string]string
-	moved  []string
-	router *gin.Engine
+	t     *testing.T
+	beta  string
+	ids   map[string]string
+	moved []string
+	// The computers and accounts Shared was called with.
+	told, toldPeople []string
+	router           *gin.Engine
 
 	db       *store.DB
 	signedIn *SignedIn
@@ -46,6 +49,10 @@ func newServer(t *testing.T) *server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	shared, err := sharing.Load(db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	nodes := node.NewRegistry(log)
 	nodes.UseCompanies(firms)
 	nodes.SetPersister(db)
@@ -56,8 +63,11 @@ func newServer(t *testing.T) *server {
 	if _, err := users.Load(db, log); err != nil {
 		t.Fatal(err)
 	}
-	s := &server{t: t, Guard: &Guard{Users: users, Nodes: nodes, Companies: firms, Log: log}, ids: map[string]string{"admin": users.List()[0].ID}}
+	s := &server{t: t, Guard: &Guard{Users: users, Nodes: nodes, Companies: firms, Sharing: shared, Log: log}, ids: map[string]string{"admin": users.List()[0].ID}}
 	s.Moved = func(id string) { s.moved = append(s.moved, id) }
+	s.Shared = func(nodes, users []string) {
+		s.told, s.toldPeople = append(s.told, nodes...), append(s.toldPeople, users...)
+	}
 
 	beta, err := firms.Add("Beta", "")
 	if err != nil {
@@ -96,12 +106,13 @@ func newServer(t *testing.T) *server {
 		t.Fatal(err)
 	}
 	s.signedIn.RegisterRoutes(r)
-	r.GET("/nodes", node.ListNodesHandler(nodes, s.Visible, s.signedIn.Of))
+	r.GET("/nodes", node.ListNodesHandler(nodes, s.Listed, s.signedIn.Of))
 	r.GET("/nodes/:id", s.UseNode, done)
 	r.DELETE("/nodes/:id", s.ManageNode, done)
 	r.GET("/enrollment-keys", s.Managers, done)
 	r.GET("/policy", s.Operators, done)
 	s.RegisterCompanyRoutes(r)
+	s.RegisterSharingRoutes(r)
 	return s
 }
 

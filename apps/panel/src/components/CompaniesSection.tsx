@@ -9,11 +9,11 @@ import { addCompany, deleteCompany, MAIN_COMPANY, renameCompany } from '@/lib/ac
 import type { Company } from '@/types';
 
 /** The longest name of a company the server takes. */
-const MAX_NAME = 60;
+const MAX_NAME = 120;
 
 /** The companies that share this server (ADR-016). For who runs it. */
 export function CompaniesSection() {
-  const { companies } = useCompanies();
+  const { all: companies } = useCompanies();
   const [name, setName] = useState('');
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState('');
@@ -67,6 +67,7 @@ export function CompaniesSection() {
           <p className="font-medium break-words">{c.name}</p>
           <p className="text-sm text-muted-foreground">
             {c.accounts} hesap · {c.computers} cihaz
+            {c.signed_up && ` · üye oldu (${c.kind === 'personal' ? 'kişisel' : 'kurumsal'})`}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

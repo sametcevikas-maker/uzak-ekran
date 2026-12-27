@@ -62,6 +62,21 @@ func (s *server) on(as, computer string) string {
 	return ""
 }
 
+// Who may connect by permission learns nothing about the people there.
+func TestWhoIsSignedInOnASharedComputer(t *testing.T) {
+	s := newServer(t)
+	s.signUp("can")
+	desk := s.computer("beta-desk", s.beta)
+	s.want("boss", "POST", "/sharing/grants", `{"number":"`+s.number("can")+`","computers":["beta-desk"],"hours":0}`, 201, "")
+	// Not even that they are signed in there themselves.
+	for _, who := range []string{"worker", "can"} {
+		s.want(who, "PUT", "/nodes/beta-desk/account", desk("beta-desk", time.Now()), 200, "")
+		if got := s.on("can", "beta-desk"); got != "" {
+			t.Errorf("%s is signed in, can sees %q", who, got)
+		}
+	}
+}
+
 func TestWhoIsSignedInOnAComputer(t *testing.T) {
 	s := newServer(t)
 	desk, now := s.computer("beta-desk", s.beta), time.Now()

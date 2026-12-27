@@ -15,7 +15,13 @@ func nodeRouter(r *Registry) *gin.Engine {
 	g := gin.New()
 	// Same routes as main.go (admin group); the handlers do not use authMgr.
 	nobody := func(*gin.Context, string) *SignedIn { return nil }
-	g.GET("/nodes", ListNodesHandler(r, func(*gin.Context, string) bool { return true }, nobody))
+	g.GET("/nodes", ListNodesHandler(r, func(_ *gin.Context, nodes []*Node) map[string]Listed {
+		all := map[string]Listed{}
+		for _, n := range nodes {
+			all[n.ID] = Listed{}
+		}
+		return all
+	}, nobody))
 	g.GET("/nodes/:id", GetNodeHandler(r, nobody))
 	g.DELETE("/nodes/:id", DeleteNodeHandler(r, nil))
 	g.PUT("/nodes/:id/tags", SetTagsHandler(r))

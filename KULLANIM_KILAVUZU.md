@@ -534,6 +534,47 @@ de bilgisayarları birbirine erişemez.
 
 ---
 
+### 10. Üye olmak ve ID ile bağlanmak
+
+**Üye olmak:** giriş ekranında **Üye ol**'a basın, **Kişisel** ya da **Kurumsal**'ı seçin (kurumsalda firma adı
+zorunludur), bilgilerinizi yazın ve e-postanıza gelen 6 haneli kodu girin. **Üye ol** görünmüyorsa sunucuda üyelik
+kapalıdır.
+
+**Bilgisayar eklemek:** ajan paketinin klasöründe, PowerShell'de:
+
+```powershell
+.\kur.cmd -ControlPlaneUrl http://SUNUCU:8080 -Eposta siz@ornek.com
+```
+
+Panel şifrenizi sorar ve bilgisayarı hesabınıza ekler. Hazır komut panelde **Ekle** penceresinde de yazar. Aynı hesaba
+eklenen bilgisayarlar birbirine izin istemeden bağlanır. Başka bir hesapta kayıtlı bilgisayarı önce o hesabın
+panelinden silin.
+
+**Başka birinin bilgisayarına bağlanmak:**
+
+1. Karşı taraf size bilgisayarının 9 haneli ID'sini söyler (panelde bilgisayar kartında yazar).
+2. **Bilgisayarlar → ID ile bağlan**'a ID'yi yazıp **İzin iste**'ye basın.
+3. Karşı tarafın panelinde istek çıkar. **1 saat**, **1 gün** ya da **Süresiz** seçince ekran sizde kendiliğinden açılır.
+
+**Siz istemeden izin vermek:** **Paylaşım → ID ile izin ver**'e karşı tarafın ID'sini yazın, kim olduğuna bakın,
+bilgisayarları ve süreyi seçin. ID bir hesabın ya da bir bilgisayarın olabilir; bilgisayarın ID'sine verilen izni o
+bilgisayarı kullanan hesaplar kullanır.
+
+- ID'nizi bilen biri yalnız izin isteyebilir; siz izin vermeden hiçbir şey göremez.
+- İzin verdiğiniz kişi ekranı görür, fare ve klavyeyi kullanır, dosya aktarır. Kayıtlarınızı göremez, bilgisayarı
+  silemez, güncelleyemez, uyandıramaz.
+- **Paylaşım → Verdiğiniz izinler → İzni kaldır** açık bağlantıyı da hemen kapatır (ajan 27 Aralık 2026'dan eskiyse
+  yalnız yeni bağlantıyı engeller).
+- Kurumsal hesapta izni firma yöneticisi verir.
+
+**Üyeliği açmak (sunucuyu işleten):** `infra/docker/.env` dosyasında `UZEK_SIGNUP=true` ve kod postası için
+`UZEK_SMTP_ADDR`, `UZEK_SMTP_USER`, `UZEK_SMTP_PASSWORD` (Gmail'de uygulama şifresi) ayarlayıp
+`docker compose up -d control-plane` çalıştırın. Posta ayarı yoksa kod istenmez, hesaplar "e-postası doğrulanmadı"
+diye işaretlenir. Üyelerin bilgisayarlarını siz de görmezsiniz. İnternete açmadan önce
+[eksikler listesine](docs/adr/017-uyelik-ve-id-ile-izin.md) bakın.
+
+---
+
 ## 🔧 Gelişmiş Özellikler
 
 ### 1. Dosya Aktarımı

@@ -3,6 +3,10 @@
 //
 // It asks the stores every time. A token says who somebody is, never what they
 // may do: rights end when an admin takes them away, not when a token expires.
+//
+// Rights come from an account's own company, or as a permission from another
+// one (sharing.go, ADR-017). A permission lets somebody connect to a computer
+// and nothing else.
 package access
 
 import (
@@ -16,6 +20,7 @@ import (
 	"uzek.local/control-plane/internal/auth"
 	"uzek.local/control-plane/internal/companies"
 	"uzek.local/control-plane/internal/node"
+	"uzek.local/control-plane/internal/sharing"
 )
 
 // Guard answers for the accounts and computers of one server.
@@ -23,33 +28,66 @@ type Guard struct {
 	Users     *auth.UserStore
 	Nodes     *node.Registry
 	Companies *companies.Store
+	Sharing   *sharing.Store
 	// NodesSignal lets computers send signaling messages to each other. Only
 	// for development without an enrollment key: the test page is a "computer".
 	NodesSignal bool
 	// Moved is called after a computer was put in another company.
 	Moved func(nodeID string)
-	Log   *zap.SugaredLogger
+	// Shared is called after permissions or requests changed: who may connect
+	// to nodes may be somebody else now, and users see something new.
+	Shared func(nodes, users []string)
+	Log    *zap.SugaredLogger
 }
 
-// MayUse reports whether a user may see and connect to a computer.
+// owns reports whether a computer of this company is an account's to use
+// without anybody's permission. Who runs the server uses the computers of
+// every company they made, but not of those who signed up on their own.
+func (g *Guard) owns(u *auth.User, nodeID, company string) bool {
+	return u.MayUse(nodeID, company) && (u.Company == company || !g.Companies.SignedUp(company))
+}
+
+// MayUse reports whether a computer is a user's: of their company and theirs
+// to use. It gives everything but what only admins may do.
 func (g *Guard) MayUse(userID, nodeID string) bool {
 	u, ok := g.Users.Get(userID)
 	if !ok {
 		return false
 	}
 	company, ok := g.Nodes.Company(nodeID)
-	return ok && u.MayUse(nodeID, company)
+	return ok && g.owns(u, nodeID, company)
 }
 
-// UsersOf lists the accounts that may use a computer now.
+// MayConnect reports whether a user may see and connect to a computer: it is
+// theirs, or they have a permission for it.
+func (g *Guard) MayConnect(userID, nodeID string) bool {
+	u, ok := g.Users.Get(userID)
+	if !ok {
+		return false
+	}
+	company, ok := g.Nodes.Company(nodeID)
+	if !ok {
+		return false
+	}
+	if g.owns(u, nodeID, company) {
+		return true
+	}
+	_, ok = g.grantFor(u, nodeID, company, g.Sharing.Grants())
+	return ok
+}
+
+// UsersOf lists the accounts that may connect to a computer now.
 func (g *Guard) UsersOf(nodeID string) []string {
 	ids := []string{}
 	company, ok := g.Nodes.Company(nodeID)
 	if !ok {
 		return ids
 	}
+	grants := g.Sharing.Grants()
 	for _, u := range g.Users.List() {
-		if u.MayUse(nodeID, company) {
+		if g.owns(u, nodeID, company) {
+			ids = append(ids, u.ID)
+		} else if _, ok := g.grantFor(u, nodeID, company, grants); ok {
 			ids = append(ids, u.ID)
 		}
 	}
@@ -87,9 +125,9 @@ func (g *Guard) MaySignal(from, to string) bool {
 	case fromUser && toUser:
 		return false
 	case fromUser:
-		return g.MayUse(sender, to)
+		return g.MayConnect(sender, to)
 	case toUser:
-		return g.MayUse(receiver, from)
+		return g.MayConnect(receiver, from)
 	}
 	return g.NodesSignal && g.SameCompany(from, to)
 }
@@ -99,7 +137,7 @@ func (g *Guard) User(c *gin.Context) (*auth.User, bool) {
 	return g.Users.Get(c.GetString(auth.CtxUserID))
 }
 
-// Visible reports whether the caller of a request may use a computer.
+// Visible reports whether a computer is the caller's of a request.
 func (g *Guard) Visible(c *gin.Context, nodeID string) bool {
 	return g.MayUse(c.GetString(auth.CtxUserID), nodeID)
 }
@@ -110,7 +148,9 @@ func (g *Guard) Caller(c *gin.Context) node.Caller {
 	if !ok || !u.Manages(u.Company) {
 		return node.Caller{}
 	}
-	return node.Caller{Email: u.Email, Company: u.Company, All: u.Operator()}
+	return node.Caller{Email: u.Email, Company: u.Company, Others: func(company string) bool {
+		return u.Operator() && !g.Companies.SignedUp(company)
+	}}
 }
 
 func refuse(c *gin.Context, status int, code, msg string) {
@@ -301,6 +341,9 @@ func (g *Guard) removeCompany(id, by string) error {
 	if err := g.Companies.Remove(id); err != nil {
 		return err
 	}
+	if err := g.Sharing.ForgetCompany(id); err != nil {
+		g.Log.Errorw("Could not delete the permissions of a deleted company", "company", id, "error", err)
+	}
 	// A key left over would be refused anyway: its company is gone.
 	keys, err := g.Nodes.Keys()
 	for _, k := range keys {
@@ -318,8 +361,12 @@ func (g *Guard) removeCompany(id, by string) error {
 func (g *Guard) move(nodeID, company, by string) error {
 	g.Companies.Edit.Lock()
 	defer g.Companies.Edit.Unlock()
-	if from, ok := g.Nodes.Company(nodeID); ok && from == company {
+	from, ok := g.Nodes.Company(nodeID)
+	if ok && from == company {
 		return nil
+	}
+	if !ok || g.Companies.SignedUp(from) {
+		return node.ErrNodeNotFound // nobody takes the computers of who signed up
 	}
 	if err := g.Nodes.Move(nodeID, company, by); err != nil {
 		return err
@@ -332,9 +379,12 @@ func (g *Guard) move(nodeID, company, by string) error {
 }
 
 // Forget takes a computer that was deleted or moved out of what accounts may
-// use. Should that fail nothing opens up: rights only count within a company.
+// use, and ends the permissions for it and of who uses it. Should that fail
+// nothing opens up: rights only count within a company.
 func (g *Guard) Forget(nodeID string) {
 	if err := g.Users.ForgetComputer(nodeID); err != nil {
 		g.Log.Errorw("Could not take a computer out of the accounts' rights", "nodeID", nodeID, "error", err)
 	}
+	_, moved := g.Nodes.Company(nodeID)
+	g.forgetShared(sharing.Node(nodeID), moved)
 }

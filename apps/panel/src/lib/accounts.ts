@@ -37,6 +37,9 @@ export interface Account extends Access {
   company: string;
   /** Defined on the server (.env or config); cannot be deleted here. */
   builtin: boolean;
+  phone?: string;
+  /** It was made without showing that the email is theirs. */
+  unverified: boolean;
 }
 
 export interface Accounts {
@@ -65,6 +68,7 @@ const MESSAGES: Record<string, string> = {
   bad_role: 'Bu yetki bu firmada verilemez.',
   bad_computer: 'Seçilen bilgisayarlardan biri artık bu firmada değil. Sayfayı yenileyip yeniden seçin.',
   company_not_found: 'Firma bulunamadı (silinmiş olabilir).',
+  signed_up: 'Kendisi üye olan bir hesabın firması değiştirilemez. Bilgisayarlarına ID ile izin isteyin.',
   not_admin: 'Bunu yalnız yönetici yapabilir.',
   storage_required: 'Hesap eklemek için sunucuda kalıcı depolama açık olmalı.',
   storage: 'Sunucu veritabanına yazamadı; değişiklik yapılmadı.',
@@ -109,6 +113,8 @@ interface ApiAccount {
   all_computers?: boolean;
   computers?: string[] | null;
   builtin?: boolean;
+  phone?: string;
+  unverified?: boolean;
 }
 
 const toAccount = (u: ApiAccount): Account => ({
@@ -120,6 +126,8 @@ const toAccount = (u: ApiAccount): Account => ({
   allComputers: !!u.all_computers,
   computers: u.computers ?? [],
   builtin: !!u.builtin,
+  phone: u.phone,
+  unverified: !!u.unverified,
 });
 
 /** The name somebody was given, '' for an account that only has an email. */
@@ -175,7 +183,7 @@ export async function deleteAccount(id: string): Promise<void> {
 export const MAIN_COMPANY = 'main';
 
 const COMPANY_MESSAGES: Record<string, string> = {
-  bad_name: 'Firma adı 1-60 karakter olmalı.',
+  bad_name: 'Firma adı 1-120 karakter olmalı.',
   name_taken: 'Bu adla bir firma zaten var.',
   too_many: 'Daha fazla firma eklenemez.',
   company_in_use: 'Firmada hesap ya da bilgisayar var. Önce onları silin ya da taşıyın.',

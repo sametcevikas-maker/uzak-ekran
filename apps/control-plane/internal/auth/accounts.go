@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/mail"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -41,8 +42,8 @@ const (
 	// some computers. After a rollback they cannot sign in.
 	companyAccountsKey = "company_users"
 
-	// maxAccounts bounds the accounts added from the panel.
-	maxAccounts = 500
+	// maxAccounts bounds the accounts that are not built in.
+	maxAccounts = 5000
 
 	// RoleAdmin accounts run the server: they manage every company.
 	RoleAdmin = "admin"
@@ -71,6 +72,7 @@ var (
 	ErrNotFound     = errors.New("account not found")
 	ErrBuiltin      = errors.New("this account is defined on the server and cannot be deleted here")
 	ErrBadName      = errors.New("the name is too long")
+	ErrBadPhone     = errors.New("not a valid phone number")
 	ErrBadRole      = errors.New("the role is admin (main company only), company_admin, member or meeting")
 )
 
@@ -120,6 +122,8 @@ type savedAccount struct {
 	PasswordHash string    `json:"password_hash"`
 	CreatedBy    string    `json:"created_by,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
+	Phone        string    `json:"phone,omitempty"`
+	Unverified   bool      `json:"unverified,omitempty"`
 
 	// Role is missing in accounts saved before there were several; the row
 	// says what they are. The rest is only looked at in companyAccountsKey.
@@ -193,6 +197,7 @@ func (s *UserStore) Load(settings SettingsStore, log *zap.SugaredLogger) (int, e
 			u := &User{
 				ID: a.ID, Email: email, Name: orDefault(a.Name, email), Company: company,
 				CreatedBy: a.CreatedBy, CreatedAt: &a.CreatedAt, passwordHash: []byte(a.PasswordHash),
+				Phone: a.Phone, Unverified: a.Unverified,
 			}
 			u.set(access)
 			s.add(u)
@@ -216,6 +221,7 @@ func (s *UserStore) save() error {
 		a := savedAccount{
 			ID: u.ID, Email: u.Email, PasswordHash: string(u.passwordHash), CreatedBy: u.CreatedBy,
 			Role: u.Role, Company: u.Company, AllComputers: u.AllComputers, Computers: u.Computers,
+			Phone: u.Phone, Unverified: u.Unverified,
 		}
 		if u.Name != u.Email {
 			a.Name = u.Name
@@ -275,6 +281,10 @@ type NewAccount struct {
 	// Access of an account without a role is that of a member.
 	Access
 	CreatedBy string
+	// Phone may be empty.
+	Phone string
+	// Unverified: nobody has shown yet that the email is theirs.
+	Unverified bool
 }
 
 // cleanName returns a person's name as it is stored.
@@ -286,9 +296,22 @@ func cleanName(name string) (string, error) {
 	return name, nil
 }
 
-// Add creates an account. Its ID is random, not derived from the email, so
-// tokens of a deleted account stay dead when the email is added again.
+// phonePattern is loose on purpose: people write numbers in many ways.
+var phonePattern = regexp.MustCompile(`^\+?[0-9][0-9 ()/.-]{5,22}[0-9]$`)
+
+// Add creates an account.
 func (s *UserStore) Add(a NewAccount) (*User, error) {
+	u, err := prepare(a)
+	if err != nil {
+		return nil, err
+	}
+	return u, s.insert(u)
+}
+
+// prepare checks an account to add and hashes its password. Its ID is random,
+// not derived from the email, so tokens of a deleted account stay dead when
+// the email is added again.
+func prepare(a NewAccount) (*User, error) {
 	email, password := normalizeEmail(a.Email), a.Password
 	name, err := cleanName(a.Name)
 	if err != nil {
@@ -299,6 +322,10 @@ func (s *UserStore) Add(a NewAccount) (*User, error) {
 	}
 	if len(password) < 8 || len(password) > maxPasswordBytes {
 		return nil, ErrBadPassword
+	}
+	phone := strings.TrimSpace(a.Phone)
+	if phone != "" && !phonePattern.MatchString(phone) {
+		return nil, ErrBadPhone
 	}
 	company := orDefault(a.Company, companies.Main)
 	a.Role = orDefault(a.Role, RoleMember)
@@ -314,14 +341,23 @@ func (s *UserStore) Add(a NewAccount) (*User, error) {
 	if _, err := rand.Read(id); err != nil {
 		return nil, err
 	}
+	u := &User{
+		ID: "u_" + hex.EncodeToString(id), Email: email, Name: orDefault(name, email), Company: company,
+		CreatedBy: a.CreatedBy, passwordHash: []byte(hash), Phone: phone, Unverified: a.Unverified,
+	}
+	u.set(access)
+	return u, nil
+}
 
+// insert saves an account from prepare.
+func (s *UserStore) insert(u *User) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.settings == nil {
-		return nil, ErrNoStorage
+		return ErrNoStorage
 	}
-	if _, taken := s.byEmail[email]; taken {
-		return nil, ErrEmailTaken
+	if _, taken := s.byEmail[u.Email]; taken {
+		return ErrEmailTaken
 	}
 	added := 0
 	for _, u := range s.byID {
@@ -330,21 +366,25 @@ func (s *UserStore) Add(a NewAccount) (*User, error) {
 		}
 	}
 	if added >= maxAccounts {
-		return nil, ErrTooMany
+		return ErrTooMany
 	}
 	now := time.Now().UTC()
-	u := &User{
-		ID: "u_" + hex.EncodeToString(id), Email: email, Name: orDefault(name, email), Company: company,
-		CreatedBy: a.CreatedBy, CreatedAt: &now, passwordHash: []byte(hash),
-	}
-	u.set(access)
+	u.CreatedAt = &now
 	s.add(u)
 	if err := s.save(); err != nil {
 		delete(s.byEmail, u.Email)
 		delete(s.byID, u.ID)
-		return nil, err
+		return err
 	}
-	return u, nil
+	return nil
+}
+
+// Taken reports whether there is an account with this email.
+func (s *UserStore) Taken(email string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, taken := s.byEmail[normalizeEmail(email)]
+	return taken
 }
 
 // Change is what to change about an account. What is nil stays as it is.
@@ -593,7 +633,7 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		company := orDefault(req.Company, by.Company)
 		o.Companies.Edit.Lock()
 		defer o.Companies.Edit.Unlock()
-		if _, ok := o.Companies.Get(company); !ok || !by.Manages(company) {
+		if firm, ok := o.Companies.Get(company); !ok || !by.Manages(company) || firm.SignedUp && company != by.Company {
 			fail(c, companies.ErrNotFound)
 			return
 		}
@@ -643,6 +683,12 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 			company = *req.Company
 			if _, ok := o.Companies.Get(company); !ok || !by.Manages(company) {
 				fail(c, companies.ErrNotFound)
+				return
+			}
+			// Who runs the server neither puts anybody among the computers of
+			// people who signed up, nor takes those people away from them.
+			if company != u.Company && (o.Companies.SignedUp(company) || o.Companies.SignedUp(u.Company)) {
+				c.JSON(http.StatusConflict, gin.H{"error": "those who signed up keep a company of their own", "code": "signed_up"})
 				return
 			}
 		}

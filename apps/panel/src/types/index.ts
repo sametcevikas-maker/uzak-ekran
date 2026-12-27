@@ -17,8 +17,12 @@ export interface Computer {
   registeredAt: string;
   online: boolean;
   metadata: Record<string, string>;
-  /** ID of the company it belongs to (ADR-016). */
+  /** ID of the company it belongs to (ADR-016); "" for one shared from another. */
   company?: string;
+  /** The nine digits others ask for permission with (ADR-017). */
+  number?: string;
+  /** Set when it belongs to somebody else, who gave this account permission to connect. */
+  shared?: { owner: string; expiresAt?: string };
   /** The account that is signed in in the program's window there; its name is '' without one. */
   signedIn?: { email: string; name: string };
   // Runtime state
@@ -137,6 +141,9 @@ export interface Company {
   name: string;
   accounts: number;
   computers: number;
+  /** personal or company, for one that somebody made by signing up. */
+  kind?: string;
+  signed_up?: boolean;
 }
 
 export interface User {
