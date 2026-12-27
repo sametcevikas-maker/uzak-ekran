@@ -2,11 +2,13 @@
 # için alan adının A kaydı bu sunucuyu göstermeli, 80 ve 443 dışarıdan açık olmalı.
 {
 	{$UZEK_CADDY_GLOBAL}
-	# Ajanlar oturum anahtarını adreste yolluyor (/api/v1/ws?token=); hata kayıtlarına düşmesin.
+	# Ajanlar (/api/v1/ws?token=) ve toplantılar (/livekit/rtc?access_token=) oturum
+	# anahtarını adreste yolluyor; hata kayıtlarına düşmesin.
 	log {
 		format filter {
 			request>uri query {
 				replace token gizli
+				replace access_token gizli
 			}
 		}
 	}

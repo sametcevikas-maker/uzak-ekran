@@ -58,7 +58,7 @@ Güvenlik gözden geçirmesinde (27 Aralık) bulundu, hepsi iki kurulum için de
 | Sohbet dosyaları diski doldurup veritabanını durdurabilirdi | Son 2 GB'a dokunmaz |
 | TURN'de hız sınırı yoktu | Yol başına 20 Mbit/s |
 | Mesh'teki bir bilgisayar sunucunun kapsayıcı ağına paket yollayabilirdi | meshd kendi adresine gelmeyen paketi düşürür |
-| Ajanın oturum anahtarı vekilin hata kayıtlarına düşebilirdi | Kayıtta gizlenir |
+| Ajanın ve toplantının oturum anahtarı vekilin hata kayıtlarına düşebilirdi | Kayıtta gizlenir |
 
 ### Kurmak, güncellemek ve dönmek tek betik
 
