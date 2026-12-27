@@ -18,7 +18,7 @@ export interface TokenResponse {
   access_token: string;
   refresh_token: string;
   expires_in: number;
-  user: { id: string; email: string; name: string; role: string; company?: string };
+  user: { id: string; email: string; name: string; role: string; company?: string; builtin?: boolean };
 }
 
 function toUser(u: TokenResponse['user']): User {
@@ -28,9 +28,43 @@ function toUser(u: TokenResponse['user']): User {
     name: u.name || u.email.split('@')[0],
     role: u.role,
     company: u.company,
+    builtin: u.builtin,
     twoFactorEnabled: false,
     createdAt: new Date().toISOString(),
   };
+}
+
+/** A form that the server did not take. */
+export class FormError extends Error {
+  constructor(message: string, public code: string) {
+    super(message);
+  }
+}
+
+/** Sends a form about an account. messages explains the server's codes, fallback what has none. */
+export async function submitForm(
+  path: string,
+  body: unknown,
+  messages: Record<string, string>,
+  fallback: string,
+  init: { method?: string; token?: string } = {},
+): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: init.method ?? 'POST',
+      headers: { 'Content-Type': 'application/json', ...(init.token && { Authorization: `Bearer ${init.token}` }) },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new FormError('Sunucuya ulaşılamadı.', '');
+  }
+  const answer = (await res.json().catch(() => null)) as { code?: string } | null;
+  if (!res.ok) {
+    const code = answer?.code ?? '';
+    throw new FormError(messages[code] ?? fallback, code);
+  }
+  return answer;
 }
 
 async function post(path: string, body: unknown): Promise<TokenResponse> {
@@ -106,8 +140,28 @@ export function refreshSession(): Promise<string | null> {
   return inflight;
 }
 
+/**
+ * Goes on with the tokens of answer. Whoever needs a token waits for them: the
+ * old ones may stop working before the answer is here.
+ */
+export async function replaceSession(answer: Promise<TokenResponse>): Promise<void> {
+  const done = answer
+    .then((data) => {
+      applyTokens(data);
+      return data.access_token;
+    })
+    .catch(() => useAppStore.getState().auth.token)
+    .finally(() => {
+      if (inflight === done) inflight = null;
+    });
+  inflight = done;
+  await answer;
+  await done;
+}
+
 /** Returns an access token that is valid for at least a minute, or null. */
 export async function getValidAccessToken(): Promise<string | null> {
+  if (inflight) return inflight;
   const { auth } = useAppStore.getState();
   if (!auth.authenticated || !auth.token) return null;
   const exp = tokenExpiry(auth.token);

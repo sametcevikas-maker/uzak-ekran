@@ -206,6 +206,23 @@ func (s *Service) addSession(nodeID, user string, close func()) (remove func()) 
 // Recheck closes the sessions of users who may no longer use the computer.
 // Tickets are checked when they are used.
 func (s *Service) Recheck() {
+	s.end(func(user, nodeID string) bool { return !s.opts.May(user, nodeID) }, "no longer allowed")
+}
+
+// SignOut closes a user's sessions, and forgets those about to open.
+func (s *Service) SignOut(user string) {
+	s.mu.Lock()
+	for id, t := range s.tickets {
+		if t.user == user {
+			delete(s.tickets, id)
+		}
+	}
+	s.mu.Unlock()
+	s.end(func(of, _ string) bool { return of == user }, "signed out")
+}
+
+// end closes the sessions which picks.
+func (s *Service) end(which func(user, nodeID string) bool, why string) {
 	type held struct{ user, nodeID string }
 	s.mu.Lock()
 	open := map[*session]held{}
@@ -216,8 +233,8 @@ func (s *Service) Recheck() {
 	}
 	s.mu.Unlock()
 	for se, h := range open {
-		if !s.opts.May(h.user, h.nodeID) {
-			s.opts.Log.Infow("Private session ended: no longer allowed", "nodeID", h.nodeID, "user", h.user)
+		if which(h.user, h.nodeID) {
+			s.opts.Log.Infow("Private session ended: "+why, "nodeID", h.nodeID, "user", h.user)
 			se.close()
 		}
 	}

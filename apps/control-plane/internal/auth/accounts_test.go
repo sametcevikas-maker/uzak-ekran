@@ -74,11 +74,12 @@ func newAccountsAPI(t *testing.T, settings SettingsStore) *accountsAPI {
 			t.Fatal(err)
 		}
 	}
-	a.m.SetUserKind(users.Kind)
+	a.m.SetUsers(users)
 	RegisterUserRoutes(a.router.Group("/api/v1"), a.m, users, log)
 	RegisterAccountRoutes(a.router.Group("/api/v1"), a.m, users, AccountOptions{
 		Companies:   a.firms,
 		NodeCompany: func(id string) (string, bool) { c, ok := a.nodes[id]; return c, ok },
+		Room:        func(company string, has int) bool { return !a.firms.SignedUp(company) || has < 2 },
 		Changed: func(before, after *User) {
 			if before == nil {
 				a.added = append(a.added, after.ID)

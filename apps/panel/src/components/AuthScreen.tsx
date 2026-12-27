@@ -1,21 +1,25 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Building2, Loader2, User } from 'lucide-react';
-import { AuthError, login } from '@/lib/auth';
-import { signUp, SignUpError, signUpOpen, verifySignUp, type SignUpForm } from '@/lib/signup';
-
-const FIELD = 'w-full px-4 py-2 border border-input rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring';
-const SUBMIT = 'flex w-full items-center justify-center gap-2 py-2.5 bg-primary text-primary-foreground rounded-lg font-medium hover:bg-primary/90 transition-colors disabled:opacity-50';
+import { Building2, User } from 'lucide-react';
+import { CodeField, Field, Problem, Submit } from '@/components/AuthFields';
+import { ForgotPassword } from '@/components/ForgotPassword';
+import { NoticeLink } from '@/components/NoticeLink';
+import { AuthError, FormError, login } from '@/lib/auth';
+import { passwordProblem } from '@/lib/password';
+import { signUp, signUpState, verifySignUp, type SignUpForm } from '@/lib/signup';
 
 /** Signing in and, where the server allows it, signing up. */
 export function AuthScreen() {
-  const [open, setOpen] = useState(false);
+  const [offers, setOffers] = useState({ open: false, reset: false, notice: false });
   const [joining, setJoining] = useState(false);
+  const [forgot, setForgot] = useState(false);
+  // Typed once, for whichever form comes next.
+  const [email, setEmail] = useState('');
 
   useEffect(() => {
     let gone = false;
-    void signUpOpen().then((is) => !gone && setOpen(is));
+    void signUpState().then((state) => !gone && setOffers(state));
     return () => {
       gone = true;
     };
@@ -35,11 +39,15 @@ export function AuthScreen() {
           </div>
           <h1 className="text-2xl font-bold">UzakEkran Panel</h1>
           <p className="text-muted-foreground mt-1">
-            {joining ? 'Hesabınızı açın, bilgisayarlarınızı ekleyin' : 'Giriş yaparak bilgisayarlarınızı yönetin'}
+            {forgot
+              ? 'Hesabınıza yeni şifre verin'
+              : joining
+                ? 'Hesabınızı açın, bilgisayarlarınızı ekleyin'
+                : 'Giriş yaparak bilgisayarlarınızı yönetin'}
           </p>
         </div>
 
-        {open && (
+        {offers.open && !forgot && (
           <div className="mb-6 flex gap-1 rounded-lg bg-muted p-1" role="group" aria-label="Giriş ya da üyelik">
             <button type="button" aria-pressed={!joining} onClick={() => setJoining(false)} className={tab(!joining)}>
               Giriş yap
@@ -50,36 +58,25 @@ export function AuthScreen() {
           </div>
         )}
 
-        {open && joining ? <Join /> : <SignIn />}
+        {forgot ? (
+          <ForgotPassword email={email} onEmail={setEmail} onBack={() => setForgot(false)} />
+        ) : offers.open && joining ? (
+          <Join />
+        ) : (
+          <SignIn email={email} onEmail={setEmail} onForgot={offers.reset ? () => setForgot(true) : undefined} />
+        )}
+        {offers.notice && (
+          <div className="mt-4 text-center text-xs text-muted-foreground">
+            {offers.open && joining && !forgot && 'Üye olmadan önce okuyun: '}
+            <NoticeLink />
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function Problem({ text }: { text: string }) {
-  if (!text) return null;
-  return (
-    <div role="alert" className="p-3 bg-red-50 border border-red-200 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300 rounded-lg text-sm">
-      {text}
-    </div>
-  );
-}
-
-function Field({ label, optional, hint, ...input }: { label: string; optional?: boolean; hint?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <label className="block">
-      <span className="block text-sm font-medium mb-1">
-        {label}
-        {optional && <span className="font-normal text-muted-foreground"> (isteğe bağlı)</span>}
-      </span>
-      <input {...input} required={!optional} className={FIELD} />
-      {hint && <span className="mt-1 block text-xs text-muted-foreground">{hint}</span>}
-    </label>
-  );
-}
-
-function SignIn() {
-  const [email, setEmail] = useState('');
+function SignIn({ email, onEmail, onForgot }: { email: string; onEmail: (email: string) => void; onForgot?: () => void }) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -101,12 +98,14 @@ function SignIn() {
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <Problem text={error} />
-      <Field label="E-posta" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ornek@domain.com" autoComplete="email" />
+      <Field label="E-posta" type="email" value={email} onChange={(e) => onEmail(e.target.value)} placeholder="ornek@domain.com" autoComplete="email" />
       <Field label="Şifre" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="current-password" />
-      <button type="submit" disabled={loading} className={SUBMIT}>
-        {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-        {loading ? 'Giriş yapılıyor...' : 'Giriş Yap'}
-      </button>
+      <Submit busy={loading}>{loading ? 'Giriş yapılıyor...' : 'Giriş Yap'}</Submit>
+      {onForgot && (
+        <button type="button" onClick={onForgot} className="mx-auto block text-sm text-primary hover:underline">
+          Şifremi unuttum
+        </button>
+      )}
     </form>
   );
 }
@@ -135,7 +134,7 @@ function Join() {
     try {
       await action();
     } catch (err) {
-      setError(err instanceof SignUpError ? err.message : 'Üyelik tamamlanamadı. Lütfen tekrar deneyin.');
+      setError(err instanceof FormError ? err.message : 'Üyelik tamamlanamadı. Lütfen tekrar deneyin.');
     } finally {
       setLoading(false);
     }
@@ -150,8 +149,8 @@ function Join() {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (form.kind === 'company' && !form.company.trim()) return setError('Kurumsal üyelikte firma adı zorunludur.');
-    if (form.password.length < 8) return setError('Şifre en az 8 karakter olmalı.');
-    if (form.password !== repeat) return setError('İki şifre aynı değil.');
+    const problem = passwordProblem(form.password, repeat);
+    if (problem) return setError(problem);
     void send();
   };
 
@@ -169,19 +168,10 @@ function Join() {
           istenmeyen posta klasörüne de bakın.
         </p>
         <Problem text={error} />
-        <Field
-          label="Doğrulama kodu"
-          value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          placeholder="123456"
-          autoFocus
-        />
-        <button type="submit" disabled={loading || code.length !== 6} className={SUBMIT}>
-          {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+        <CodeField value={code} onChange={setCode} />
+        <Submit busy={loading} disabled={code.length !== 6}>
           Hesabı aç
-        </button>
+        </Submit>
         <div className="flex justify-between text-sm">
           <button
             type="button"
@@ -230,10 +220,7 @@ function Join() {
       <Field label="Telefon" optional type="tel" value={form.phone} onChange={set('phone')} maxLength={24} autoComplete="tel" />
       <Field label="Şifre" type="password" value={form.password} onChange={set('password')} hint="En az 8 karakter" autoComplete="new-password" />
       <Field label="Şifre (tekrar)" type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" />
-      <button type="submit" disabled={loading} className={SUBMIT}>
-        {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-        Üye ol
-      </button>
+      <Submit busy={loading}>Üye ol</Submit>
     </form>
   );
 }

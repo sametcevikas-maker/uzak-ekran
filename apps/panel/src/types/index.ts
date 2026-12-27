@@ -144,6 +144,10 @@ export interface Company {
   /** personal or company, for one that somebody made by signing up. */
   kind?: string;
   signed_up?: boolean;
+  /** How much the company may have; for somebody who signed up, and only in their own. storage is in bytes. */
+  limits?: { computers: number; accounts: number; storage: number };
+  /** What its files and recordings take, in bytes. */
+  storage?: number;
 }
 
 export interface User {
@@ -154,6 +158,8 @@ export interface User {
   role?: string;
   /** ID of the account's company. */
   company?: string;
+  /** Defined in the server's settings: the panel cannot change it. */
+  builtin?: boolean;
   twoFactorEnabled: boolean;
   createdAt: string;
 }

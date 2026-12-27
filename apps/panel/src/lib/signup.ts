@@ -1,7 +1,6 @@
-import { applyTokens, type TokenResponse } from '@/lib/auth';
+import { applyTokens, submitForm, type TokenResponse } from '@/lib/auth';
 
-// Making an account of one's own (ADR-017). Same rewrite as lib/auth.ts.
-const API_BASE = '/api/control-plane/auth/signup';
+// Making an account of one's own (ADR-017).
 
 export type SignUpKind = 'personal' | 'company';
 
@@ -33,38 +32,36 @@ const MESSAGES: Record<string, string> = {
   storage: 'Sunucu veritabanına yazamadı; hesap açılmadı.',
 };
 
-export class SignUpError extends Error {
-  constructor(message: string, public code: string) {
-    super(message);
+const post = (path: string, body: unknown) =>
+  submitForm(`/auth/signup${path}`, body, MESSAGES, 'Üyelik tamamlanamadı. Lütfen tekrar deneyin.');
+
+export interface SignUpState {
+  /** People can sign up. */
+  open: boolean;
+  /** The server mails a code to who forgot their password. */
+  reset: boolean;
+  /** There is a text on what the server does with personal data. */
+  notice: boolean;
+}
+
+/** What the server offers to who is not signed in. An older control plane says nothing of it. */
+export async function signUpState(): Promise<SignUpState> {
+  try {
+    const res = await fetch('/api/control-plane/auth/signup', { cache: 'no-store' });
+    const state = res.ok ? ((await res.json()) as Partial<SignUpState>) : {};
+    return { open: state.open === true, reset: state.reset === true, notice: state.notice === true };
+  } catch {
+    return { open: false, reset: false, notice: false };
   }
 }
 
-async function post(path: string, body: unknown): Promise<unknown> {
-  let res: Response;
+/** The text on personal data, or null when it cannot be had now. */
+export async function readNotice(): Promise<string | null> {
   try {
-    res = await fetch(`${API_BASE}${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    const res = await fetch('/api/control-plane/auth/notice', { cache: 'no-store' });
+    return res.ok ? ((await res.json()) as { text: string }).text : null;
   } catch {
-    throw new SignUpError('Sunucuya ulaşılamadı.', '');
-  }
-  const answer = (await res.json().catch(() => null)) as { code?: string } | null;
-  if (!res.ok) {
-    const code = answer?.code ?? '';
-    throw new SignUpError(MESSAGES[code] ?? 'Üyelik tamamlanamadı. Lütfen tekrar deneyin.', code);
-  }
-  return answer;
-}
-
-/** Whether people can sign up here. An older control plane has no such thing. */
-export async function signUpOpen(): Promise<boolean> {
-  try {
-    const res = await fetch(API_BASE, { cache: 'no-store' });
-    return res.ok && ((await res.json()) as { open?: boolean }).open === true;
-  } catch {
-    return false;
+    return null;
   }
 }
 

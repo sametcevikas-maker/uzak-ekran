@@ -42,6 +42,7 @@ import (
 	"uzek.local/control-plane/internal/mesh"
 	"uzek.local/control-plane/internal/node"
 	"uzek.local/control-plane/internal/policy"
+	"uzek.local/control-plane/internal/quota"
 	"uzek.local/control-plane/internal/recordings"
 	"uzek.local/control-plane/internal/sharing"
 	"uzek.local/control-plane/internal/store"
@@ -1008,7 +1009,16 @@ func main() {
 			log.Infow("Panel accounts loaded from the database", "accounts", n)
 		}
 	}
-	authMgr.SetUserKind(userStore.Kind)
+	authMgr.SetUsers(userStore)
+	limits := &quota.Quota{
+		Limits: quota.Limits{
+			Computers: int(cfg.Members.MaxComputers),
+			Accounts:  int(cfg.Members.MaxAccounts),
+			Storage:   cfg.Members.MaxStorageMB << 20,
+		},
+		Companies: companyStore, Users: userStore,
+	}
+	registry.SetRoom(limits.MoreComputers)
 	var meetingRooms *meetings.Service // nil without a media server or a database
 	switch {
 	case !cfg.Meetings.Enabled():
@@ -1035,6 +1045,7 @@ func main() {
 			SecureURL:  cfg.Meetings.SecureURL,
 
 			RecordingsDir: store.MeetingRecordingsDir(cfg.Storage.Path),
+			QuotaFull:     limits.Full,
 			Calendar:      plans,
 			Log:           log,
 		})
@@ -1064,6 +1075,7 @@ func main() {
 			FilesDir:  store.ChatFilesDir(cfg.Storage.Path),
 			MaxFile:   cfg.Chat.MaxFileMB << 20,
 			MaxTotal:  cfg.Chat.MaxTotalMB << 20,
+			Hold:      limits.Hold,
 			SecureURL: cfg.Meetings.SecureURL,
 			Log:       log,
 		}
@@ -1079,6 +1091,7 @@ func main() {
 		go chats.Run(persistCtx)
 		log.Infow("The chat is on", "path", path, "files", options.FilesDir, "calls", meetingRooms != nil)
 	}
+	limits.Stored = []func([]string) (int64, error){chats.Stored, meetingRooms.Stored}
 	if err := cfg.Auth.CheckEnrollmentKey(); err != nil {
 		log.Fatalw("Invalid enrollment key", "error", err)
 	}
@@ -1168,7 +1181,7 @@ func main() {
 
 	// Who may use which computer (internal/access).
 	guard := &access.Guard{
-		Users: userStore, Nodes: registry, Companies: companyStore, Sharing: sharedStore,
+		Users: userStore, Nodes: registry, Companies: companyStore, Sharing: sharedStore, Quota: limits,
 		NodesSignal: enrollment == config.EnrollmentOpen, Log: log,
 	}
 	signedIn, err := access.NewSignedIn(guard, accountSettings)
@@ -1177,12 +1190,13 @@ func main() {
 	}
 	// tellAllowed lets a computer's agent know who may connect to it now. It ends the
 	// session of anybody else: that does not run through this server.
-	tellAllowed := func(nodeID string) {
-		message, err := json.Marshal(gin.H{"type": "allowed-users", "payload": gin.H{"users": guard.UsersOf(nodeID)}})
+	tellUsers := func(nodeID string, users []string) {
+		message, err := json.Marshal(gin.H{"type": "allowed-users", "payload": gin.H{"users": users}})
 		if err == nil {
 			sendToAgent(nodeID, message)
 		}
 	}
+	tellAllowed := func(nodeID string) { tellUsers(nodeID, guard.UsersOf(nodeID)) }
 
 	// Updating a computer's agent from the panel (internal/agentupdate).
 	updates := agentupdate.New(registry, agentupdate.Options{SendToAgent: sendToAgent, Log: log})
@@ -1634,11 +1648,27 @@ func main() {
 		router.Any(meetings.ProxyPath+"/*path", meetingRooms.ProxyHandler())
 	}
 
+	// closeSignaling closes the signaling sockets of an account's panels.
+	closeSignaling := func(user string) {
+		var open []*socket.Socket
+		bridge.mu.RLock()
+		for address, cli := range bridge.socketIOConns {
+			if id, ok := access.UserOf(address); ok && id == user {
+				open = append(open, cli)
+			}
+		}
+		bridge.mu.RUnlock()
+		for _, cli := range open {
+			cli.Disconnect(true)
+		}
+	}
+
 	// Panel login/refresh (public) and /auth/me
 	auth.RegisterUserRoutes(router.Group("/api/v1"), authMgr, userStore, log)
 	auth.RegisterAccountRoutes(router.Group("/api/v1"), authMgr, userStore, auth.AccountOptions{
 		Companies:   companyStore,
 		NodeCompany: registry.Company,
+		Room:        limits.MoreAccounts,
 		Changed: func(before, after *auth.User) {
 			if before == nil {
 				chats.PeopleChanged(after.Company)
@@ -1662,19 +1692,36 @@ func main() {
 			} else if (before.Role == auth.RoleMeeting) == (after.Role == auth.RoleMeeting) {
 				return
 			}
-			// The account is gone, or its token is of the wrong kind now: close
-			// its signaling sockets.
-			var open []*socket.Socket
-			bridge.mu.RLock()
-			for address, cli := range bridge.socketIOConns {
-				if id, ok := access.UserOf(address); ok && id == before.ID {
-					open = append(open, cli)
+			// The account is gone, or its token is of the wrong kind now.
+			closeSignaling(before.ID)
+		},
+		Log: log,
+	})
+
+	// Mail: codes for signing up and for new passwords (ADR-017)
+	var mail func(ctx context.Context, to, subject, text string) error
+	if cfg.Mail.Addr != "" {
+		sender, err := mailer.New(mailer.Options{Addr: cfg.Mail.Addr, User: cfg.Mail.User, Password: cfg.Mail.Password, From: cfg.Mail.From})
+		if err != nil {
+			log.Fatalw("Invalid mail settings (UZEK_SMTP_ADDR, UZEK_SMTP_USER, UZEK_SMTP_PASSWORD, UZEK_SMTP_FROM)", "error", err)
+		}
+		mail = sender.Send
+	}
+	auth.RegisterPasswordRoutes(router.Group("/api/v1"), authMgr, userStore, auth.PasswordOptions{
+		Mail: mail,
+		// Whoever knew the old password is out: their token is no longer valid,
+		// and this ends what they have open.
+		Changed: func(user string) {
+			for _, n := range registry.List() {
+				users := guard.UsersOf(n.ID)
+				if others := slices.DeleteFunc(slices.Clone(users), func(id string) bool { return id == user }); len(others) < len(users) {
+					tellUsers(n.ID, others)
+					tellUsers(n.ID, users)
 				}
 			}
-			bridge.mu.RUnlock()
-			for _, cli := range open {
-				cli.Disconnect(true)
-			}
+			desktops.SignOut(user)
+			chats.SignOut(user)
+			closeSignaling(user)
 		},
 		Log: log,
 	})
@@ -1684,14 +1731,9 @@ func main() {
 		Open:      cfg.Auth.SignUp,
 		Companies: companyStore,
 		Added:     func(u *auth.User) { chats.PeopleChanged(u.Company) },
+		Mail:      mail,
+		Notice:    auth.Notice(cfg.Auth.NoticeFile),
 		Log:       log,
-	}
-	if cfg.Mail.Addr != "" {
-		sender, err := mailer.New(mailer.Options{Addr: cfg.Mail.Addr, User: cfg.Mail.User, Password: cfg.Mail.Password, From: cfg.Mail.From})
-		if err != nil {
-			log.Fatalw("Invalid mail settings (UZEK_SMTP_ADDR, UZEK_SMTP_USER, UZEK_SMTP_PASSWORD, UZEK_SMTP_FROM)", "error", err)
-		}
-		signUp.Mail = sender.Send
 	}
 	switch {
 	case signUp.Open && accountSettings == nil:
@@ -1700,6 +1742,9 @@ func main() {
 		log.Warnw("Anybody who reaches the panel can sign up, and their emails are NOT checked: set UZEK_SMTP_ADDR")
 	case signUp.Open:
 		log.Infow("Anybody who reaches the panel can sign up", "mail", cfg.Mail.Addr)
+	}
+	if signUp.Open && signUp.Notice.Text() == "" {
+		log.Warnw("People who sign up are not told what happens to their personal data: UZEK_NOTICE_FILE is missing or not filled in", "file", cfg.Auth.NoticeFile)
 	}
 	auth.RegisterSignUpRoutes(router.Group("/api/v1"), authMgr, userStore, signUp)
 

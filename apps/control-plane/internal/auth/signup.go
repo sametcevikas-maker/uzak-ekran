@@ -6,15 +6,9 @@ package auth
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
 	"errors"
-	"fmt"
-	"math/big"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -25,9 +19,6 @@ import (
 )
 
 const (
-	codeTTL     = 15 * time.Minute
-	codeTries   = 5
-	maxPending  = 1000
 	limitWindow = time.Hour
 	// Sign-ups in an hour. The last bounds the mail and the password hashing
 	// strangers can cause, whatever addresses they come from.
@@ -49,91 +40,19 @@ type SignUpOptions struct {
 	// Mail sends the code that shows an email is theirs. Nil: accounts are made
 	// at once and marked unverified.
 	Mail func(ctx context.Context, to, subject, text string) error
+	// Notice is shown to people before they sign up.
+	Notice Notice
 	// Added is called with every new account.
 	Added func(*User)
 	Log   *zap.SugaredLogger
-}
-
-// pending is a sign-up that waits for its code.
-type pending struct {
-	user    *User // nil when the email has an account: no code fits
-	company string
-	kind    string
-	code    string
-	tries   int
-	expires time.Time
-}
-
-type signUps struct {
-	mu   sync.Mutex
-	byID map[string]*pending
-}
-
-// keep stores a sign-up under a random ID. Not under its email: whoever types
-// the code would otherwise confirm the password somebody else had chosen.
-func (s *signUps) keep(p *pending) (string, error) {
-	id := make([]byte, 16)
-	if _, err := rand.Read(id); err != nil {
-		return "", err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	for id, p := range s.byID {
-		if now.After(p.expires) {
-			delete(s.byID, id)
-		}
-	}
-	if len(s.byID) >= maxPending {
-		return "", ErrTooMany
-	}
-	p.expires = now.Add(codeTTL)
-	key := hex.EncodeToString(id)
-	s.byID[key] = p
-	return key, nil
-}
-
-func (s *signUps) drop(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.byID, id)
-}
-
-// take hands out a sign-up for its code, once. known is false when there is
-// none (any more).
-func (s *signUps) take(id, code string) (p *pending, known bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p, ok := s.byID[id]
-	if !ok || time.Now().After(p.expires) {
-		delete(s.byID, id)
-		return nil, false
-	}
-	if subtle.ConstantTimeCompare([]byte(code), []byte(p.code)) == 1 && p.user != nil {
-		delete(s.byID, id)
-		return p, true
-	}
-	if p.tries++; p.tries >= codeTries {
-		delete(s.byID, id)
-		return nil, false
-	}
-	return nil, true
-}
-
-func newCode() (string, error) {
-	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%06d", n), nil
 }
 
 const signature = "\n\nUzak Ekran"
 
 func codeMail(name, code string) (subject, text string) {
 	return "Uzak Ekran doğrulama kodunuz: " + code,
-		fmt.Sprintf("Merhaba %s,\n\nUzak Ekran üyeliğinizi tamamlamak için bu kodu girin:\n\n    %s\n\nKod %d dakika geçerlidir. Üye olmak isteyen siz değilseniz bu iletiyi silin; kod girilmeden hesap açılmaz.",
-			name, code, int(codeTTL.Minutes())) + signature
+		"Merhaba " + name + ",\n\nUzak Ekran üyeliğinizi tamamlamak için bu kodu girin:\n\n    " + code +
+			"\n\nKod " + codeMinutes + " dakika geçerlidir. Üye olmak isteyen siz değilseniz bu iletiyi silin; kod girilmeden hesap açılmaz." + signature
 }
 
 func takenMail() (subject, text string) {
@@ -143,14 +62,15 @@ func takenMail() (subject, text string) {
 
 // RegisterSignUpRoutes mounts, for anybody:
 //
-//	GET  /auth/signup         {open, verify}
+//	GET  /auth/signup         {open, verify, reset, notice}
+//	GET  /auth/notice         {text}
 //	POST /auth/signup         {kind, name, email, password, phone, company}
 //	POST /auth/signup/verify  {id, code}
 //
 // With mail the POST answers {id} and the account is made when the code comes
 // back. Without, it answers like a sign-in.
 func RegisterSignUpRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o SignUpOptions) {
-	waiting := &signUps{byID: map[string]*pending{}}
+	waiting := newWaiting()
 	perEmail := limit.New(signUpsPerEmail, limitWindow)
 	perAddress := limit.New(signUpsPerAddress, limitWindow)
 	inAll := limit.New(signUpsInAll, limitWindow)
@@ -219,8 +139,14 @@ func RegisterSignUpRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o Si
 	}
 
 	g.GET("/auth/signup", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"open": open(), "verify": o.Mail != nil})
+		c.JSON(http.StatusOK, gin.H{
+			"open":   open(),
+			"verify": o.Mail != nil,
+			"reset":  o.Mail != nil && users.CanStore(),
+			"notice": o.Notice.Text() != "",
+		})
 	})
+	g.GET("/auth/notice", o.Notice.handle)
 
 	g.POST("/auth/signup", func(c *gin.Context) {
 		if !open() {
