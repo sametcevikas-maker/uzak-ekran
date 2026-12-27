@@ -1155,6 +1155,10 @@ func main() {
 		Users: userStore, Nodes: registry, Companies: companyStore,
 		NodesSignal: enrollment == config.EnrollmentOpen, Log: log,
 	}
+	signedIn, err := access.NewSignedIn(guard, accountSettings)
+	if err != nil {
+		log.Errorw("Starting without who is signed in on the computers", "error", err)
+	}
 	// tellAllowed lets a computer's agent know who may use it now. It ends the
 	// session of anybody else: that does not run through this server.
 	tellAllowed := func(nodeID string) {
@@ -1193,6 +1197,7 @@ func main() {
 	registry.SetOnDelete(func(id string) {
 		meshStore.Remove(id)
 		guard.Forget(id)
+		signedIn.Forget(id)
 		tellAllowed(id) // nobody
 		desktops.Recheck()
 		bridge.mu.RLock()
@@ -1590,6 +1595,9 @@ func main() {
 				return
 			}
 			chats.PeopleChanged(before.Company)
+			if after != nil && after.Company != before.Company {
+				chats.PeopleChanged(after.Company)
+			}
 			for _, n := range registry.List() {
 				company, _ := registry.Company(n.ID)
 				if before.MayUse(n.ID, company) && (after == nil || !after.MayUse(n.ID, company)) {
@@ -1651,13 +1659,14 @@ func main() {
 		managers := users.Group("", guard.Managers)
 		operators := users.Group("", guard.Operators)
 
-		users.GET("/nodes", node.ListNodesHandler(registry, guard.Visible))
-		use.GET("/nodes/:id", node.GetNodeHandler(registry))
+		users.GET("/nodes", node.ListNodesHandler(registry, guard.Visible, signedIn.Of))
+		use.GET("/nodes/:id", node.GetNodeHandler(registry, signedIn.Of))
 		manage.DELETE("/nodes/:id", node.DeleteNodeHandler(registry, authMgr))
 		manage.PUT("/nodes/:id/tags", node.SetTagsHandler(registry))
 		managers.POST("/nodes", node.RegisterNodeHandler(registry, authMgr))
 		node.RegisterEnrollmentRoutes(managers, registry, enrollment, guard.Caller)
 		guard.RegisterCompanyRoutes(users)
+		signedIn.RegisterRoutes(users)
 
 		operators.GET("/policy", policy.GetPolicyHandler(policyEngine))
 		operators.POST("/policy", policy.UpdatePolicyHandler(policyEngine, authMgr))

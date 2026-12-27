@@ -249,6 +249,7 @@ internal sealed class Program
             builder.Services.AddSingleton<ClipboardSyncService>();
             builder.Services.AddSingleton<FileTransferService>();
             builder.Services.AddHostedService<SendToPipeServer>();
+            builder.Services.AddHostedService<ComputerTicketServer>();
             builder.Services.AddSingleton<WebRtcClient>(sp => new WebRtcClient(
                 sp.GetRequiredService<ILogger<WebRtcClient>>(),
                 sp.GetRequiredService<IOptions<NetworkConfig>>(),

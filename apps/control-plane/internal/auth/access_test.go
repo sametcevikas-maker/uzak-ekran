@@ -73,6 +73,65 @@ func TestNewMemberHasNoComputersUntilGiven(t *testing.T) {
 	}
 }
 
+func TestNameAndCompanyOfAnAccountCanBeChanged(t *testing.T) {
+	settings := &memSettings{values: map[string]string{}}
+	a := newAccountsAPI(t, settings)
+	beta, err := a.firms.Add("Beta", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.nodes["main-pc"], a.nodes["beta-pc"] = companies.Main, beta.ID
+	_, admin, _ := a.login("admin@test.local", adminPass)
+	bossID, boss := a.must(admin, "boss@beta.com", `,"role":"company_admin","company":"`+beta.ID+`"`)
+	workerID, worker := a.must(boss, "worker@beta.com", `,"computers":["beta-pc"]`)
+	secondID, second := a.must(admin, "second@x.com", `,"role":"admin"`)
+	in := func(company, more string) string { return `{"company":"` + company + `"` + more + `}` }
+
+	for _, c := range []struct {
+		what, id, token, body string
+		status                int
+		code                  string
+	}{
+		{"a name", workerID, boss, `{"name":"  Ayşe   Kaya "}`, 200, ""},
+		{"a name that is too long", workerID, boss, `{"name":"` + strings.Repeat("x", 61) + `"}`, 400, "bad_name"},
+		{"an admin's own name", secondID, second, `{"name":"Samet"}`, 200, ""},
+		{"a company admin's own name", bossID, boss, `{"name":"Patron"}`, 200, ""},
+		{"an admin's own company", secondID, second, in(beta.ID, `,"role":"member"`), 409, "own_account"},
+		{"a member's own name", workerID, worker, `{"name":"Patron"}`, 403, "not_admin"},
+		{"the name of the server's own account", userID("admin@test.local"), admin, `{"name":"x"}`, 409, "builtin_account"},
+		{"another company, by a company's admin", workerID, boss, in(companies.Main, ""), 404, "company_not_found"},
+		{"no such company", workerID, admin, in("nope", ""), 404, "company_not_found"},
+		{"a server admin taking the role along", secondID, admin, in(beta.ID, ""), 400, "bad_role"},
+		{"a computer of the old company", workerID, admin, in(companies.Main, `,"computers":["beta-pc"]`), 400, "bad_computer"},
+	} {
+		status, body := a.call(http.MethodPut, "/auth/users/"+c.id, c.token, c.body)
+		if code, _ := body["code"].(string); status != c.status || code != c.code {
+			t.Errorf("%s: %d %v, want %d %s", c.what, status, body, c.status, c.code)
+		}
+	}
+	u, _ := a.users.Get(workerID)
+	if u.Name != "Ayşe Kaya" || u.Company != beta.ID || !u.MayUse("beta-pc", beta.ID) {
+		t.Fatalf("a new name must leave the rest alone: %+v", u)
+	}
+
+	// Without a word about access, the account keeps none of the old computers.
+	if status, body := a.call(http.MethodPut, "/auth/users/"+workerID, admin, in(companies.Main, "")); status != 200 {
+		t.Fatalf("moving: %d %v", status, body)
+	}
+	if status, body := a.call(http.MethodPut, "/auth/users/"+secondID, admin, in(beta.ID, `,"role":"company_admin","name":""`)); status != 200 {
+		t.Fatalf("moving a server admin: %d %v", status, body)
+	}
+	a = newAccountsAPI(t, settings) // restart
+	u, _ = a.users.Get(workerID)
+	if u.Company != companies.Main || u.Role != RoleMember || u.AllComputers || len(u.Computers) != 0 || u.Name != "Ayşe Kaya" {
+		t.Errorf("after moving: %+v", u)
+	}
+	u, _ = a.users.Get(secondID)
+	if u.Company != beta.ID || u.Operator() || !u.Manages(beta.ID) || u.Manages(companies.Main) || u.Name != "second@x.com" {
+		t.Errorf("the former server admin: %+v", u)
+	}
+}
+
 func TestACompanyAdminStaysInTheirCompany(t *testing.T) {
 	a := newAccountsAPI(t, &memSettings{values: map[string]string{}})
 	beta, err := a.firms.Add("Beta", "")

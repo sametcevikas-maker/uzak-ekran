@@ -5,7 +5,8 @@ import { useWebRTC } from '@/components/WebRTCProvider';
 import { useDark } from '@/hooks/useTheme';
 import { acceptCall, callText, refuseCall } from '@/lib/calls';
 import { chatName } from '@/lib/chat';
-import { onDesktopOrder, tellDesktop } from '@/lib/desktop';
+import { signedInHere, signedOutHere } from '@/lib/computers';
+import { onDesktopComputer, onDesktopOrder, tellDesktop } from '@/lib/desktop';
 import { devicesAllowed } from '@/lib/meetings';
 import { useAppStore } from '@/store';
 import { unreadCount, useChatStore } from '@/store/chat';
@@ -44,4 +45,22 @@ export function useDesktop() {
       }),
     [],
   );
+
+  // Others see beside this computer's name who is signed in here.
+  useEffect(() => {
+    let here = '';
+    const stopListening = onDesktopComputer((computer) => {
+      here = computer.id;
+      void signedInHere(computer);
+    });
+    const stopWatching = useAppStore.subscribe((now, before) => {
+      if (now.auth.authenticated || !before.auth.token || !here) return;
+      void signedOutHere(here, before.auth.token); // the store has forgotten the token
+      here = '';
+    });
+    return () => {
+      stopListening();
+      stopWatching();
+    };
+  }, []);
 }

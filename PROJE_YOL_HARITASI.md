@@ -58,8 +58,9 @@
   toplantı haber veriliyor. Wine'da ve Windows CI'da denendi, gerçek bilgisayarda denenmedi.
 - **Firma ve kullanıcı ayrımı (27 Aralık, [ADR-016](docs/adr/016-firma-ayrimi.md)):** panelden eklenen hesap
   artık yalnız ona verilen bilgisayarları görüyor ve onlara bağlanıyor; aynı sunucudaki firmalar birbirinin
-  bilgisayarını, hesabını ve sohbetini görmüyor. İzin kalkınca açık oturum da kapanıyor. Konteynerde önceki
-  sürümün verisiyle, iki firma ve üç ajanla uçtan uca denendi; gerçek bilgisayarda denenmedi.
+  bilgisayarını, hesabını ve sohbetini görmüyor. İzin kalkınca açık oturum da kapanıyor. Hesabın adı ve firması
+  sonradan değiştirilebiliyor; bilgisayar kartında o bilgisayarın penceresinde açık olan hesap yazıyor. Konteynerde
+  önceki sürümün verisiyle, iki firma ve üç ajanla uçtan uca denendi; gerçek bilgisayarda denenmedi.
 - **Mesh VPN (Faz 1):** 12 Aralık'ta veri düzlemi Go `meshd` + resmi wireguard-go olarak yeniden
   yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)); NAT delme ve DERP yedeği testlerde
   çalışıyor. Control plane'den kayıt, adres, eş listesi ve ACL alıyor; ACL düğümde paket

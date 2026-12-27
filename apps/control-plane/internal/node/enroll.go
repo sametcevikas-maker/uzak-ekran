@@ -49,12 +49,17 @@ import (
 // SignatureMaxSkew is how far the signed timestamp may be from server time.
 const SignatureMaxSkew = 5 * time.Minute
 
-const registerSignaturePrefix = "uzak-ekran-register"
+// What a node's signature is for is its first line: a signature made for one
+// purpose is worth nothing for another.
+const (
+	registerSignaturePrefix = "uzak-ekran-register"
+	windowSignaturePrefix   = "uzak-ekran-window"
+)
 
 var (
-	ErrBadSignature      = errors.New("invalid registration signature")
+	ErrBadSignature      = errors.New("invalid signature")
 	ErrSignatureRequired = errors.New("registration must be signed with the node's private key")
-	ErrStaleSignature    = errors.New("registration timestamp is too far from server time")
+	ErrStaleSignature    = errors.New("the signed timestamp is too far from server time")
 )
 
 // RegisterSignedMessage returns the bytes an agent signs.
@@ -65,6 +70,27 @@ func RegisterSignedMessage(nodeID, publicKey string, timestamp int64) []byte {
 // VerifyRegisterSignature checks sig (base64 DER ECDSA) over the register
 // message using publicKey (base64 SPKI DER, P-256).
 func VerifyRegisterSignature(nodeID, publicKey string, timestamp int64, sig string, now time.Time) error {
+	return verifySignature(RegisterSignedMessage(nodeID, publicKey, timestamp), publicKey, timestamp, sig, now)
+}
+
+// WindowSignedMessage returns the bytes an agent signs for the program's window
+// on its computer. With the signature the panel in that window proves which
+// computer it runs on.
+func WindowSignedMessage(nodeID string, timestamp int64) []byte {
+	return []byte(windowSignaturePrefix + "\n" + nodeID + "\n" + strconv.FormatInt(timestamp, 10))
+}
+
+// VerifyWindowSignature checks sig (base64 DER ECDSA) over the window message
+// with the registered node's key.
+func (r *Registry) VerifyWindowSignature(nodeID string, timestamp int64, sig string, now time.Time) error {
+	publicKey, ok := r.PublicKey(nodeID)
+	if !ok {
+		return ErrNodeNotFound
+	}
+	return verifySignature(WindowSignedMessage(nodeID, timestamp), publicKey, timestamp, sig, now)
+}
+
+func verifySignature(message []byte, publicKey string, timestamp int64, sig string, now time.Time) error {
 	skew := now.Sub(time.Unix(timestamp, 0))
 	if skew < 0 {
 		skew = -skew
@@ -88,7 +114,7 @@ func VerifyRegisterSignature(nodeID, publicKey string, timestamp int64, sig stri
 	if err != nil {
 		return fmt.Errorf("%w: signature is not base64", ErrBadSignature)
 	}
-	digest := sha256.Sum256(RegisterSignedMessage(nodeID, publicKey, timestamp))
+	digest := sha256.Sum256(message)
 	if !ecdsa.VerifyASN1(ec, digest[:], rawSig) {
 		return ErrBadSignature
 	}
