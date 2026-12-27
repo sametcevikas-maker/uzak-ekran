@@ -43,7 +43,7 @@
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
 | ⏻ **Uyandırma** | Uyuyan bilgisayarı kartındaki "Uyandır" düğmesiyle açar; aynı ağda açık bir bilgisayar gerekir |
 | ⏺️ **Oturum kaydı** | Uzak ekranı videoya kaydeder; panelde, telefonda da izlenir (sessiz) |
-| 🎥 **Toplantılar** | Panelde görüntülü ve sesli toplantı, ekran paylaşımı, yazışma; telefondan da katılınır, bilgisayarlarla çalışırken köşede sürer |
+| 🎥 **Toplantılar** | Panelde görüntülü ve sesli toplantı, ekran paylaşımı, yazışma, kayıt, takvim; bilgisayarınızı toplantıda paylaşıp kontrolünü verebilirsiniz. Telefondan da katılınır, bilgisayarlarla çalışırken köşede sürer |
 | 💬 **Sohbet ve arama** | Kişi listesi, birebir ve grup yazışması, dosya gönderme; sesli ya da görüntülü arama karşı tarafta çalar |
 | 🔄 **Panelden güncelleme** | Bilgisayar kartında "Güncelle": paket doğrulanarak kurulur, yeni ajan bağlanamazsa geri alınır |
 | 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta meshd ajanın içinde gelir; Linux için systemd servisli arşiv. İki PC arası saha testinde NAT arkasından doğrudan bağlandı |
@@ -553,9 +553,9 @@ Tasarım: [ADR-009](docs/adr/009-oturum-kaydi.md).
 
 Kenar çubuğundaki **Toplantılar** sayfasından açılır.
 
-- **Hemen başlat** toplantıyı açar. **Planla** ile ad, gün ve saat verip kimlerin göreceğini seçersiniz;
-  seçtikleriniz toplantıyı kendi panellerinde görür; paneli açık olan, 5 dakika kala ve biri girince
-  uyarı alır.
+- **Hemen başlat** toplantıyı açar. **Planla** ile ad, gün, saat, süre ve tekrar verip kimlerin göreceğini
+  seçersiniz ([takvim](#takvim-ve-tekrarlayan-toplantılar)); seçtikleriniz toplantıyı kendi panellerinde
+  görür; paneli açık olan, 5 dakika kala ve biri girince uyarı alır.
 - **Daveti kopyala** adı, saati ve linki kopyalar; mesajla ya da e-postayla siz gönderirsiniz. Katılan
   kişinin panelde hesabı olmalıdır. Bilgisayarlarınızı görmesini istemediğiniz kişiye **Ayarlar → Giriş
   hesapları → Yeni hesap** bölümünde **Yalnız toplantı** işaretli bir hesap açın.
@@ -565,11 +565,54 @@ Kenar çubuğundaki **Toplantılar** sayfasından açılır.
   köşesindeki raptiye onu büyütür.
 - **Küçült** toplantıyı köşeye alır; bu sırada paneli ve uzak bilgisayarları kullanırsınız. Küçük pencere
   sürüklenir.
-- Uzak bir bilgisayarı göstermek için onu panelde açıp ekran paylaşırken o sekmeyi seçin.
+- **Ekran paylaş** bu cihazın ekranını, bir pencereyi, bir sekmeyi ya da [bilgisayarlarınızdan
+  birini](#toplantıda-bilgisayar-paylaşmak) gösterir.
 - Toplantıyı açan kişi (ve yönetici) mikrofon kapatır, kişi çıkarır, **Ayrıl** düğmesinden toplantıyı
   herkes için bitirir. Çıkarılan kişi toplantı bitene kadar giremez.
 - Yazışma toplantı bitince de Toplantılar sayfasından okunur; toplantıyı silmek yazışmasını da siler.
-- iPhone ve iPad ekran paylaşamaz, paylaşılanı görür. Toplantı kaydı henüz yok.
+- iPhone ve iPad kendi ekranını paylaşamaz, paylaşılanı görür; bilgisayarlarınızdan birini paylaşabilir.
+
+#### Toplantıda bilgisayar paylaşmak
+
+1. **Ekran paylaş** düğmesinin listesinden bilgisayarı seçin. Herkes ekranını görür.
+2. Görüntünün üstündeki **Kontrol iste** düğmesine basan kişi için size soru gelir. İzin verirseniz fare ve
+   klavyesi o bilgisayarda çalışır. Aynı anda bir kişi kontrol eder.
+3. Kontrolü istediğiniz an geri alırsınız; **Paylaşımı durdur** herkes için kapatır.
+
+- İzin verdiğiniz kişi o bilgisayarda sizin yapabildiğiniz her şeyi yapabilir: yalnız güvendiğinize verin ve
+  ekranı izleyin.
+- Birden çok ekran varsa hangisinin görüneceğini siz seçersiniz. Bilgisayarın sesi de toplantıda duyulur.
+- Paylaşım sizin panelinizden geçer: sekmeyi kapatırsanız ya da toplantıdan çıkarsanız biter.
+- Başında oturduğunuz bilgisayarı paylaşırsanız ekran kendini iç içe gösterir. **Burada gösterme** onu
+  yalnız sizin ekranınızda gizler.
+
+#### Kayıt
+
+- Toplantıyı açan kişi (ya da yönetici) içerideyken üstteki **Kaydet** düğmesiyle başlatır, aynı düğmeyle
+  durdurur. Aramada iki taraf da kaydedebilir.
+- Kayıt sürerken herkes **Kaydediliyor** yazısını görür; başlayınca ve sonradan girene ayrıca haber verilir.
+- Kayıtta paylaşılan ekran, o yoksa konuşanın kamerası görünür; herkesin sesi duyulur. Yazışma videoda yoktur.
+- Kenar çubuğundaki **Kayıtlar** sayfasının **Toplantılar ve aramalar** bölümünden izlenir, indirilir,
+  silinir. İzlerken **Bölümler** düğmesi kimin konuştuğunu ve neyin paylaşıldığını listeler; basınca oraya atlar.
+- Toplantının kaydını çağrılanlar, girenler ve yöneticiler izler; açan kişi ve yönetici siler. Aramanın kaydını
+  yalnız aramadakiler görür.
+- Kayıtlar sunucuda durur ve kendiliğinden silinmez. Herkes çıkınca, 8 saatte ya da sunucuda 2 GB'tan az yer
+  kalınca kayıt durur. iPhone'da iOS 17.4 ya da yenisi ister.
+
+#### Takvim ve tekrarlayan toplantılar
+
+- **Toplantılar** sayfasının üstündeki **Takvim** haftayı gösterir; bilgisayarda boş bir saate basmak o saate
+  toplantı planlar, bir toplantıya basmak ayrıntısını açar.
+- **Planla** formundaki **Tekrar** ile toplantı her gün, hafta ya da ay yinelenir. Link ve yazışma bütün
+  tarihler için aynıdır.
+- **Düzenle** adı, saati, tekrarı ve çağrılanları değiştirir. Takvimde bir güne basıp **Yalnız bu günü iptal
+  et** ile o günü çıkarırsınız. Tekrarlayan toplantıyı herkes için bitirmek yalnız o günü bitirir.
+- **Takvime ekle** toplantıyı telefonunuzun ya da bilgisayarınızın takvimine ekler; 10 dakika kala uyarır.
+  Sonradan yaptığınız değişiklik oraya geçmez, yeniden ekleyin.
+- **Telefon takvimi** bütün toplantılarınız için bir adres verir. Telefon onu arada bir kendisi okur,
+  değişiklikler de geçer. Telefon sunucuya ulaşamazken (Tailscale kapalıyken) eski hali görünür. Google
+  Takvim adresi kendi sunucularından okuduğu için yalnız internete açık sunucuda çalışır.
+- Adresi bilen herkes toplantılarınızın adını ve saatini görür; başkasının eline geçerse **Adresi yenile**.
 
 #### Sunucuda açmak
 
@@ -599,7 +642,8 @@ Kenar çubuğundaki **Toplantılar** sayfasından açılır.
 3. O adresi `UZEK_PUBLIC_PANEL_URL=https://...` olarak `.env`'e yazın ve `docker compose up -d --build`
    çalıştırın. Güvenlik duvarında UDP 7882 ve TCP 7881 açık olmalı.
 
-Kapatmak için `UZEK_LIVEKIT_SECRET`'ı boşaltın. Tasarım: [ADR-010](docs/adr/010-toplanti.md).
+Kapatmak için `UZEK_LIVEKIT_SECRET`'ı boşaltın. Tasarım: [ADR-010](docs/adr/010-toplanti.md), kayıt
+[ADR-013](docs/adr/013-toplanti-kaydi.md), takvim [ADR-014](docs/adr/014-takvim.md).
 
 ### 2e. Sohbet ve arama
 
@@ -804,6 +848,8 @@ telefonu da** silin: telefonların mesh anahtarları o bilgisayarda durur.
 | Sohbet: `Sunucuya yeniden bağlanılıyor…` geçmiyor | Https'i dağıtan sunucu WebSocket geçirmiyor | `/api/v1` yolunu [Toplantılar](#2d-toplantılar) "Sunucuda açmak" 2. adımdaki gibi yönlendirin; o zamana kadar mesajlar en geç 15 sn'de bir gelir |
 | Sohbet: `Sunucuda dosyalara ayrılan yer doldu` | Gönderilen dosyalar 20 GB'ı buldu | Eski dosyalı mesajları silin ya da `.env`'de `UZEK_CHAT_MAX_TOTAL_MB`'ı büyütün |
 | Aramada ya da toplantıda ses ve görüntü yok, yazışma çalışıyor | Panel http adresinden açık; tarayıcı orada mikrofonu ve kamerayı açmaz | İki cihazda da https adresini açın (Sohbet sayfasındaki **Güvenli adresi aç**), orada giriş yapıp mikrofona izin verin |
+| Toplantı kaydı: `Sunucuda kayıt için yer yok` | Sunucuda 2 GB'tan az boş yer var | Eski kayıtları **Kayıtlar** sayfasından indirip silin |
+| Telefon takvimi değişiklikleri göstermiyor | Telefon sunucuya ulaşamıyor ya da henüz yeniden okumadı | Tailscale'i açın; iPhone'da Takvim → Takvimler sayfasını aşağı çekin |
 | Arama düğmeleri yok | Sunucuda toplantılar kapalı | [Toplantılar](#2d-toplantılar) "Sunucuda açmak" |
 | Normal bağlantıda `Bilgisayarın ekranı kilitli` | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |

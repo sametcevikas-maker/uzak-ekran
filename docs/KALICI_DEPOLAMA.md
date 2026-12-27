@@ -13,6 +13,8 @@ Ek servis gerekmez.
 | Panelden kaydedilen politika (ACL kuralları, `tag_owners`, subnet router, exit node) | `settings` tablosu, `policy` anahtarı |
 | Panelden eklenen giriş hesapları (parola özetiyle) | `settings` tablosu; "yalnız toplantı" hesapları ayrı satırda (`meeting_users`) |
 | Toplantılar, kimlerin çağrıldığı ve yazışmaları ([ADR-010](adr/010-toplanti.md)) | ayrı dosya: `uzek.db`'nin yanında `meetings.db` |
+| Toplantıların süresi, tekrarı, iptal edilen günleri; telefon takvimi adresleri ([ADR-014](adr/014-takvim.md)) | ayrı dosya: `calendar.db` |
+| Toplantı ve arama kayıtları ([ADR-013](adr/013-toplanti-kaydi.md)) | aynı yerde `meeting-recordings/` klasörü, kayıt başına bir `.webm` ve bir `.json` |
 | Sohbetler, mesajlar, aramaların kaydı ([ADR-011](adr/011-sohbet.md)) | ayrı dosya: `chat.db` |
 | Sohbette gönderilen dosyalar | aynı yerde `chat-files/` klasörü; yedeklerken `chat.db` ile birlikte alın |
 
@@ -66,13 +68,14 @@ yazar. Kaydedilemeyen bir politika uygulanmaz, panele hata döner.
 ## Yedek ve geri yükleme
 
 SQLite WAL kipinde çalışır ve imajda `sqlite3` yok; en basit yol control plane'i kısa süre
-durdurup birimdeki dosyaları kopyalamaktır (`uzek.db` ve `meetings.db`; varsa yanlarındaki `-wal` ve
-`-shm` dosyalarıyla birlikte):
+durdurup birimdeki dosyaları kopyalamaktır (`uzek.db`, `meetings.db`, `calendar.db`,
+`chat.db`; varsa yanlarındaki `-wal` ve `-shm` dosyalarıyla birlikte). Sohbet dosyaları ve toplantı
+kayıtları klasördedir; onlar büyük olabilir, yer varsa ekleyin:
 
 ```bash
 docker compose stop control-plane
 docker run --rm -v docker_control-plane-data:/data -v "$PWD":/yedek alpine \
-  sh -c 'cp /data/*.db* /yedek/'
+  sh -c 'cp /data/*.db* /yedek/; cp -r /data/chat-files /data/meeting-recordings /yedek/'
 docker compose start control-plane
 ```
 

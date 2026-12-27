@@ -277,9 +277,11 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 ### 🟡 Faz 5b: Toplantılar (plana 26 Ara 2026'da eklendi)
 - [x] Panelde görüntülü ve sesli toplantı, ekran paylaşımı, yazışma, el kaldırma, planlama; LiveKit ile ([ADR-010](docs/adr/010-toplanti.md), 26 Ara; gerçek cihazlarda görüntü ve ses çalıştı)
 - [x] Bilgisayarları görmeyen "yalnız toplantı" hesabı
-- [ ] Toplantıda paylaşılan bilgisayarın kontrolünü alma, toplantı kaydı
+- [x] Toplantıda bilgisayar paylaşma ve kontrolünü verme (27 Ara; gerçek bilgisayarla denenmedi)
+- [x] Toplantı ve arama kaydı, Kayıtlar sayfasında izleme ([ADR-013](docs/adr/013-toplanti-kaydi.md), 27 Ara; gerçek cihazda denenmedi)
+- [x] Haftalık takvim, tekrarlayan toplantılar, telefon takvimine bağlanma ([ADR-014](docs/adr/014-takvim.md), 27 Ara; gerçek telefonda denenmedi)
 - [x] Kalıcı sohbet, kişiler, birebir ve grup araması, dosya gönderme ([ADR-011](docs/adr/011-sohbet.md), 26 Ara; gerçek cihazda denenmedi)
-- [ ] Takvim, panel kapalıyken bildirim
+- [ ] Hesapsız misafir, panel kapalıyken bildirim
 
 ### 🟡 Faz 6: Otomatik Güncelleme (plan: Hafta 23-25)
 - [ ] Code Signing Infrastructure (cosign/sigstore)
@@ -373,6 +375,8 @@ master korumalıdır: doğrudan push ve force-push kapalı, değişiklikler PR i
 - [ADR-007: Özel mod, Windows Uzak Masaüstü üzerinden](docs/adr/007-ozel-mod-windows-uzak-masaustu.md)
 - [ADR-009: Oturum kaydı izleyiciye giden akıştan yazılır](docs/adr/009-oturum-kaydi.md)
 - [ADR-012: Telefon ve tabletler mesh'e WireGuard uygulamasıyla bağlanır](docs/adr/012-telefon-gecidi.md)
+- [ADR-013: Toplantı kaydını control plane, odaya giren gizli bir dinleyiciyle alır](docs/adr/013-toplanti-kaydi.md)
+- [ADR-014: Takvim ve tekrarlayan toplantılar](docs/adr/014-takvim.md)
 - [ADR 003: Mesh VPN ilk tasarımı](docs/adr/003-mesh-vpn-design.md) (veri düzlemi kararlarının yerini ADR-004 aldı)
 - [Mesh VPN güvenliği](docs/SECURITY_MESH_VPN.md) · [Çapraz platform Mesh VPN](docs/CROSS_PLATFORM_MESH_VPN.md)
 - [Donanım kodlayıcı test rehberi](HARDWARE_TEST_GUIDE.md)
