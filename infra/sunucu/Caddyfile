@@ -1,0 +1,31 @@
+# Dışarıya açık tek https adresi. Sertifikayı Caddy kendisi alır ve yeniler; bunun
+# için alan adının A kaydı bu sunucuyu göstermeli, 80 ve 443 dışarıdan açık olmalı.
+{
+	{$UZEK_CADDY_GLOBAL}
+}
+
+{$UZEK_DOMAIN} {
+	encode
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		# Panel başka bir sitenin içine gömülemesin (görünmez düğmeye bastırma).
+		X-Frame-Options SAMEORIGIN
+		-Server
+	}
+
+	# Control plane'in yalnız bu yolları dışarı çıkar (docs/adr/010); /metrics çıkmaz.
+	@control-plane path /api/v1/* /socket.io/* /livekit/* /healthz
+	handle @control-plane {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	# meshd'nin yedek yolu (DERP). Rölenin /healthz ve /metrics'i çıkmaz.
+	handle /derp {
+		reverse_proxy 127.0.0.1:8081
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+}

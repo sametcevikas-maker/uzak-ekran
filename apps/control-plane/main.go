@@ -830,11 +830,12 @@ func serverOnly(msgType string) bool {
 }
 
 func main() {
-	var configPath string
+	var configPath, backupDir string
 	var hashPassword, resetSavedPolicy bool
 	flag.StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
 	flag.BoolVar(&resetSavedPolicy, "reset-saved-policy", false, "Delete the policy saved from the panel (storage.path database) so config.yaml's policy applies again, and exit")
 	flag.BoolVar(&hashPassword, "hash-password", false, "Read a password from stdin, print its bcrypt hash for auth.users[].password_hash, and exit")
+	flag.StringVar(&backupDir, "backup", "", "Copy the databases (storage.path and those next to it) into this directory, also while the server runs, and exit")
 	flag.Parse()
 
 	if hashPassword {
@@ -862,6 +863,15 @@ func main() {
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		log.Fatalw("Failed to load config", "error", err)
+	}
+
+	if backupDir != "" {
+		written, err := store.Backup(cfg.Storage.Path, backupDir)
+		if err != nil {
+			log.Fatalw("Backup failed", "error", err)
+		}
+		log.Infow("Backup written", "directory", backupDir, "files", written)
+		return
 	}
 
 	if resetSavedPolicy {

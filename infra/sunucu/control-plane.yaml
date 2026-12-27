@@ -1,0 +1,44 @@
+# İnternete açık sunucunun control plane ayarı. Seçeneklerin açıklaması
+# ../docker/config/control-plane.yaml'dadır; gizli değerler ve adresler .env'den gelir.
+auth:
+  token_expiry: "15m"
+  refresh_expiry: "168h"
+  issuer: "uzek-control-plane"
+
+storage:
+  path: "/app/data/uzek.db"
+
+derp:
+  default_region: "sunucu"
+  # Bu sunucununkine ek olarak: iki yanıt, ağın türünü anlamaya yarar.
+  stun_servers: ["stun.l.google.com:19302"]
+  regions:
+    - region_id: 1
+      region_code: "sunucu"
+      region_name: "Sunucu"
+      nodes:
+        - name: "sunucu-1"  # adresi: UZEK_DERP_URL ve UZEK_DERP_STUN
+
+mesh:
+  ipv4_prefix: "100.64.0.0/10"
+  ipv6_prefix: "fd7a:7a6b:6d73::/48"
+  node_key_expiry: "2160h"
+  poll_timeout: "20s"
+  state_file: "/app/data/mesh-state.json"
+  auto_approve: false
+
+policy:
+  # Onaylanmış düğümler birbirine ulaşır; panelden değiştirilebilir.
+  default_acl:
+    - action: "accept"
+      src: ["*"]
+      dst: ["*"]
+      ports: ["*"]
+      protocol: "*"
+
+desktop:
+  security: "nla"
+  keyboard_layout: "tr-tr-qwerty"
+
+telemetry:
+  enabled: false
