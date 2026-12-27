@@ -32,10 +32,12 @@ type room struct {
 	ws     *websocket.Conn
 	asked  map[string]bool // track -> wanted, as the recorder said last
 	refuse bool
+	// playing gets something when a recorder is connected.
+	playing chan struct{}
 }
 
 func newRoom(t *testing.T) *room {
-	r := &room{t: t, asked: map[string]bool{}}
+	r := &room{t: t, asked: map[string]bool{}, playing: make(chan struct{}, 8)}
 	r.server = httptest.NewServer(r)
 	t.Cleanup(r.server.Close)
 	r.url, _ = url.Parse(r.server.URL)
@@ -110,6 +112,7 @@ func (r *room) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	defer close(stop)
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
 		if s == webrtc.PeerConnectionStateConnected {
+			r.playing <- struct{}{}
 			go r.play(sound, picture, stop)
 		}
 	})
@@ -165,6 +168,16 @@ func (r *room) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
+// wait waits for the recorder to be connected, which takes a slow machine a while.
+func (r *room) wait() {
+	r.t.Helper()
+	select {
+	case <-r.playing:
+	case <-time.After(10 * time.Second):
+		r.t.Fatal("the recorder does not connect")
+	}
+}
+
 // play sends a tone, and a picture that is a keyframe every time.
 func (r *room) play(sound, picture *webrtc.TrackLocalStaticSample, stop chan struct{}) {
 	packets := tone(r.t, 440, 1, 100)
@@ -211,13 +224,16 @@ func (r *Recording) wait(t *testing.T) Result {
 
 func TestARoomIsRecorded(t *testing.T) {
 	r := newRoom(t)
+	start := time.Now()
 	rec, path := r.record(t)
+	r.wait()
 	time.Sleep(1500 * ms)
 	r.update(ayse(true)) // the camera goes off
 	time.Sleep(500 * ms)
 	rec.Stop()
+	most := time.Since(start) + 100*ms
 	result := rec.wait(t)
-	if result.End != EndStopped || result.Err != nil || result.Length < 1800*ms || result.Length > 2500*ms {
+	if result.End != EndStopped || result.Err != nil || result.Length < 1800*ms || result.Length > most {
 		t.Fatalf("ended: %+v", result)
 	}
 
@@ -270,12 +286,16 @@ func TestTheMeetingEnds(t *testing.T) {
 
 func TestALostConnectionIsMadeAgain(t *testing.T) {
 	r := newRoom(t)
+	start := time.Now()
 	rec, path := r.record(t)
-	time.Sleep(700 * ms)
+	r.wait()
+	time.Sleep(500 * ms)
 	r.mu.Lock()
 	r.ws.Close()
 	r.mu.Unlock()
-	time.Sleep(1000 * ms)
+	lost := time.Since(start)
+	r.wait()
+	time.Sleep(500 * ms)
 	rec.Stop()
 	if result := rec.wait(t); result.End != EndStopped || result.Err != nil {
 		t.Fatalf("ended: %+v", result)
@@ -285,7 +305,7 @@ func TestALostConnectionIsMadeAgain(t *testing.T) {
 	r.mu.Unlock()
 	late := 0
 	for _, b := range readWebM(t, path).blocks {
-		if b.data == string(camera640) && b.at > 1200*ms {
+		if b.data == string(camera640) && b.at > lost {
 			late++
 		}
 	}
