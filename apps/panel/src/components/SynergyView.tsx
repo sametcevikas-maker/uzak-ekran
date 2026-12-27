@@ -6,7 +6,7 @@ import { useAppStore } from '@/store';
 import { useWebRTC } from './WebRTCProvider';
 import { SynergyLayoutEditor } from './SynergyLayoutEditor';
 import { SynergySettingsPanel } from './SynergySettingsPanel';
-import { isPhone } from '@/lib/computers';
+import { isMeshOnly } from '@/lib/computers';
 import { applyPlacements, placementsOf, removeScreen, screenForComputer } from '@/lib/synergy/arrange';
 import type { ScreenLayout, SynergyConfig } from '@/lib/synergy/types';
 
@@ -37,7 +37,7 @@ export function SynergyView() {
     () => new Set(layout.screens.filter((s) => connected.some((c) => c.hostname === s.computerId)).map((s) => s.id)),
     [layout.screens, connected]
   );
-  const addable = computers.filter((c) => c.hostname && !isPhone(c) && !layout.screens.some((s) => s.computerId === c.hostname));
+  const addable = computers.filter((c) => c.hostname && !isMeshOnly(c) && !layout.screens.some((s) => s.computerId === c.hostname));
 
   const changeLayout = (next: ScreenLayout) => {
     if (!next.screens.some((s) => s.id === next.currentScreenId)) {

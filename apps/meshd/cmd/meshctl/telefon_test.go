@@ -101,6 +101,9 @@ func TestTelefon(t *testing.T) {
 	if out, err := run("ekle", "c", "-anahtar", "UZK-3", "-state", dir); err != nil || !strings.Contains(out, "▀") {
 		t.Errorf("no code on the terminal: %v\n%s", err, out)
 	}
+	if out, err := run("ekle", "d", "-anahtar", "UZK-4", "-adres", "panel.example.com", "-state", dir, "-sunucu"); err != nil || !strings.Contains(out, "panel.example.com:51820") || strings.Contains(out, "Modemde") || strings.Contains(out, "onaylayın") {
+		t.Errorf("on a server: %v\n%s", err, out)
+	}
 	if out, err := run("sil", "Ayşe iPhone", "-state", dir); err != nil || !strings.Contains(out, "mesh-ayse") {
 		t.Errorf("remove: %q, %v", out, err)
 	}

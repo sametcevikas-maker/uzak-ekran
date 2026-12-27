@@ -14,6 +14,14 @@
 		-Server
 	}
 
+	# Ajanın sinyal bağlantısı. Kurulu ajanlar başlığı "websocket, websocket" olarak
+	# yolluyor; Caddy sunucunun "websocket" yanıtını buna uymuyor diye kesiyordu.
+	handle /api/v1/ws {
+		reverse_proxy 127.0.0.1:8080 {
+			header_up Upgrade websocket
+		}
+	}
+
 	# Control plane'in yalnız bu yolları dışarı çıkar (docs/adr/010); /metrics çıkmaz.
 	@control-plane path /api/v1/* /socket.io/* /livekit/* /healthz
 	handle @control-plane {

@@ -175,6 +175,10 @@ derle() {
 
 baslat() {
 	bilgi "Başlatılıyor"
+	ayar_yaz UZEK_CONFIG_HASH "$({
+		cat docker-compose.yml Caddyfile control-plane.yaml derp.yaml
+		grep '^UZEK_' .env | grep -v '^UZEK_CONFIG_HASH=\|^UZEK_MESH_ENROLLMENT_KEY='
+	} | sha256sum | cut -c1-16)"
 	dc up -d --remove-orphans --wait --wait-timeout 240 || {
 		dc ps
 		dur "Servisler ayağa kalkmadı. Ayrıntı: docker compose logs --tail 50"
@@ -306,6 +310,8 @@ durum() {
 	return $SORUN
 }
 
+telefon_kimligi() { curl -fsS "$MESHD/phones" | jq -r --arg ad "$1" '.phones[]? | select(.name == $ad) | .node_id'; }
+
 telefon() {
 	kurulu_olmali
 	[ -n "$(ayar COMPOSE_PROFILES)" ] || dur "Sunucu mesh ağında değil. Önce: sudo ./sunucu.sh kur"
@@ -314,13 +320,21 @@ telefon() {
 	ekle)
 		local ad=${2:-} kimlik
 		[[ $ad =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,30}$ ]] || dur "Telefona harf, rakam ve tireden oluşan bir ad verin, örn. samet-iphone"
-		dc exec -T meshd meshctl telefon ekle "$ad" -anahtar "$(kayit_anahtari "telefon: $ad")" -adres "$(ayar UZEK_DOMAIN)"
-		kimlik=$(curl -fsS "$MESHD/phones" | jq -r --arg ad "$ad" '.phones[] | select(.name == $ad) | .node_id')
+		dc exec -T meshd meshctl telefon ekle "$ad" -anahtar "$(kayit_anahtari "telefon: $ad")" -adres "$(ayar UZEK_DOMAIN)" -sunucu
+		kimlik=$(telefon_kimligi "$ad")
 		# Onayı burada vermek ek bir yetki değildir: karekodu yalnız root üretebilir.
 		mesh_onayla "$kimlik" && echo "$ad mesh ağında onaylandı." ||
 			uyari "$ad onaylanamadı; panelde Mesh Ağı sayfasından onaylayın."
 		;;
-	sil) dc exec -T meshd meshctl telefon sil "${2:?telefonun adını yazın}" ;;
+	sil)
+		local ad=${2:-} kimlik
+		kimlik=$(telefon_kimligi "$ad")
+		[ -n "$kimlik" ] || dur "\"$ad\" adında telefon yok. Telefonlar: sudo ./sunucu.sh telefon"
+		dc exec -T meshd meshctl telefon sil "$ad" >/dev/null
+		# Kaydı da silinir: anahtarı ele geçse bile yeniden katılamaz.
+		istek DELETE "/nodes/$kimlik" >/dev/null || dur "$ad bağlanamaz ama kaydı silinemedi: panelde Cihaz Kaydı sayfasından silin."
+		echo "$ad silindi."
+		;;
 	*) dur "Kullanım: telefon | telefon ekle <ad> | telefon sil <ad>" ;;
 	esac
 }

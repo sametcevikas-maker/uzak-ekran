@@ -58,6 +58,12 @@ export function toComputer(n: ApiNode): Computer {
  */
 export const isPhone = (computer: Pick<Computer, 'os'>) => computer.os === 'telefon';
 
+/**
+ * Has no agent, only the mesh: a phone, or a machine that runs meshd by itself,
+ * like the rented server (ADR-019). meshd names itself mesh-<host>-<8 hex>.
+ */
+export const isMeshOnly = (computer: Pick<Computer, 'id' | 'os'>) => isPhone(computer) || /^mesh-.+-[0-9a-f]{8}$/.test(computer.id);
+
 /** Fetches the registered computers, or null when signed out or unreachable. */
 export async function fetchComputers(): Promise<Computer[] | null> {
   const token = await getValidAccessToken();

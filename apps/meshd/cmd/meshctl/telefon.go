@@ -27,11 +27,12 @@ import (
 
 const phoneUsage = `kullanım:
   meshctl telefon                                       telefonları listele
-  meshctl telefon ekle <ad> -anahtar <kayıt anahtarı> [-adres <dış adres[:port]>] [-png <dosya>] [-metin]
+  meshctl telefon ekle <ad> -anahtar <kayıt anahtarı> [-adres <dış adres[:port]>] [-png <dosya>] [-metin] [-sunucu]
   meshctl telefon sil <ad>
 
 Telefon ve tabletler resmi WireGuard uygulamasıyla bu bilgisayar üzerinden mesh'e katılır.
-ekle ve sil yönetici (root) yetkisi ister.
+ekle ve sil yönetici (root) yetkisi ister. -sunucu: makine internete açıktır ve telefonu
+çağıran onaylar (infra/sunucu/sunucu.sh); modem ve onay adımları yazılmaz.
 `
 
 // defaultStateDir is where meshd keeps its state when the agent or the
@@ -64,6 +65,7 @@ func (c *client) telefon(w io.Writer, args []string) error {
 	endpoint := fs.String("adres", "", "")
 	png := fs.String("png", "", "")
 	text := fs.Bool("metin", false, "")
+	server := fs.Bool("sunucu", false, "")
 	name := ""
 	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
 		name = args[1]
@@ -91,7 +93,7 @@ func (c *client) telefon(w io.Writer, args []string) error {
 	if args[0] == "sil" {
 		return c.phoneRemove(w, name)
 	}
-	return c.phoneAdd(w, st, name, *enrollmentKey, *endpoint, *png, *text)
+	return c.phoneAdd(w, st, name, *enrollmentKey, *endpoint, *png, *text, *server)
 }
 
 // phonesProved is GET /phones from a server that proves to be the meshd that
@@ -217,7 +219,7 @@ func (c *client) phoneList(w io.Writer) error {
 	return tw.Flush()
 }
 
-func (c *client) phoneAdd(w io.Writer, st *phonesStatus, name, enrollmentKey, endpoint, png string, text bool) (err error) {
+func (c *client) phoneAdd(w io.Writer, st *phonesStatus, name, enrollmentKey, endpoint, png string, text, server bool) (err error) {
 	guessed := false
 	if endpoint == "" && st.Endpoint == "" {
 		if st.PublicAddress == "" {
@@ -261,6 +263,14 @@ func (c *client) phoneAdd(w io.Writer, st *phonesStatus, name, enrollmentKey, en
 		printQR(w, code)
 	}
 
+	if server {
+		fmt.Fprintf(w, `
+%s eklendi. Telefonda WireGuard uygulamasında "+" > "Karekoddan oluştur" deyip yukarıdaki kodu okutun.
+Kod bir daha gösterilemez ve bir anahtar gibidir; ekran görüntüsünü saklamayın.
+Telefonun bağlanacağı adres: %s
+`, clean(added.Name), clean(added.Endpoint))
+		return nil
+	}
 	local := "bu bilgisayarın yerel adresine"
 	if len(st.LocalAddresses) > 0 {
 		local = strings.Join(st.LocalAddresses, " ya da ") + " adresine"

@@ -313,8 +313,6 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             _signalingSocket.Options.KeepAliveInterval = TimeSpan.FromSeconds(10);
             _signalingSocket.Options.CollectHttpResponseDetails = true;
             _signalingSocket.Options.SetRequestHeader("User-Agent", "UzakEkran-Agent/1.0");
-            _signalingSocket.Options.SetRequestHeader("Connection", "keep-alive");
-            _signalingSocket.Options.SetRequestHeader("Upgrade", "websocket");
             _signalingSocket.Options.SetRequestHeader("Sec-WebSocket-Protocol", "json");
 
             var wsUrl = controlPlaneUrl.Replace("http", "ws") + $"/api/v1/ws?token={Uri.EscapeDataString(accessToken)}";
@@ -1937,8 +1935,6 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
                         candidate.Options.KeepAliveInterval = TimeSpan.FromSeconds(10);
                         candidate.Options.CollectHttpResponseDetails = true;
                         candidate.Options.SetRequestHeader("User-Agent", "UzakEkran-Agent/1.0");
-                        candidate.Options.SetRequestHeader("Connection", "keep-alive");
-                        candidate.Options.SetRequestHeader("Upgrade", "websocket");
                         candidate.Options.SetRequestHeader("Sec-WebSocket-Protocol", "json");
                         candidate.Options.SetRequestHeader("Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits");
 

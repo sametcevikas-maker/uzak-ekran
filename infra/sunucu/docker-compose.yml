@@ -11,6 +11,12 @@
 # (ufw) aşar, "8080:8080" yazmak control plane'i https'siz internete açar.
 name: uzak-ekran
 
+# Ayar dosyası ya da aşağıdaki "configs" değişince compose bunu fark etmez ve servis
+# eskisiyle çalışmayı sürdürür. sunucu.sh ayarların özetini buraya yazar, değişince
+# servis yenilenir.
+x-ayar: &ayar
+  uzak-ekran.ayar: ${UZEK_CONFIG_HASH:-}
+
 x-log: &log
   driver: json-file
   options: {max-size: 20m, max-file: "5"}
@@ -29,6 +35,7 @@ services:
       UZEK_DOMAIN: ${UZEK_DOMAIN:?sunucu.sh kur calistirin}
       # Yalnız denemede: "local_certs" sertifikayı Caddy'nin kendisine imzalatır.
       UZEK_CADDY_GLOBAL: ${UZEK_CADDY_GLOBAL:-}
+    labels: *ayar
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -51,6 +58,7 @@ services:
       - UZEK_REQUIRE_NODE_SIGNATURE=true
       # Yalnız geliştirme içindir; burada açılamaz.
       - UZEK_ALLOW_OPEN_ENROLLMENT=
+    labels: *ayar
     volumes:
       - ./control-plane.yaml:/app/config.yaml:ro
     logging: *log
@@ -80,6 +88,7 @@ services:
       service: derp
     ports: !override
       - "127.0.0.1:8081:8081"
+    labels: *ayar
     volumes:
       - ./derp.yaml:/app/config.yaml:ro
     healthcheck:
@@ -112,6 +121,7 @@ services:
     cap_add: [NET_BIND_SERVICE]
     security_opt: [no-new-privileges:true]
     command: ["-c", "/etc/coturn/uzak-ekran.conf"]
+    labels: *ayar
     configs:
       - source: coturn
         target: /etc/coturn/uzak-ekran.conf
@@ -135,6 +145,7 @@ services:
     environment:
       # Tek kullanımlık; kayıttan sonra işe yaramaz.
       UZEK_ENROLLMENT_KEY: ${UZEK_MESH_ENROLLMENT_KEY:-}
+    labels: *ayar
     configs:
       - source: meshd
         target: /etc/uzakmesh/meshd.json
@@ -169,7 +180,8 @@ configs:
       no-tcp-relay
       no-multicast-peers
       # Röle yalnız internetteki adreslere: bu makineye, kapsayıcılara, mesh'e ve
-      # sağlayıcının iç ağına kimse buradan ulaşamasın.
+      # sağlayıcının iç ağına kimse buradan ulaşamasın. "::" yazmayın: coturn onu
+      # "her adres" sayıp IPv4'lerin tümünü de reddediyor.
       denied-peer-ip=0.0.0.0-0.255.255.255
       denied-peer-ip=10.0.0.0-10.255.255.255
       denied-peer-ip=100.64.0.0-100.127.255.255
@@ -180,7 +192,6 @@ configs:
       denied-peer-ip=192.168.0.0-192.168.255.255
       denied-peer-ip=198.18.0.0-198.19.255.255
       denied-peer-ip=224.0.0.0-255.255.255.255
-      denied-peer-ip=::
       denied-peer-ip=::1
       denied-peer-ip=::ffff:0:0-::ffff:ffff:ffff
       denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff
