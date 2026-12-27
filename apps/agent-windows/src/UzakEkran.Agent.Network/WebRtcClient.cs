@@ -1429,6 +1429,12 @@ private void HandleFileEnd(byte[] payload)
                     _ = HandleWake(wake);
                 }
                 break;
+            case "allowed-users":
+                if (fromServer && string.IsNullOrEmpty(msg.PeerId) && msg.Payload is { } allowed)
+                {
+                    EndSessionIfLost(allowed);
+                }
+                break;
             case "peer-connected":
                 _peerId = msg.PeerId;
                 Connected?.Invoke(_peerId);
@@ -1451,6 +1457,18 @@ private void HandleFileEnd(byte[] payload)
                 });
                 break;
         }
+    }
+
+    /// <summary>Ends the session of an account that may no longer use this computer.</summary>
+    private void EndSessionIfLost(JsonElement allowed)
+    {
+        var peerId = _peerId;
+        if (!SessionAccess.IsLost(peerId, allowed)) return;
+        _logger.LogInformation("{PeerId} may no longer use this computer: ending the session", peerId);
+        // An offer that is being answered right now is then answered to nobody.
+        _peerId = string.Empty;
+        _peerConnection?.close();
+        Disconnected?.Invoke(peerId);
     }
 
     private async Task HandleOffer(SignalingMessage msg)
