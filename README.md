@@ -165,8 +165,9 @@ oluşturur ve control plane'e kaydolur. Ayrıntılar: [Kullanım Kılavuzu](KULL
 `UZEK_ENROLLMENT_KEY`, `UZEK_REQUIRE_NODE_SIGNATURE`, `UZEK_CONTROL_PLANE_URL` (ajan).
 
 Başka giriş hesabı panelden eklenir: yönetici hesabıyla **Ayarlar → Giriş hesapları**
-(kalıcı depolama gerekir). Eklenen hesap bütün bilgisayarlara bağlanabilir ama hesap
-ekleyip silemez.
+(kalıcı depolama gerekir). Eklenen hesap yalnız ona verilen bilgisayarları görür; yetkisi ve
+bilgisayarları sonradan değiştirilebilir. Aynı sunucuyu kullanan firmalar **Ayarlar → Firmalar**
+bölümünden eklenir ve birbirini görmez ([ADR-016](docs/adr/016-firma-ayrimi.md)).
 
 Yeni bilgisayar kayıt anahtarı ister: panelde "Cihaz Kaydı" sayfasında üretilen tek kullanımlık
 anahtar (`UZK-...`) ya da tanımlıysa sunucunun ortak anahtarı (`UZEK_ENROLLMENT_KEY`). Kayıtlı
@@ -271,6 +272,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] Remote Print (servis iskeleti)
 - [ ] VPN Subnet Router / Exit Node
 - [ ] SSH/K8s Integration
+- [x] Firmalar ve hesap başına bilgisayar izni: sunucu yöneticisi, firma yöneticisi, kullanıcı, yalnız toplantı ([ADR-016](docs/adr/016-firma-ayrimi.md), 27 Ara; gerçek bilgisayarda denenmedi)
 - [ ] Device Posture / Audit Log (yalnızca modeller)
 - [x] Özel mod: karşı ekran kilitliyken yalnız panelden görülen Windows oturumu, giriş ekranındaki bilgisayara da bağlanır; Windows Uzak Masaüstü + guacd ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md), 23 Ara; gerçek Windows'ta çalıştı, Windows Home'da yok)
 
@@ -379,6 +381,7 @@ master korumalıdır: doğrudan push ve force-push kapalı, değişiklikler PR i
 - [ADR-013: Toplantı kaydını control plane, odaya giren gizli bir dinleyiciyle alır](docs/adr/013-toplanti-kaydi.md)
 - [ADR-014: Takvim ve tekrarlayan toplantılar](docs/adr/014-takvim.md)
 - [ADR-015: Windows'ta panelin kendi penceresi](docs/adr/015-masaustu-penceresi.md)
+- [ADR-016: Firmalar birbirini görmez, hesap yalnız izin verilen bilgisayara bağlanır](docs/adr/016-firma-ayrimi.md)
 - [ADR 003: Mesh VPN ilk tasarımı](docs/adr/003-mesh-vpn-design.md) (veri düzlemi kararlarının yerini ADR-004 aldı)
 - [Mesh VPN güvenliği](docs/SECURITY_MESH_VPN.md) · [Çapraz platform Mesh VPN](docs/CROSS_PLATFORM_MESH_VPN.md)
 - [Donanım kodlayıcı test rehberi](HARDWARE_TEST_GUIDE.md)

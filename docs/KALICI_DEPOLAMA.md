@@ -11,7 +11,8 @@ Ek servis gerekmez.
 | Tek kullanımlık kayıt anahtarları: SHA-256 özeti, etiketi, süresi, kimin ürettiği ve kullandığı (anahtarın kendisi **saklanmaz**) | `enrollment_keys` tablosu |
 | Panelden silinip engellenen bilgisayarların açık anahtarları | `blocked_nodes` tablosu |
 | Panelden kaydedilen politika (ACL kuralları, `tag_owners`, subnet router, exit node) | `settings` tablosu, `policy` anahtarı |
-| Panelden eklenen giriş hesapları (parola özetiyle) | `settings` tablosu; "yalnız toplantı" hesapları ayrı satırda (`meeting_users`) |
+| Panelden eklenen giriş hesapları (parola özetiyle) | `settings` tablosu (`panel_users`); "yalnız toplantı" hesapları (`meeting_users`) ve bilgisayarları kısıtlı ya da başka firmadan olanlar (`company_users`) ayrı satırda: eski sürüm onları tanımaz, giremezler |
+| Firmalar; hangi bilgisayarın ve anahtarın hangi firmanın olduğu | `settings` tablosu, `companies` anahtarı |
 | Toplantılar, kimlerin çağrıldığı ve yazışmaları ([ADR-010](adr/010-toplanti.md)) | ayrı dosya: `uzek.db`'nin yanında `meetings.db` |
 | Toplantıların süresi, tekrarı, iptal edilen günleri; telefon takvimi adresleri ([ADR-014](adr/014-takvim.md)) | ayrı dosya: `calendar.db` |
 | Toplantı ve arama kayıtları ([ADR-013](adr/013-toplanti-kaydi.md)) | aynı yerde `meeting-recordings/` klasörü, kayıt başına bir `.webm` ve bir `.json` |

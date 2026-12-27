@@ -127,7 +127,7 @@ Ajan `%ProgramFiles%\UzakEkran` altına kurulur ve oturum açılışında kendil
 ### 3. Panel'den Bağlanın
 1. Tarayıcıda `http://100.79.207.62:3001` açın
 2. Control plane'de tanımlı hesapla giriş yapın (`UZEK_ADMIN_EMAIL` / `UZEK_ADMIN_PASSWORD` ya da `config.yaml` içindeki `auth.users`)
-   - Başka bir e-postayla da girmek isterseniz bu hesapla **Ayarlar → Giriş hesapları → Yeni hesap** bölümünden e-posta ve şifre ekleyin. Eklenen hesap bütün bilgisayarlara bağlanabilir (**Yalnız toplantı** işaretliyse yalnız toplantılara katılır, bilgisayarları görmez) ama hesap ekleyip silemez; silinen hesabın oturumu kapanır (açık bir görüntü bağlantısı kapatılana kadar sürebilir).
+   - Başka bir e-postayla da girmek isterseniz bu hesapla **Ayarlar → Giriş hesapları → Yeni hesap** bölümünden e-posta ve şifre ekleyin, bağlanabileceği bilgisayarları seçin ([hesaplar ve firmalar](#9-hesaplar-yetkiler-ve-firmalar)).
 3. Listede PC2 (SAMETCEVIK) çıkacak
 4. **"Connect"** butonuna basın → uzak masaüstü açılır
 
@@ -496,6 +496,37 @@ Program yönetici yetkisi kullanmaz. Tasarım: [ADR-015](docs/adr/015-masaustu-p
 
 ---
 
+### 9. Hesaplar, yetkiler ve firmalar
+
+**Ayarlar → Giriş hesapları** bölümünde her hesabın bir yetkisi vardır:
+
+| Yetki | Bağlandığı bilgisayarlar | Yönettiği |
+|---|---|---|
+| **Kullanıcı** | Yalnız seçtikleriniz ya da "Hepsi" | Hiçbir şey |
+| **Yalnız toplantı** | Hiçbiri | Hiçbir şey |
+| **Firma yöneticisi** | Firmanın hepsi | Firmanın hesapları, bilgisayarları, kayıt anahtarları |
+| **Sunucu yöneticisi** | Hepsi | Her şey, firmalar da |
+
+- Bilgisayar seçmeden eklenen kullanıcı hiçbirini görmez. Sonradan değiştirmek için hesabın yanındaki
+  **Yetkisi** düğmesine basın.
+- İzin kaldırılınca ya da hesap silinince o kişinin açık bağlantısı da kapanır. Bunun için bilgisayardaki ajan
+  27 Aralık 2026'dan yeni olmalıdır; eski ajanda açık bağlantı o kişi kapatana kadar sürer, yenisi açılmaz.
+- Kendi yetkinizi değiştiremezsiniz. Sunucu ayarındaki (`UZEK_ADMIN_EMAIL`) hesap hep sunucu yöneticisidir.
+- 27 Aralık 2026'dan önce eklenen hesaplar bütün bilgisayarları görmeye devam eder, ama artık bilgisayar ekleyip
+  silemez ve güncelleyemez. Bunları yapacak hesabı yönetici hesabıyla girip **Firma yöneticisi** ya da **Sunucu
+  yöneticisi** yapın.
+
+**Firmalar:** aynı sunucuyu birden çok firma kullanacaksa **Ayarlar → Firmalar** bölümünden ekleyin (yalnız sunucu
+yöneticisi görür). Bir firmanın hesapları öbür firmanın bilgisayarlarını, hesaplarını ve sohbetlerini görmez; mesh'te
+de bilgisayarları birbirine erişemez.
+
+- Yeni bilgisayar, kayıt anahtarını üretirken seçtiğiniz firmaya girer. Sunucunun ortak anahtarıyla kaydolan
+  bilgisayar ana firmanındır; ortak anahtarı başka bir firmaya vermeyin.
+- Kayıtlı bir bilgisayarı kartındaki üç noktadan **Firmaya taşı** ile taşırsınız. Eski firmasındaki izinleri silinir.
+- Toplantı linki firmaya bakmaz: linki verdiğiniz kişi başka firmadan da olsa hesabıyla katılır.
+
+---
+
 ## 🔧 Gelişmiş Özellikler
 
 ### 1. Dosya Aktarımı
@@ -578,7 +609,7 @@ Kenar çubuğundaki **Toplantılar** sayfasından açılır.
   görür; paneli açık olan, 5 dakika kala ve biri girince uyarı alır.
 - **Daveti kopyala** adı, saati ve linki kopyalar; mesajla ya da e-postayla siz gönderirsiniz. Katılan
   kişinin panelde hesabı olmalıdır. Bilgisayarlarınızı görmesini istemediğiniz kişiye **Ayarlar → Giriş
-  hesapları → Yeni hesap** bölümünde **Yalnız toplantı** işaretli bir hesap açın.
+  hesapları → Yeni hesap** bölümünde **Yalnız toplantı** yetkili bir hesap açın.
 - Girmeden önce kendi görüntünüzü görür, kamera, mikrofon ve hoparlör seçersiniz. Mikrofon çalışıyorsa
   konuşunca yeşil çubuk oynar.
 - Odada: mikrofon, kamera, ekran paylaşma, el kaldırma, tepki, yazışma, katılanlar. Bir görüntünün
@@ -669,7 +700,7 @@ Kapatmak için `UZEK_LIVEKIT_SECRET`'ı boşaltın. Tasarım: [ADR-010](docs/adr
 
 Kenar çubuğundaki **Sohbet** sayfasından açılır; yanındaki sayı okunmamış mesajlardır.
 
-- **Kişiler** panelde hesabı olan herkesi gösterir; yeşil nokta paneli açık demektir. Ada tıklayınca
+- **Kişiler** firmanızda hesabı olan herkesi gösterir; yeşil nokta paneli açık demektir. Ada tıklayınca
   sohbet, telefon ve kamera simgesine tıklayınca arama başlar. Yeni kişi **Ayarlar → Giriş hesapları**
   bölümünden eklenir.
 - Sağ üstteki kişi simgesi yeni grup kurar. Gruba sonradan eklenen kişi yalnız eklendikten sonra
