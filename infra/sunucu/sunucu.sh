@@ -179,9 +179,10 @@ baslat() {
 		cat docker-compose.yml Caddyfile control-plane.yaml derp.yaml
 		grep '^UZEK_' .env | grep -v '^UZEK_CONFIG_HASH=\|^UZEK_MESH_ENROLLMENT_KEY='
 	} | sha256sum | cut -c1-16)"
-	dc up -d --remove-orphans --wait --wait-timeout 240 || {
+	dc up -d --no-build --remove-orphans --wait --wait-timeout 240 || {
 		dc ps
-		dur "Servisler ayağa kalkmadı. Ayrıntı: docker compose logs --tail 50"
+		uyari "Servisler ayağa kalkmadı. Ayrıntı: docker compose logs --tail 50"
+		return 1
 	}
 }
 
@@ -341,7 +342,7 @@ telefon() {
 
 yedekle() {
 	kurulu_olmali
-	local dosya ne=(.yedek mesh-state.json)
+	local dosya cikti ne=(.yedek mesh-state.json)
 	umask 077
 	mkdir -p "$YEDEKLER"
 	dosya=$YEDEKLER/uzak-ekran-$(date +%Y%m%d-%H%M%S)
@@ -352,8 +353,8 @@ yedekle() {
 	# Çalışan veritabanı dosyası kopyalanamaz (yarım kalır): control plane tutarlı
 	# bir kopyasını .yedek klasörüne çıkarır.
 	dc exec -T control-plane rm -rf /app/data/.yedek
-	dc exec -T control-plane /app/control-plane -config /app/config.yaml -backup /app/data/.yedek >/dev/null ||
-		dur "Yedek alınamadı."
+	cikti=$(dc exec -T control-plane /app/control-plane -config /app/config.yaml -backup /app/data/.yedek 2>&1) ||
+		dur "Yedek alınamadı: $cikti"
 	dc exec -T control-plane sh -c 'cd /app/data && for n; do [ ! -e "$n" ] || echo "$n"; done | tar -czf - -T -' - "${ne[@]}" >"$dosya.yarim"
 	dc exec -T control-plane rm -rf /app/data/.yedek
 	gzip -t "$dosya.yarim"
@@ -403,7 +404,7 @@ geri_yukle() {
 	# Yedekte olmayan klasörler (gece yedeğinde dosyalar yoktur) olduğu gibi kalır.
 	dc run --rm --no-deps -T --user root --cap-add DAC_OVERRIDE --cap-add CHOWN --entrypoint sh -v "$dosya:/yedek.tar.gz:ro" control-plane -euc '
 		cd /app/data
-		rm -rf .yedek *.db *.db-wal *.db-shm
+		rm -rf .yedek *.db *.db-wal *.db-shm mesh-state.json
 		for d in chat-files meeting-recordings; do
 			if tar -tzf /yedek.tar.gz | grep -qE "^(\./)?$d/"; then rm -rf "$d"; fi
 		done
@@ -417,31 +418,37 @@ geri_yukle() {
 	durum
 }
 
+depo() { git -c safe.directory='*' "$@"; }
+
 guncelle() {
 	kurulu_olmali
 	local i eski
-	eski=$(git -c safe.directory='*' rev-parse HEAD)
+	eski=$(depo rev-parse HEAD)
 	bilgi "Yeni sürüm indiriliyor"
-	git -c safe.directory='*' pull --ff-only || dur "İndirilemedi."
-	if [ "$eski" = "$(git -c safe.directory='*' rev-parse HEAD)" ]; then
+	depo pull --ff-only || dur "İndirilemedi."
+	if [ "$eski" = "$(depo rev-parse HEAD)" ]; then
 		echo "Zaten güncel."
 		return 0
 	fi
 	yedekle
 	for i in "${IMAJLAR[@]}"; do docker tag "uzak-ekran-$i:latest" "uzak-ekran-$i:onceki"; done
+	ayar_yaz UZEK_PREVIOUS_VERSION "$eski"
 	# İndirilen betik bu dosyanın yerine geçti: işi yenisi sürdürür.
 	exec ./sunucu.sh kur
 }
 
 geri_al() {
 	kurulu_olmali
-	local i
+	local i onceki
+	onceki=$(ayar UZEK_PREVIOUS_VERSION)
+	[ -n "$onceki" ] || dur "Önceki sürüm yok: bu sunucu hiç güncellenmemiş."
 	for i in "${IMAJLAR[@]}"; do
-		docker image inspect "uzak-ekran-$i:onceki" >/dev/null 2>&1 || dur "Önceki sürüm yok: bu sunucu hiç güncellenmemiş."
+		docker image inspect "uzak-ekran-$i:onceki" >/dev/null 2>&1 || dur "uzak-ekran-$i imajının önceki sürümü silinmiş."
 	done
+	# Ayar dosyaları da imajlarla birlikte döner; "guncelle" yeniden ileri alır.
+	depo reset -q --keep "$onceki" || dur "Önceki sürümün dosyalarına dönülemedi."
 	for i in "${IMAJLAR[@]}"; do docker tag "uzak-ekran-$i:onceki" "uzak-ekran-$i:latest"; done
-	dc up -d --no-build --wait --wait-timeout 240 ||
-		dur "Önceki sürüm yeni veriyi açamıyor olabilir. Güncellemeden hemen önceki yedeği yükleyin: ls -t $YEDEKLER; sudo ./sunucu.sh geri-yukle <dosya>"
+	baslat || dur "Önceki sürüm yeni veriyi açamıyor olabilir. Güncellemeden hemen önceki yedeği yükleyin: ls -t $YEDEKLER; sudo ./sunucu.sh geri-yukle <dosya>"
 	durum
 }
 
@@ -463,5 +470,4 @@ ana() {
 }
 
 # Dosya baştan sona okunduktan sonra çalışır: "guncelle" bu dosyayı değiştirebilir.
-ana "$@"
-exit
+ana "$@"; exit
