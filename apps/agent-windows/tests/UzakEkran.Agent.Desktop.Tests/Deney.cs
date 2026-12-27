@@ -1,7 +1,4 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net;
-using System.Reflection;
 using System.Text;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -10,112 +7,94 @@ using Xunit.Abstractions;
 
 namespace UzakEkran.Agent.Desktop.Tests;
 
-/// <summary>Temporary: measures on real Windows what the two failures come from. Removed again with the fix.</summary>
+/// <summary>Temporary: measures on real Windows when a page may play sound. Removed again with the fix.</summary>
 public sealed class Deney(ITestOutputHelper output)
 {
-    private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private void Say(string text) => output.WriteLine($"{_clock.Elapsed.TotalSeconds,7:0.000} {text}");
+    private const string Page = """
+        <!doctype html><title>x</title><script>
+        const late = (what) => new Promise((r) => setTimeout(() => r(what), 1500));
+        const play = (element) => Promise.race([element.play().then(() => 'plays', (e) => e.name), late('waits')]);
+        const probe = async () => {
+          const out = [document.visibilityState, 'touched:' + navigator.userActivation.hasBeenActive];
+          out.push('file:' + await play(new Audio('data:audio/wav;base64,WAVE')));
+          const context = new AudioContext();
+          out.push('context:' + context.state);
+          await Promise.race([context.resume(), late()]);
+          out.push('resumed:' + context.state);
+          const to = context.createMediaStreamDestination();
+          const live = new Audio(); live.srcObject = to.stream;
+          out.push('stream:' + await play(live));
+          chrome.webview.postMessage(out.join(' '));
+        };
+        chrome.webview.addEventListener('message', probe);
+        probe();
+        </script>x
+        """;
 
-    [Fact]
-    public Task Visibility() => Ui.Run(async () =>
+    [Theory]
+    [InlineData("stored and answered", true, true, null)]
+    [InlineData("answered", false, true, null)]
+    [InlineData("nothing", false, false, null)]
+    [InlineData("flag", false, false, "--autoplay-policy=no-user-gesture-required")]
+    [InlineData("nothing, script first", false, false, "")]
+    public Task Sound(string name, bool stored, bool answered, string? flag) => Ui.Run(async () =>
     {
-        const string page = """
-            <!doctype html><title>x</title><script>
-            window.log = [`start:${document.visibilityState}`];
-            document.addEventListener('visibilitychange', () => log.push(`${Math.round(performance.now())}:${document.visibilityState}`));
-            window.probe = async () => {
-              const late = (what) => new Promise((r) => setTimeout(() => r(what), 2500));
-              const wav = 'data:audio/wav;base64,WAVE';
-              const out = [];
-              const element = new Audio(wav);
-              out.push('element:' + await Promise.race([element.play().then(() => 'plays', (e) => e.name), late('waits')]));
-              await new Promise((r) => setTimeout(r, 600));
-              out.push('at:' + element.currentTime.toFixed(2));
-              const context = new AudioContext();
-              let error = '';
-              context.onerror = () => { error = 'error'; };
-              out.push('context:' + context.state);
-              await Promise.race([context.resume().catch((e) => { error += e.name; }), late()]);
-              out.push('resumed:' + context.state + error);
-              const to = context.createMediaStreamDestination();
-              const osc = context.createOscillator(); osc.connect(to); osc.start();
-              const live = new Audio(); live.srcObject = to.stream;
-              out.push('stream:' + await Promise.race([live.play().then(() => 'plays', (e) => e.name), late('waits')]));
-              out.push('mic:' + await Promise.race([navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'open', (e) => e.name), late('waits')]));
-              window.result = out.join(' ');
-            };
-            </script>x
-            """;
-        var folder = Directory.CreateTempSubdirectory("uzek-deney-").FullName;
-        using var server = new HttpListener();
-        server.Prefixes.Add("http://localhost:58123/");
-        server.Prefixes.Add("http://127.0.0.1:58123/");
-        server.Start();
+        const string server = "http://localhost:58123";
+        using var listener = new HttpListener();
+        listener.Prefixes.Add(server + "/");
+        listener.Start();
         _ = Task.Run(async () =>
         {
             while (true)
             {
-                var c = await server.GetContextAsync();
+                var c = await listener.GetContextAsync();
                 c.Response.ContentType = "text/html";
-                c.Response.OutputStream.Write(Encoding.UTF8.GetBytes(page.Replace("WAVE", Convert.ToBase64String(Ringtone.Wave(2, 0.1)))));
+                c.Response.OutputStream.Write(Encoding.UTF8.GetBytes(Page.Replace("WAVE", Convert.ToBase64String(Ringtone.Wave(2, 0.1)))));
                 c.Response.Close();
             }
         });
-
         using var window = new PanelWindow(SystemIcons.Application);
         using var web = new WebView2 { Dock = DockStyle.Fill };
         _ = window.Handle;
         window.SetPage(web);
-        window.ShowMessage("Bekleyin", "");
-        await web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, folder));
+        var options = new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = flag };
+        await web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, Directory.CreateTempSubdirectory("uzek-deney-").FullName, options));
         var core = web.CoreWebView2;
-        var controller = (CoreWebView2Controller)typeof(WebView2).GetField("_coreWebView2Controller", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(web)!;
+        core.PermissionRequested += (_, e) =>
+        {
+            output.WriteLine($"  asked for {e.PermissionKind}, by a person: {e.IsUserInitiated}");
+            if (answered) e.State = CoreWebView2PermissionState.Allow;
+        };
+        if (stored) await core.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Autoplay, server, CoreWebView2PermissionState.Allow);
+        foreach (var p in await core.Profile.GetNonDefaultPermissionSettingsAsync()) output.WriteLine($"  stored: {p.PermissionKind} {p.PermissionOrigin} {p.PermissionState}");
+        string? said = null;
+        core.WebMessageReceived += (_, e) => said = e.TryGetWebMessageAsString();
 
-        async Task Look(string what)
+        async Task Probe(string when, Action act)
         {
-            await Task.Delay(1500);
-            Say($"{what}: IsVisible={controller.IsVisible} control={web.Visible} log={await core.ExecuteScriptAsync("window.log ? log.join(' ') + ' now:' + document.visibilityState + ' focus:' + document.hasFocus() : document.visibilityState")}");
-        }
-        async Task Go(string address)
-        {
-            var there = new TaskCompletionSource();
-            void Done(object? s, CoreWebView2NavigationCompletedEventArgs e) => there.TrySetResult();
-            core.NavigationCompleted += Done;
-            core.Navigate(address);
-            await there.Task;
-            core.NavigationCompleted -= Done;
-        }
-
-        core.PermissionRequested += (_, e) => Say($"  asked for {e.PermissionKind}");
-        async Task Probe(string what)
-        {
-            await core.ExecuteScriptAsync("window.result = ''; probe()");
-            var result = "\"\"";
-            for (var i = 0; i < 60 && result == "\"\""; i++)
+            said = null;
+            act();
+            try
             {
-                await Task.Delay(250);
-                result = await core.ExecuteScriptAsync("window.result");
+                await Ui.Until(() => said is not null, when);
             }
-            Say($"{what}: {result}");
-        }
-        async Task Permit(CoreWebView2PermissionState state)
-        {
-            foreach (var kind in new[] { CoreWebView2PermissionKind.Autoplay, CoreWebView2PermissionKind.Microphone })
-                await core.Profile.SetPermissionStateAsync(kind, "http://localhost:58123", state);
+            catch (TimeoutException)
+            {
+                said = "no answer";
+            }
+            output.WriteLine($"{name} | {when}: {said}");
         }
 
-        await Look("before any page");
-        await Go("http://localhost:58123/1");
+        await Probe("never shown, at load", () => core.Navigate(server + "/1"));
+        await Probe("never shown, later", () => core.PostWebMessageAsString("probe"));
         window.ShowPage();
-        await Probe("no permission, hidden");
-        await Permit(CoreWebView2PermissionState.Allow);
-        await Go("http://localhost:58123/2");
-        await Probe("allowed, hidden");
         window.BringUp();
-        await Look("window shown");
-        await Probe("allowed, visible");
-        await Permit(CoreWebView2PermissionState.Default);
-        await Go("http://localhost:58123/3");
-        await Probe("no permission, visible");
+        await Task.Delay(500);
+        await Probe("just shown", () => core.PostWebMessageAsString("probe"));
+        await Probe("shown, at load", () => core.Navigate(server + "/2"));
+        window.Hide();
+        await Task.Delay(500);
+        if (flag == "") await core.ExecuteScriptAsync("1");
+        await Probe("hidden again", () => core.PostWebMessageAsString("probe"));
     });
 }
