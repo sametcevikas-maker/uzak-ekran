@@ -530,7 +530,8 @@ de bilgisayarları birbirine erişemez.
 - Yeni bilgisayar, kayıt anahtarını üretirken seçtiğiniz firmaya girer. Sunucunun ortak anahtarıyla kaydolan
   bilgisayar ana firmanındır; ortak anahtarı başka bir firmaya vermeyin.
 - Kayıtlı bir bilgisayarı kartındaki üç noktadan **Firmaya taşı** ile taşırsınız. Eski firmasındaki izinleri silinir.
-- Toplantı linki firmaya bakmaz: linki verdiğiniz kişi başka firmadan da olsa hesabıyla katılır.
+- Toplantı linki firmaya bakmaz: linki verdiğiniz kişi başka firmadan da olsa hesabıyla katılır. Hesabı olmayan
+  [misafir](#hesabı-olmayan-misafir) hiçbir firmanın değildir, yalnız o toplantıyı görür.
 
 ---
 
@@ -655,9 +656,10 @@ Kenar çubuğundaki **Toplantılar** sayfasından açılır.
 - **Hemen başlat** toplantıyı açar. **Planla** ile ad, gün, saat, süre ve tekrar verip kimlerin göreceğini
   seçersiniz ([takvim](#takvim-ve-tekrarlayan-toplantılar)); seçtikleriniz toplantıyı kendi panellerinde
   görür; paneli açık olan, 5 dakika kala ve biri girince uyarı alır.
-- **Daveti kopyala** adı, saati ve linki kopyalar; mesajla ya da e-postayla siz gönderirsiniz. Katılan
-  kişinin panelde hesabı olmalıdır. Bilgisayarlarınızı görmesini istemediğiniz kişiye **Ayarlar → Giriş
-  hesapları → Yeni hesap** bölümünde **Yalnız toplantı** yetkili bir hesap açın.
+- **Daveti kopyala** adı, saati ve linki kopyalar; mesajla ya da e-postayla siz gönderirsiniz. Bu link panelde
+  hesabı olanlar içindir; hesabı olmayanlara [misafir linki](#hesabı-olmayan-misafir) gönderin. Sık katılan ama
+  bilgisayarlarınızı görmemesi gereken kişiye **Ayarlar → Giriş hesapları → Yeni hesap** bölümünde **Yalnız
+  toplantı** yetkili bir hesap da açabilirsiniz.
 - Girmeden önce kendi görüntünüzü görür, kamera, mikrofon ve hoparlör seçersiniz. Mikrofon çalışıyorsa
   konuşunca yeşil çubuk oynar.
 - Odada: mikrofon, kamera, ekran paylaşma, el kaldırma, tepki, yazışma, katılanlar. Bir görüntünün
@@ -667,9 +669,29 @@ Kenar çubuğundaki **Toplantılar** sayfasından açılır.
 - **Ekran paylaş** bu cihazın ekranını, bir pencereyi, bir sekmeyi ya da [bilgisayarlarınızdan
   birini](#toplantıda-bilgisayar-paylaşmak) gösterir.
 - Toplantıyı açan kişi (ve yönetici) mikrofon kapatır, kişi çıkarır, **Ayrıl** düğmesinden toplantıyı
-  herkes için bitirir. Çıkarılan kişi toplantı bitene kadar giremez.
+  herkes için bitirir. Çıkarılan kişi toplantı bitene kadar giremez (misafir yeniden kapıya
+  gelebilir, size sorulur).
 - Yazışma toplantı bitince de Toplantılar sayfasından okunur; toplantıyı silmek yazışmasını da siler.
 - iPhone ve iPad kendi ekranını paylaşamaz, paylaşılanı görür; bilgisayarlarınızdan birini paylaşabilir.
+
+#### Hesabı olmayan misafir
+
+1. Toplantının satırındaki **Misafir linki** düğmesine (toplantıdayken **Katılanlar** bölümüne) basıp **Misafir
+   linkini aç**'ı seçin. **Misafir davetini kopyala** adı, saati ve linki kopyalar; siz gönderirsiniz.
+2. Misafir linki tarayıcıda açar, adını yazar, **Katıl**'a basar. Hesap ya da program gerekmez, telefondan da olur.
+3. Size **"… (misafir) toplantıya girmek istiyor"** sorusu gelir: **İçeri al** ya da **Geri çevir**.
+
+- Misafir konuşur, görüntüsünü ve ekranını paylaşır, yazar, el kaldırır. Kayıtları, bilgisayarlarınızı,
+  kişilerinizi, e-posta adreslerini ve içeri alınmadan önce yazılanları görmez; paylaştığınız bilgisayarı izler ama
+  kontrol edemez.
+- Adının sonunda hep **(misafir)** yazar. Adını kendisi yazdığı için kim olduğunu bilmeden içeri almayın.
+- **Misafirleri ben içeri alayım** işaretini kaldırırsanız, hesabı olan biri içerideyken linki bilen herkes
+  sorulmadan girer. Bir misafiri çıkarınca işaret kendiliğinden geri gelir.
+- **Linki kapat** linki kalıcı olarak geçersiz yapar; içeridekiler kalır. Yeniden açınca link değişir.
+- Link kendiliğinden kapanmaz: tekrarlayan toplantıda her tarihte aynı link geçer. Toplantı bitince içeri alınan
+  misafirlerin izni silinir, sonraki tarihte yeniden sorulur.
+- Misafirin panel adresinize ve toplantı sunucusunun [adresine](#sunucuda-açmak) ulaşabilmesi gerekir. Panel yalnız
+  Tailscale ağınızdan açılıyorsa link de yalnız o ağdaki cihazlarda çalışır.
 
 #### Toplantıda bilgisayar paylaşmak
 
@@ -742,7 +764,8 @@ Kenar çubuğundaki **Toplantılar** sayfasından açılır.
    çalıştırın. Güvenlik duvarında UDP 7882 ve TCP 7881 açık olmalı.
 
 Kapatmak için `UZEK_LIVEKIT_SECRET`'ı boşaltın. Tasarım: [ADR-010](docs/adr/010-toplanti.md), kayıt
-[ADR-013](docs/adr/013-toplanti-kaydi.md), takvim [ADR-014](docs/adr/014-takvim.md).
+[ADR-013](docs/adr/013-toplanti-kaydi.md), takvim [ADR-014](docs/adr/014-takvim.md),
+misafir linki [ADR-018](docs/adr/018-misafir-linki.md).
 
 ### 2e. Sohbet ve arama
 
@@ -948,6 +971,8 @@ telefonu da** silin: telefonların mesh anahtarları o bilgisayarda durur.
 | Toplantı: `Bu adres şifreli (https) olmadığı için` | Panel http adresinden açık | Https adresini açın; yoksa [Toplantılar](#2d-toplantılar) "Sunucuda açmak" 2. adım |
 | Toplantı: `Toplantı sunucusu yanıt vermiyor` | LiveKit çalışmıyor ya da sırrı control plane'inkinden farklı | `docker compose ps livekit`, `docker compose logs livekit`; ikisi de sırrı `.env`'den alır |
 | Toplantıya girilemiyor: `Toplantı sunucusuna bağlanılamadı` | Katılan `UZEK_LIVEKIT_NODE_IP` adresine ulaşamıyor ya da portlar kapalı | IP'yi ve güvenlik duvarında UDP 7882 / TCP 7881'i denetleyin; katılan Tailscale'e bağlı olmalı |
+| Misafir: `Bu link bir toplantı açmıyor` | Link kapatıldı, eksik kopyalandı ya da toplantı silindi | Toplantının **Misafir linki** bölümünden yenisini kopyalayıp gönderin |
+| Misafir linki hiç açılmıyor | Misafirin cihazı panel adresine ulaşamıyor (ör. adres yalnız Tailscale ağında) | Panele misafirin de ulaşabildiği bir https adresi verin |
 | Sohbet: `Sunucuya yeniden bağlanılıyor…` geçmiyor | Https'i dağıtan sunucu WebSocket geçirmiyor | `/api/v1` yolunu [Toplantılar](#2d-toplantılar) "Sunucuda açmak" 2. adımdaki gibi yönlendirin; o zamana kadar mesajlar en geç 15 sn'de bir gelir |
 | Sohbet: `Sunucuda dosyalara ayrılan yer doldu` | Gönderilen dosyalar 20 GB'ı buldu | Eski dosyalı mesajları silin ya da `.env`'de `UZEK_CHAT_MAX_TOTAL_MB`'ı büyütün |
 | Aramada ya da toplantıda ses ve görüntü yok, yazışma çalışıyor | Panel http adresinden açık; tarayıcı orada mikrofonu ve kamerayı açmaz | İki cihazda da https adresini açın (Sohbet sayfasındaki **Güvenli adresi aç**), orada giriş yapıp mikrofona izin verin |

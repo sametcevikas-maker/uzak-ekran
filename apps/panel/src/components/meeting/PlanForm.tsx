@@ -136,7 +136,7 @@ export function PlanForm({ meeting, at, onPlanned, onCancel }: { meeting?: Meeti
       {people && people.length > 0 && invited && (
         <fieldset>
           <legend className="mb-1 text-sm font-medium">Kimler katılacak</legend>
-          <p className="mb-2 text-sm text-muted-foreground">Seçtiğiniz kişiler toplantıyı kendi panellerinde görür. Daveti sonra kopyalayıp da gönderebilirsiniz.</p>
+          <p className="mb-2 text-sm text-muted-foreground">Seçtiğiniz kişiler toplantıyı kendi panellerinde görür. Daveti sonra kopyalayıp da gönderebilirsiniz; hesabı olmayanlar için planladıktan sonra &quot;Misafir linki&quot;ni açın.</p>
           <div className="grid max-h-60 gap-1 overflow-y-auto sm:grid-cols-2">
             {people.map((p) => (
               <label key={p.id} className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-accent">

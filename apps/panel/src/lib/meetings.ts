@@ -44,6 +44,9 @@ export interface Meeting {
   recording: boolean;
   /** How many recordings of it this account can watch; known in the list only. */
   recordings: number;
+  /** People without an account can ask to come in; only its host learns this, and how many wait. */
+  guestLink: boolean;
+  waiting: number;
   /** Set for a call: the conversation it is in. */
   chatId: string | null;
 }
@@ -109,20 +112,37 @@ const MESSAGES: Record<string, string> = {
   no_recordings: 'Bu sunucuda toplantı kaydı kapalı.',
   recording_not_found: 'Kayıt bulunamadı; silinmiş olabilir.',
   recording: 'Bu kayıt sürüyor; önce kaydı durdurun.',
+  no_link: 'Bu link bir toplantı açmıyor. Sizi çağıran kişiden yeni bir link isteyin.',
+  no_guest: 'Toplantı sizi tanımıyor. Sayfayı yenileyip yeniden katılın.',
+  refused: 'Toplantıyı yöneten kişi sizi içeri almadı.',
+  too_many: 'Çok sık denendi. Biraz sonra yeniden deneyin.',
   disk_full: 'Sunucuda kayıt için yer yok: en az 2 GB boş yer gerekiyor.',
 };
 
-/** Asks the control plane's /meetings API. */
+/** What a guest holds in place of an account (lib/guests.ts); for as long as the page is open. */
+let guestPass: string | null = null;
+export const enterAsGuest = (pass: string | null) => {
+  guestPass = pass;
+};
+
+/** Asks the control plane's /meetings API, or, for a guest, the part of it that is for guests. */
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (guestPass) return ask(method, `/guests/meetings${path}`, body, guestPass);
   const token = await getValidAccessToken();
   if (!token) throw new MeetingError('Oturum kapalı.', 'signed_out', 401);
+  return ask(method, `/meetings${path}`, body, token);
+}
+
+/** `keepalive`: also when the page is closing. */
+export async function ask<T>(method: string, path: string, body: unknown, token: string | null, keepalive = false): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/meetings${path}`, {
+    res = await fetch(`${API_BASE}${path}`, {
       method,
-      headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: 'no-store',
+      keepalive,
     });
   } catch {
     throw new MeetingError('Sunucuya ulaşılamadı.', 'unreachable', 0);
@@ -149,6 +169,8 @@ export interface MeetingRow {
   recording?: boolean;
   recordings?: number;
   plan?: { first_at: string; minutes: number; zone: string; repeat: Plan['repeat']; every: number; days: number[]; until: string };
+  guest_link?: boolean;
+  waiting?: number;
   chat_id?: string;
 }
 
@@ -164,6 +186,8 @@ export const toMeeting = (m: MeetingRow): Meeting => ({
   people: m.people,
   recording: !!m.recording,
   recordings: m.recordings ?? 0,
+  guestLink: !!m.guest_link,
+  waiting: m.waiting ?? 0,
   chatId: m.chat_id ?? null,
 });
 
@@ -220,6 +244,9 @@ export const endMeeting = (id: string) => request<null>('POST', `${at(id)}/end`)
 /** Lets this browser in. The answer is what LiveKit asks for. */
 export const joinMeeting = (id: string, name: string) =>
   request<{ token: string; identity: string }>('POST', `${at(id)}/join`, { name, device: deviceId() });
+
+/** The emails of the accounts that are in a meeting now, by their id. */
+export const fetchEmails = async (id: string) => (await request<{ emails: Record<string, string> }>('GET', `${at(id)}/emails`)).emails;
 
 export async function fetchMessages(id: string): Promise<ChatMessage[]> {
   return ((await request<{ messages: MessageRow[] | null }>('GET', `${at(id)}/messages`)).messages ?? []).map(toMessage);
@@ -334,7 +361,7 @@ export function groupMeetings(meetings: Meeting[], now: number): { live: Meeting
 
 /** "Ayşe Kaya" -> "AK" */
 export function initials(name: string): string {
-  const words = name.split(/\s+/).filter(Boolean);
+  const words = name.split(/\s+/).filter((w) => w && !w.startsWith('(')); // not "(misafir)"
   return [words[0], words.length > 1 ? words[words.length - 1] : ''].map((w) => (w ? Array.from(w)[0].toLocaleUpperCase('tr') : '')).join('') || '?';
 }
 

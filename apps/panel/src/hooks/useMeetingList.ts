@@ -12,7 +12,7 @@ const REMIND_MS = 5 * 60_000;
 /** One that repeats is announced each time. */
 const timeOf = (m: Meeting) => `${m.id} ${m.startsAt}`;
 
-/** Meetings to announce now: ones that somebody entered since `before`, and planned ones about to start. */
+/** Meetings to announce now: ones that somebody entered since `before`, planned ones about to start, and ones with new guests at the door. */
 export function meetingsToAnnounce(before: Meeting[], now: Meeting[], time: number, reminded: Set<string>) {
   const known = new Map(before.map((m) => [m.id, m]));
   const started = now.filter((m) => m.people > 0 && !m.endedAt && !known.get(m.id)?.people);
@@ -21,7 +21,8 @@ export function meetingsToAnnounce(before: Meeting[], now: Meeting[], time: numb
     const left = Date.parse(m.startsAt) - time;
     return left > 0 && left <= REMIND_MS;
   });
-  return { started, soon };
+  const knocking = now.filter((m) => m.waiting > (known.get(m.id)?.waiting ?? 0));
+  return { started, soon, knocking };
 }
 
 const reminded = new Set<string>();
@@ -37,7 +38,7 @@ export async function loadMeetings(): Promise<void> {
     state.setMeetingList(list);
     if (!before) return;
 
-    const { started, soon } = meetingsToAnnounce(before.meetings, list.meetings, Date.now(), reminded);
+    const { started, soon, knocking } = meetingsToAnnounce(before.meetings, list.meetings, Date.now(), reminded);
     const announce = (m: Meeting, title: string, message: string) => {
       if (state.meetingId === m.id) return;
       const join = () => useAppStore.getState().setMeetingId(m.id);
@@ -45,6 +46,7 @@ export async function loadMeetings(): Promise<void> {
       notifyOutside(`meeting-${m.id}`, title, message, join);
     };
     started.forEach((m) => announce(m, 'Toplantı başladı', `${m.title} (${m.hostName})`));
+    knocking.forEach((m) => announce(m, 'Misafir bekliyor', `${m.title}: ${m.waiting} kişi içeri alınmayı bekliyor.`));
     soon.forEach((m) => {
       reminded.add(timeOf(m));
       announce(m, 'Toplantı birazdan başlıyor', `${m.title}, ${formatMeetingTime(m.startsAt!)}`);

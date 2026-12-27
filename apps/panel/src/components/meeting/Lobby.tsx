@@ -4,16 +4,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, Mic, MicOff, Video, VideoOff, X } from 'lucide-react';
 import { createLocalAudioTrack, createLocalVideoTrack, VideoPresets, type LocalAudioTrack, type LocalVideoTrack } from 'livekit-client';
 import { DeviceChoice, isMirrored, Picture, SoundLevel, type DeviceKind } from '@/components/meeting/media';
-import { deviceProblem, devicesAllowed, fetchMeeting, formatMeetingTime, initials, meetingLink, personColor, type Meeting } from '@/lib/meetings';
+import type { Entrance } from '@/hooks/useEnterRoom';
+import { deviceProblem, devicesAllowed, initials, personColor } from '@/lib/meetings';
 import { useAppStore } from '@/store';
 
-/** What a person comes in with. A track that is missing was switched off. */
-export interface Entrance {
-  name: string;
-  /** What the meeting is called. */
+/** What stands on the door. */
+export interface DoorSign {
   title: string;
-  microphone?: LocalAudioTrack;
-  camera?: LocalVideoTrack;
+  /** Who runs it, and when it is or who is in. */
+  details: string;
+  recording: boolean;
+  /** What this person is called, as far as that is known. */
+  name: string;
+  /** The same door on the https address, '' when there is none. */
+  secureLink: string;
 }
 
 /** Keeps a camera or a microphone open while it is wanted. `handOver(true)`: closing the lobby leaves it open. */
@@ -57,25 +61,46 @@ const openCamera = (deviceId?: string) => createLocalVideoTrack({ deviceId, reso
 
 /**
  * Before the door: see yourself, choose devices and a name, then join.
- * `onJoin` answers whether that worked; the tracks are then the caller's, also
- * when the lobby was closed meanwhile.
+ * `onJoin` answers whether that worked; the tracks it took are then the
+ * caller's, also when the lobby was closed meanwhile. `waiting`: why it takes a
+ * while, for who has to be let in; `onCancel` gives that up.
  */
-export function Lobby({ id, busy, error, onJoin, onClose }: { id: string; busy: boolean; error: string; onJoin: (entrance: Entrance) => Promise<boolean>; onClose: () => void }) {
+export function Lobby({
+  look,
+  busy,
+  error,
+  waiting,
+  onJoin,
+  onCancel,
+  onClose,
+}: {
+  look: () => Promise<DoorSign>;
+  busy: boolean;
+  error: string;
+  waiting?: string;
+  onJoin: (entrance: Entrance) => Promise<boolean>;
+  onCancel?: () => void;
+  onClose?: () => void;
+}) {
   const prefs = useAppStore((s) => s.meetingPrefs);
   const setPrefs = useAppStore((s) => s.setMeetingPrefs);
-  const [meeting, setMeeting] = useState<Meeting | null>(null);
-  const [secureUrl, setSecureUrl] = useState('');
+  const [meeting, setMeeting] = useState<DoorSign | null>(null);
   const [problem, setProblem] = useState('');
   const [name, setName] = useState(prefs.name ?? '');
   const allowed = devicesAllowed();
+  // On a phone it opens below the edge.
+  const notice = useRef<HTMLDivElement>(null);
+  const waits = busy && !!waiting;
+  useEffect(() => {
+    if (waits) notice.current?.scrollIntoView({ block: 'nearest' });
+  }, [waits]);
 
   useEffect(() => {
     let gone = false;
-    fetchMeeting(id).then(
+    look().then(
       (found) => {
         if (gone) return;
-        setMeeting(found.meeting);
-        setSecureUrl(found.secureUrl);
+        setMeeting(found);
         setName((typed) => typed || found.name);
       },
       (err: unknown) => {
@@ -84,9 +109,9 @@ export function Lobby({ id, busy, error, onJoin, onClose }: { id: string; busy: 
     );
     // Others come in meanwhile.
     const timer = setInterval(() => {
-      fetchMeeting(id).then(
+      look().then(
         (found) => {
-          if (!gone) setMeeting(found.meeting);
+          if (!gone) setMeeting(found);
         },
         () => undefined,
       );
@@ -95,10 +120,14 @@ export function Lobby({ id, busy, error, onJoin, onClose }: { id: string; busy: 
       gone = true;
       clearInterval(timer);
     };
-  }, [id]);
+  }, [look]);
 
   const microphone = useDevice(prefs.microphone && !problem, prefs.microphoneId, openMicrophone, 'Mikrofon');
   const camera = useDevice(prefs.camera && !problem, prefs.cameraId, openCamera, 'Kamera');
+
+  // They can still be switched while somebody waits to be let in.
+  const tracks = useRef<ReturnType<Entrance['take']>>({});
+  tracks.current = { microphone: microphone.track ?? undefined, camera: camera.track ?? undefined };
 
   const choose = (kind: DeviceKind, device: string) =>
     setPrefs(kind === 'audioinput' ? { microphoneId: device } : kind === 'videoinput' ? { cameraId: device } : { speakerId: device });
@@ -107,9 +136,12 @@ export function Lobby({ id, busy, error, onJoin, onClose }: { id: string; busy: 
     e.preventDefault();
     if (!name.trim() || !meeting) return;
     setPrefs({ name: name.trim() });
-    microphone.handOver(true);
-    camera.handOver(true);
-    if (await onJoin({ name: name.trim(), title: meeting.title, microphone: microphone.track ?? undefined, camera: camera.track ?? undefined })) return;
+    const take = () => {
+      microphone.handOver(true);
+      camera.handOver(true);
+      return tracks.current;
+    };
+    if (await onJoin({ name: name.trim(), title: meeting.title, take })) return;
     microphone.handOver(false);
     camera.handOver(false);
   };
@@ -117,17 +149,13 @@ export function Lobby({ id, busy, error, onJoin, onClose }: { id: string; busy: 
   return (
     <div className="flex h-full overflow-y-auto p-4">
       <div className="relative m-auto w-full max-w-4xl">
-        <button type="button" onClick={onClose} className="absolute right-0 top-0 rounded-lg p-2 hover:bg-accent" aria-label="Kapat">
-          <X className="h-5 w-5" />
-        </button>
+        {onClose && (
+          <button type="button" onClick={onClose} className="absolute right-0 top-0 rounded-lg p-2 hover:bg-accent" aria-label="Kapat">
+            <X className="h-5 w-5" />
+          </button>
+        )}
         <h2 className="break-words pr-12 text-2xl font-bold">{meeting?.title ?? 'Toplantı'}</h2>
-        <p className="mb-4 min-h-6 text-muted-foreground">
-          {meeting &&
-            [
-              meeting.people > 0 ? `${meeting.people} kişi içeride` : meeting.startsAt && !meeting.endedAt ? formatMeetingTime(meeting.startsAt) : 'Henüz kimse yok',
-              `yöneten ${meeting.hostName}`,
-            ].join(', ')}
-        </p>
+        <p className="mb-4 min-h-6 text-muted-foreground">{meeting?.details}</p>
 
         {problem ? (
           <p role="alert" className="flex items-start gap-2 text-red-400">
@@ -164,8 +192,8 @@ export function Lobby({ id, busy, error, onJoin, onClose }: { id: string; busy: 
               {!allowed && (
                 <div className="rounded-lg border border-yellow-700 bg-yellow-950/50 p-3 text-sm text-yellow-200">
                   <p>Bu adres şifreli (https) olmadığı için tarayıcı kamera, mikrofon ve ekran paylaşımına izin vermiyor. Buradan yalnız izleyip dinleyebilir ve yazabilirsiniz.</p>
-                  {secureUrl && (
-                    <a href={meetingLink(id, secureUrl)} className="mt-2 inline-block font-medium underline">
+                  {meeting?.secureLink && (
+                    <a href={meeting.secureLink} className="mt-2 inline-block font-medium underline">
                       Kamera ve mikrofonla katılmak için güvenli adresi aç
                     </a>
                   )}
@@ -178,6 +206,7 @@ export function Lobby({ id, busy, error, onJoin, onClose }: { id: string; busy: 
                   onChange={(e) => setName(e.target.value)}
                   maxLength={60}
                   required
+                  disabled={busy}
                   autoComplete="name"
                   className="w-full rounded-lg border border-input bg-background px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-primary"
                 />
@@ -209,10 +238,21 @@ export function Lobby({ id, busy, error, onJoin, onClose }: { id: string; busy: 
                   {error}
                 </p>
               )}
+              {waits && (
+                <div ref={notice} role="status" className="space-y-3 rounded-lg border border-border p-3">
+                  <p className="flex items-start gap-2">
+                    <Loader2 className="mt-1 h-4 w-4 shrink-0 animate-spin" />
+                    {waiting}
+                  </p>
+                  <button type="button" onClick={onCancel} className="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-accent">
+                    Vazgeç
+                  </button>
+                </div>
+              )}
               <button
                 type="submit"
                 disabled={busy || !meeting || !name.trim()}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary py-2.5 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                className={`w-full items-center justify-center gap-2 rounded-lg bg-primary py-2.5 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 ${waits ? 'hidden' : 'flex'}`}
               >
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
                 {allowed ? 'Katıl' : 'İzleyerek katıl'}
