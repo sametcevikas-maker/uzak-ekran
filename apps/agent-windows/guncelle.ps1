@@ -32,6 +32,7 @@ $ProgressPreference = "SilentlyContinue"
 
 $Depo = "sametcevikas-maker/uzak-ekran"
 $AjanGorevi = "UzakEkran Ajan"
+$PencereGorevi = "UzakEkran Pencere"
 $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 if (-not $Hedef) { $Hedef = Split-Path -Parent $MyInvocation.MyCommand.Path }
 $klasor = Join-Path $Hedef "guncelleme"
@@ -94,6 +95,16 @@ function Get-AjanSurecleri {
         $_.Path -and ($_.ProcessName -eq "UzakEkran.Agent" -or $_.ProcessName -eq "meshd") -and
         $_.Path.StartsWith($Hedef + "\", [StringComparison]::OrdinalIgnoreCase)
     }
+}
+
+# Panelin penceresi de aynı exe'dir ("panel" komutu) ve güncellemede kapanır. Yeni sürümü
+# kuran kur.ps1 onu yeniden açar; geri dönülürse açan bu betiktir.
+function Test-PencereAcik {
+    [bool](Get-CimInstance Win32_Process -Filter "Name = 'UzakEkran.Agent.exe'" -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Hedef + "\", [StringComparison]::OrdinalIgnoreCase) -and
+            $_.CommandLine -match '\.exe"?\s+panel(\s|$)'
+        })
 }
 
 function Stop-Ajan {
@@ -162,6 +173,7 @@ function Restore-Yedek {
         Register-ScheduledTask -TaskName $AjanGorevi -Xml (Get-Content -Raw -LiteralPath $gorevXml) -Force | Out-Null
     }
     Start-Ajan
+    if ($pencereAcikti) { Start-ScheduledTask -TaskName $PencereGorevi -ErrorAction SilentlyContinue }
 }
 
 function Get-Paket {
@@ -249,6 +261,7 @@ New-Item -ItemType Directory -Force -Path $klasor | Out-Null
 $kilit = New-Object Threading.Mutex($false, "Global\UzakEkranGuncelle")
 try { $alindi = $kilit.WaitOne(0) } catch [Threading.AbandonedMutexException] { $alindi = $true }
 if (-not $alindi) { return }
+$pencereAcikti = Test-PencereAcik
 try {
     # Yarım kalan güncelleme (elektrik kesildi, bilgisayar yeniden başladı): yedeğe dön.
     $durum = Read-Json $durumYolu

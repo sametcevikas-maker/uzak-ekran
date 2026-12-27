@@ -1118,6 +1118,12 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "version": version, "enrollment": enrollment})
 	})
 
+	// Where the panel is: the program's window (docs/adr/015) asks before anybody
+	// has signed in, so that nobody has to type the address.
+	router.GET("/api/v1/panel", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"url": cfg.Meetings.SecureURL})
+	})
+
 	// Signaling bridge: maps nodeID to its Socket.IO socket; agents' legacy
 	// WebSockets are in agents.
 	type SignalingBridge struct {

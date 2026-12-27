@@ -45,6 +45,7 @@
 | ⏺️ **Oturum kaydı** | Uzak ekranı videoya kaydeder; panelde, telefonda da izlenir (sessiz) |
 | 🎥 **Toplantılar** | Panelde görüntülü ve sesli toplantı, ekran paylaşımı, yazışma, kayıt, takvim; bilgisayarınızı toplantıda paylaşıp kontrolünü verebilirsiniz. Telefondan da katılınır, bilgisayarlarla çalışırken köşede sürer |
 | 💬 **Sohbet ve arama** | Kişi listesi, birebir ve grup yazışması, dosya gönderme; sesli ya da görüntülü arama karşı tarafta çalar |
+| 🪟 **Kendi penceresi** | Windows'ta paneli tarayıcısız açar; pencere kapalıyken de arama çalar, mesaj haber verilir |
 | 🔄 **Panelden güncelleme** | Bilgisayar kartında "Güncelle": paket doğrulanarak kurulur, yeni ajan bağlanamazsa geri alınır |
 | 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta meshd ajanın içinde gelir; Linux için systemd servisli arşiv. İki PC arası saha testinde NAT arkasından doğrudan bağlandı |
 | ⚡ **Tek Dosya EXE** | ~205 MB, self-contained, .NET runtime dahil |
@@ -156,6 +157,8 @@ Paket (`UzakEkran-Agent-<sürüm>-win-x64.zip`, CI'da "uzakekran-agent-win-x64" 
   bu yol kullanılır. Uzaktan bağlanılacak bilgisayarda oturum açık olmalıdır.
 - Log: `%ProgramData%\UzakEkran\Logs\ajan.log` (bir önceki açılışınki `ajan-onceki.log`, daha
   eskileri `ajan-onceki-2.log` ... `ajan-onceki-5.log`).
+- Başlat menüsüne **Uzak Ekran** kısayolu eklenir: paneli [kendi penceresinde](#8-windowsta-kendi-penceresinde)
+  açar. Bir kez açtıktan sonra oturum açılınca saatin yanında başlar.
 - Güncelleme: panelden (aşağıda) ya da yeni paketi açıp `.\kur.cmd` (ayarlar ve kimlik korunur).
   Durdurma / başlatma / kaldırma: `.\kur.cmd -Durdur`, `-Baslat`, `-Kaldir`
   (kurulu kopya `%ProgramFiles%\UzakEkran\kur.cmd`).
@@ -178,6 +181,7 @@ sonra bağlantı yarım dakika kadar kesilir, açık oturum kapanır; kart sonuc
 - Güncelleme kaydı: `%ProgramFiles%\UzakEkran\guncelleme\guncelle.log` (yönetici ister).
 - Yalnız bu depoda master'ın CI'ından geçmiş paket kurulur ve daha eski sürüme dönülmez.
   Bilerek eskisine dönmek için eski paketle `.\kur.cmd` çalıştırın.
+- O bilgisayarda Uzak Ekran penceresi açıksa güncelleme sırasında kapanıp yeniden açılır; oradaki toplantı kesilir.
 - Gözetimsiz bir bilgisayarı en son güncelleyin: önce başında olduğunuz birinde görün.
 - Sunucu (control plane, panel, DERP) bununla güncellenmez.
 
@@ -474,6 +478,22 @@ sırada kaydedilir). Aynı ağda açık başka bir bilgisayar yoksa sinyal gönd
    Kart listede yoksa **Aygıt Yöneticisi > Ağ bağdaştırıcıları > kart > Güç Yönetimi** sekmesinde
    bilgisayarı uyandırmasına izin verin.
 
+### 8. Windows'ta kendi penceresinde
+
+Ajanı `kur.cmd` ile kurduğunuz bilgisayarda **Başlat menüsü > Uzak Ekran** paneli tarayıcı olmadan açar.
+
+- İlk açılışta panelin adresini sorar; sunucu biliyorsa doldurulmuş gelir. Https adresini kullanın: mikrofon ve
+  kamera yalnız orada çalışır. Sonra bir kez giriş yaparsınız.
+- **Çarpıya basmak kapatmaz, gizler.** Program saatin yanındaki simgede sürer. Biri arayınca sağ altta küçük bir
+  pencere çıkar ve zil çalar; oradan yanıtlar ya da reddedersiniz. Yeni mesaj ve başlayan toplantı da haber
+  verilir, simgedeki kırmızı nokta okunmamış mesaj demektir.
+- Toplantıda ya da bir bilgisayara bağlıyken çarpı pencereyi yalnız küçültür.
+- Simgeye sağ tıklayınca: **Sayfayı yenile**, **Windows açılınca başlat**, **Panel adresi…** ve **Çık**. Çıkınca
+  aramalar çalmaz.
+- Windows'ta oturum açılmamışsa ya da bilgisayar uykudaysa arama çalmaz.
+
+Program yönetici yetkisi kullanmaz. Tasarım: [ADR-015](docs/adr/015-masaustu-penceresi.md).
+
 ---
 
 ## 🔧 Gelişmiş Özellikler
@@ -661,8 +681,9 @@ Kenar çubuğundaki **Sohbet** sayfasından açılır; yanındaki sayı okunmam�
 - **Aramak:** sohbetin üstündeki telefon ya da kamera simgesi. Karşı tarafın açık olan her panelinde
   45 saniye çalar; sesli ya da görüntülü yanıtlar. Arama, toplantı odasının aynısıdır: ekran paylaşılır,
   **Küçült** ile köşeye alınır, sohbeti yanında açılır.
-- **Panel arkadayken de haber ver** düğmesi bilgisayarda tarayıcı bildirimlerini açar. Panel tamamen
-  kapalıyken ya da telefonun ekranı kapalıyken arama çalmaz; panel açılınca cevapsız arama görünür.
+- **Panel arkadayken de haber ver** düğmesi bilgisayarda tarayıcı bildirimlerini açar. Tarayıcıda panel tamamen
+  kapalıyken ya da telefonun ekranı kapalıyken arama çalmaz; panel açılınca cevapsız arama görünür. Windows'ta
+  [Uzak Ekran penceresi](#8-windowsta-kendi-penceresinde) kapalıyken de çalar.
 - **Yalnız toplantı** hesapları kişi listesini görmez ve sohbet açamaz; siz onlara yazınca yanıtlar.
 
 Aramalar için toplantıların [sunucuda açık](#sunucuda-açmak) olması ve panelin https adresinden açılması
@@ -853,6 +874,9 @@ telefonu da** silin: telefonların mesh anahtarları o bilgisayarda durur.
 | Aramada ya da toplantıda ses ve görüntü yok, yazışma çalışıyor | Panel http adresinden açık; tarayıcı orada mikrofonu ve kamerayı açmaz | İki cihazda da https adresini açın (Sohbet sayfasındaki **Güvenli adresi aç**), orada giriş yapıp mikrofona izin verin |
 | Toplantı kaydı: `Sunucuda kayıt için yer yok` | Sunucuda 2 GB'tan az boş yer var | Eski kayıtları **Kayıtlar** sayfasından indirip silin |
 | Telefon takvimi değişiklikleri göstermiyor | Telefon sunucuya ulaşamıyor ya da henüz yeniden okumadı | Tailscale'i açın; iPhone'da Takvim → Takvimler sayfasını aşağı çekin |
+| Uzak Ekran penceresi: `Panele ulaşılamıyor` | Sunucu kapalı ya da ağ (Tailscale) bağlı değil | Bağlantı gelince kendiliğinden açılır; adres değiştiyse **Panel adresi** |
+| Uzak Ekran penceresi: `Bir Windows bileşeni eksik` | WebView2 kurulu değil | **İndir**, kurun, **Yeniden dene** |
+| Uzak Ekran penceresi kapalıyken arama çalmıyor | Programdan çıkılmış ya da giriş yapılmamış | Saatin yanında simge var mı bakın; üzerine gelince `giriş yapılmadı` yazıyorsa açıp giriş yapın |
 | Arama düğmeleri yok | Sunucuda toplantılar kapalı | [Toplantılar](#2d-toplantılar) "Sunucuda açmak" |
 | Normal bağlantıda `Bilgisayarın ekranı kilitli` | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |
@@ -873,6 +897,8 @@ C:\ProgramData\UzakEkran\Logs\
 ├── agent-filetransfer-2024-12-01.log  # Dosya transferi
 └── agent-input-2024-12-01.log  # Input injection
 ```
+
+Uzak Ekran penceresinin logu: `%LOCALAPPDATA%\UzakEkran\pencere.log`.
 
 ### Debug Modu
 

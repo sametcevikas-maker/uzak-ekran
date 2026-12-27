@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { fetchMeetings, formatMeetingTime, type Meeting } from '@/lib/meetings';
+import { notifyOutside } from '@/lib/outside';
 import { useAppStore } from '@/store';
 
 const POLL_MS = 10_000;
@@ -39,12 +40,9 @@ export async function loadMeetings(): Promise<void> {
     const { started, soon } = meetingsToAnnounce(before.meetings, list.meetings, Date.now(), reminded);
     const announce = (m: Meeting, title: string, message: string) => {
       if (state.meetingId === m.id) return;
-      state.addNotification({
-        type: 'info',
-        title,
-        message,
-        action: { label: 'Katıl', onClick: () => useAppStore.getState().setMeetingId(m.id) },
-      });
+      const join = () => useAppStore.getState().setMeetingId(m.id);
+      state.addNotification({ type: 'info', title, message, action: { label: 'Katıl', onClick: join } });
+      notifyOutside(`meeting-${m.id}`, title, message, join);
     };
     started.forEach((m) => announce(m, 'Toplantı başladı', `${m.title} (${m.hostName})`));
     soon.forEach((m) => {

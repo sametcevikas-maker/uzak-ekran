@@ -40,6 +40,9 @@ export async function acceptCall(chat: string, video: boolean): Promise<void> {
 
 export const refuseCall = (chat: string) => declineCall(chat).catch((error: unknown) => failed('Arama reddedilemedi', error));
 
+/** Who calls, and how, under the name of the conversation. */
+export const callText = (chat: Chat) => (chat.call ? `${chat.group ? `${chat.call.byName}, ` : ''}${chat.call.video ? 'görüntülü arıyor' : 'sesli arıyor'}…` : '');
+
 /**
  * What leaving means for the others: a call between two is over, and so is one
  * that its caller gave up on. A group goes on without whoever leaves.

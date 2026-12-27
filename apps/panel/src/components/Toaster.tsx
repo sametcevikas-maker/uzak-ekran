@@ -6,7 +6,9 @@ import type { Notification } from '@/types';
 import { X, CheckCircle, AlertCircle, AlertTriangle, Info } from 'lucide-react';
 
 export function Toaster() {
-  const { notifications, removeNotification, markNotificationRead } = useAppStore();
+  const { notifications, removeNotification } = useAppStore();
+  // A meeting that fills the page has its buttons, hanging up among them, at the bottom.
+  const overMeeting = useAppStore((s) => !!s.meetingId && !s.meetingSmall);
   const [visibleNotifications, setVisibleNotifications] = useState<Notification[]>([]);
 
   useEffect(() => {
@@ -35,7 +37,7 @@ export function Toaster() {
   if (visibleNotifications.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)]">
+    <div className={`fixed ${overMeeting ? 'bottom-20' : 'bottom-4'} right-4 z-50 flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)]`}>
       {visibleNotifications.map((notification) => (
         <div
           key={notification.id}
