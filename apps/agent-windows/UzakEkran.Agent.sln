@@ -40,6 +40,12 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Mesh", "src
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Mesh.Tests", "tests\UzakEkran.Agent.Mesh.Tests\UzakEkran.Agent.Mesh.Tests.csproj", "{ACF85DCD-D03D-49C3-ACAE-E8C698B7FDA6}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Desktop", "src\UzakEkran.Agent.Desktop\UzakEkran.Agent.Desktop.csproj", "{23C3D34D-D69A-4F8D-ACFD-BE5588E86207}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{ACCDF4B9-7E23-41E2-AA47-2E6FAAEE18A7}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UzakEkran.Agent.Desktop.Tests", "tests\UzakEkran.Agent.Desktop.Tests\UzakEkran.Agent.Desktop.Tests.csproj", "{F814531A-8CD2-4ED4-9A7E-F19A66A4A0C4}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -118,6 +124,14 @@ Global
 		{ACF85DCD-D03D-49C3-ACAE-E8C698B7FDA6}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{ACF85DCD-D03D-49C3-ACAE-E8C698B7FDA6}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{ACF85DCD-D03D-49C3-ACAE-E8C698B7FDA6}.Release|Any CPU.Build.0 = Release|Any CPU
+		{23C3D34D-D69A-4F8D-ACFD-BE5588E86207}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{23C3D34D-D69A-4F8D-ACFD-BE5588E86207}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{23C3D34D-D69A-4F8D-ACFD-BE5588E86207}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{23C3D34D-D69A-4F8D-ACFD-BE5588E86207}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F814531A-8CD2-4ED4-9A7E-F19A66A4A0C4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F814531A-8CD2-4ED4-9A7E-F19A66A4A0C4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F814531A-8CD2-4ED4-9A7E-F19A66A4A0C4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F814531A-8CD2-4ED4-9A7E-F19A66A4A0C4}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -125,5 +139,7 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{304BDCF9-6BE7-4595-AB73-03FB67D45928} = {BE519916-2AB3-4BFB-8004-9E1C2A00A5AB}
 		{E2F55FEC-F091-4864-8D62-D8113703B43D} = {BE519916-2AB3-4BFB-8004-9E1C2A00A5AB}
+		{23C3D34D-D69A-4F8D-ACFD-BE5588E86207} = {BE519916-2AB3-4BFB-8004-9E1C2A00A5AB}
+		{F814531A-8CD2-4ED4-9A7E-F19A66A4A0C4} = {ACCDF4B9-7E23-41E2-AA47-2E6FAAEE18A7}
 	EndGlobalSection
 EndGlobal

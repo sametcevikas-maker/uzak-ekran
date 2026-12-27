@@ -59,6 +59,8 @@ internal sealed class Program
                     return await RegisterNodeAsync(args.Skip(1).ToArray());
                 case "send-to":
                     return await SendToShell.SendAsync(args.Skip(1).ToArray());
+                case "panel":
+                    return Desktop.PanelApp.Run(args.Skip(1).ToArray(), Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory);
                 case "shell-install":
                     SendToShell.Install();
                     Console.WriteLine("Explorer 'Gönder' menüsü eklendi.");
@@ -580,6 +582,7 @@ Commands:
   unregister   Explains how to remove this node (done from the panel)
   update       Check for and apply updates
   send-to FILE...   Offer files to the connected panel (used by Explorer)
+  panel [--arka-planda]  Open the panel in its own window (--arka-planda: only the icon beside the clock)
   shell-install     Add 'Send to > Uzak Ekran paneline gönder' for this user
   shell-uninstall   Remove those Explorer entries
   version      Show version information
