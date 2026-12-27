@@ -28,6 +28,7 @@ import { parseUriList } from '@/lib/filetransfer/uriList';
 import { refreshComputers } from '@/hooks/useComputerList';
 import { TOUCH_QUERY } from '@/hooks/useMediaQuery';
 import { DISPLAY_LIST, parseDisplayList } from '@/lib/displays';
+import { DEFAULT_ICE_SERVERS, iceServers } from '@/lib/iceServers';
 import { withSmoothPlayback } from '@/lib/lowLatency';
 import { preferStereoOpus } from '@/lib/opusSdp';
 import {
@@ -147,13 +148,9 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
   };
 
   const createPeerConnection = async (computerId: string, signalingUrl: string, authToken: string, attempt = 1) => {
-    const pc = new RTCPeerConnection({
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-      ],
-      bundlePolicy: 'max-bundle',
-    });
+    const pc = new RTCPeerConnection({ iceServers: DEFAULT_ICE_SERVERS, bundlePolicy: 'max-bundle' });
+    // Set before the offer: looking for ways begins with it.
+    const serversToUse = iceServers();
 
     peerConnectionsRef.current.set(computerId, pc);
     dataChannelsRef.current.set(computerId, new Map());
@@ -305,6 +302,9 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         const action = offerActionOnSignalingConnect(pc);
         if (action === 'create') {
           offerInFlight = true;
+          const servers = await serversToUse;
+          if (peerConnectionsRef.current.get(computerId) !== pc) return; // closed meanwhile
+          pc.setConfiguration({ ...pc.getConfiguration(), iceServers: servers });
           const offer = await pc.createOffer();
           try {
             // Stereo Opus: Chrome decodes mono unless its own description asks for stereo.

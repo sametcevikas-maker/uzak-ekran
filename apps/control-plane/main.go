@@ -37,6 +37,7 @@ import (
 	"uzek.local/control-plane/internal/config"
 	"uzek.local/control-plane/internal/derp"
 	"uzek.local/control-plane/internal/desktop"
+	"uzek.local/control-plane/internal/ice"
 	"uzek.local/control-plane/internal/mailer"
 	"uzek.local/control-plane/internal/meetings"
 	"uzek.local/control-plane/internal/mesh"
@@ -1750,6 +1751,7 @@ func main() {
 		desktops.RegisterRoutes(use, operators, router.Group("/api/v1"))
 		updates.RegisterRoutes(users, manage)
 		wakes.RegisterRoutes(use)
+		ice.RegisterRoutes(users, cfg.ICE)
 
 		fromAgents := router.Group("/api/v1")
 		fromAgents.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindNode))
