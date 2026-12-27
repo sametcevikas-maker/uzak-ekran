@@ -10,6 +10,7 @@ public sealed class DesktopContextTests : IDisposable
 
     private readonly string _folder = Directory.CreateTempSubdirectory("uzek-pencere-").FullName;
     private readonly List<FakeView> _views = [];
+    private ComputerTicket? _ticket; // null: the agent does not answer
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
@@ -67,7 +68,7 @@ public sealed class DesktopContextTests : IDisposable
             var view = new FakeView { Fails = fails };
             _views.Add(view);
             return view;
-        }, background);
+        }, () => Task.FromResult(_ticket), background);
     }
 
     private FakeView View => _views[^1];
@@ -102,6 +103,26 @@ public sealed class DesktopContextTests : IDisposable
         View.Say(Quiet);
         View.Say(Calls("m2"));
         Assert.True(app.Rings);
+    });
+
+    [Fact]
+    public Task ThePageLearnsWhichComputerItIsOnWhenSomebodySignsIn() => Ui.Run(() =>
+    {
+        const string Nobody = """{"type":"state","signedIn":false,"unread":0,"busy":false,"dark":true,"call":null}""";
+        using var app = Start();
+        View.Say(Quiet);
+        Assert.Empty(View.Posted);
+
+        _ticket = new ComputerTicket("pc-1", 1_800_000_000, "aW16YQ==");
+        View.Say(Nobody);
+        Assert.Empty(View.Posted);
+        View.Say(Quiet);
+        View.Say(Quiet);
+        Assert.Equal(["""{"type":"computer","id":"pc-1","at":1800000000,"signature":"aW16YQ=="}"""], View.Posted);
+        View.Leave(); // a page that starts over has forgotten it
+        View.Say(Quiet);
+        Assert.Equal(2, View.Posted.Count);
+        return Task.CompletedTask;
     });
 
     [Fact]

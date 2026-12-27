@@ -137,7 +137,7 @@ public sealed class WebPanelViewTests : IDisposable
     {
         var settings = DesktopSettings.Load(Path.Combine(_folder, "pencere.json"));
         settings.PanelUrl = _address;
-        using var app = new DesktopContext(settings, _log, new PanelFinder(), back => new WebPanelView(Path.Combine(_folder, "WebView2"), back, _log), background: true);
+        using var app = new DesktopContext(settings, _log, new PanelFinder(), back => new WebPanelView(Path.Combine(_folder, "WebView2"), back, _log), () => Task.FromResult<ComputerTicket?>(null), background: true);
 
         await Ui.Until(() => _posted.ContainsKey("/facts"), "the page runs", 60);
         using var facts = JsonDocument.Parse(_posted["/facts"]);

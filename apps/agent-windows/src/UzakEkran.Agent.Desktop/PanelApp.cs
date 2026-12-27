@@ -49,7 +49,7 @@ public static class PanelApp
         if (settings.PanelUrl.Length == 0 && !FirstStart(settings, finder, programFolder)) return;
 
         var data = Path.Combine(DesktopSettings.Folder, "WebView2");
-        using var context = new DesktopContext(settings, log, finder, back => new WebPanelView(data, back, log), background);
+        using var context = new DesktopContext(settings, log, finder, back => new WebPanelView(data, back, log), ComputerTicket.AskAsync, background);
         var wait = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => context.Window.BeginInvoke(context.ShowWindow), null, Timeout.Infinite, executeOnlyOnce: false);
         Application.Run(context);
         wait.Unregister(null);

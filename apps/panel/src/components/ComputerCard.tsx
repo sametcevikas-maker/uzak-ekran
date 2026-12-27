@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, FolderOpen, Trash2, MoreVertical, AlertTriangle, Share2, Building2, Loader2, Lock, RefreshCw } from 'lucide-react';
+import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, FolderOpen, Trash2, MoreVertical, AlertTriangle, Share2, Building2, Loader2, Lock, RefreshCw, UserRound } from 'lucide-react';
 import type { Computer } from '@/types';
 import { agentUpdate } from '@/lib/agentUpdate';
 import { canWake } from '@/lib/wake';
@@ -189,6 +189,19 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
           </div>
         )}
       </div>
+
+      {computer.signedIn && (
+        <p
+          className="-mt-2 mb-4 flex items-start gap-1 text-sm text-muted-foreground"
+          title="Bu bilgisayardaki Uzak Ekran penceresinde açık olan hesap"
+        >
+          <UserRound className="mt-[3px] h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            <span className="sr-only">Açık hesap: </span>
+            {[computer.signedIn.name, computer.signedIn.email].filter(Boolean).join(' · ')}
+          </span>
+        </p>
+      )}
 
       {/* Stats */}
       {stats && (

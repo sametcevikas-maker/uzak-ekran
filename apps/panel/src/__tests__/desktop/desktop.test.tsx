@@ -133,6 +133,25 @@ test('a call is declined in the window', async () => {
   expect(useAppStore.getState().meetingId).toBeNull();
 });
 
+test('the server hears who signs in and out on this computer', async () => {
+  openInWindow();
+  render(<Page />);
+  const proof = { type: 'computer', id: 'ofis pc', at: 1_800_000_000, signature: 'aW16YQ==' };
+  await order({ ...proof, type: 'nonsense' });
+  await order(proof);
+  await waitFor(() => expect(requests).toEqual(['PUT /nodes/ofis%20pc/account']));
+  const [, put] = (global.fetch as jest.Mock).mock.calls[0];
+  expect(JSON.parse(put.body)).toEqual({ at: proof.at, signature: proof.signature });
+
+  const { token } = useAppStore.getState().auth;
+  act(() => useAppStore.getState().logout());
+  expect(requests).toEqual(['PUT /nodes/ofis%20pc/account', 'DELETE /nodes/ofis%20pc/account']);
+  const [, del] = (global.fetch as jest.Mock).mock.calls[1];
+  expect(del.headers.Authorization).toBe(`Bearer ${token}`);
+  act(() => useAppStore.getState().logout());
+  expect(requests).toHaveLength(2);
+});
+
 test('without https the window offers only to listen', async () => {
   Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true });
   openInWindow();

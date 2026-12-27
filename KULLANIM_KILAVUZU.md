@@ -507,14 +507,21 @@ Program yönetici yetkisi kullanmaz. Tasarım: [ADR-015](docs/adr/015-masaustu-p
 | **Firma yöneticisi** | Firmanın hepsi | Firmanın hesapları, bilgisayarları, kayıt anahtarları |
 | **Sunucu yöneticisi** | Hepsi | Her şey, firmalar da |
 
-- Bilgisayar seçmeden eklenen kullanıcı hiçbirini görmez. Sonradan değiştirmek için hesabın yanındaki
-  **Yetkisi** düğmesine basın.
+- Bilgisayar seçmeden eklenen kullanıcı hiçbirini görmez.
+- Eklenmiş bir hesabın adını, firmasını ve yetkisini yanındaki **Düzenle** düğmesiyle değiştirirsiniz. Firmayı yalnız
+  sunucu yöneticisi değiştirir; önce **Ayarlar → Firmalar** bölümünden firmayı ekleyin. Başka firmaya geçen hesap eski
+  firmasının bilgisayarlarını görmez, sunucu yöneticisiyse firma yöneticisi olur (kaydetmeden değiştirebilirsiniz).
 - İzin kaldırılınca ya da hesap silinince o kişinin açık bağlantısı da kapanır. Bunun için bilgisayardaki ajan
   27 Aralık 2026'dan yeni olmalıdır; eski ajanda açık bağlantı o kişi kapatana kadar sürer, yenisi açılmaz.
-- Kendi yetkinizi değiştiremezsiniz. Sunucu ayarındaki (`UZEK_ADMIN_EMAIL`) hesap hep sunucu yöneticisidir.
+- Kendi hesabınızın yalnız adını değiştirebilirsiniz. Sunucu ayarındaki (`UZEK_ADMIN_EMAIL`) hesap hep sunucu yöneticisidir,
+  buradan değiştirilemez.
 - 27 Aralık 2026'dan önce eklenen hesaplar bütün bilgisayarları görmeye devam eder, ama artık bilgisayar ekleyip
   silemez ve güncelleyemez. Bunları yapacak hesabı yönetici hesabıyla girip **Firma yöneticisi** ya da **Sunucu
   yöneticisi** yapın.
+
+**Bilgisayarda açık hesap:** bilgisayar kartında, o bilgisayardaki **Uzak Ekran penceresinde** (Başlat menüsü) giriş
+yapmış hesabın adı ve e-postası yazar. Panel orada tarayıcıda açıldıysa ya da ajan
+bunu bilmeyen eski bir sürümse yazmaz; karttaki **Güncelle** ile yenileyin.
 
 **Firmalar:** aynı sunucuyu birden çok firma kullanacaksa **Ayarlar → Firmalar** bölümünden ekleyin (yalnız sunucu
 yöneticisi görür). Bir firmanın hesapları öbür firmanın bilgisayarlarını, hesaplarını ve sohbetlerini görmez; mesh'te

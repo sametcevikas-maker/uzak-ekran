@@ -23,7 +23,8 @@ Panele eklenen her hesap bütün bilgisayarları görüyor, bağlanıyor, siliyo
 - `main` ("Ana firma") hep vardır. Var olan bilgisayar ve hesaplar oraya aittir ve bugünkü erişimini korur.
 - Yeni kullanıcıya bilgisayar seçilmezse hiçbirini görmez.
 - `admin` yalnız ana firmada verilir: sunucuyu işletenin rolüdür, müşterinin değil.
-- Hesap firma değiştirmez (silinip yeniden açılır); bilgisayarı sunucu yöneticisi taşıyabilir. Taşınan bilgisayarın eski izinleri silinir.
+- Hesabı ve bilgisayarı başka firmaya yalnız sunucu yöneticisi taşır. Taşınan hesap eski firmasındaki bilgisayar izinlerini, taşınan bilgisayar ona verilmiş izinleri kaybeder. Sunucu yöneticisi olan hesap ana firmadan ancak başka bir yetkiyle çıkar. Taşınan hesabın eski sohbetleri kalır.
+- Hesabın adını onu yöneten değiştirir. Yönetici kendi hesabının yalnız adını değiştirebilir.
 - İçinde hesap ya da bilgisayar olan firma silinmez.
 
 ### Bilgisayarın firması kayıt anahtarından gelir
@@ -47,6 +48,20 @@ Görüntü sunucudan geçmediği için sinyali kesmek yetmez. Biri bir bilgisaya
 
 Liste yalnız kapatmak için kullanılır, ajan onu saklamaz: yeni oturuma sinyali geçirip geçirmemekle sunucu karar verir.
 
+### Bilgisayarda hangi hesabın açık olduğu görünür, ama yetki vermez
+
+Kartta bilgisayar adının altında, o bilgisayardaki Uzak Ekran penceresinde ([ADR-015](015-masaustu-penceresi.md)) giriş yapmış hesabın adı ve e-postası yazar.
+
+```
+ajan ──yerel boru: düğüm adı + saat, bilgisayarın anahtarıyla imzalı──► pencere ──► sayfa ──PUT /nodes/:id/account, kullanıcının token'ı──► sunucu
+```
+
+- Hesabı kullanıcının token'ı, bilgisayarı ajanın imzası kanıtlar. İmza 5 dakika geçerlidir ve kayıt imzasından ayrı bir ön ekle atılır (`uzak-ekran-window`), birbirinin yerine kullanılamaz.
+- Başında oturduğu bilgisayara uzaktan bağlanma izni olmayan kişi de görünür; bu yüzden yol `use` grubunda değildir.
+- Başka firmanın hesabı yalnız sunucu yöneticisine gösterilir.
+- Çıkış yapılınca kalkar. Pencere 15 dakikada bir yineler: sunucuya o an ulaşılamamış ya da bilgisayarı başka biri kullanmış olabilir.
+- Bilgi yalnız gösterilir. Erişim buna bağlanacaksa ayrıca karar verilmelidir: bilgisayarda program çalıştırabilen herkes imza alabilir.
+
 ### Saklama: önceki sürüme dönülünce erişim genişlemesin
 
 Önceki control plane `panel_users` satırındaki herkesi her bilgisayara bağlar. Bu yüzden orada yalnız ana firmanın "bütün bilgisayarlar" hesapları durur. Kısıtlı hesaplar ve öbür firmalar ayrı satırdadır (`company_users`): eski sürüm onları tanımaz, giremezler. Firmalar ve eşlemeler `companies` satırındadır; veritabanı sürümü değişmedi. Geri dönülen sürüm bilgisayarları ayırmaz: başka firmanın bilgisayarları ana firmanın hesaplarına görünür.
@@ -55,6 +70,7 @@ Liste yalnız kapatmak için kullanılır, ajan onu saklamaz: yeni oturuma sinya
 
 - Aynı sunucuyu kullanan firmalar arasındaki ayrım yazılımdadır; sunucuyu işleten her şeyi görür.
 - `allowed-users` iletisini eski ajanlar tanımaz: o ajan güncellenene kadar, izni kalkan kişinin açık oturumu kendisi kapatana kadar sürer (yenisini açamaz).
+- Açık hesap yalnız Windows penceresinden bilinir; panel o bilgisayarda tarayıcıda açılırsa ya da ajan eskiyse kartta bir şey yazmaz. Pencere çıkış yapmadan kapatılırsa son hesap yazmaya devam eder.
 - Süren bir sohbet ve toplantı, firma ayrımından önce başladıysa sürer.
 - Kısıtlı kullanıcı için ayrıntılı yetki yoktur (yalnız izle, dosya yok gibi).
 - Hangi hesabın ne zaman bağlandığı yalnız sunucu günlüğündedir; panelde denetim kaydı yoktur.

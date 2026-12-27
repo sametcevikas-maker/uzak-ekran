@@ -23,6 +23,8 @@ export interface Computer {
   number?: string;
   /** Set when it belongs to somebody else, who gave this account permission to connect. */
   shared?: { owner: string; expiresAt?: string };
+  /** The account that is signed in in the program's window there; its name is '' without one. */
+  signedIn?: { email: string; name: string };
   // Runtime state
   connected?: boolean;
   connectionQuality?: 'excellent' | 'good' | 'fair' | 'poor';

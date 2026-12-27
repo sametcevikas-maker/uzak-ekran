@@ -250,7 +250,7 @@ func TestGiveToAComputer(t *testing.T) {
 	s.wantComputers("ece", "beta-1", "ece-1")
 	// Who loses the computer loses what it was given.
 	s.told = nil
-	before, after, err := s.Users.SetAccess(s.ids["worker"], auth.Access{Role: auth.RoleMember})
+	before, after, err := s.Users.Update(s.ids["worker"], auth.Change{Access: &auth.Access{Role: auth.RoleMember}})
 	if err != nil {
 		t.Fatal(err)
 	}

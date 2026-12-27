@@ -220,6 +220,26 @@ public sealed class ControlPlaneAuthClient : IDisposable
     public static byte[] RegisterSignedMessage(string nodeId, string publicKey, long timestamp) =>
         Encoding.UTF8.GetBytes($"uzak-ekran-register\n{nodeId}\n{publicKey}\n{timestamp}");
 
+    /// <summary>The message that is signed for the program's window on this computer.</summary>
+    public static byte[] WindowSignedMessage(string nodeId, long timestamp) =>
+        Encoding.UTF8.GetBytes($"uzak-ekran-window\n{nodeId}\n{timestamp}");
+
+    /// <summary>
+    /// Signs what the window shows the control plane to say which computer it is on
+    /// (apps/control-plane/internal/access/signedin.go). Null without a usable key.
+    /// </summary>
+    public string? SignForWindow(long timestamp) =>
+        _configError != null || _key == null ? null : Sign(_key, WindowSignedMessage(NodeId, timestamp));
+
+    // The window may ask while the agent registers; one ECDsa object does one thing at a time.
+    private static string Sign(ECDsa key, byte[] message)
+    {
+        lock (key)
+        {
+            return Convert.ToBase64String(key.SignData(message, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence));
+        }
+    }
+
     /// <summary>
     /// Registers (or re-registers) this node and stores the returned tokens.
     /// </summary>
@@ -284,10 +304,7 @@ public sealed class ControlPlaneAuthClient : IDisposable
         }
 
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var signature = Convert.ToBase64String(_key.SignData(
-            RegisterSignedMessage(NodeId, _publicKey, timestamp),
-            HashAlgorithmName.SHA256,
-            DSASignatureFormat.Rfc3279DerSequence));
+        var signature = Sign(_key, RegisterSignedMessage(NodeId, _publicKey, timestamp));
 
         var body = JsonSerializer.Serialize(new
         {

@@ -20,6 +20,7 @@ internal sealed class DesktopContext : ApplicationContext
     private readonly DesktopLog _log;
     private readonly PanelFinder _finder;
     private readonly Func<Color, IPanelView> _browser;
+    private readonly Func<Task<ComputerTicket?>> _ticket;
     private readonly Icon _icon = Look.AppIcon();
     private readonly NotifyIcon _tray;
     private readonly PanelWindow _window;
@@ -29,6 +30,7 @@ internal sealed class DesktopContext : ApplicationContext
     private readonly Timer _ringEnd = new() { Interval = RingMs };
     private readonly Timer _signedOut = new() { Interval = 60_000 };
     private readonly Timer _housekeeping = new() { Interval = 15 * 60_000 };
+    private readonly Timer _identify = new();
 
     private IPanelView? _view;
     private PageState _state = PageState.None;
@@ -42,12 +44,13 @@ internal sealed class DesktopContext : ApplicationContext
     private string? _pageVersion;
     private DateTime _hiddenSince = DateTime.UtcNow;
 
-    public DesktopContext(DesktopSettings settings, DesktopLog log, PanelFinder finder, Func<Color, IPanelView> browser, bool background)
+    public DesktopContext(DesktopSettings settings, DesktopLog log, PanelFinder finder, Func<Color, IPanelView> browser, Func<Task<ComputerTicket?>> ticket, bool background)
     {
         _settings = settings;
         _log = log;
         _finder = finder;
         _browser = browser;
+        _ticket = ticket;
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Aç", null, (_, _) => ShowWindow()).Font = new Font(menu.Font, FontStyle.Bold);
@@ -84,6 +87,7 @@ internal sealed class DesktopContext : ApplicationContext
         _signedOut.Tick += (_, _) => RemindToSignIn();
         _housekeeping.Tick += async (_, _) => await RefreshAsync();
         _housekeeping.Start();
+        _identify.Tick += async (_, _) => await IdentifyAsync();
         SystemEvents.SessionEnding += SessionEnds;
 
         var wasOpen = settings is { Running: true, Open: true };
@@ -267,8 +271,25 @@ internal sealed class DesktopContext : ApplicationContext
         // A page that has just loaded may only be reading who it belongs to.
         if (page is { SignedIn: false }) _signedOut.Start();
         else _signedOut.Stop();
+        if (!state.SignedIn) _identify.Stop();
+        else if (!before.SignedIn) _ = IdentifyAsync();
         if (before.Unread != state.Unread || before.SignedIn != state.SignedIn) ShowState();
         Ring(state.Call);
+    }
+
+    /// <summary>
+    /// Tells the page which computer this is, so that others see who is signed in here. Again
+    /// from time to time: the server may not have been reached, or somebody else have used it since.
+    /// </summary>
+    private async Task IdentifyAsync()
+    {
+        _identify.Stop();
+        var ticket = await _ticket();
+        if (!_state.SignedIn) return;
+        if (ticket is not null) _view?.Post(ticket.ToJson());
+        // With Windows this program may start before the agent does.
+        _identify.Interval = ticket is null ? 60_000 : 15 * 60_000;
+        _identify.Start();
     }
 
     /// <summary>Nobody could call unnoticed: without an account nothing rings.</summary>
@@ -362,6 +383,8 @@ internal sealed class DesktopContext : ApplicationContext
             _ringEnd.Dispose();
             _signedOut.Dispose();
             _housekeeping.Dispose();
+            _state = PageState.None;
+            _identify.Dispose();
             _ringtone.Stop();
             _ringtone.Dispose();
             _tray.Visible = false;

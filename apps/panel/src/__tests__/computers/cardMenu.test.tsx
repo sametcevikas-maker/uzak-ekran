@@ -173,6 +173,23 @@ describe('several companies', () => {
     expect(screen.getByText('Bu firmada bilgisayar yok.')).toBeInTheDocument();
   });
 
+  it('tells who is signed in on a computer, and finds it by them', () => {
+    useAppStore.setState({
+      computers: [
+        { ...computer('ofis'), signedIn: { email: 'ayse@firma.com', name: 'Ayşe Kaya' } },
+        { ...computer('ev'), signedIn: { email: 'veli@firma.com', name: '' } },
+        computer('depo'),
+      ],
+    });
+    render(<ComputerGrid />);
+    const card = (name: string) => screen.getByRole('heading', { name }).closest('.computer-card');
+    expect(card('ofis')).toHaveTextContent('Açık hesap: Ayşe Kaya · ayse@firma.com');
+    expect(card('ev')).toHaveTextContent('Açık hesap: veli@firma.com');
+    expect(card('depo')).not.toHaveTextContent('Açık hesap');
+    fireEvent.change(screen.getByPlaceholderText('Ara...'), { target: { value: 'ayşe' } });
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['ofis']);
+  });
+
   it('shows no company where there is only one', async () => {
     fetchMock.mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({ companies: companies.slice(0, 1) }) }));
     useAppStore.setState({ computers: [{ ...computer('pc'), company: 'main' }] });

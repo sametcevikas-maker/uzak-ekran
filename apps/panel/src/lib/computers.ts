@@ -1,5 +1,6 @@
 import type { Computer } from '@/types';
 import { getValidAccessToken } from '@/lib/auth';
+import type { DesktopComputer } from '@/lib/desktop';
 
 // Same rewrite as lib/auth.ts: /api/control-plane/* -> <control plane>/api/v1/*
 const API_BASE = '/api/control-plane';
@@ -24,6 +25,7 @@ interface ApiNode {
   company?: string;
   number?: string;
   shared?: { owner?: string; expires_at?: string };
+  signed_in?: { email: string; name?: string };
 }
 
 export function toComputer(n: ApiNode): Computer {
@@ -46,6 +48,7 @@ export function toComputer(n: ApiNode): Computer {
     company: n.company,
     number: n.number,
     shared: n.shared && { owner: n.shared.owner ?? '', expiresAt: n.shared.expires_at },
+    signedIn: n.signed_in && { email: n.signed_in.email, name: n.signed_in.name ?? '' },
   };
 }
 
@@ -72,3 +75,21 @@ export async function fetchComputers(): Promise<Computer[] | null> {
   const body = (await res.json()) as { nodes?: ApiNode[] | null };
   return (body.nodes ?? []).map(toComputer);
 }
+
+/** Best effort: an older control plane does not know this, and the window repeats it. */
+async function account(id: string, token: string, init: RequestInit): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/nodes/${encodeURIComponent(id)}/account`, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
+  } catch {
+    // unreachable
+  }
+}
+
+/** Tells the control plane that this account is signed in in the program's window on a computer. */
+export async function signedInHere({ id, at, signature }: DesktopComputer): Promise<void> {
+  const token = await getValidAccessToken();
+  if (token) await account(id, token, { method: 'PUT', body: JSON.stringify({ at, signature }) });
+}
+
+/** The account whose token this is has signed out there. */
+export const signedOutHere = (id: string, token: string) => account(id, token, { method: 'DELETE', keepalive: true });

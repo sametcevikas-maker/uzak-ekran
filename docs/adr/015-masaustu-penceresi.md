@@ -38,7 +38,7 @@ control plane ──WebSocket──► gizli sayfa ──durum (arama, okunmamı
 
 ### Pencere yönetici değildir
 
-Ajan yönetici yetkisiyle çalışır, pencere web sayfası gösterir. Bu yüzden ayrı süreçtir ve ayrı görevle (`RunLevel Limited`) başlar. İkisi konuşmaz; pencere ajan kurulu olmayan sunucuyu da açabilir.
+Ajan yönetici yetkisiyle çalışır, pencere web sayfası gösterir. Bu yüzden ayrı süreçtir ve ayrı görevle (`RunLevel Limited`) başlar. Aralarındaki tek konuşma, pencerenin hangi bilgisayarda olduğunu ajandan imzalı öğrenmesidir ([ADR-016](016-firma-ayrimi.md)); ajan yanıt vermese de pencere çalışır.
 
 - Mikrofon, kamera, bildirim ve pano izni yalnız panelin adresine sorulmadan verilir. Başka adrese giden bağlantı varsayılan tarayıcıda açılır, program yalnız panelden gelen mesajı dinler.
 - Oturum ve ayarlar `%LOCALAPPDATA%\UzakEkran` altındadır (kullanıcıya özel).

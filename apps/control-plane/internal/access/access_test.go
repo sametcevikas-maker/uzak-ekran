@@ -31,6 +31,9 @@ type server struct {
 	// The computers and accounts Shared was called with.
 	told, toldPeople []string
 	router           *gin.Engine
+
+	db       *store.DB
+	signedIn *SignedIn
 }
 
 func newServer(t *testing.T) *server {
@@ -98,7 +101,12 @@ func newServer(t *testing.T) *server {
 	s.router = gin.New()
 	r := s.router.Group("", func(c *gin.Context) { c.Set(auth.CtxUserID, s.ids[c.GetHeader("X-User")]) })
 	done := func(c *gin.Context) { c.Status(http.StatusNoContent) }
-	r.GET("/nodes", node.ListNodesHandler(nodes, s.Listed))
+	s.db = db
+	if s.signedIn, err = NewSignedIn(s.Guard, db); err != nil {
+		t.Fatal(err)
+	}
+	s.signedIn.RegisterRoutes(r)
+	r.GET("/nodes", node.ListNodesHandler(nodes, s.Listed, s.signedIn.Of))
 	r.GET("/nodes/:id", s.UseNode, done)
 	r.DELETE("/nodes/:id", s.ManageNode, done)
 	r.GET("/enrollment-keys", s.Managers, done)

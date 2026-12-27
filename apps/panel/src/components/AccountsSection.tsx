@@ -3,24 +3,25 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Loader2, Plus, Users } from 'lucide-react';
 import { AccessFields } from '@/components/AccessFields';
-import { INPUT, PLAIN, PRIMARY } from '@/components/chat/parts';
+import { AccountEditor, CompanyField, NO_ACCESS } from '@/components/AccountEditor';
+import { INPUT, PLAIN } from '@/components/chat/parts';
 import { ConfirmButton } from '@/components/EnrollmentPanel';
 import { useCompanies } from '@/hooks/useCompanies';
 import {
   addAccount,
   deleteAccount,
   fetchAccounts,
+  givenName,
   loadCompanies,
   MAIN_COMPANY,
   ROLES,
-  setAccess,
-  type Access,
+  updateAccount,
   type Account,
+  type AccountChange,
   type Accounts,
 } from '@/lib/accounts';
+import { refreshSession } from '@/lib/auth';
 import { isOperator, useAppStore } from '@/store';
-
-const NO_ACCESS: Access = { role: 'member', allComputers: false, computers: [] };
 
 /** What a member sees, in a few words. */
 function computersOf(u: Account): string {
@@ -38,13 +39,13 @@ export function AccountsSection() {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [access, setNewAccess] = useState(NO_ACCESS);
-  // The account whose access is being changed, and to what.
-  const [editing, setEditing] = useState<{ id: string; access: Access } | null>(null);
+  // ID of the account that is being changed.
+  const [editing, setEditing] = useState('');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
   const me = useAppStore((s) => s.auth.user);
   const operator = useAppStore(isOperator);
-  const { companies, labelOf } = useCompanies();
+  const { labelOf } = useCompanies();
   const [chosenCompany, setCompany] = useState('');
   const company = chosenCompany || (me?.company ?? MAIN_COMPANY);
 
@@ -92,12 +93,14 @@ export function AccountsSection() {
     }
   }
 
-  const saveAccess = async (u: Account) => {
-    if (editing && (await act(() => setAccess(u.id, editing.access), `${u.email}: yetkisi değişti.`))) setEditing(null);
+  const save = async (u: Account, change: AccountChange) => {
+    if (!(await act(() => updateAccount(u.id, change), `${u.email}: değişiklikler kaydedildi.`))) return;
+    setEditing('');
+    if (u.id === me?.id) void refreshSession(); // the panel shows one's own name too
   };
 
-  /** Nobody changes themselves or an account from the server's settings, nor somebody above them. */
-  const mayChange = (u: Account) => !!accounts?.canManage && !u.builtin && u.id !== me?.id && (operator || u.role !== 'admin');
+  /** Nobody changes an account from the server's settings, nor that of somebody above them. */
+  const mayChange = (u: Account) => !!accounts?.canManage && !u.builtin && (u.id === me?.id || operator || u.role !== 'admin');
 
   return (
     <section className="bg-card border border-border rounded-xl p-6 space-y-6">
@@ -122,44 +125,36 @@ export function AccountsSection() {
                 <div className="min-w-0">
                   <p className="font-medium break-all">{u.email}</p>
                   <p className="text-sm text-muted-foreground break-words">
-                    {[u.name !== u.email && u.name, labelOf(u.company), ROLES[u.role].label, computersOf(u), u.phone, u.unverified && 'e-postası doğrulanmadı', u.builtin && 'sunucu ayarında tanımlı']
+                    {[givenName(u), labelOf(u.company), ROLES[u.role].label, computersOf(u), u.phone, u.unverified && 'e-postası doğrulanmadı', u.builtin && 'sunucu ayarında tanımlı']
                       .filter(Boolean)
                       .join(' · ')}
                   </p>
                 </div>
-                {mayChange(u) && editing?.id !== u.id && (
+                {mayChange(u) && editing !== u.id && (
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => setEditing({ id: u.id, access: { role: u.role, allComputers: u.allComputers, computers: u.computers } })}
+                      onClick={() => setEditing(u.id)}
                       disabled={busy}
-                      aria-label={`${u.email}: yetkisini değiştir`}
+                      aria-label={`${u.email}: düzenle`}
                       className={PLAIN}
                     >
-                      Yetkisi
+                      Düzenle
                     </button>
-                    <ConfirmButton
-                      label="Sil"
-                      confirmLabel="Evet, sil"
-                      name={u.email}
-                      disabled={busy}
-                      onConfirm={() => void act(() => deleteAccount(u.id), `${u.email} silindi.`)}
-                    />
+                    {u.id !== me?.id && (
+                      <ConfirmButton
+                        label="Sil"
+                        confirmLabel="Evet, sil"
+                        name={u.email}
+                        disabled={busy}
+                        onConfirm={() => void act(() => deleteAccount(u.id), `${u.email} silindi.`)}
+                      />
+                    )}
                   </div>
                 )}
               </div>
-              {editing?.id === u.id && (
-                <div role="group" aria-label={`${u.email}: yetkisi`} className="space-y-4 rounded-lg border border-border p-4">
-                  <AccessFields company={u.company} value={editing.access} onChange={(a) => setEditing({ id: u.id, access: a })} />
-                  <div className="flex gap-2">
-                    <button type="button" onClick={() => void saveAccess(u)} disabled={busy} className={PRIMARY}>
-                      Kaydet
-                    </button>
-                    <button type="button" onClick={() => setEditing(null)} className={PLAIN}>
-                      Vazgeç
-                    </button>
-                  </div>
-                </div>
+              {editing === u.id && (
+                <AccountEditor account={u} own={u.id === me?.id} busy={busy} onSave={(change) => void save(u, change)} onCancel={() => setEditing('')} />
               )}
             </li>
           ))}
@@ -217,25 +212,13 @@ export function AccountsSection() {
               />
             </label>
           </div>
-          {operator && companies.length > 1 && (
-            <label className="block">
-              <span className="block text-sm font-medium mb-1">Firması</span>
-              <select
-                value={company}
-                onChange={(e) => {
-                  setCompany(e.target.value);
-                  setNewAccess(NO_ACCESS); // another company has other computers
-                }}
-                className={INPUT}
-              >
-                {companies.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          <CompanyField
+            value={company}
+            onChange={(id) => {
+              setCompany(id);
+              setNewAccess(NO_ACCESS); // another company has other computers
+            }}
+          />
           <AccessFields company={company} value={access} onChange={setNewAccess} />
           <button
             type="submit"

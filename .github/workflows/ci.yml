@@ -344,6 +344,24 @@ jobs:
           if (-not (Select-String -Path $pencereLogu -Pattern "WebView2 \d" -Quiet)) { throw "paketten WebView2 başlamadı" }
           if (Select-String -Path $pencereLogu -Pattern "reci durdu" -Quiet) { throw "tarayıcı açılır açılmaz kapandı" }
           if ($s.HasExited) { throw "pencere kapandı: $($s.ExitCode)" }
+          # Ajan, pencereye hangi bilgisayarda olduğunu yerel borudan imzalı söyler (ADR-016)
+          $ajanLogu = Join-Path $env:RUNNER_TEMP "ajan-boru.log"
+          $ajan = Start-Process $ajanExe -PassThru -WindowStyle Hidden -RedirectStandardOutput $ajanLogu; $null = $ajan.Handle
+          pwsh -NoProfile -Command {
+            param($id, $p)
+            $boru = [IO.Pipes.NamedPipeClientStream]::new(".", "UzakEkran.Pencere", [IO.Pipes.PipeDirection]::In)
+            $boru.Connect(60000)
+            $t = [IO.StreamReader]::new($boru).ReadLine() | ConvertFrom-Json
+            $e = [Security.Cryptography.ECDsa]::Create(); $n = 0
+            $e.ImportSubjectPublicKeyInfo([Convert]::FromBase64String($p), [ref]$n)
+            $m = [Text.Encoding]::UTF8.GetBytes("uzak-ekran-window`n$id`n$($t.at)")
+            $gecerli = $e.VerifyData($m, [Convert]::FromBase64String($t.signature), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence)
+            if ($t.id -ne $id -or -not $gecerli) { throw "bilgisayar imzası geçersiz: $($t.id)" }
+            "bilgisayar imzası geçerli"
+          } -args $a.NodeId, $a.PublicKey
+          $boruSonucu = $LASTEXITCODE
+          Stop-Process -Id $ajan.Id -Force -ErrorAction SilentlyContinue
+          if ($boruSonucu -ne 0) { Get-Content $ajanLogu -Tail 40; throw "ajan pencereye bilgisayarı söylemedi" }
           # Ajanı durdurmak pencereyi kapatmaz; güncelleme dosyayı değiştirebilmek için kapatır
           & (Join-Path $hedef "kur.ps1") -Durdur
           if ($s.HasExited) { throw "-Durdur pencereyi de kapattı" }

@@ -15,6 +15,7 @@ type nodeJSON struct {
 	*Node
 	Company string `json:"company"`
 	Listed
+	SignedIn *SignedIn `json:"signed_in,omitempty"`
 }
 
 // Listed is what the list of nodes says about one besides the node itself.
@@ -40,9 +41,21 @@ func (n *Node) outline() *Node {
 	}
 }
 
+// SignedIn is the panel account that is signed in in the program's window on a
+// computer. It is only shown; it gives nobody any rights.
+type SignedIn struct {
+	Email string `json:"email"`
+	// Name is empty for an account that has none.
+	Name string `json:"name,omitempty"`
+}
+
+// SignedInFunc returns what the caller of a request may know of who is signed
+// in on a computer, nil for nothing.
+type SignedInFunc func(c *gin.Context, nodeID string) *SignedIn
+
 // ListNodesHandler serves GET /api/v1/nodes: the nodes listed returns for the
 // caller, by ID.
-func ListNodesHandler(registry *Registry, listed func(c *gin.Context, nodes []*Node) map[string]Listed) gin.HandlerFunc {
+func ListNodesHandler(registry *Registry, listed func(c *gin.Context, nodes []*Node) map[string]Listed, signedIn SignedInFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		nodes := registry.List()
 		if c.Query("online_only") == "true" {
@@ -56,7 +69,7 @@ func ListNodesHandler(registry *Registry, listed func(c *gin.Context, nodes []*N
 			case l.Shared != nil:
 				out = append(out, nodeJSON{Node: n.outline(), Listed: l})
 			default:
-				out = append(out, nodeJSON{n, registry.companies.OfNode(n.PublicKey), l})
+				out = append(out, nodeJSON{n, registry.companies.OfNode(n.PublicKey), l, signedIn(c, n.ID)})
 			}
 		}
 		c.JSON(http.StatusOK, gin.H{"nodes": out})
@@ -71,7 +84,7 @@ func RegisterNodeHandler(registry *Registry, authMgr *auth.Manager) gin.HandlerF
 	}
 }
 
-func GetNodeHandler(registry *Registry) gin.HandlerFunc {
+func GetNodeHandler(registry *Registry, signedIn SignedInFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
 		node, ok := registry.Get(id)
@@ -79,7 +92,7 @@ func GetNodeHandler(registry *Registry) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
 			return
 		}
-		c.JSON(http.StatusOK, nodeJSON{Node: node, Company: registry.companies.OfNode(node.PublicKey)})
+		c.JSON(http.StatusOK, nodeJSON{Node: node, Company: registry.companies.OfNode(node.PublicKey), SignedIn: signedIn(c, id)})
 	}
 }
 

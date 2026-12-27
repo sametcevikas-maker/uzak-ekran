@@ -165,8 +165,8 @@ oluşturur ve control plane'e kaydolur. Ayrıntılar: [Kullanım Kılavuzu](KULL
 `UZEK_ENROLLMENT_KEY`, `UZEK_REQUIRE_NODE_SIGNATURE`, `UZEK_CONTROL_PLANE_URL` (ajan).
 
 Başka giriş hesabı panelden eklenir: yönetici hesabıyla **Ayarlar → Giriş hesapları**
-(kalıcı depolama gerekir). Eklenen hesap yalnız ona verilen bilgisayarları görür; yetkisi ve
-bilgisayarları sonradan değiştirilebilir. Aynı sunucuyu kullanan firmalar **Ayarlar → Firmalar**
+(kalıcı depolama gerekir). Eklenen hesap yalnız ona verilen bilgisayarları görür; adı, firması,
+yetkisi ve bilgisayarları sonradan değiştirilebilir. Aynı sunucuyu kullanan firmalar **Ayarlar → Firmalar**
 bölümünden eklenir ve birbirini görmez ([ADR-016](docs/adr/016-firma-ayrimi.md)).
 
 Yeni bilgisayar kayıt anahtarı ister: panelde "Cihaz Kaydı" sayfasında üretilen tek kullanımlık
