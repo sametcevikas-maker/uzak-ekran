@@ -117,6 +117,29 @@ func TestSomebodyPutOutComesBackNextWeek(t *testing.T) {
 	a.want(http.StatusOK, "", ayse, "POST", "/"+id+"/join", body)
 }
 
+func TestSomebodyPutOutBeforeItStartsStaysOut(t *testing.T) {
+	a := newAPI(t)
+	a.at("2027-01-04T06:50:00Z") // ten minutes early
+	host, ayse := a.admin(), a.add("ayse@test.local", true)
+	id := a.create(host, `{"title":"Haftalık","until":"2027-01-11",`+weekly+`}`)
+	a.media.enter(id, host.ID+":"+device, ayse.ID+":"+device)
+	putOut := func() {
+		a.want(http.StatusNoContent, "", host, "DELETE", "/"+id+"/participants/"+ayse.ID+":"+device, "")
+	}
+	body := `{"name":"Ayşe","device":"` + device + `"}`
+	putOut()
+	a.want(http.StatusForbidden, "removed", ayse, "POST", "/"+id+"/join", body)
+	a.at("2027-01-04T07:10:00Z")
+	a.want(http.StatusForbidden, "removed", ayse, "POST", "/"+id+"/join", body)
+	a.at("2027-01-11T06:50:00Z")
+	a.want(http.StatusOK, "", ayse, "POST", "/"+id+"/join", body)
+
+	// There is no time after this one.
+	putOut()
+	a.at("2027-01-11T07:20:00Z")
+	a.want(http.StatusForbidden, "removed", ayse, "POST", "/"+id+"/join", body)
+}
+
 func TestMeetingsFromBeforeThereWasACalendar(t *testing.T) {
 	a := newAPI(t)
 	a.at("2027-01-01T00:00:00Z")

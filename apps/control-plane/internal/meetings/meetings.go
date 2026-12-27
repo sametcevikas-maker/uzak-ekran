@@ -440,10 +440,12 @@ func (s *Service) remove(ctx context.Context, m Meeting, user string) error {
 		return errNotHost
 	}
 	var until time.Time
-	if p, ok := s.plan(m); ok && s.goesOn(m) {
-		p.Ended = s.now()
-		next, _ := p.At(s.now())
-		until = next.Add(-doorOpens)
+	if p, ok := s.plan(m); ok && p.Repeat != "" {
+		// Not one that starts any minute: people are here for that one.
+		p.Ended = s.now().Add(doorOpens)
+		if next, more := p.At(s.now()); more {
+			until = next.Add(-doorOpens)
+		}
 	}
 	s.mu.Lock()
 	if s.removed[m.ID] == nil {
