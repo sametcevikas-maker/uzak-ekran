@@ -7,7 +7,9 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"fmt"
 	"net/url"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -201,6 +203,23 @@ func (r *Recording) do(f func()) {
 }
 
 func (r *Recording) run() {
+	r.safely(r.listen)
+	r.finish()
+}
+
+// safely keeps what somebody in the room sends from bringing the whole server
+// down, should a decoder not survive it: only this recording ends.
+func (r *Recording) safely(f func()) {
+	defer func() {
+		if p := recover(); p != nil {
+			r.opts.Log.Errorw("The recorder panicked", "panic", p, "stack", string(debug.Stack()))
+			r.fail(fmt.Errorf("the recorder panicked: %v", p))
+		}
+	}()
+	f()
+}
+
+func (r *Recording) listen() {
 	r.direct(0) // a file that begins without a picture looks broken in some players
 	t := time.NewTicker(tick)
 	defer t.Stop()
@@ -214,7 +233,6 @@ func (r *Recording) run() {
 			r.end = EndStopped
 		}
 	}
-	r.finish()
 }
 
 func (r *Recording) finish() {
@@ -222,11 +240,13 @@ func (r *Recording) finish() {
 		r.link.close()
 	}
 	if r.result.Err == nil {
-		now := r.now()
-		for _, t := range r.tracks {
-			r.take(t, t.in.due(now+reorderWait))
-		}
-		r.mixTo(now)
+		r.safely(func() {
+			now := r.now()
+			for _, t := range r.tracks {
+				r.take(t, t.in.due(now+reorderWait))
+			}
+			r.mixTo(now)
+		})
 	}
 	slices.SortStableFunc(r.result.Moments, func(a, b Moment) int { return int(a.AtMs - b.AtMs) })
 	length, err := r.file.close()
@@ -276,7 +296,7 @@ func (r *Recording) told(l *link, s signal) {
 		for _, who := range s.speakers {
 			if _, already := r.talking[who.participant]; !who.active {
 				delete(r.talking, who.participant)
-			} else if !already {
+			} else if !already && r.people[who.participant] != nil {
 				r.talking[who.participant] = r.now()
 			}
 		}

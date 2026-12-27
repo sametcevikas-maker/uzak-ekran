@@ -373,6 +373,41 @@ func TestWhenARecordingEndsByItself(t *testing.T) {
 	}
 }
 
+// The server may still tell of somebody's voice right after they left.
+func TestSomebodyIsHeardAfterLeaving(t *testing.T) {
+	r := aRecording(t)
+	r.calls = make(chan func(), 1)
+	r.link = &link{join: joined{self: participant{sid: "PA_recorder"}}}
+	r.people, r.talking = map[string]*person{}, map[string]time.Duration{}
+	told := func(s signal) {
+		r.told(r.link, s)
+		(<-r.calls)()
+	}
+	speaks := []speaker{{participant: "PA_ayse", active: true}}
+	told(signal{update: []participant{{sid: "PA_ayse", name: "Ayşe"}}, speakers: speaks})
+	r.direct(r.now() + speakerFor)
+	if !slices.Contains(r.result.Moments, Moment{Kind: "speaker", Who: "Ayşe"}) {
+		t.Fatalf("does not tell who speaks: %+v", r.result.Moments)
+	}
+	told(signal{update: []participant{{sid: "PA_ayse", gone: true}}})
+	r.director.speaker = "PA_fatma"
+	told(signal{speakers: speaks})
+	r.direct(r.now() + speakerFor)
+	if len(r.talking) != 0 {
+		t.Errorf("hears %v", r.talking)
+	}
+}
+
+func TestAPanicEndsOnlyTheRecording(t *testing.T) {
+	r := aRecording(t)
+	r.calls = make(chan func(), 1)
+	go r.run()
+	r.do(func() { panic("a packet from hell") })
+	if result := r.wait(t); result.End != EndFailed || result.Err == nil {
+		t.Fatalf("%+v", result)
+	}
+}
+
 func TestADiskThatFails(t *testing.T) {
 	r := aRecording(t)
 	r.file.f.Close()
