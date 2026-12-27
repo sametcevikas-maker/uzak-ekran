@@ -117,6 +117,7 @@ type Options struct {
 	// RecordingsDir is where recordings are kept; "" turns them off.
 	RecordingsDir string
 	Calendar      Calendar
+	Guests        GuestStore
 	Log           *zap.SugaredLogger
 }
 
@@ -133,6 +134,8 @@ type Service struct {
 	callOf func(meeting, user string) (chat string, isCall, allowed bool)
 
 	links *links.Signer // to a meeting for another calendar
+
+	guests *guests // guests.go
 
 	mu      sync.Mutex
 	plans   map[string]calendar.Plan        // by meeting (calendar.go)
@@ -156,6 +159,9 @@ func New(store Store, users Users, opts Options) (*Service, error) {
 		return nil, err
 	}
 	if err := s.openCalendar(); err != nil {
+		return nil, err
+	}
+	if s.guests, err = openGuests(opts.Guests); err != nil {
 		return nil, err
 	}
 	if opts.RecordingsDir != "" {
@@ -329,11 +335,22 @@ func userOf(identity string) string {
 }
 
 // about is what the others' panels learn about a person, next to the name the
-// person typed: only the server can write it.
+// person typed: only the server can write it. Everybody in the room gets it, so
+// it has nothing that a guest should not know (see showEmails).
 type about struct {
-	Email string `json:"email"`
-	Host  bool   `json:"host"`
-	Guest bool   `json:"guest"`
+	Host bool `json:"host"`
+	// Guest: an account for meetings only, or none at all.
+	Guest bool `json:"guest"`
+	// Link: no account; they came in with a link (guests.go).
+	Link bool `json:"link,omitempty"`
+}
+
+func mustJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
 }
 
 // join lets u in under a name and returns what LiveKit lets in.
@@ -362,14 +379,10 @@ func (s *Service) join(ctx context.Context, id string, u *auth.User, name, devic
 	if _, err := s.live(ctx); err != nil {
 		return "", "", err
 	}
-	metadata, err := json.Marshal(about{Email: u.Email, Host: s.hosts(m, u), Guest: u.Role == auth.RoleMeeting})
-	if err != nil {
-		return "", "", err
-	}
 	who := identity(u.ID, device)
 	token, err := s.media.sign(tokenClaims{
 		Name:     name,
-		Metadata: string(metadata),
+		Metadata: mustJSON(about{Host: s.hosts(m, u), Guest: u.Role == auth.RoleMeeting}),
 		Video:    grant{Room: m.ID, RoomJoin: true},
 	}, who, joinTTL, s.now())
 	if err != nil {
@@ -411,14 +424,22 @@ func (s *Service) say(ctx context.Context, id string, u *auth.User, name, text s
 		return Message{}, err
 	}
 	name, ok := clean(name, maxName)
-	text = strings.TrimSpace(text)
-	if !ok || text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxText {
+	if !ok {
 		return Message{}, errBadRequest
 	}
 	if name == "" {
 		name = u.DisplayName()
 	}
-	msg := Message{UserID: u.ID, Name: name, Text: text, SentAt: s.now().UTC().Truncate(time.Millisecond)}
+	return s.write(ctx, m, u.ID, name, text)
+}
+
+func (s *Service) write(ctx context.Context, m Meeting, user, name, text string) (Message, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxText {
+		return Message{}, errBadRequest
+	}
+	msg := Message{UserID: user, Name: name, Text: text, SentAt: s.now().UTC().Truncate(time.Millisecond)}
+	var err error
 	if msg.ID, err = s.store.AddMessage(m.ID, msg); err != nil {
 		return Message{}, err
 	}
@@ -449,6 +470,9 @@ func (s *Service) joined(id string, u *auth.User) (Meeting, error) {
 // remove puts a person out, with all their devices, until the meeting ends, or
 // until the next time of one that repeats.
 func (s *Service) remove(ctx context.Context, m Meeting, user string) error {
+	if isGuest(user) {
+		return s.putOutGuest(ctx, m.ID, user)
+	}
 	if u, ok := s.users.Get(user); user == m.HostID || ok && s.hosts(m, u) {
 		return errNotHost
 	}
@@ -510,6 +534,9 @@ func (s *Service) closeRoom(ctx context.Context, id string) error {
 	delete(s.removed, id)
 	s.rooms = nil
 	s.mu.Unlock()
+	if err := s.guests.empty(id); err != nil {
+		s.opts.Log.Warnw("Could not forget the guests of a meeting", "meeting", id, "error", err)
+	}
 	if err := s.media.deleteRoom(ctx, id); err != nil && !errors.Is(err, errNobody) {
 		return err
 	}
@@ -555,10 +582,15 @@ type view struct {
 	Recordings int `json:"recordings,omitempty"`
 	// Plan is missing for a meeting that was started at once.
 	Plan *planView `json:"plan,omitempty"`
+	// GuestLink is true while people without an account can ask to come in, and
+	// Waiting is how many of them do. Only for the host.
+	GuestLink bool `json:"guest_link,omitempty"`
+	Waiting   int  `json:"waiting,omitempty"`
 	// ChatID is the conversation this is a call of; "" for a meeting.
 	ChatID string `json:"chat_id,omitempty"`
 }
 
+// viewOf shows m to u; nil is somebody without an account.
 func (s *Service) viewOf(m Meeting, u *auth.User, rooms map[string]int) view {
 	at := func(t time.Time) *time.Time {
 		if t.IsZero() {
@@ -568,9 +600,14 @@ func (s *Service) viewOf(m Meeting, u *auth.User, rooms map[string]int) view {
 		return &t
 	}
 	v := view{
-		ID: m.ID, Title: m.Title, HostName: m.HostName, IsHost: s.hosts(m, u),
+		ID: m.ID, Title: m.Title, HostName: m.HostName, IsHost: u != nil && s.hosts(m, u),
 		Created: m.CreatedAt.UTC(), Ended: at(m.EndedAt), People: rooms[m.ID],
 		Recording: s.recording(m.ID),
+	}
+	if v.IsHost {
+		if _, v.GuestLink = s.guests.link(m.ID); v.GuestLink {
+			v.Waiting = s.guests.at(m.ID, s.now())
+		}
 	}
 	if p, ok := s.plan(m); ok {
 		start, _ := p.At(s.now())
