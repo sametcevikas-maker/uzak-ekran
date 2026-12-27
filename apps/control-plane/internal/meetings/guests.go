@@ -129,7 +129,23 @@ func openGuests(store GuestStore) (*guests, error) {
 	for _, who := range inside {
 		g.inside[who.ID] = who
 	}
+	if err := g.sweep(time.Now()); err != nil {
+		return nil, fmt.Errorf("guests who are gone: %w", err)
+	}
+	if len(g.inside) > 0 {
+		g.sweepLater()
+	}
 	return g, nil
+}
+
+// sweepLater forgets who is let in by now once they have been there too long:
+// their names are not kept until somebody else happens to knock.
+func (g *guests) sweepLater() {
+	time.AfterFunc(guestStay+time.Minute, func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		_ = g.sweep(time.Now()) // the next knock tries again, and logs it
+	})
 }
 
 func isGuest(user string) bool { return strings.HasPrefix(user, guestPrefix) }
@@ -369,6 +385,7 @@ func (s *Service) admit(meeting, id string) error {
 	}
 	delete(g.waiting, id)
 	g.inside[id] = who
+	g.sweepLater()
 	return nil
 }
 

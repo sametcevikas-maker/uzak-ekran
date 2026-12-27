@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, Loader2, Mic, MicOff, Video, VideoOff, X } from 'lucide-react';
 import { createLocalAudioTrack, createLocalVideoTrack, VideoPresets, type LocalAudioTrack, type LocalVideoTrack } from 'livekit-client';
 import { DeviceChoice, isMirrored, Picture, SoundLevel, type DeviceKind } from '@/components/meeting/media';
@@ -73,6 +73,7 @@ export function Lobby({
   onJoin,
   onCancel,
   onClose,
+  children,
 }: {
   look: () => Promise<DoorSign>;
   busy: boolean;
@@ -81,6 +82,8 @@ export function Lobby({
   onJoin: (entrance: Entrance) => Promise<boolean>;
   onCancel?: () => void;
   onClose?: () => void;
+  /** Stands below the button. */
+  children?: ReactNode;
 }) {
   const prefs = useAppStore((s) => s.meetingPrefs);
   const setPrefs = useAppStore((s) => s.setMeetingPrefs);
@@ -257,6 +260,7 @@ export function Lobby({
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
                 {allowed ? 'Katıl' : 'İzleyerek katıl'}
               </button>
+              {children}
             </form>
           </div>
         )}

@@ -33,7 +33,7 @@ Bekleyenler yalnız bellekte durur; 90 saniye ses vermeyen unutulur. Control pla
 | Geri almak | hesabı silmek | süresini beklemek ya da liste tutmak | kaydı silmek |
 | Sonra kalan | kişi listesinde yabancılar | — | yazışmadaki adı |
 
-İzin `guest_<kimlik>.<sır>` biçimindedir, sunucuda yalnız SHA-256 özeti durur. Onu yalnız `/api/v1/guests/…` altındaki yollar tanır; token doğrulayan hiçbir yol kabul etmez. Tek toplantı için ve 12 saat geçerlidir, toplantı bitince silinir. Yeni eklenen bir yol misafire kendiliğinden açılamaz.
+İzin `guest_<kimlik>.<sır>` biçimindedir, sunucuda yalnız SHA-256 özeti durur. Onu yalnız `/api/v1/guests/…` altındaki yollar tanır; token doğrulayan hiçbir yol kabul etmez. Tek toplantı için ve 12 saat geçerlidir; toplantı bitince, en geç süresi dolunca adıyla birlikte silinir. Yeni eklenen bir yol misafire kendiliğinden açılamaz.
 
 `guests.db` ayrı dosyadır: önceki sürüme dönülürse linkler çalışmaz, toplantılar etkilenmez.
 
@@ -53,6 +53,8 @@ Bekleyenler yalnız bellekte durur; 90 saniye ses vermeyen unutulur. Control pla
 ### Kötüye kullanım
 
 Aynı adres bir toplantının kapısını saatte 30 kez çalar; kapıda 20, içeride 100 misafir olabilir. Linki bilmeyen hiçbir istek toplantının var olup olmadığını öğrenemez. Sayfa arama motorlarına kapalıdır.
+
+KVKK aydınlatma metni konduysa ([ADR-017](017-uyelik-ve-id-ile-izin.md)) misafir de adını yazdığı sayfada görür; taslağında misafirler için ayrı bir madde vardır.
 
 ## Sınırlar
 

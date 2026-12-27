@@ -62,6 +62,7 @@ const MESSAGES: Record<string, string> = {
   bad_name: 'Ad en çok 60 karakter olabilir.',
   bad_password: 'Şifre en az 8 karakter olmalı (en çok 72).',
   too_many: 'Daha fazla hesap eklenemez; önce birini silin.',
+  too_many_accounts: 'Üyeliğinize en çok bu kadar hesap eklenebilir; önce kullanmadığınız birini silin.',
   account_not_found: 'Hesap bulunamadı (silinmiş olabilir).',
   builtin_account: 'Bu hesap sunucu ayarında tanımlı; buradan değiştirilemez.',
   own_account: 'Kendi yetkinizi ve firmanızı değiştiremezsiniz; başka bir yönetici yapabilir.',

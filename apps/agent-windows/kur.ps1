@@ -261,6 +261,7 @@ function Get-HesapAnahtari {
             "giriş 429" { "çok fazla hatalı deneme yapıldı; 15 dakika sonra yeniden deneyin." }
             "anahtar 403" { "bu hesap bilgisayar ekleyemez; firmanızın yöneticisinden kayıt anahtarı isteyin." }
             "anahtar 409" { "sunucuda kalıcı depolama kapalı; tek kullanımlık anahtar verilemiyor." }
+            "anahtar 422" { "bu hesap en çok kaç bilgisayar ekleyebiliyorsa o kadarını eklemiş; önce panelden kullanmadığınız birini silin." }
             default { $_.Exception.Message }
         }
         throw "$Posta ile bilgisayar eklenemedi: $neden"

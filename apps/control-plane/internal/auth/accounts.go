@@ -69,6 +69,7 @@ var (
 	ErrInvalidEmail = errors.New("not a valid email address")
 	ErrBadPassword  = errors.New("password must be 8 to 72 bytes long")
 	ErrTooMany      = errors.New("too many accounts")
+	ErrCompanyFull  = errors.New("this company has as many accounts as it may")
 	ErrNotFound     = errors.New("account not found")
 	ErrBuiltin      = errors.New("this account is defined on the server and cannot be deleted here")
 	ErrBadName      = errors.New("the name is too long")
@@ -124,6 +125,8 @@ type savedAccount struct {
 	CreatedAt    time.Time `json:"created_at"`
 	Phone        string    `json:"phone,omitempty"`
 	Unverified   bool      `json:"unverified,omitempty"`
+	// PasswordVersion is missing until the password changes for the first time.
+	PasswordVersion int `json:"password_version,omitempty"`
 
 	// Role is missing in accounts saved before there were several; the row
 	// says what they are. The rest is only looked at in companyAccountsKey.
@@ -197,7 +200,7 @@ func (s *UserStore) Load(settings SettingsStore, log *zap.SugaredLogger) (int, e
 			u := &User{
 				ID: a.ID, Email: email, Name: orDefault(a.Name, email), Company: company,
 				CreatedBy: a.CreatedBy, CreatedAt: &a.CreatedAt, passwordHash: []byte(a.PasswordHash),
-				Phone: a.Phone, Unverified: a.Unverified,
+				Phone: a.Phone, Unverified: a.Unverified, passwordVersion: a.PasswordVersion,
 			}
 			u.set(access)
 			s.add(u)
@@ -221,7 +224,7 @@ func (s *UserStore) save() error {
 		a := savedAccount{
 			ID: u.ID, Email: u.Email, PasswordHash: string(u.passwordHash), CreatedBy: u.CreatedBy,
 			Role: u.Role, Company: u.Company, AllComputers: u.AllComputers, Computers: u.Computers,
-			Phone: u.Phone, Unverified: u.Unverified,
+			Phone: u.Phone, Unverified: u.Unverified, PasswordVersion: u.passwordVersion,
 		}
 		if u.Name != u.Email {
 			a.Name = u.Name
@@ -270,6 +273,19 @@ func (s *UserStore) List() []*User {
 	return out
 }
 
+// in counts the accounts of a company.
+func (s *UserStore) in(company string) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, u := range s.byID {
+		if u.Company == company {
+			n++
+		}
+	}
+	return n
+}
+
 // NewAccount is an account to add.
 type NewAccount struct {
 	Email    string
@@ -285,6 +301,15 @@ type NewAccount struct {
 	Phone string
 	// Unverified: nobody has shown yet that the email is theirs.
 	Unverified bool
+}
+
+func goodEmail(email string) bool {
+	addr, err := mail.ParseAddress(email)
+	return err == nil && addr.Address == email && len(email) <= 254
+}
+
+func goodPassword(password string) bool {
+	return len(password) >= 8 && len(password) <= maxPasswordBytes
 }
 
 // cleanName returns a person's name as it is stored.
@@ -317,10 +342,10 @@ func prepare(a NewAccount) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email || len(email) > 254 {
+	if !goodEmail(email) {
 		return nil, ErrInvalidEmail
 	}
-	if len(password) < 8 || len(password) > maxPasswordBytes {
+	if !goodPassword(password) {
 		return nil, ErrBadPassword
 	}
 	phone := strings.TrimSpace(a.Phone)
@@ -494,6 +519,9 @@ type AccountOptions struct {
 	Companies *companies.Store
 	// NodeCompany returns the company of a computer, false for an unknown one.
 	NodeCompany func(nodeID string) (string, bool)
+	// Room reports whether a company that has some accounts may get one more.
+	// Nil: always.
+	Room func(company string, has int) bool
 	// Changed is called after an account was added (before is nil), changed, or
 	// was deleted (after is nil). It closes what the account may no longer use,
 	// and tells the others.
@@ -546,6 +574,8 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 			status, code = http.StatusBadRequest, "bad_role"
 		case errors.Is(err, ErrTooMany):
 			status, code = http.StatusConflict, "too_many"
+		case errors.Is(err, ErrCompanyFull):
+			status, code = http.StatusConflict, "too_many_accounts"
 		case errors.Is(err, ErrNotFound):
 			status, code = http.StatusNotFound, "account_not_found"
 		case errors.Is(err, ErrBuiltin):
@@ -639,6 +669,10 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		}
 		a, ok := access(c, by, company, req.accessJSON)
 		if !ok {
+			return
+		}
+		if o.Room != nil && !o.Room(company, users.in(company)) {
+			fail(c, ErrCompanyFull)
 			return
 		}
 		u, err := users.Add(NewAccount{

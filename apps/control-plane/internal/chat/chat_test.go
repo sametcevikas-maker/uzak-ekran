@@ -23,6 +23,7 @@ import (
 	"uzek.local/control-plane/internal/auth"
 	"uzek.local/control-plane/internal/chat"
 	"uzek.local/control-plane/internal/config"
+	"uzek.local/control-plane/internal/quota"
 	"uzek.local/control-plane/internal/store"
 )
 
@@ -100,6 +101,7 @@ type api struct {
 	url    string
 	clock  time.Time
 	mu     sync.Mutex
+	held   int // files that are being saved
 
 	samet, ayse, guest *auth.User
 }
@@ -147,7 +149,7 @@ func (a *api) start() {
 			}
 			return claims.Subject, true
 		},
-		FilesDir: filepath.Join(a.dir, "files"), MaxFile: 1000, MaxTotal: 1500, Meetings: a.rooms, Log: zap.NewNop().Sugar(),
+		FilesDir: filepath.Join(a.dir, "files"), MaxFile: 1000, MaxTotal: 1500, Hold: a.hold, Meetings: a.rooms, Log: zap.NewNop().Sugar(),
 	})
 	if err != nil {
 		a.t.Fatal(err)
@@ -156,6 +158,19 @@ func (a *api) start() {
 	a.router = gin.New()
 	g := a.router.Group("/api/v1", a.tokens.GinMiddleware(), auth.RequireKind(auth.KindUser, auth.KindMeeting))
 	a.chats.RegisterRoutes(g, a.router.Group("/api/v1"))
+}
+
+// hold is a limit of 1200 bytes for Ayşe.
+func (a *api) hold(user string, size int64) (func(), error) {
+	used, err := a.chats.Stored([]string{user})
+	if err != nil {
+		return nil, err
+	}
+	if a.ayse.ID == user && used+size > 1200 {
+		return nil, quota.ErrFull
+	}
+	a.held++
+	return func() { a.held-- }, nil
 }
 
 func (a *api) pass(d time.Duration) {
@@ -484,6 +499,20 @@ func TestFiles(t *testing.T) {
 	a.want(404, "chat_not_found", a.ayse, "POST", "/files/"+picture+"/link", "")
 	if n := a.onDisk(); n != 0 {
 		t.Fatalf("%d files left of a deleted message", n)
+	}
+}
+
+func TestFilesOfAFullCompany(t *testing.T) {
+	a := newAPI(t)
+	id := a.between(a.samet, a.ayse)
+	first := a.upload(a.ayse, id, "a", "", strings.Repeat("x", 900))
+	a.want(507, "quota", a.ayse, "POST", "/chats/"+id+"/files?name=b", strings.Repeat("x", 301))
+	// Only hers count.
+	a.upload(a.samet, id, "c", "", strings.Repeat("x", 301))
+	a.want(204, "", a.ayse, "DELETE", "/files/"+first, "")
+	a.upload(a.ayse, id, "b", "", strings.Repeat("x", 301))
+	if a.held != 0 {
+		t.Errorf("%d files are still on their way", a.held)
 	}
 }
 

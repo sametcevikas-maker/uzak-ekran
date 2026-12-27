@@ -52,6 +52,7 @@ var (
 	errNoRecording  = errors.New("no such recording")
 	errRecording    = errors.New("this is still being recorded")
 	errDiskFull     = errors.New("the server has no room for a recording")
+	errQuota        = errors.New("the company of the host has no room for a recording")
 
 	// ErrNoFeed is an address of a calendar that nobody has (calendar.go).
 	ErrNoFeed = errors.New("no such calendar")
@@ -116,9 +117,12 @@ type Options struct {
 	SecureURL string
 	// RecordingsDir is where recordings are kept; "" turns them off.
 	RecordingsDir string
-	Calendar      Calendar
-	Guests        GuestStore
-	Log           *zap.SugaredLogger
+	// QuotaFull tells whether a user's company may record nothing more. Nil:
+	// there is no such limit.
+	QuotaFull func(user string) bool
+	Calendar  Calendar
+	Guests    GuestStore
+	Log       *zap.SugaredLogger
 }
 
 // Service is the panel's meetings. A nil *Service is one that is not set up.

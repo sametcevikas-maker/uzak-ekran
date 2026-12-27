@@ -140,6 +140,30 @@ describe('SocketProvider', () => {
     expect(sockets[1].authToken()).toBe('token-2');
   });
 
+  it('asks for new tokens when the server ends the connection, and signs out without them', async () => {
+    const tokens = { access_token: 'token-2', refresh_token: 'refresh-2', expires_in: 900, user: { id: 'u1', email: 'a@b.c', name: 'A', role: 'admin' } };
+    const answers = [
+      { ok: true, status: 200, json: async () => tokens },
+      { ok: false, status: 401, json: async () => ({}) },
+    ];
+    global.fetch = jest.fn(async () => answers.shift()) as unknown as typeof fetch;
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    renderProvider();
+    act(() => sockets[0].serverUp());
+    await act(async () => sockets[0].serverClose());
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1].authToken()).toBe('token-2');
+
+    // Not over and over, should the server let nobody in.
+    await act(async () => sockets[1].serverClose());
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(1_020_000);
+    await act(async () => sockets[sockets.length - 1].fire('disconnect', 'io server disconnect'));
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(useAppStore.getState().auth.authenticated).toBe(false);
+  });
+
   it('closes the socket on sign-out', () => {
     renderProvider();
     const socket = sockets[0];

@@ -320,6 +320,16 @@ func (c *Chats) UnsentFiles(before time.Time) ([]string, error) {
 	return scanAll(rows, func(id *string) error { return rows.Scan(id) })
 }
 
+// FilesSizeOf implements chat.Store.
+func (c *Chats) FilesSizeOf(users []string) (size int64, err error) {
+	ids, err := json.Marshal(users)
+	if err != nil {
+		return 0, err
+	}
+	err = c.db.QueryRow(`SELECT coalesce(sum(size), 0) FROM files WHERE user_id IN (SELECT value FROM json_each(?))`, string(ids)).Scan(&size)
+	return size, err
+}
+
 // FilesSize implements chat.Store.
 func (c *Chats) FilesSize() (size int64, err error) {
 	err = c.db.QueryRow(`SELECT coalesce(sum(size), 0) FROM files`).Scan(&size)

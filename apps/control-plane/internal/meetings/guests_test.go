@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/meetings"
 )
 
 // outside asks as a browser without an account does.
@@ -290,6 +291,15 @@ func TestGuestsWhoGoAwayAreForgotten(t *testing.T) {
 	a.knock(link, "Ali")
 	if left, err := a.guests.Guests(); err != nil || len(left) != 0 {
 		t.Fatalf("guests left: %v %v", left, err)
+	}
+
+	// Nor do their names outlast a restart.
+	if err := a.guests.AddGuest(meetings.Guest{ID: "guest_old", Meeting: id, Name: "Eski (misafir)", Admitted: time.Now().Add(-13 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	a.restart()
+	if left, err := a.guests.Guests(); err != nil || len(left) != 0 {
+		t.Fatalf("guests left after a restart: %v %v", left, err)
 	}
 }
 

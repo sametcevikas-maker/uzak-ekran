@@ -80,7 +80,7 @@ describe('the list', () => {
     expect(screen.queryByRole('button', { name: /^Sil: / })).toBeNull();
     answers['GET /recordings'] = { status: 200, body: { recordings: [row('a', { end: 'disk_full' })] } };
     await act(async () => void jest.advanceTimersByTime(5000));
-    expect(screen.getByRole('button', { name: /^İzle: / })).toHaveTextContent('Sunucuda yer kalmadığı için durdu.');
+    expect(screen.getByRole('button', { name: /^İzle: / })).toHaveTextContent('Kayıtlara ayrılan yer dolduğu için durdu.');
     await act(async () => void jest.advanceTimersByTime(30_000));
     expect(requests).toHaveLength(2);
   });
@@ -128,7 +128,7 @@ describe('the switch in the room', () => {
     await news(true);
     expect(result.current).toMatchObject({ on: true, busy: false, news: false });
     await news(false);
-    expect(notified()).toEqual(['Kayıt durdu: Sunucuda yer kalmadığı için durdu. Kayıtlar sayfasından izleyebilirsiniz.']);
+    expect(notified()).toEqual(['Kayıt durdu: Kayıtlara ayrılan yer dolduğu için durdu. Kayıtlar sayfasından izleyebilirsiniz.']);
   });
 
   it('tells everybody else, each time', async () => {

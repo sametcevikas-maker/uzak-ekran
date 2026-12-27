@@ -9,6 +9,7 @@ import (
 
 	"uzek.local/control-plane/internal/auth"
 	"uzek.local/control-plane/internal/companies"
+	"uzek.local/control-plane/internal/quota"
 	"uzek.local/control-plane/internal/sharing"
 )
 
@@ -360,5 +361,24 @@ func TestSharingWithoutADatabase(t *testing.T) {
 	s.wantComputers("ayse", "pc-1")
 	if strings.Contains(s.Number("pc-1"), "1") {
 		t.Error("a number that is not saved")
+	}
+}
+
+func TestLimitsAreShownToTheMember(t *testing.T) {
+	s := newServer(t)
+	s.Quota = &quota.Quota{
+		Limits: quota.Limits{Computers: 10, Accounts: 5, Storage: 1000}, Companies: s.Companies, Users: s.Users,
+		Stored: []func([]string) (int64, error){func(of []string) (int64, error) { return int64(len(of)) * 100, nil }},
+	}
+	s.signUp("can")
+	own := s.want("can", "GET", "/companies", "", 200, "")["companies"].([]any)[0].(map[string]any)
+	limits, _ := own["limits"].(map[string]any)
+	if limits["computers"] != 10.0 || limits["accounts"] != 5.0 || limits["storage"] != 1000.0 || own["storage"] != 100.0 || own["computers"] != 1.0 {
+		t.Errorf("can's company: %v", own)
+	}
+	for _, c := range s.want("admin", "GET", "/companies", "", 200, "")["companies"].([]any) {
+		if c := c.(map[string]any); c["limits"] != nil || c["storage"] != nil {
+			t.Errorf("shown to who runs the server: %v", c)
+		}
 	}
 }

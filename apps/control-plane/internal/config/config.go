@@ -23,6 +23,7 @@ type Config struct {
 	Desktop   DesktopConfig   `yaml:"desktop"`
 	Meetings  MeetingsConfig  `yaml:"meetings"`
 	Chat      ChatConfig      `yaml:"chat"`
+	Members   MembersConfig   `yaml:"members"`
 	Telemetry TelemetryConfig `yaml:"telemetry"`
 }
 
@@ -103,6 +104,17 @@ type ChatConfig struct {
 	MaxTotalMB int64 `yaml:"max_total_mb"`
 }
 
+// MembersConfig is how much each of those who sign up on their own may have
+// (ADR-017). The companies of the server's own admin have no limits.
+type MembersConfig struct {
+	// Overridden by UZEK_MEMBER_MAX_COMPUTERS (default 10),
+	// UZEK_MEMBER_MAX_ACCOUNTS (default 10) and UZEK_MEMBER_MAX_STORAGE_MB
+	// (default 1024): files in the chat and recordings of meetings together.
+	MaxComputers int64 `yaml:"max_computers"`
+	MaxAccounts  int64 `yaml:"max_accounts"`
+	MaxStorageMB int64 `yaml:"max_storage_mb"`
+}
+
 type ServerConfig struct {
 	GRPCAddr string    `yaml:"grpc_addr"`
 	HTTPAddr string    `yaml:"http_addr"`
@@ -140,6 +152,9 @@ type AuthConfig struct {
 	// SignUp lets anybody who reaches the panel make an account of their own
 	// (ADR-017). Needs storage.path. Overridden by UZEK_SIGNUP=true|false.
 	SignUp bool `yaml:"signup"`
+	// NoticeFile is the text about personal data people can read before they
+	// sign up. Overridden by UZEK_NOTICE_FILE. Optional.
+	NoticeFile string `yaml:"notice_file"`
 	// Users who can sign in to the panel. Generate a hash with
 	// `control-plane -hash-password`.
 	Users []UserConfig `yaml:"users"`
@@ -327,6 +342,7 @@ func (c *Config) applyEnv() error {
 		c.Auth.SignUp = v == "1" || strings.EqualFold(v, "true")
 	}
 	for name, field := range map[string]*string{
+		"UZEK_NOTICE_FILE":   &c.Auth.NoticeFile,
 		"UZEK_SMTP_ADDR":     &c.Mail.Addr,
 		"UZEK_SMTP_USER":     &c.Mail.User,
 		"UZEK_SMTP_PASSWORD": &c.Mail.Password,
@@ -400,11 +416,14 @@ func (c *Config) applyEnv() error {
 	}{
 		{"UZEK_CHAT_MAX_FILE_MB", &c.Chat.MaxFileMB, 1024},
 		{"UZEK_CHAT_MAX_TOTAL_MB", &c.Chat.MaxTotalMB, 20 * 1024},
+		{"UZEK_MEMBER_MAX_COMPUTERS", &c.Members.MaxComputers, 10},
+		{"UZEK_MEMBER_MAX_ACCOUNTS", &c.Members.MaxAccounts, 10},
+		{"UZEK_MEMBER_MAX_STORAGE_MB", &c.Members.MaxStorageMB, 1024},
 	} {
 		if v := strings.TrimSpace(os.Getenv(limit.env)); v != "" {
 			n, err := strconv.ParseInt(v, 10, 64)
 			if err != nil || n <= 0 {
-				return fmt.Errorf("%s: %q is not a number of megabytes", limit.env, v)
+				return fmt.Errorf("%s: %q is not a whole number above 0", limit.env, v)
 			}
 			*limit.field = n
 		}

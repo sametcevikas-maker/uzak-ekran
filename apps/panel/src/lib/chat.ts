@@ -123,6 +123,7 @@ const MESSAGES: Record<string, string> = {
   alone: 'Bu sohbette sizden başka kimse kalmadı.',
   too_large: 'Dosya çok büyük.',
   full: 'Sunucuda dosyalara ayrılan yer doldu.',
+  quota: 'Üyeliğinize ayrılan yer doldu. Gönderdiğiniz eski dosyaları ya da toplantı kayıtlarını silerek yer açabilirsiniz.',
   no_calls: 'Sunucuda arama açık değil.',
   call_over: 'Arama bitmiş.',
   bad_request: 'Sunucu bunu kabul etmedi.',

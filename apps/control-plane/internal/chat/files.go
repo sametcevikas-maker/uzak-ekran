@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/quota"
 )
 
 const (
@@ -81,6 +82,14 @@ func (s *Service) room(size int64) error {
 	return nil
 }
 
+// Stored returns what the files of some users take, in bytes.
+func (s *Service) Stored(users []string) (int64, error) {
+	if s == nil {
+		return 0, nil
+	}
+	return s.store.FilesSizeOf(users)
+}
+
 // upload saves a file for a message that u is about to send.
 func (s *Service) upload(chat string, u *auth.User, name, claimed string, size int64, body io.Reader) (File, error) {
 	if _, _, err := s.mine(chat, u); err != nil {
@@ -92,6 +101,15 @@ func (s *Service) upload(chat string, u *auth.User, name, claimed string, size i
 	}
 	if err := s.room(size); err != nil {
 		return File{}, err
+	}
+	if s.opts.Hold != nil {
+		done, err := s.opts.Hold(u.ID, size)
+		if errors.Is(err, quota.ErrFull) {
+			return File{}, errQuota
+		} else if err != nil {
+			return File{}, err
+		}
+		defer done()
 	}
 	f := File{ID: newID(), Name: name, Size: size}
 	if shownTypes[claimed] {

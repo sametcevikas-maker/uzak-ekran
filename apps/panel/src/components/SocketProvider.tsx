@@ -4,9 +4,13 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { io, type Socket } from 'socket.io-client';
 import { mayUseComputers, useAppStore } from '@/store';
 import { closeSocket } from '@/lib/signaling';
+import { refreshSession } from '@/lib/auth';
 import { controlPlaneUrl } from '@/lib/controlPlane';
 import { SHARING_CHANGED } from '@/lib/sharing';
 import type { Computer } from '@/types';
+
+// The server ends a connection it has just let in no more often than this.
+const ENDED_AGAIN_MS = 10_000;
 
 interface SocketContextValue {
   socket: Socket | null;
@@ -35,6 +39,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const socketRef = useRef<Socket | null>(null);
   const urlRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const askedRef = useRef(0);
   const [connected, setConnected] = useState(false);
   const allowed = useAppStore(mayUseComputers);
   const token = useAppStore((s) => s.auth.token);
@@ -88,6 +93,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     socket.on('disconnect', (reason: string) => {
       console.log('Socket disconnected:', reason);
       setConnected(false);
+      // The server ended it: the account has a new password, or is gone. New
+      // tokens open another socket; without them this signs out.
+      if (reason === 'io server disconnect' && Date.now() - askedRef.current > ENDED_AGAIN_MS) {
+        askedRef.current = Date.now();
+        void refreshSession();
+      }
     });
 
     socket.on('connect_error', (error: Error) => {

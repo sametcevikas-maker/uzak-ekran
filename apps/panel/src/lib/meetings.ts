@@ -116,6 +116,7 @@ const MESSAGES: Record<string, string> = {
   no_guest: 'Toplantı sizi tanımıyor. Sayfayı yenileyip yeniden katılın.',
   refused: 'Toplantıyı yöneten kişi sizi içeri almadı.',
   too_many: 'Çok sık denendi. Biraz sonra yeniden deneyin.',
+  quota: 'Toplantıyı kuran kişinin üyeliğine ayrılan yer doldu; eski kayıtlar silinince yeniden kayıt yapılabilir.',
   disk_full: 'Sunucuda kayıt için yer yok: en az 2 GB boş yer gerekiyor.',
 };
 

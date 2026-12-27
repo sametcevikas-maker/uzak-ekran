@@ -267,15 +267,36 @@ func TestSignUpThatCannotBeSavedLeavesNothing(t *testing.T) {
 	}
 }
 
+func TestAccountsOfAFullCompany(t *testing.T) {
+	a := newSignUpAPI(t, true, false)
+	_, body := a.signUp()
+	token := body["access_token"].(string)
+	add := func(token, email string) (int, map[string]any) {
+		return a.call(http.MethodPost, "/auth/users", token, `{"email":"`+email+`","password":"`+newPass+`"}`)
+	}
+	if status, body := add(token, "second@example.com"); status != http.StatusCreated {
+		t.Fatalf("second account: %d %v", status, body)
+	}
+	if status, body := add(token, "third@example.com"); status != http.StatusConflict || body["code"] != "too_many_accounts" {
+		t.Errorf("third account: %d %v", status, body)
+	}
+	_, admin, _ := a.login("admin@test.local", adminPass)
+	for _, email := range []string{"x@example.com", "y@example.com", "z@example.com"} {
+		if status, body := add(admin, email); status != http.StatusCreated {
+			t.Errorf("the main company: %d %v", status, body)
+		}
+	}
+}
+
 func TestPendingSignUpsExpire(t *testing.T) {
-	s := &signUps{byID: map[string]*pending{}}
+	w := newWaiting()
 	p := &pending{user: &User{}, code: "123456"}
-	id, err := s.keep(p)
+	id, err := w.keep(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p.expires = time.Now().Add(-time.Second)
-	if _, known := s.take(id, "123456"); known {
+	if _, known := w.take(id, "123456"); known {
 		t.Error("an old code still works")
 	}
 }
