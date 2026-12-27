@@ -83,7 +83,7 @@ export function endNotice(end: RecordingEnd): string {
     case 'length':
       return 'En uzun kayıt süresi olan 8 saatte durdu.';
     case 'disk_full':
-      return 'Sunucuda yer kalmadığı için durdu.';
+      return 'Kayıtlara ayrılan yer dolduğu için durdu.';
     case 'interrupted':
       return 'Sunucu yeniden başladığı için yarıda kaldı.';
     case 'failed':

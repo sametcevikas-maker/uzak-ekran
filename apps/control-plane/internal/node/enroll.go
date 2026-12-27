@@ -44,6 +44,8 @@ import (
 //   - A node ID that is already registered can only be registered again with
 //     a valid signature, so knowing a node's ID and public key is not enough
 //     to obtain its token.
+//   - A company that has as many computers as it may gets no more (403, code
+//     too_many_computers; see SetRoom).
 //   - With RequireSignature, every registration must be signed.
 
 // SignatureMaxSkew is how far the signed timestamp may be from server time.
@@ -292,6 +294,9 @@ func EnrollHandler(registry *Registry, authMgr *auth.Manager, opts EnrollOptions
 		case err == nil:
 		case errors.Is(err, ErrNodeIDTaken):
 			reject(&rejection{http.StatusConflict, gin.H{"error": err.Error(), "code": "node_id_taken"}})
+			return
+		case errors.Is(err, ErrTooManyNodes):
+			reject(&rejection{http.StatusForbidden, gin.H{"error": err.Error(), "code": "too_many_computers"}})
 			return
 		case errors.Is(err, ErrPublicKeyTaken):
 			reject(&rejection{http.StatusConflict, gin.H{"error": err.Error(), "code": "public_key_taken"}})

@@ -70,6 +70,33 @@ type Registry struct {
 	store     Persister           // nil: memory only (see persist.go)
 	companies *companies.Store    // which company each computer belongs to
 	seenDirty map[string]struct{} // nodes whose last_seen changed since the last flush
+	room      func(company string, has int) bool
+}
+
+// ErrTooManyNodes means that a company has as many computers as it may.
+var ErrTooManyNodes = errors.New("this account has as many computers as it may: delete one in the panel first")
+
+// SetRoom installs the check whether a company that has some computers may get
+// one more. It must not call the registry.
+func (r *Registry) SetRoom(fn func(company string, has int) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.room = fn
+}
+
+// fullLocked reports whether a company may get no more computers. The caller
+// holds r.mu.
+func (r *Registry) fullLocked(company string) bool {
+	if r.room == nil {
+		return false
+	}
+	has := 0
+	for _, n := range r.nodes {
+		if r.companies.OfNode(n.PublicKey) == company {
+			has++
+		}
+	}
+	return !r.room(company, has)
 }
 
 // SetOnTags installs a callback run after a node's tags change.
@@ -429,7 +456,11 @@ func (r *Registry) enroll(nodeID, publicKey, hostname string, adm admission) (*N
 		// One transaction: the key is used up only if the node is saved, and
 		// the node is known (and needs no key) after a restart. Its company is
 		// saved first: a node must never be seen in the main company by mistake.
-		err := r.companies.PlaceNode(publicKey, r.companies.OfKey(adm.keyID), func() error {
+		company := r.companies.OfKey(adm.keyID)
+		if r.fullLocked(company) {
+			return nil, ErrTooManyNodes
+		}
+		err := r.companies.PlaceNode(publicKey, company, func() error {
 			return r.store.EnrollNode(*node, adm.keyHash, r.now())
 		})
 		if errors.Is(err, companies.ErrNotFound) {

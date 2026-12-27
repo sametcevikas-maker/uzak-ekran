@@ -137,6 +137,12 @@ func (r *Registry) CreateKey(label, by, company string, ttl time.Duration) (stri
 	if ttl < MinKeyTTL || ttl > MaxKeyTTL || utf8.RuneCountInString(label) > maxKeyLabelLen {
 		return "", EnrollmentKey{}, ErrBadKeyRequest
 	}
+	r.mu.RLock()
+	full := r.fullLocked(company)
+	r.mu.RUnlock()
+	if full {
+		return "", EnrollmentKey{}, ErrTooManyNodes // the key would be of no use
+	}
 	key, err := newOneTimeKey()
 	if err != nil {
 		return "", EnrollmentKey{}, err
@@ -295,6 +301,9 @@ func RegisterEnrollmentRoutes(g gin.IRoutes, registry *Registry, mode string, ca
 		switch {
 		case errors.Is(err, ErrStorageRequired):
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "storage_required"})
+		case errors.Is(err, ErrTooManyNodes):
+			// Not 409: to kur.ps1 that is a server without storage.
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "too_many_computers"})
 		case errors.Is(err, ErrBadKeyRequest):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "bad_request"})
 		case err != nil:

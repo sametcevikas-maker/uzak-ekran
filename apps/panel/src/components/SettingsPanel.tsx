@@ -3,6 +3,8 @@
 import { isOperator, useAppStore } from '@/store';
 import { AccountsSection } from '@/components/AccountsSection';
 import { CompaniesSection } from '@/components/CompaniesSection';
+import { MemberUsage } from '@/components/MemberUsage';
+import { OwnPassword } from '@/components/OwnPassword';
 import { useCompanies } from '@/hooks/useCompanies';
 import { ROLES, roleOf } from '@/lib/accounts';
 import { User, Shield, Palette } from 'lucide-react';
@@ -48,7 +50,10 @@ export function SettingsPanel() {
             </div>
           )}
         </dl>
+        <OwnPassword />
       </section>
+
+      {company?.limits && <MemberUsage company={company} limits={company.limits} />}
 
       <AccountsSection />
       {operator && companies.length > 0 && <CompaniesSection />}

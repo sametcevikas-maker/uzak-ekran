@@ -31,6 +31,7 @@ $sunucu = Start-Job -ArgumentList $port -ScriptBlock {
             if ($govde.password -cne $dogru) { $kod = 401 }
             else { $yanit = @{ access_token = $govde.email } }
         } elseif ($c.Request.Headers["Authorization"] -eq "Bearer uye@ornek.com") { $kod = 403 }
+        elseif ($c.Request.Headers["Authorization"] -eq "Bearer dolu@ornek.com") { $kod = 422 }
         else { $kod = 201; $yanit = @{ key = "UZK-" + $govde.expires_in + "-" + $c.Request.Headers["Authorization"] } }
         $b = [Text.Encoding]::UTF8.GetBytes(($yanit | ConvertTo-Json -Compress))
         $c.Response.StatusCode = $kod
@@ -56,6 +57,7 @@ try {
         if ($hata.Contains($script:sifre)) { throw "hata iletisinde şifre var" }
     }
     Test-Hata $adres "uye@ornek.com" "bilgisayar ekleyemez"
+    Test-Hata $adres "dolu@ornek.com" "panelden kullan"
     Test-Hata "http://localhost:1" "ali@ornek.com" "bilgisayar eklenemedi"
     $script:sifre = "yanlis-sifre"
     Test-Hata $adres "ali@ornek.com" "hatal"

@@ -60,7 +60,9 @@
   kişisel ya da kurumsal hesabını kendisi açıyor, aynı hesabın bilgisayarları doğrudan, ayrı hesaplarınki ID ile
   izin alınarak bağlanıyor. Bilgisayar `kur.cmd -Eposta` ile, kayıt anahtarı üretmeden ekleniyor. Üyelik
   varsayılan olarak kapalı. İki bağımsız hesap ve dört ajanla uçtan uca denendi; gerçek bilgisayarda denenmedi.
-  Herkese açmadan önce kalanlar (sunucu ve alan adı, posta, KVKK metni, şifremi unuttum, kota) ADR'de.
+  28 Aralık'ta şifremi unuttum, şifre değiştirme, üye başına sınır ve KVKK aydınlatma metni taslağı eklendi.
+  Herkese açmadan önce kalanlar (sunucu ve alan adı, posta, metnin doldurulup hukukçuya okutulması, üyenin kendi
+  hesabını silmesi, günlük saklama süresi) ADR'de.
 - **Firma ve kullanıcı ayrımı (27 Aralık, [ADR-016](docs/adr/016-firma-ayrimi.md)):** panelden eklenen hesap
   artık yalnız ona verilen bilgisayarları görüyor ve onlara bağlanıyor; aynı sunucudaki firmalar birbirinin
   bilgisayarını, hesabını ve sohbetini görmüyor. İzin kalkınca açık oturum da kapanıyor. Hesabın adı ve firması

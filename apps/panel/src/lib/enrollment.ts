@@ -77,6 +77,7 @@ const MESSAGES: Record<string, string> = {
   storage_required: 'Tek kullanımlık anahtar için sunucuda kalıcı depolama açık olmalı (storage.path ya da UZEK_DB_PATH).',
   key_used: 'Anahtar bu arada kullanılmış. O bilgisayarı istemiyorsanız aşağıdan silin.',
   key_not_found: 'Anahtar bulunamadı.',
+  too_many_computers: 'Üyeliğinize en çok bu kadar bilgisayar eklenebilir; önce kullanmadığınız birini silin.',
   company_not_found: 'Firma bulunamadı (silinmiş olabilir).',
   storage: 'Sunucu veritabanına yazamadı; değişiklik yapılmadı.',
 };

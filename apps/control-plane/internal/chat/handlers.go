@@ -27,6 +27,7 @@ var statuses = []struct {
 	{errAlone, http.StatusConflict, "alone"},
 	{errTooLarge, http.StatusRequestEntityTooLarge, "too_large"},
 	{errFull, http.StatusInsufficientStorage, "full"},
+	{errQuota, http.StatusInsufficientStorage, "quota"},
 	{errNoCalls, http.StatusConflict, "no_calls"},
 	{errNoCall, http.StatusGone, "call_over"},
 }

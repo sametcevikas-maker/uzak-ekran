@@ -38,6 +38,7 @@ var (
 	errAlone      = errors.New("there is nobody else in this conversation")
 	errTooLarge   = errors.New("the file is too large")
 	errFull       = errors.New("the server has no room for more files")
+	errQuota      = errors.New("the company of this account has no room for more files")
 	errNoCalls    = errors.New("calls are not set up on this server")
 	errNoCall     = errors.New("the call is over")
 )
@@ -131,8 +132,9 @@ type Store interface {
 	DeleteFile(id string) error
 	// UnsentFiles lists files uploaded before a time and never sent.
 	UnsentFiles(before time.Time) ([]string, error)
-	// FilesSize is what all files take, in bytes.
+	// FilesSize is what all files take, in bytes; FilesSizeOf those of some users.
 	FilesSize() (int64, error)
+	FilesSizeOf(users []string) (int64, error)
 }
 
 // Users is the accounts (auth.UserStore).
@@ -160,6 +162,10 @@ type Options struct {
 	// MaxFile and MaxTotal limit one file and all of them, in bytes.
 	MaxFile  int64
 	MaxTotal int64
+	// Hold makes room for a file of a user, or returns an error when their
+	// company may have no more. done is called once the file is saved, or not.
+	// Nil: there is no such limit.
+	Hold func(user string, size int64) (done func(), err error)
 	// Meetings is nil on a server without a media server: there are no calls then.
 	Meetings Meetings
 	// SecureURL is the panel's https address, where browsers give a microphone. May be empty.
@@ -616,7 +622,7 @@ func (s *Service) AccountRemoved(user string) {
 	if s == nil {
 		return
 	}
-	s.hub.close(user)
+	s.SignOut(user)
 	chats, err := s.store.ChatsOf(user)
 	for _, c := range chats {
 		err = errors.Join(err, s.store.SetGone(c.ID, user))
@@ -625,6 +631,14 @@ func (s *Service) AccountRemoved(user string) {
 	}
 	if err != nil {
 		s.opts.Log.Warnw("Could not take a deleted account out of its conversations", "user", user, "error", err)
+	}
+}
+
+// SignOut closes the connections of an account's panels. Those that hold a
+// valid token connect again.
+func (s *Service) SignOut(user string) {
+	if s != nil {
+		s.hub.close(user)
 	}
 }
 
