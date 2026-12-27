@@ -281,7 +281,8 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [x] Toplantı ve arama kaydı, Kayıtlar sayfasında izleme ([ADR-013](docs/adr/013-toplanti-kaydi.md), 27 Ara; gerçek cihazda denenmedi)
 - [x] Haftalık takvim, tekrarlayan toplantılar, telefon takvimine bağlanma ([ADR-014](docs/adr/014-takvim.md), 27 Ara; gerçek telefonda denenmedi)
 - [x] Kalıcı sohbet, kişiler, birebir ve grup araması, dosya gönderme ([ADR-011](docs/adr/011-sohbet.md), 26 Ara; gerçek cihazda denenmedi)
-- [ ] Hesapsız misafir, panel kapalıyken bildirim
+- [x] Windows'ta kendi penceresi: tarayıcı gerekmez, pencere kapalıyken de arama çalar ve mesaj haber verilir ([ADR-015](docs/adr/015-masaustu-penceresi.md), 27 Ara; gerçek bilgisayarda denenmedi)
+- [ ] Hesapsız misafir, panel kapalıyken telefonda bildirim
 
 ### 🟡 Faz 6: Otomatik Güncelleme (plan: Hafta 23-25)
 - [ ] Code Signing Infrastructure (cosign/sigstore)
@@ -377,6 +378,7 @@ master korumalıdır: doğrudan push ve force-push kapalı, değişiklikler PR i
 - [ADR-012: Telefon ve tabletler mesh'e WireGuard uygulamasıyla bağlanır](docs/adr/012-telefon-gecidi.md)
 - [ADR-013: Toplantı kaydını control plane, odaya giren gizli bir dinleyiciyle alır](docs/adr/013-toplanti-kaydi.md)
 - [ADR-014: Takvim ve tekrarlayan toplantılar](docs/adr/014-takvim.md)
+- [ADR-015: Windows'ta panelin kendi penceresi](docs/adr/015-masaustu-penceresi.md)
 - [ADR 003: Mesh VPN ilk tasarımı](docs/adr/003-mesh-vpn-design.md) (veri düzlemi kararlarının yerini ADR-004 aldı)
 - [Mesh VPN güvenliği](docs/SECURITY_MESH_VPN.md) · [Çapraz platform Mesh VPN](docs/CROSS_PLATFORM_MESH_VPN.md)
 - [Donanım kodlayıcı test rehberi](HARDWARE_TEST_GUIDE.md)

@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import { Phone, PhoneOff, Video } from 'lucide-react';
 import { ChatAvatar } from '@/components/chat/parts';
-import { acceptCall, refuseCall } from '@/lib/calls';
+import { acceptCall, callText, refuseCall } from '@/lib/calls';
 import { chatName } from '@/lib/chat';
+import { inDesktopWindow } from '@/lib/desktop';
 import { devicesAllowed } from '@/lib/meetings';
 import { ring } from '@/lib/ringtone';
 import { useAppStore } from '@/store';
@@ -22,11 +23,10 @@ export function IncomingCall() {
 
   useEffect(() => {
     setBusy(false);
-    if (meeting && !quiet) return ring('incoming');
+    if (meeting && !quiet && !inDesktopWindow()) return ring('incoming');
   }, [meeting, quiet]);
 
   if (!chat?.call) return null;
-  const { byName, video } = chat.call;
   const act = async (action: Promise<unknown>) => {
     setBusy(true);
     await action;
@@ -35,15 +35,12 @@ export function IncomingCall() {
   const button = 'flex flex-1 flex-col items-center gap-1 rounded-xl px-2 py-3 text-sm text-white disabled:opacity-50';
 
   return (
-    <div role="alertdialog" aria-label={`${byName} arıyor`} className="dark fixed inset-x-4 top-4 z-[60] mx-auto max-w-sm rounded-2xl border border-border bg-card p-4 text-foreground shadow-2xl">
+    <div role="alertdialog" aria-label={`${chat.call.byName} arıyor`} className="dark fixed inset-x-4 top-4 z-[60] mx-auto max-w-sm rounded-2xl border border-border bg-card p-4 text-foreground shadow-2xl">
       <div className="flex items-center gap-4">
         <ChatAvatar chat={chat} me={me} presence={false} />
         <div className="min-w-0">
           <p className="truncate text-lg font-semibold">{chatName(chat, me)}</p>
-          <p className="truncate text-sm text-muted-foreground">
-            {chat.group && `${byName}, `}
-            {video ? 'görüntülü arıyor' : 'sesli arıyor'}…
-          </p>
+          <p className="truncate text-sm text-muted-foreground">{callText(chat)}</p>
         </div>
       </div>
       {!devicesAllowed() && (

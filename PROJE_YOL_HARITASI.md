@@ -53,6 +53,9 @@
   plane'in içindeki kaydediciyle WebM olarak kaydediliyor, Kayıtlar sayfasında izleniyor
   ([ADR-013](docs/adr/013-toplanti-kaydi.md)). Haftalık takvim, tekrarlayan toplantılar ve telefon takvimine
   bağlanma eklendi ([ADR-014](docs/adr/014-takvim.md)). Konteynerde uçtan uca denendi, gerçek cihazda denenmedi.
+- **Windows'ta kendi penceresi (27 Aralık, [ADR-015](docs/adr/015-masaustu-penceresi.md)):** ajanla gelen "Uzak
+  Ekran" programı paneli WebView2 ile kendi penceresinde açıyor. Pencere kapalıyken de arama çalıyor, mesaj ve
+  toplantı haber veriliyor. Wine'da ve Windows CI'da denendi, gerçek bilgisayarda denenmedi.
 - **Mesh VPN (Faz 1):** 12 Aralık'ta veri düzlemi Go `meshd` + resmi wireguard-go olarak yeniden
   yazıldı ([ADR-004](docs/adr/004-mesh-vpn-wireguard-go.md)); NAT delme ve DERP yedeği testlerde
   çalışıyor. Control plane'den kayıt, adres, eş listesi ve ACL alıyor; ACL düğümde paket
@@ -113,7 +116,7 @@
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod; 13 Ara ses panele bağlandı) | 🟡 Kısmi (ses bağlı ve sahada doğrulandı) | 3-5 hafta |
-| **5b** Toplantılar (plana 26 Ara'da eklendi) | — | 27 Ara 2026 (oda, ekran paylaşımı, kalıcı sohbet, arama, dosya; bilgisayar kontrolü, kayıt, takvim) | 🟡 Kısmi: bilgisayar kontrolü, kayıt ve takvim gerçek cihazda denenmedi; hesapsız misafir ve panel kapalıyken bildirim yok | 1 hafta |
+| **5b** Toplantılar (plana 26 Ara'da eklendi) | — | 27 Ara 2026 (oda, ekran paylaşımı, kalıcı sohbet, arama, dosya; bilgisayar kontrolü, kayıt, takvim; Windows penceresi) | 🟡 Kısmi: bilgisayar kontrolü, kayıt, takvim ve Windows penceresi gerçek cihazda denenmedi; hesapsız misafir ve telefonda bildirim yok | 1 hafta |
 | **6** Otomatik Güncelleme | Hafta 23-25 | 26 Ara 2026 (panelden güncelleme) | 🟡 Kısmi: panelden güncelleme ve geri alma var (sahada denenmedi); imzalama, kanallar, kademeli dağıtım yok | ~1 hafta (+ sahada deneme) |
 | **7** Mobil & Web | Hafta 26-30 | — | ⬜ Başlanmadı | 6+ hafta |
 

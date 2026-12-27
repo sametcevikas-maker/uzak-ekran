@@ -20,10 +20,11 @@ apps/
 │   │   ├── UzakEkran.Agent.Mesh/      # meshd.exe'yi başlatır, düğüm token'ını verir (MeshdSupervisor); meshd.exe+wintun.dll gömülü (bundle/, paketle.ps1); eski C# mesh kodu taslak/'ta
 │   │   ├── UzakEkran.Agent.Recording/ # Oturum kaydı: gönderilen H.264/VP8 akışını MP4/WebM'e yazar (ADR-009)
 │   │   ├── UzakEkran.Agent.WakeOnLan/ # Ağ bilgisi (LocalNetworks), magic packet; isteği control plane internal/wake yollar
+│   │   ├── UzakEkran.Agent.Desktop/   # Panelin penceresi (`UzakEkran.Agent.exe panel`): WebView2, saat yanı simgesi, arama zili; yönetici değil (ADR-015)
 │   │   ├── UzakEkran.Agent.Print/     # Uzak yazıcı (iskelet)
 │   │   ├── UzakEkran.Agent.Core/      # Shared models, config, abstractions
 │   │   └── UzakEkran.Agent.Updater/   # Auto-updater
-│   ├── tests/              # Encode, FileTransfer, Input, Mesh, Synergy (xUnit)
+│   ├── tests/              # Desktop, Encode, FileTransfer, Input, Mesh, Synergy (xUnit)
 │   └── taslak/             # Kenara alınmış taslak kod (derlenmez)
 ├── agent-macos/            # Swift iskeleti
 ├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007); internal/recordings: kayıtları ajandan okuyup oynatıcıya verir; internal/meetings: toplantılar (ADR-010): izin, yazışma, LiveKit sinyalinin aktarılması; internal/recorder: toplantı kaydı (ADR-013), odaya gizli girer, VP8'i olduğu gibi, sesi karıştırıp WebM'e yazar; internal/calendar: tekrar kuralları ve iCalendar (ADR-014); internal/links: süreli imzalı dosya adresi; internal/chat: sohbet, dosya, arama (ADR-011), kendi WebSocket'i `/api/v1/chat/live`

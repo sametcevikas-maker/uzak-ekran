@@ -49,6 +49,8 @@ jobs:
 
       # sln'deki bütün test projeleri (Synergy, Input, FileTransfer, Agent)
       - name: Run all agent tests
+        env:
+          UZEK_EXPECT_WEBVIEW2: '1' # yoksa pencerenin gerçek tarayıcıyla testleri atlanırdı
         run: dotnet test apps/agent-windows/UzakEkran.Agent.sln --configuration Release --no-build --logger trx --results-directory apps/agent-windows/TestResults
 
       - name: Upload test results
@@ -315,6 +317,31 @@ jobs:
           $gorev = Get-ScheduledTask -TaskName "UzakEkran Ajan"
           if ($gorev.Principal.RunLevel -ne "Highest") { throw "görev en yüksek yetkiyle değil" }
           if (-not (Get-NetFirewallRule -DisplayName "UzakEkran Ajan" -ErrorAction SilentlyContinue)) { throw "güvenlik duvarı kuralı yok" }
+          # Panelin penceresi (ADR-015): yetkisiz görev, kısayol, sunucu notu
+          $ajanExe = Join-Path $hedef "UzakEkran.Agent.exe"
+          $pencere = Get-ScheduledTask -TaskName "UzakEkran Pencere"
+          if ($pencere.Principal.RunLevel -ne "Limited") { throw "pencere yönetici yetkisiyle açılıyor" }
+          if ($pencere.Settings.Priority -ne 4) { throw "pencere düşük öncelikle açılıyor" }
+          $kisayolYolu = Join-Path ([Environment]::GetFolderPath("CommonPrograms")) "Uzak Ekran.lnk"
+          $kisayol = (New-Object -ComObject WScript.Shell).CreateShortcut($kisayolYolu)
+          if ($kisayol.TargetPath -ne $ajanExe -or $kisayol.Arguments -ne "panel") { throw "kısayol: $($kisayol.TargetPath) $($kisayol.Arguments)" }
+          if ((Get-Content -Raw (Join-Path $hedef "pencere.json") | ConvertFrom-Json).ControlPlaneUrl -ne $a.ControlPlaneUrl) { throw "pencere.json sunucuyu yazmıyor" }
+          # Panel adresi bilinmeden arka planda açılırsa sessizce çıkar
+          $s = Start-Process $ajanExe "panel --arka-planda" -PassThru; $null = $s.Handle
+          if (-not $s.WaitForExit(60000) -or $s.ExitCode -ne 0) { throw "adresi olmayan pencere çıkmadı" }
+          # Paketteki tek dosyalık exe'den tarayıcı (WebView2) başlamalı; sunucu yoksa bekler
+          $pencereKlasoru = Join-Path $env:LOCALAPPDATA "UzakEkran"
+          New-Item -ItemType Directory -Force $pencereKlasoru | Out-Null
+          Set-Content (Join-Path $pencereKlasoru "pencere.json") '{"PanelUrl":"http://127.0.0.1:9/"}' -Encoding Ascii
+          $s = Start-Process $ajanExe "panel --arka-planda" -PassThru; $null = $s.Handle
+          $pencereLogu = Join-Path $pencereKlasoru "pencere.log"
+          for ($i = 0; $i -lt 60 -and -not ((Test-Path $pencereLogu) -and (Select-String -Path $pencereLogu -Pattern "yeniden denenecek" -Quiet)); $i++) { Start-Sleep -Seconds 1 }
+          Get-Content $pencereLogu -Encoding UTF8
+          if (-not (Select-String -Path $pencereLogu -Pattern "WebView2 \d" -Quiet)) { throw "paketten WebView2 başlamadı" }
+          if ($s.HasExited) { throw "pencere kapandı: $($s.ExitCode)" }
+          # Ajanı durdurmak pencereyi kapatmaz; güncelleme dosyayı değiştirebilmek için kapatır
+          & (Join-Path $hedef "kur.ps1") -Durdur
+          if ($s.HasExited) { throw "-Durdur pencereyi de kapattı" }
           # Güncelleme: kimlik korunur, anahtar .env biçimli dosyadan okunur
           $env_ = Join-Path $env:RUNNER_TEMP "ci.env"
           Set-Content $env_ "UZEK_ADMIN_EMAIL=x@y`nUZEK_ENROLLMENT_KEY=ci-ikinci-anahtar-0123456789"
@@ -322,6 +349,7 @@ jobs:
           Unregister-ScheduledTask -TaskName "UzakEkran Guncelle" -Confirm:$false
           & (Join-Path $paket "kur.ps1") -AnahtarDosyasi $env_ -BaslatmaYok
           if (-not (Get-ScheduledTask -TaskName "UzakEkran Guncelle" -ErrorAction SilentlyContinue)) { throw "güncellemede güncelleyici görevi kurulmadı" }
+          if (-not $s.HasExited) { throw "güncelleme pencereyi kapatmadı" }
           $b = (Get-Content -Raw $ayar | ConvertFrom-Json).Agent
           if ($b.NodeId -ne $a.NodeId -or $b.PrivateKey -ne $a.PrivateKey) { throw "güncellemede kimlik değişti" }
           if ($b.EnrollmentKey -ne "ci-ikinci-anahtar-0123456789") { throw "anahtar dosyasından okunmadı" }
@@ -377,6 +405,9 @@ jobs:
           if ($kaldirilan.Count -lt 1) { throw "kaldırmada ayar kopyası saklanmadı" }
           foreach ($k in $kaldirilan) { Assert-Kilitli $k.FullName; Remove-Item $k.FullName -Force }
           if (Get-ScheduledTask -TaskName "UzakEkran Ajan" -ErrorAction SilentlyContinue) { throw "görev silinmedi" }
+          if (Get-ScheduledTask -TaskName "UzakEkran Pencere" -ErrorAction SilentlyContinue) { throw "pencere görevi silinmedi" }
+          if (Test-Path $kisayolYolu) { throw "kısayol silinmedi" }
+          if (Test-Path $pencereKlasoru) { throw "pencerenin ayarları silinmedi" }
           "kur.ps1 testi geçti"
 
       - name: Updater test (guncelle.ps1)

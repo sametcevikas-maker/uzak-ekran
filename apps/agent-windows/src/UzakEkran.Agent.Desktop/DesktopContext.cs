@@ -27,6 +27,7 @@ internal sealed class DesktopContext : ApplicationContext
     private readonly Ringtone _ringtone = new();
     private readonly Timer _retry = new();
     private readonly Timer _ringEnd = new() { Interval = RingMs };
+    private readonly Timer _signedOut = new() { Interval = 60_000 };
     private readonly Timer _housekeeping = new() { Interval = 15 * 60_000 };
 
     private IPanelView? _view;
@@ -80,6 +81,7 @@ internal sealed class DesktopContext : ApplicationContext
 
         _retry.Tick += (_, _) => Load();
         _ringEnd.Tick += (_, _) => Settle(null);
+        _signedOut.Tick += (_, _) => RemindToSignIn();
         _housekeeping.Tick += async (_, _) => await RefreshAsync();
         _housekeeping.Start();
         SystemEvents.SessionEnding += SessionEnds;
@@ -96,6 +98,7 @@ internal sealed class DesktopContext : ApplicationContext
     internal CallWindow CallWindow => _callWindow;
     internal NotifyIcon Tray => _tray;
     internal bool Rings => _ringing is not null;
+    internal string LastTold { get; private set; } = "";
 
     // ---- the window
 
@@ -168,7 +171,7 @@ internal sealed class DesktopContext : ApplicationContext
     private async void Load()
     {
         _retry.Stop();
-        Said(PageState.None);
+        Said(null);
         _window.ShowMessage("Uzak Ekran açılıyor…", "");
         if (_outdated || _view is null)
         {
@@ -205,7 +208,7 @@ internal sealed class DesktopContext : ApplicationContext
         void On(Action act) { if (view == _view) act(); }
         view.Message += json => On(() => { if (PageState.Parse(json) is { } state) Said(state); });
         view.Notified += n => On(() => Tell(n.Title, n.Body, n.Clicked));
-        view.Leaving += () => On(() => Said(PageState.None));
+        view.Leaving += () => On(() => Said(null));
         view.Loaded += () => On(Arrived);
         view.Failed += reason => On(() => Retry(reason));
         view.FullScreenChanged += on => On(() => _window.SetFullScreen(on));
@@ -227,7 +230,7 @@ internal sealed class DesktopContext : ApplicationContext
 
     private void Retry(string reason)
     {
-        Said(PageState.None);
+        Said(null);
         _window.SetFullScreen(false);
         var seconds = RetrySeconds[Math.Min(_failures++, RetrySeconds.Length - 1)];
         _log.Write($"{reason} {seconds} sn sonra yeniden denenecek.");
@@ -250,19 +253,29 @@ internal sealed class DesktopContext : ApplicationContext
         Load();
     }
 
-    /// <summary>The page has said how things are.</summary>
-    private void Said(PageState state)
+    /// <summary>The page has said how things are; null when it is gone.</summary>
+    private void Said(PageState? page)
     {
         var before = _state;
-        _state = state;
-        if (state != PageState.None && state.Dark != _settings.Dark)
+        var state = _state = page ?? PageState.None;
+        if (page is not null && page.Dark != _settings.Dark)
         {
-            _settings.Dark = state.Dark;
+            _settings.Dark = page.Dark;
             _settings.Save();
-            _window.Dress(Look.Of(state.Dark));
+            _window.Dress(Look.Of(page.Dark));
         }
+        // A page that has just loaded may only be reading who it belongs to.
+        if (page is { SignedIn: false }) _signedOut.Start();
+        else _signedOut.Stop();
         if (before.Unread != state.Unread || before.SignedIn != state.SignedIn) ShowState();
         Ring(state.Call);
+    }
+
+    /// <summary>Nobody could call unnoticed: without an account nothing rings.</summary>
+    internal void RemindToSignIn()
+    {
+        _signedOut.Stop();
+        if (!_window.Visible) Tell("Giriş yapılmadı", "Aramaların çalması ve mesajların haber verilmesi için Uzak Ekran'a giriş yapın.", ShowWindow);
     }
 
     private void ShowState()
@@ -278,6 +291,7 @@ internal sealed class DesktopContext : ApplicationContext
     private void Tell(string title, string body, Action? clicked)
     {
         _balloonClicked = clicked;
+        LastTold = title;
         // Windows takes neither an empty text nor a long one.
         _tray.ShowBalloonTip(10_000, Short(title, 60), body.Length == 0 ? " " : Short(body, 250), ToolTipIcon.None);
     }
@@ -341,6 +355,7 @@ internal sealed class DesktopContext : ApplicationContext
             SystemEvents.SessionEnding -= SessionEnds;
             _retry.Dispose();
             _ringEnd.Dispose();
+            _signedOut.Dispose();
             _housekeeping.Dispose();
             _ringtone.Stop();
             _ringtone.Dispose();

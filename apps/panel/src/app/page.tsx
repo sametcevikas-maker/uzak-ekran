@@ -11,6 +11,7 @@ import { useMeshAccess } from '@/hooks/useMeshAccess';
 import { useMeetingList } from '@/hooks/useMeetingList';
 import { useMeetingLink } from '@/hooks/useMeetingLink';
 import { useChatConnection } from '@/hooks/useChatConnection';
+import { useDesktop } from '@/hooks/useDesktop';
 import { Sidebar } from '@/components/Sidebar';
 import { ComputerGrid } from '@/components/ComputerGrid';
 import { ConnectionModal } from '@/components/ConnectionModal';
@@ -54,6 +55,7 @@ export default function Dashboard() {
   useMeetingList();
   useMeetingLink();
   useChatConnection();
+  useDesktop();
   // On a phone the sidebar is a drawer over the page, closed until asked for.
   const compact = useMediaQuery(COMPACT_QUERY);
   const [drawerOpen, setDrawerOpen] = useState(false);

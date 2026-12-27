@@ -19,7 +19,10 @@
      Ajan kapanırsa başlatıcı onu yeniden açar.
   4. "UzakEkran Guncelle" görevi kurulur: panelden "Güncelle" denince guncelle.ps1'i SYSTEM
      olarak çalıştırır (docs/adr/008).
-  5. Ajan hemen başlatılır ve sunucuya kaydı denenir.
+  5. Panelin penceresi kurulur (docs/adr/015): Başlat menüsüne "Uzak Ekran" kısayolu ve
+     "UzakEkran Pencere" görevi. Pencere yönetici yetkisi olmadan çalışır; bir kez
+     açıldıktan sonra oturum açılınca saatin yanında başlar, aramalar pencere kapalıyken de çalar.
+  6. Ajan hemen başlatılır ve sunucuya kaydı denenir.
 
   Loglar: %ProgramData%\UzakEkran\Logs\ajan.log (her açılışta öncekisi ajan-onceki.log
   olur; ajan-onceki-2.log ... ajan-onceki-5.log daha eskileridir).
@@ -39,7 +42,7 @@
   Güncelleme: yeni paketin klasöründen çalıştırın; ayarlar ve kimlik korunur.
 
 .EXAMPLE
-  .\kur.ps1 -Durdur      # ajanı durdurur (oturum yeniden açılınca yine başlar)
+  .\kur.ps1 -Durdur      # ajanı durdurur, pencere açık kalır (oturum yeniden açılınca yine başlar)
   .\kur.ps1 -Baslat      # ajanı başlatır
   .\kur.ps1 -Kaldir      # görevi, ajanı ve %ProgramFiles%\UzakEkran klasörünü kaldırır
 #>
@@ -70,6 +73,8 @@ $ErrorActionPreference = "Stop"
 $GorevAdi = "UzakEkran Ajan"
 $FirewallKuralAdi = "UzakEkran Ajan"
 $GuncelleyiciGorevAdi = "UzakEkran Guncelle"
+$PencereGorevAdi = "UzakEkran Pencere"
+$PencereKisayolu = Join-Path ([Environment]::GetFolderPath("CommonPrograms")) "Uzak Ekran.lnk"
 
 # PowerShell 5.1'de $PSScriptRoot param varsayılanında boş kalabiliyor.
 $betikYolu = $MyInvocation.MyCommand.Path
@@ -124,16 +129,30 @@ function Get-Baslaticilar {
         Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($baslatici, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
 }
 
+# Panelin penceresi: aynı exe, "panel" komutuyla.
+function Get-PencereSurecleri {
+    Get-CimInstance Win32_Process -Filter "Name = 'UzakEkran.Agent.exe'" -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Hedef + "\", [StringComparison]::OrdinalIgnoreCase) -and
+            $_.CommandLine -match '\.exe"?\s+panel(\s|$)'
+        }
+}
+
 function Stop-Ajan {
+    # Dosyalar değişecekse pencere de kapanmalı: aynı exe'yi kullanır.
+    param([switch]$PencereKalsin)
+    $kalan = @()
+    if ($PencereKalsin) { $kalan = @(Get-PencereSurecleri | ForEach-Object { $_.ProcessId }) }
+    function Get-Durdurulacak { Get-AjanSurecleri -Klasor $Hedef | Where-Object { $kalan -notcontains $_.Id } }
     $gorev = Get-ScheduledTask -TaskName $GorevAdi -ErrorAction SilentlyContinue
     if ($gorev) { Stop-ScheduledTask -TaskName $GorevAdi -ErrorAction SilentlyContinue }
     # Önce başlatıcı (yoksa ajanı yeniden açar), sonra ajan; meshd ajanla birlikte kapanır.
     Get-Baslaticilar | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    Get-AjanSurecleri -Klasor $Hedef | Where-Object { $_.ProcessName -eq "UzakEkran.Agent" } |
+    Get-Durdurulacak | Where-Object { $_.ProcessName -eq "UzakEkran.Agent" } |
         ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
     $son = (Get-Date).AddSeconds(15)
-    while ((Get-AjanSurecleri -Klasor $Hedef) -and (Get-Date) -lt $son) { Start-Sleep -Milliseconds 500 }
-    Get-AjanSurecleri -Klasor $Hedef | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+    while ((Get-Durdurulacak) -and (Get-Date) -lt $son) { Start-Sleep -Milliseconds 500 }
+    Get-Durdurulacak | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
 }
 
 function Start-Ajan {
@@ -142,7 +161,7 @@ function Start-Ajan {
 }
 
 if ($Durdur) {
-    Stop-Ajan
+    Stop-Ajan -PencereKalsin
     Write-Host "Ajan durduruldu. Oturum yeniden açılınca yine başlar; hemen başlatmak için: .\kur.ps1 -Baslat"
     return
 }
@@ -161,6 +180,10 @@ if ($Kaldir) {
     }
     Unregister-ScheduledTask -TaskName $GorevAdi -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $GuncelleyiciGorevAdi -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $PencereGorevAdi -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item $PencereKisayolu -ErrorAction SilentlyContinue
+    # Pencerenin ayarları ve paneldeki oturumu da kullanıcıya ait; bu kullanıcınınki silinir.
+    Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA "UzakEkran") -ErrorAction SilentlyContinue
     Get-NetFirewallRule -DisplayName $FirewallKuralAdi -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     $yedek = Join-Path $env:ProgramData "UzakEkran\appsettings-kaldirilan-$(Get-Date -Format yyyyMMdd-HHmmss).json"
     $ayar = Join-Path $Hedef "appsettings.json"
@@ -200,6 +223,7 @@ if ($AnahtarDosyasi) {
     if (-not $KayitAnahtari) { throw "$AnahtarDosyasi içinde UZEK_ENROLLMENT_KEY boş." }
 }
 
+$pencereAcikti = @(Get-PencereSurecleri).Count -gt 0
 Stop-Ajan
 
 # Klasör: SYSTEM ve Administrators tam denetim, Users okuma/çalıştırma, devralma yok.
@@ -481,6 +505,27 @@ if (-not $Guncelleme -and (Test-Path $guncelleyici)) {
         -Settings $gAyarlar -Description "Uzak Ekran ajanını panelden istenince günceller" -Force | Out-Null
 }
 
+# Panelin penceresi. Yönetici olarak çalışmaz (RunLevel Limited): içinde web sayfası gösterir.
+# İlk açılışta panelin adresini sorar; adresi pencere.json'daki sunucudan öğrenip önerebilir
+# (appsettings.json'u kullanıcılar okuyamaz).
+$pencereExe = Join-Path $Hedef "UzakEkran.Agent.exe"
+[IO.File]::WriteAllText((Join-Path $Hedef "pencere.json"), (@{ ControlPlaneUrl = $url } | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+$pEylem = New-ScheduledTaskAction -Execute $pencereExe -Argument "panel --arka-planda" -WorkingDirectory $Hedef
+$pTetik = New-ScheduledTaskTrigger -AtLogOn -User $Kullanici
+$pSorumlu = New-ScheduledTaskPrincipal -UserId $Kullanici -LogonType Interactive -RunLevel Limited
+# Öncelik 4: görevlerin varsayılanı (7) normalin altındadır; görüntülü görüşme takılırdı.
+$pAyarlar = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -Priority 4
+Register-ScheduledTask -TaskName $PencereGorevAdi -Action $pEylem -Trigger $pTetik -Principal $pSorumlu -Settings $pAyarlar `
+    -Description "Uzak Ekran penceresi: oturum açılınca saatin yanında başlar" -Force | Out-Null
+$kisayol = (New-Object -ComObject WScript.Shell).CreateShortcut($PencereKisayolu)
+$kisayol.TargetPath = $pencereExe
+$kisayol.Arguments = "panel"
+$kisayol.WorkingDirectory = $Hedef
+$kisayol.IconLocation = "$pencereExe,0"
+$kisayol.Description = "Bilgisayarlar, sohbet, aramalar ve toplantılar"
+$kisayol.Save()
+
 # WebRTC için gelen UDP: özel ve etki alanı ağlarında ajana izin (Windows'un ilk açılıştaki sorusunu önler).
 Get-NetFirewallRule -DisplayName $FirewallKuralAdi -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName $FirewallKuralAdi -Direction Inbound -Action Allow `
@@ -500,8 +545,12 @@ if ($kp.ExitCode -ne 0) {
 }
 }
 
-if (-not $BaslatmaYok) { Start-Ajan }
+if (-not $BaslatmaYok) {
+    Start-Ajan
+    if ($pencereAcikti) { Start-ScheduledTask -TaskName $PencereGorevAdi }
+}
 Write-Host ""
 Write-Host ("TAMAM: {0} {1}" -f ($(if ($mevcutKurulum) { "güncellendi" } else { "kuruldu" })), $Hedef)
 Write-Host ("Bilgisayar kimliği: {0}" -f (Get-Alan $ajan "NodeId"))
+if (-not $Guncelleme) { Write-Host "Paneli kendi penceresinde açmak için: Başlat menüsü > Uzak Ekran" }
 Write-Host "Durdurmak: .\kur.ps1 -Durdur   Kaldırmak: .\kur.ps1 -Kaldir   (klasör: $Hedef)"

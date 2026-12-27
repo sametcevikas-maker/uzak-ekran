@@ -4,6 +4,8 @@ import { useEffect } from 'react';
 import { getValidAccessToken } from '@/lib/auth';
 import { ChatError, chatName, fetchChats, forgetFileUrls, messagePreview, toChat, toMessage, type Chat, type ChatRow, type Message, type MessageRow } from '@/lib/chat';
 import { controlPlaneSocketUrl } from '@/lib/controlPlane';
+import { inDesktopWindow } from '@/lib/desktop';
+import { notifyOutside } from '@/lib/outside';
 import { useAppStore } from '@/store';
 import { problemOf, unreadCount, useChatStore } from '@/store/chat';
 
@@ -35,34 +37,20 @@ export function dismissToasts(chat = '') {
   notifications.filter((n) => n.key?.startsWith(toastKey(chat))).forEach((n) => removeNotification(n.id));
 }
 
-/** The browser's own notification, for a panel that is in the background. */
-function notifyOutside(chat: Chat, title: string, body: string) {
-  if (!document.hidden || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-  try {
-    const shown = new Notification(title, { body, tag: toastKey(chat.id), icon: '/icon-192.png' });
-    shown.onclick = () => {
-      window.focus();
-      openChat(chat.id);
-      shown.close();
-    };
-  } catch {
-    // Chrome on Android only lets service workers do this.
-  }
-}
-
 /** Says that a message came, unless it is being read anyway. */
 export function announce(chat: Chat, message: Message) {
   const app = useAppStore.getState();
   const me = app.auth.user?.id;
   const name = chatName(chat, me);
+  const outside = (text: string) => notifyOutside(toastKey(chat.id), name, text, () => openChat(chat.id));
   if (message.call) {
-    // The page itself shows a call and rings (IncomingCall).
-    if (chat.call?.rings) notifyOutside(chat, name, `${chat.call.byName} arıyor`);
+    // The page itself shows a call and rings (IncomingCall), and so does the program's window.
+    if (chat.call?.rings && !inDesktopWindow()) outside(`${chat.call.byName} arıyor`);
     return;
   }
   if (message.userId === me || message.event) return;
   const text = `${chat.group ? `${message.name}: ` : ''}${messagePreview(message, me)}`;
-  notifyOutside(chat, name, text);
+  outside(text);
   // The page with the conversations shows it, and so does a call's own window.
   const listShown = app.activeView === 'chat' && (!app.meetingId || app.meetingSmall);
   if (listShown || app.meetingCall?.chatId === chat.id) return;

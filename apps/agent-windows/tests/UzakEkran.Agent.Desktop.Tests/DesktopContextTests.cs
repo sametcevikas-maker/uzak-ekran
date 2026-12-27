@@ -227,6 +227,15 @@ public sealed class DesktopContextTests : IDisposable
     });
 
     [Fact]
+    public Task WhoeverIsSignedOutIsToldThatNothingWillRing() => Ui.Run(() =>
+    {
+        using var app = Start();
+        app.RemindToSignIn();
+        Assert.Equal("Giriş yapılmadı", app.LastTold);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task FullScreenComesAndGoes() => Ui.Run(() =>
     {
         using var app = Start(background: false);
@@ -245,6 +254,7 @@ public sealed class DesktopContextTests : IDisposable
     {
         using var app = Start();
         View.Notify(new PanelNotification("Ayşe", "", () => { }));
+        Assert.Equal("Ayşe", app.LastTold);
         View.Notify(new PanelNotification(new string('a', 300), new string('b', 3000), () => { }));
         return Task.CompletedTask;
     });

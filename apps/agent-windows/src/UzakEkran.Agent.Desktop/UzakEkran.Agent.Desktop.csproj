@@ -11,15 +11,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" PrivateAssets="build;buildTransitive" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
   </ItemGroup>
-
-  <!-- The package adds its WPF control to any Windows project; there is no WPF here. -->
-  <Target Name="LeaveOutWpf" BeforeTargets="ResolveAssemblyReferences">
-    <ItemGroup>
-      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
-    </ItemGroup>
-  </Target>
 
   <ItemGroup>
     <EmbeddedResource Include="uzak-ekran.ico" LogicalName="uzak-ekran.ico" />
