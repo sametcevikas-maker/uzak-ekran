@@ -217,7 +217,7 @@ function GivePermission() {
         </p>
       </div>
       <form onSubmit={find} className="flex flex-wrap items-end gap-2">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-56">
           <label htmlFor="give-number" className="mb-1 block text-sm font-medium">
             Karşı tarafın ID’si
           </label>

@@ -263,7 +263,7 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
       )}
 
       {/* Info Row */}
-      <div className="flex items-center justify-between text-xs text-muted-foreground mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground mb-4">
         <span className="flex items-center gap-1">
           <Wifi className="w-3 h-3" />
           {computer.online ? 'Çevrimiçi' : 'Çevrimdışı'}

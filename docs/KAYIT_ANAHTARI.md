@@ -30,6 +30,10 @@ Panelden silinen bilgisayar **engellenir** ve ortak anahtarla da dönemez. Tasar
 3. Bilgisayar kaydolunca anahtar "Kullanıldı" olur ve listede hangi bilgisayarın kullandığı
    görünür. Ajanın ayarında kalması zararsızdır: bir daha kimseyi kaydetmez.
 
+Bilgisayarın başındaysanız anahtar üretmeniz gerekmez: `.\kur.cmd -ControlPlaneUrl http://SUNUCU:8080 -Eposta
+siz@ornek.com` panel şifrenizi sorar ve anahtarı kendisi alır ([ADR-017](adr/017-uyelik-ve-id-ile-izin.md)). Hesap
+bilgisayar ekleyebilmelidir (firma ya da sunucu yöneticisi).
+
 Kullanılmamış anahtarı aynı sayfada **İptal et** ile geçersiz kılabilirsiniz. Elle yazarken
 büyük/küçük harf, tire ve boşluk fark etmez.
 

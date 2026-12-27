@@ -5,6 +5,7 @@ package access
 // manages the computer gives it, for some time or until it is taken back.
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"slices"
@@ -236,11 +237,13 @@ func (g *Guard) companyName(id string) string {
 	return c.Name
 }
 
+// computerName is what the panel calls a computer.
 func (g *Guard) computerName(id string) string {
-	if n, ok := g.Nodes.Get(id); ok && n.Hostname != "" {
-		return n.Hostname
+	n, ok := g.Nodes.Get(id)
+	if !ok {
+		return id
 	}
-	return id
+	return cmp.Or(n.Name, n.Hostname, id)
 }
 
 // partyJSON is an account or a computer as the other side sees it.
