@@ -31,14 +31,23 @@ public sealed class Deney(ITestOutputHelper output)
         </script>x
         """;
 
+    private const string All = "Microphone,Camera,Notifications,ClipboardRead,Autoplay,MultipleAutomaticDownloads";
+
     [Theory]
-    [InlineData("stored and answered", true, true, null)]
-    [InlineData("answered", false, true, null)]
-    [InlineData("nothing", false, false, null)]
-    [InlineData("flag", false, false, "--autoplay-policy=no-user-gesture-required")]
-    [InlineData("nothing, script first", false, false, "")]
-    public Task Sound(string name, bool stored, bool answered, string? flag) => Ui.Run(async () =>
+    [InlineData("Autoplay", false, false)]
+    [InlineData("Autoplay", true, false)]
+    [InlineData("Autoplay", false, true)]
+    [InlineData(All, false, false)]
+    [InlineData(All, true, false)]
+    [InlineData("Microphone,Camera,Notifications,ClipboardRead,Autoplay", false, false)]
+    [InlineData("Autoplay,MultipleAutomaticDownloads", false, false)]
+    [InlineData("Microphone,Autoplay", false, false)]
+    [InlineData("Notifications,Autoplay", false, false)]
+    [InlineData("Microphone,Camera,Notifications,ClipboardRead,MultipleAutomaticDownloads,Autoplay", false, false)]
+    [InlineData("", false, false)]
+    public Task Sound(string kinds, bool wait, bool turkish) => Ui.Run(async () =>
     {
+        var name = $"{(kinds == All ? "all" : kinds == "" ? "WebPanelView" : kinds)}{(wait ? " wait" : "")}{(turkish ? " tr" : "")}";
         const string server = "http://localhost:58123";
         using var listener = new HttpListener();
         listener.Prefixes.Add(server + "/");
@@ -54,19 +63,27 @@ public sealed class Deney(ITestOutputHelper output)
             }
         });
         using var window = new PanelWindow(SystemIcons.Application);
-        using var web = new WebView2 { Dock = DockStyle.Fill };
+        var folder = Directory.CreateTempSubdirectory("uzek-deney-").FullName;
+        using var view = new WebPanelView(folder, Color.Black, new DesktopLog(null));
+        using var plain = new WebView2 { Dock = DockStyle.Fill };
+        var web = kinds == "" ? (WebView2)view.Control : plain;
         _ = window.Handle;
         window.SetPage(web);
-        var options = new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = flag };
-        await web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, Directory.CreateTempSubdirectory("uzek-deney-").FullName, options));
-        var core = web.CoreWebView2;
-        core.PermissionRequested += (_, e) =>
+        if (kinds == "")
         {
-            output.WriteLine($"  asked for {e.PermissionKind}, by a person: {e.IsUserInitiated}");
-            if (answered) e.State = CoreWebView2PermissionState.Allow;
-        };
-        if (stored) await core.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Autoplay, server, CoreWebView2PermissionState.Allow);
-        foreach (var p in await core.Profile.GetNonDefaultPermissionSettingsAsync()) output.WriteLine($"  stored: {p.PermissionKind} {p.PermissionOrigin} {p.PermissionState}");
+            await view.OpenAsync(new Uri(server + "/0"));
+        }
+        else
+        {
+            var options = new CoreWebView2EnvironmentOptions();
+            if (turkish) options.Language = "tr";
+            await web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, folder, options));
+            foreach (var kind in kinds.Split(','))
+                await web.CoreWebView2.Profile.SetPermissionStateAsync(Enum.Parse<CoreWebView2PermissionKind>(kind), server, CoreWebView2PermissionState.Allow);
+            if (wait) await Task.Delay(1000);
+        }
+        var core = web.CoreWebView2;
+        core.PermissionRequested += (_, e) => output.WriteLine($"  asked for {e.PermissionKind}, by a person: {e.IsUserInitiated}");
         string? said = null;
         core.WebMessageReceived += (_, e) => said = e.TryGetWebMessageAsString();
 
@@ -85,16 +102,14 @@ public sealed class Deney(ITestOutputHelper output)
             output.WriteLine($"{name} | {when}: {said}");
         }
 
-        await Probe("never shown, at load", () => core.Navigate(server + "/1"));
-        await Probe("never shown, later", () => core.PostWebMessageAsString("probe"));
+        if (kinds == "") await Probe("first load, probed later", () => core.PostWebMessageAsString("probe"));
+        await Probe("at load", () => core.Navigate(server + "/1"));
+        await Probe("later", () => core.PostWebMessageAsString("probe"));
+        await Probe("next load", () => core.Navigate(server + "/2"));
+        output.WriteLine($"  stored: {string.Join(", ", (await core.Profile.GetNonDefaultPermissionSettingsAsync()).Select(p => $"{p.PermissionKind} {p.PermissionState}"))}");
         window.ShowPage();
         window.BringUp();
         await Task.Delay(500);
-        await Probe("just shown", () => core.PostWebMessageAsString("probe"));
-        await Probe("shown, at load", () => core.Navigate(server + "/2"));
-        window.Hide();
-        await Task.Delay(500);
-        if (flag == "") await core.ExecuteScriptAsync("1");
-        await Probe("hidden again", () => core.PostWebMessageAsString("probe"));
+        await Probe("shown", () => core.PostWebMessageAsString("probe"));
     });
 }
