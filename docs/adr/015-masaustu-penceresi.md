@@ -42,7 +42,8 @@ Ajan yönetici yetkisiyle çalışır, pencere web sayfası gösterir. Bu yüzde
 
 - Mikrofon, kamera, bildirim ve pano izni yalnız panelin adresine sorulmadan verilir. Başka adrese giden bağlantı varsayılan tarayıcıda açılır, program yalnız panelden gelen mesajı dinler.
 - Oturum ve ayarlar `%LOCALAPPDATA%\UzakEkran` altındadır (kullanıcıya özel).
-- Chromium anahtarı (`--…`) kullanılmaz: Microsoft bunları üründe önermiyor. İzinler `SetPermissionStateAsync` ile verilir.
+- Chromium anahtarı (`--…`) kullanılmaz: Microsoft bunları üründe önermiyor. İzinler `SetPermissionStateAsync` ile verilir. WebView2'nin kurulu sürümü bir izin türünü tanımıyorsa saklamak tarayıcıyı kapatır (158'de `LocalNetwork` böyle); yeni türler yalnız tarayıcı sorunca verilir.
+- WebView2 denetimi, içinde olduğu pencerenin gizlendiğini fark etmez ve sayfa kendini görünüyor sanır (açık sohbete gelen mesaj okunmuş olurdu). Bu yüzden önce sayfanın denetimi, sonra pencere gizlenir.
 
 ### Adres elle yazılmaz
 
@@ -64,6 +65,6 @@ Exe ortak olduğu için ajan güncellenirken pencere kapanır ve sonunda aynı d
 ## Doğrulama
 
 - Pencere, simge, arama penceresi ve zil: gerçek WinForms kodu Wine'da, sahte sayfayla.
-- Gerçek WebView2: Windows CI'da, panel gibi konuşan küçük bir sayfayla (gizliyken arama, izinler, bildirim, yanıtın sayfaya ulaşması); kurulumun görevi, kısayolu ve paketten açılması kurulum testinde.
+- Gerçek WebView2: Windows CI'da, panel gibi konuşan küçük bir sayfayla (pencere hiç açılmamışken arama, izinler ve bildirim; yanıtın sayfaya ulaşması, sayfaya dokunulmadan sesin çalması; küçültülen ve kapatılan pencerenin sayfasının gizli sayılması); kurulumun görevi, kısayolu ve paketten açılması kurulum testinde.
 - Panel tarafı: gerçek control plane ve LiveKit ile, gizli bir Chromium sayfasında. 21 dakika gizli kaldıktan sonra (oturum anahtarı arada yenilendi) mesaj ve arama ~50 ms'de ulaştı; yanıtlama, reddetme ve iki yönde ses çalıştı.
 - Gerçek bir bilgisayarda, gerçek arama ile denenmedi.

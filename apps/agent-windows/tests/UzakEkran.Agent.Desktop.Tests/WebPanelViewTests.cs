@@ -37,21 +37,22 @@ public sealed class WebPanelViewTests : IDisposable
         <!doctype html><meta charset="utf-8"><title>panel</title><script>
         const post = (path, body) => fetch(path, { method: 'POST', body: JSON.stringify(body) });
         const say = (call) => chrome.webview.postMessage({ type: 'state', signedIn: true, unread: 0, busy: false, dark: true, call });
-        chrome.webview.addEventListener('message', (e) => { post('/order', e.data); say(null); });
+        chrome.webview.addEventListener('message', async (e) => {
+          post('/order', e.data);
+          say(null);
+          // The voice of the other side, which has to be heard although nobody has clicked in the page.
+          const voice = new Audio();
+          voice.srcObject = new AudioContext().createMediaStreamDestination().stream;
+          post('/voice', await voice.play().then(() => 'plays', (e) => e.name));
+        });
         document.addEventListener('visibilitychange', () => post('/seen', !document.hidden));
         window.ring = () => say({ id: 'm1', name: 'Ayşe', detail: 'sesli arıyor…', listen: false });
         (async () => {
-          // As the voice of somebody in a call arrives.
-          const context = new AudioContext();
-          const voice = new Audio();
-          voice.srcObject = context.createMediaStreamDestination().stream;
-          const sound = await voice.play().then(() => 'plays', (e) => e.name);
-          await post('/diag', `context:${context.state} touched:${navigator.userActivation.hasBeenActive} stream:${sound} at:${Math.round(performance.now())}`);
           const microphone = await navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'open', (e) => e.name);
-          await post('/facts', { hidden: document.hidden, notifications: Notification.permission, sound, microphone });
+          await post('/facts', { hidden: document.hidden, notifications: Notification.permission, microphone });
           new Notification('Ayşe', { body: 'Merhaba' }).onclick = () => post('/clicked', true);
           say(null);
-          setTimeout(window.ring, 500);
+          setTimeout(window.ring, 2000); // the permission for sound reaches a new browser's first page a moment late
         })();
         </script>
         """;
@@ -139,11 +140,9 @@ public sealed class WebPanelViewTests : IDisposable
         using var app = new DesktopContext(settings, _log, new PanelFinder(), back => new WebPanelView(Path.Combine(_folder, "WebView2"), back, _log), background: true);
 
         await Ui.Until(() => _posted.ContainsKey("/facts"), "the page runs", 60);
-        _output.WriteLine("facts: " + _posted.GetValueOrDefault("/diag") + " " + _posted["/facts"]);
         using var facts = JsonDocument.Parse(_posted["/facts"]);
         Assert.True(facts.RootElement.GetProperty("hidden").GetBoolean());
         Assert.Equal("granted", facts.RootElement.GetProperty("notifications").GetString());
-        Assert.Equal("plays", facts.RootElement.GetProperty("sound").GetString()); // without a click
         Assert.NotEqual("NotAllowedError", facts.RootElement.GetProperty("microphone").GetString());
         await Ui.Until(() => app.LastTold == "Ayşe", "the notification");
 
@@ -153,6 +152,8 @@ public sealed class WebPanelViewTests : IDisposable
         Ui.Button(app.CallWindow, "Görüntülü").PerformClick();
         await Ui.Until(() => _posted.ContainsKey("/order"), "the answer");
         Assert.Equal("""{"type":"answer","call":"m1","video":true}""", _posted["/order"]);
+        await Ui.Until(() => _posted.ContainsKey("/voice"), "the voice of the other side");
+        Assert.Equal("\"plays\"", _posted["/voice"]);
         await Ui.Until(() => _posted.GetValueOrDefault("/seen") == "true", "the page is seen");
         app.Window.WindowState = FormWindowState.Minimized;
         await Ui.Until(() => _posted["/seen"] == "false", "the page of a minimised window is hidden");

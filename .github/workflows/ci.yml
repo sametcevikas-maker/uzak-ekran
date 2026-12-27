@@ -47,16 +47,6 @@ jobs:
       - name: Build solution
         run: dotnet build apps/agent-windows/UzakEkran.Agent.sln --configuration Release --no-restore
 
-      - name: Deney (gecici)
-        continue-on-error: true
-        timeout-minutes: 14
-        env:
-          UZEK_EXPECT_WEBVIEW2: '1'
-        run: |
-          $t = 'apps/agent-windows/tests/UzakEkran.Agent.Desktop.Tests/UzakEkran.Agent.Desktop.Tests.csproj'
-          foreach ($i in 1..2) { dotnet test $t -c Release --no-build --filter "FullyQualifiedName~Deney" --logger "console;verbosity=detailed" | Select-String ' \| |stored|asked' | ForEach-Object Line; "=== tur" }
-          exit 0
-
       # sln'deki bütün test projeleri (Synergy, Input, FileTransfer, Agent)
       - name: Run all agent tests
         env:
