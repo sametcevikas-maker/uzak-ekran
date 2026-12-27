@@ -176,6 +176,8 @@ configs:
       # Bir hesabın ve herkesin aynı anda açabileceği yol sayısı (oturum başına 1-2)
       user-quota=20
       total-quota=200
+      # Yol başına en çok 20 Mbit/s (bayt/s): röle bedava trafik yolu olarak kullanılmasın
+      max-bps=2500000
       no-cli
       no-tcp-relay
       no-multicast-peers

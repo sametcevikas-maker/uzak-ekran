@@ -69,7 +69,7 @@ Firmalara `kind` ve `signed_up`, hesaplara `phone` ve `unverified` alanları ekl
 
 Üyelik bugün panele ulaşabilen ağda (ev, Tailscale) çalışır. Herkese açılması için eksikler:
 
-1. İnternetten ulaşılan sunucu, alan adı ve https; TURN (coturn) de internete açık olmalı.
+1. İnternetten ulaşılan sunucu ve alan adı. Kurulumu hazır ([ADR-019](019-kiralik-sunucu.md)): https ve TURN dahil tek komut; sunucu henüz alınmadı.
 2. SMTP ayarı. Kendi alan adından gönderim için SPF ve DKIM kaydı.
 3. Aydınlatma metni ve kullanım koşulları (KVKK); üyenin kendi hesabını silmesi.
 4. Şifremi unuttum. Bugün şifreyi değiştirmenin yolu hesabı silip yeniden açmaktır.

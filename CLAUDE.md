@@ -27,7 +27,7 @@ apps/
 │   ├── tests/              # Desktop, Encode, FileTransfer, Input, Mesh, Synergy (xUnit)
 │   └── taslak/             # Kenara alınmış taslak kod (derlenmez)
 ├── agent-macos/            # Swift iskeleti
-├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007); internal/recordings: kayıtları ajandan okuyup oynatıcıya verir; internal/meetings: toplantılar (ADR-010): izin, yazışma, LiveKit sinyalinin aktarılması; internal/recorder: toplantı kaydı (ADR-013), odaya gizli girer, VP8'i olduğu gibi, sesi karıştırıp WebM'e yazar; internal/calendar: tekrar kuralları ve iCalendar (ADR-014); internal/links: süreli imzalı dosya adresi; internal/companies + internal/access: firmalar ve kimin hangi bilgisayarı kullanıp yöneteceği (ADR-016); internal/sharing: 9 haneli ID'ler, hesaplar arası istek ve izin (ADR-017); internal/mailer: SMTP; internal/chat: sohbet, dosya, arama (ADR-011), kendi WebSocket'i `/api/v1/chat/live`
+├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007); internal/recordings: kayıtları ajandan okuyup oynatıcıya verir; internal/meetings: toplantılar (ADR-010): izin, yazışma, LiveKit sinyalinin aktarılması; internal/recorder: toplantı kaydı (ADR-013), odaya gizli girer, VP8'i olduğu gibi, sesi karıştırıp WebM'e yazar; internal/calendar: tekrar kuralları ve iCalendar (ADR-014); internal/links: süreli imzalı dosya adresi; internal/companies + internal/access: firmalar ve kimin hangi bilgisayarı kullanıp yöneteceği (ADR-016); internal/sharing: 9 haneli ID'ler, hesaplar arası istek ve izin (ADR-017); internal/mailer: SMTP; internal/ice: panele STUN/TURN adresi ve süreli kimlik; internal/chat: sohbet, dosya, arama (ADR-011), kendi WebSocket'i `/api/v1/chat/live`
 ├── derp/                   # Go DERP relay + STUN (paketler: key, stun, derpproto, derpclient, derpserver)
 ├── meshd/                  # Go mesh VPN servisi: wireguard-go + magicbind (NAT delme, DERP yedeği); meshctl, /metrics; phones/: WireGuard uygulamasıyla bağlanan telefonlar (ADR-012); packaging/ (systemd); ADR-004
 └── panel/                  # Web Dashboard (Next.js 14, React 18)
@@ -40,7 +40,8 @@ packages/
 └── synergy/                # Synergy protokolü (TypeScript)
 
 infra/
-└── docker/                 # docker-compose + Prometheus/Grafana/Loki ayarları
+├── docker/                 # docker-compose + Prometheus/Grafana/Loki ayarları
+└── sunucu/                 # Kiralık sunucu paketi (ADR-019): sunucu.sh (kur, durum, telefon, yedekle, guncelle…), Caddy, coturn; docker/'yi extends eder; tasi.ps1 eski sunucudan veri alır
                             # (k8s/ ve terraform/ planlandı, henüz yok)
 ```
 
@@ -91,7 +92,7 @@ infra/
 - **Container**: Docker multi-stage (build + runtime)
 - **Orchestration**: Kubernetes (planlandı, henüz yok)
 - **IaC**: Terraform (planlandı, henüz yok)
-- **Signal Server**: Control plane içinde Socket.IO (panel) + WebSocket `/api/v1/ws` (ajan); STUN/TURN harici (coturn)
+- **Signal Server**: Control plane içinde Socket.IO (panel) + WebSocket `/api/v1/ws` (ajan); STUN/TURN coturn (kiralık sunucu paketinde)
 - **CI**: GitHub Actions; master korumalı, PR + 4 zorunlu kontrol (Windows Agent Tests, Web Panel Tests, Build Verification, Docker Build Test)
 
 ## 🔧 Geliştirme Komutları
@@ -175,4 +176,5 @@ apps/meshd/scripts/paketle.sh <sürüm>      # Linux/macOS tar.gz (meshd, meshct
 - Her bilgisayar ve hesap bir firmanındır (ADR-016). Bilgisayarla ilgili yeni yol ya da ajan iletisi `access.Guard`'a sormalı: `/nodes/:id…` yolunu `use` ya da `manage` grubuna koy, listeyi `Visible` ile süz, sinyali `relay` ile geçir. İzin her istekte okunur, token'a yazma
 - Üye olan herkes kendi firmasının yöneticisidir (ADR-017, `UZEK_SIGNUP`, varsayılan kapalı). ID ile verilen izin yalnız bağlanmak içindir: bağlantı `MayConnect`'e, geri kalan her şey `MayUse`'a sorar. "Sunucu yöneticisi her şeyi görür" varsayma: üyelerin bilgisayarlarını görmez
 - Panelde control plane'e doğrudan bağlanan kod adresi `lib/controlPlane.ts`'ten alır (https sayfasında kendi adresi)
-- Sinyal sunucusu control plane içinde (panel Socket.IO, ajan `/api/v1/ws`); TURN için coturn ayrı kurulur
+- Sinyal sunucusu control plane içinde (panel Socket.IO, ajan `/api/v1/ws`); STUN/TURN adreslerini panel `GET /api/v1/ice-servers`'tan alır
+- Kiralık sunucuda (`infra/sunucu`) yeni bir servis portu yayınlarsan `127.0.0.1:` ile yayınla: Docker'ın portu ufw'yi aşar. İstek gövdesi 1 MB ile sınırlı (`internal/limit`), büyük yükleme yolunu main.go'daki istisnaya ekle. Dışarıya açılacak control plane yolu Caddyfile'a yazılır. Ayar dosyası eklersen `sunucu.sh`'deki `UZEK_CONFIG_HASH`'e de ekle

@@ -29,7 +29,20 @@ mesh:
 
 policy:
   # Onaylanmış düğümler birbirine ulaşır; panelden değiştirilebilir.
+  # Sunucunun kendisi bilgisayarların yalnız Uzak Masaüstü portuna ulaşır (özel mod):
+  # sunucuya giren biri bütün ev bilgisayarlarına da girmesin. Telefonlar etkilenmez,
+  # onlar mesh'te kendi kimlikleriyle görünür. Etiketi sunucu.sh verir. İlk uyan kural geçerlidir.
   default_acl:
+    - action: "accept"
+      src: ["tag:sunucu"]
+      dst: ["*"]
+      ports: ["3389"]
+      protocol: "tcp"
+    - action: "deny"
+      src: ["tag:sunucu"]
+      dst: ["*"]
+      ports: ["*"]
+      protocol: "*"
     - action: "accept"
       src: ["*"]
       dst: ["*"]

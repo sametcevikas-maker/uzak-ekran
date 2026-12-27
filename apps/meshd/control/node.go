@@ -467,6 +467,7 @@ func (n *Node) apply(nm *NetMap) error {
 	}
 	n.eng.SetDERPServerKeys(dv.keys)
 
+	n.filter.SetLocal(addrs)
 	n.filter.SetRules(filterRules(nm.PacketFilter, n.logf))
 
 	peers := make([]engine.Peer, 0, len(nm.Peers))

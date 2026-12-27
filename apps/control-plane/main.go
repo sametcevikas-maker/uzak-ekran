@@ -38,6 +38,7 @@ import (
 	"uzek.local/control-plane/internal/derp"
 	"uzek.local/control-plane/internal/desktop"
 	"uzek.local/control-plane/internal/ice"
+	"uzek.local/control-plane/internal/limit"
 	"uzek.local/control-plane/internal/mailer"
 	"uzek.local/control-plane/internal/meetings"
 	"uzek.local/control-plane/internal/mesh"
@@ -1131,6 +1132,7 @@ func main() {
 	}
 	router.Use(gin.Recovery())
 	router.Use(telemetry.GinMiddleware(tel))
+	router.Use(limit.Body(1<<20, "/api/v1/chat/chats/:id/files", "/api/v1/recordings/answers/:request"))
 
 	// Simple CORS middleware for API endpoints
 	router.Use(func(c *gin.Context) {
@@ -1468,6 +1470,8 @@ func main() {
 		// Set WebSocket timeouts - short read deadline to detect dead connections
 		ws.SetReadDeadline(time.Now().Add(30 * time.Second))
 		ws.EnableWriteCompression(false)
+		// Signaling is a few kB; one agent must not fill the memory.
+		rawWS.SetReadLimit(1 << 20)
 
 		// Track last activity for idle timeout
 		lastActivity := time.Now()

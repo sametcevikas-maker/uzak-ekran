@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -196,6 +197,32 @@ func TestLoginFlow(t *testing.T) {
 	}
 	if w := do(r, "POST", "/api/v1/auth/refresh", "", map[string]string{"refresh_token": resp.AccessToken}); w.Code != http.StatusUnauthorized {
 		t.Fatalf("refresh with access token: %d", w.Code)
+	}
+}
+
+func TestLoginAddressLimit(t *testing.T) {
+	r, _ := setupRouter(t)
+	try := func(address, email string) int {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"email":"`+email+`","password":"x"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = address
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	if code := try("[2001:db8::1]:1000", strings.Repeat("a", 300)+"@example.com"); code != http.StatusUnauthorized {
+		t.Errorf("an endless email: %d", code)
+	}
+	for i := range maxSignInsPerAddress {
+		if code := try(fmt.Sprintf("[2001:db8::%x]:1000", i+1), fmt.Sprintf("u%d@example.com", i)); code != http.StatusUnauthorized {
+			t.Fatalf("try %d: %d", i, code)
+		}
+	}
+	if code := try("[2001:db8::ffff]:1000", "another@example.com"); code != http.StatusTooManyRequests {
+		t.Errorf("one more email from the same network: %d", code)
+	}
+	if code := try("[2001:db8:1::1]:1000", "another@example.com"); code != http.StatusUnauthorized {
+		t.Errorf("another network: %d", code)
 	}
 }
 

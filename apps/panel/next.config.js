@@ -5,15 +5,9 @@ const nextConfig = {
   experimental: {
     optimizePackageImports: ['lucide-react'],
   },
-  images: {
-    domains: ['localhost'],
-    remotePatterns: [
-      {
-        protocol: 'https',
-        hostname: '**',
-      },
-    ],
-  },
+  // Panel next/image kullanmıyor. Açık kalırsa /_next/image giriş istemeden, verilen her
+  // adresi indirip belleğe alır.
+  images: { unoptimized: true },
   async headers() {
     return [
       {

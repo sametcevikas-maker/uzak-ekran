@@ -233,3 +233,21 @@ func TestFlowTableIsBounded(t *testing.T) {
 		t.Fatalf("%d flows", len(f.flows))
 	}
 }
+
+func TestOnlyOwnAddresses(t *testing.T) {
+	f := New()
+	f.SetRules([]Rule{{Accept: true, Src: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")}}})
+	f.SetLocal([]netip.Prefix{netip.PrefixFrom(me, 32)})
+	container := netip.MustParseAddr("172.18.0.2")
+	if !f.Inbound(ip4(protoTCP, admin, me, tcp(1000, 3389, syn))) {
+		t.Error("a packet to this node was dropped")
+	}
+	if f.Inbound(ip4(protoTCP, admin, container, tcp(1000, 8080, syn))) {
+		t.Error("a packet to a container behind this node got through")
+	}
+	fragment := ip4(protoUDP, admin, container, udp(1000, 53))
+	fragment[7] = 1 // offset
+	if f.Inbound(fragment) {
+		t.Error("a fragment to a container behind this node got through")
+	}
+}

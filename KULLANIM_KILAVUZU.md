@@ -838,7 +838,11 @@ dalgalanması kadar bekletip düzgün aralıkla gösterir; imleci panel kendisi 
 
 ### 4. TURN Sunucusu ile NAT Traversal
 
-Korporat ağlarda/NAT arkasında doğrudan P2P bağlantı kurulamıyorsa:
+Kiralık sunucuda ([docs/SUNUCU_KURULUMU.md](docs/SUNUCU_KURULUMU.md)) TURN kurulu gelir ve panel adresini
+control plane'den alır; ajanda ayar gerekmez. Kendi kurulumunuzda control plane'e `UZEK_TURN_URLS`,
+`UZEK_TURN_SECRET` (coturn'ün `static-auth-secret`'ı) ve isterseniz `UZEK_STUN_URLS` verin.
+
+TURN'ü ajanın da kullanması gerekiyorsa (appsettings.json):
 
 ```json
 "TurnServersJson": "[{\"urls\":\"turn:turn.example.com:3478?transport=udp\",\"username\":\"user\",\"credential\":\"pass\"},{\"urls\":\"turns:turn.example.com:5349?transport=tcp\",\"username\":\"user\",\"credential\":\"pass\"}]",
@@ -1043,8 +1047,9 @@ turnutils_uclient -u user -w pass turn.example.com
 | 7881 | TCP | Toplantılar: UDP'nin geçmediği ağlar için | Gelen |
 | 7880 | TCP | LiveKit yönetimi (yalnız Docker ağı içinde; **yayınlamayın**) | — |
 | 51820 | UDP | Mesh'e WireGuard uygulamasıyla giren telefonlar (yalnız telefon eklenmişse açılır) | Telefonların bağlandığı bilgisayarda gelen |
-| 3478 | UDP/TCP | STUN | Gelen/Giden |
-| 3478 | UDP/TCP | TURN | Gelen/Giden |
+| 3478 | UDP/TCP | STUN ve TURN | Gelen/Giden |
+| 49160-49359 | UDP | Kiralık sunucuda TURN'ün görüntüyü geçirdiği portlar | Gelen/Giden |
+| 80, 443 | TCP (443 UDP de) | Kiralık sunucuda https: panel, control plane ve DERP tek adreste; 8080, 3000 ve 8081 dışarıya kapalıdır | Gelen |
 | 5349 | TCP/TLS | TURNS | Gelen/Giden |
 
 ---
@@ -1101,6 +1106,8 @@ MIT lisansı planlanıyor; `LICENSE` dosyası henüz depoya eklenmedi.
 
 ### A. Örnek TURN Sunucusu Kurulumu (coturn)
 
+Kiralık sunucu paketi bunu kendisi kurar (`infra/sunucu/docker-compose.yml`). Elle kurmak için:
+
 ```bash
 # Ubuntu/Debian
 apt-get install coturn
@@ -1109,8 +1116,6 @@ apt-get install coturn
 listening-port=3478
 tls-listening-port=5349
 realm=yourdomain.com
-user=user:pass
-lt-cred-mech
 use-auth-secret
 static-auth-secret=YOUR_SHARED_SECRET
 cert=/etc/letsencrypt/live/yourdomain.com/fullchain.pem

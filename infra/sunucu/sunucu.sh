@@ -209,10 +209,11 @@ istek() { # yöntem yol [gövde]
 
 kayit_anahtari() { istek POST /enrollment-keys "$(jq -nc --arg e "$1" '{label: $e, expires_in: 3600}')" | jq -r .key; }
 
-mesh_onayla() { # düğüm kimliği
+mesh_onayla() { # düğüm kimliği [etiket]
 	local i
 	for i in $(seq 1 30); do
 		if istek GET /mesh/nodes | jq -e --arg id "$1" '.nodes[] | select(.node_id == $id)' >/dev/null; then
+			[ -z "${2:-}" ] || istek PUT "/nodes/$1/tags" "$(jq -nc --arg e "$2" '{tags: [$e]}')" >/dev/null
 			istek POST "/mesh/nodes/$1/approve" '{}' >/dev/null
 			return 0
 		fi
@@ -237,7 +238,7 @@ mesh_kur() {
 		[ -n "$kimlik" ] && break
 		sleep 1
 	done
-	[ -n "$kimlik" ] && mesh_onayla "$kimlik" && dc up -d --wait --wait-timeout 60 meshd || { uyari "Sunucu mesh ağına katılamadı: docker compose logs meshd. Panel ve toplantılar bundan etkilenmez."; return 0; }
+	[ -n "$kimlik" ] && mesh_onayla "$kimlik" sunucu && dc up -d --wait --wait-timeout 60 meshd || { uyari "Sunucu mesh ağına katılamadı: docker compose logs meshd. Panel ve toplantılar bundan etkilenmez."; return 0; }
 }
 
 # ------------------------------------------------------------------ komutlar
