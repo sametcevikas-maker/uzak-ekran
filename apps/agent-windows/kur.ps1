@@ -33,6 +33,12 @@
   (UZK-...) ya da sunucudaki UZEK_ENROLLMENT_KEY.
 
 .EXAMPLE
+  .\kur.ps1 -ControlPlaneUrl http://sunucu:8080 -Eposta ornek@ornek.com
+  Kayıt anahtarı yerine panel hesabıyla kurulum: hesabın şifresini sorar ve bilgisayarı o
+  hesabın firmasına ekler. Aynı hesapla eklenen bilgisayarlar birbirine izin istemeden bağlanır.
+  Başka bir hesapta kayıtlı bilgisayarı taşımak için önce onu o hesabın panelinden silin.
+
+.EXAMPLE
   .\kur.ps1 -ControlPlaneUrl http://sunucu:8080 -AnahtarDosyasi \\sunucu\paylasim\.env -MaxVideoHeight 720
   Kayıt anahtarını control plane'in .env dosyasından (UZEK_ENROLLMENT_KEY) okur;
   zayıf işlemcili bilgisayarda görüntüyü 720p kodlar.
@@ -51,6 +57,8 @@ param(
     [string]$KayitAnahtari = "",
     # UZEK_ENROLLMENT_KEY=... satırı olan bir dosya (control plane'in .env'i)
     [string]$AnahtarDosyasi = "",
+    # Panel hesabının e-postası: şifresi sorulur, kayıt anahtarı sunucudan alınır
+    [string]$Eposta = "",
     # 0: değiştirme. 720: zayıf işlemcide daha akıcı görüntü.
     [int]$MaxVideoHeight = 0,
     [string]$NodeId = "",
@@ -221,6 +229,56 @@ if ($AnahtarDosyasi) {
     if (-not $satir) { throw "$AnahtarDosyasi içinde UZEK_ENROLLMENT_KEY yok." }
     $KayitAnahtari = ($satir -replace '^\s*UZEK_ENROLLMENT_KEY\s*=\s*', '').Trim().Trim('"').Trim("'")
     if (-not $KayitAnahtari) { throw "$AnahtarDosyasi içinde UZEK_ENROLLMENT_KEY boş." }
+}
+
+function Invoke-Sunucu {
+    param([string]$Adres, $Govde, [string]$Jeton = "")
+    $baslik = @{}
+    if ($Jeton) { $baslik["Authorization"] = "Bearer $Jeton" }
+    # Bayt olarak: PowerShell 5.1 metin gövdeyi UTF-8 göndermez, şifredeki Türkçe harf bozulurdu.
+    $bayt = [Text.Encoding]::UTF8.GetBytes(($Govde | ConvertTo-Json -Compress))
+    return Invoke-RestMethod -Method Post -Uri $Adres -Headers $baslik -ContentType "application/json; charset=utf-8" -Body $bayt -TimeoutSec 30
+}
+
+function Get-HesapAnahtari {
+    # Panel hesabıyla giriş yapar ve bu bilgisayar için tek kullanımlık bir kayıt anahtarı alır.
+    # Şifre hiçbir yere yazılmaz; parametre de değildir (komut geçmişinde ve süreç listesinde kalırdı).
+    param([string]$Sunucu, [string]$Posta)
+    $gizli = Read-Host "$Posta hesabının panel şifresi" -AsSecureString
+    $sifre = (New-Object Net.NetworkCredential("", $gizli)).Password
+    # PowerShell 5.1 TLS 1.2'yi kendiliğinden kullanmayabilir.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $adim = "giriş"
+    try {
+        $oturum = Invoke-Sunucu "$Sunucu/api/v1/auth/login" @{ email = $Posta; password = $sifre }
+        $adim = "anahtar"
+        $anahtar = Invoke-Sunucu "$Sunucu/api/v1/enrollment-keys" @{ label = [string]$env:COMPUTERNAME; expires_in = 3600 } $oturum.access_token
+    } catch {
+        $yanit = $_.Exception.PSObject.Properties["Response"]
+        $kod = if ($yanit -and $yanit.Value) { [int]$yanit.Value.StatusCode } else { 0 }
+        $neden = switch ("$adim $kod") {
+            "giriş 401" { "e-posta ya da şifre hatalı." }
+            "giriş 429" { "çok fazla hatalı deneme yapıldı; 15 dakika sonra yeniden deneyin." }
+            "anahtar 403" { "bu hesap bilgisayar ekleyemez; firmanızın yöneticisinden kayıt anahtarı isteyin." }
+            "anahtar 409" { "sunucuda kalıcı depolama kapalı; tek kullanımlık anahtar verilemiyor." }
+            default { $_.Exception.Message }
+        }
+        throw "$Posta ile bilgisayar eklenemedi: $neden"
+    }
+    # Zaten kayıtlı bilgisayar anahtarı kullanmaz, bulunduğu hesapta kalır.
+    Write-Host "Giriş yapıldı. Bu bilgisayar sunucuda kayıtlı değilse $Posta hesabına eklenecek."
+    return [string]$anahtar.key
+}
+
+# Ajan durdurulmadan önce: şifre yanlışsa kurulu olan çalışmaya devam eder.
+if ($Eposta) {
+    $sunucu = $ControlPlaneUrl
+    $kuruluAyar = Join-Path $Hedef "appsettings.json"
+    if (-not $sunucu -and (Test-Path $kuruluAyar)) {
+        $sunucu = [string](Get-Content -Raw -Encoding UTF8 $kuruluAyar | ConvertFrom-Json).Agent.ControlPlaneUrl
+    }
+    if (-not $sunucu) { throw "Control plane adresi yok: -ControlPlaneUrl http://sunucu:8080 verin." }
+    $KayitAnahtari = Get-HesapAnahtari -Sunucu $sunucu.TrimEnd("/") -Posta $Eposta.Trim()
 }
 
 $pencereAcikti = @(Get-PencereSurecleri).Count -gt 0
@@ -402,7 +460,7 @@ if (-not $url -or $url -cmatch '^https?://(localhost|127\.0\.0\.1)(:|/|$)') {
 }
 if ($KayitAnahtari) { Set-Alan $ajan "EnrollmentKey" $KayitAnahtari.Trim() }
 if (-not [string](Get-Alan $ajan "EnrollmentKey")) {
-    Write-Warning "Kayıt anahtarı yok: bu bilgisayar sunucuda kayıtlı değilse kayıt reddedilir. Panelde 'Cihaz Kaydı' sayfasından anahtar alıp -KayitAnahtari ile verin."
+    Write-Warning "Kayıt anahtarı yok: bu bilgisayar sunucuda kayıtlı değilse kayıt reddedilir. Panelde 'Cihaz Kaydı' sayfasından anahtar alıp -KayitAnahtari ile ya da panel hesabınızı -Eposta ile verin."
 }
 if ($MaxVideoHeight -gt 0) { Set-Alan (Get-AltNesne $ajan "Network") "MaxVideoHeight" $MaxVideoHeight }
 

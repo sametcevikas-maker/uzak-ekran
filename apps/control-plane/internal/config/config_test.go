@@ -392,3 +392,31 @@ func TestChatLimits(t *testing.T) {
 		t.Fatal("10 GB is taken for a number of megabytes")
 	}
 }
+
+// Sign-up stays closed until the server's owner opens it (ADR-017).
+func TestSignUpEnv(t *testing.T) {
+	for _, name := range []string{"UZEK_SIGNUP", "UZEK_SMTP_ADDR", "UZEK_SMTP_USER", "UZEK_SMTP_PASSWORD", "UZEK_SMTP_FROM"} {
+		t.Setenv(name, "")
+	}
+	cfg, err := Load(filepath.Join(t.TempDir(), "missing.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Auth.SignUp || cfg.Mail != (MailConfig{}) {
+		t.Errorf("default: sign-up %v, mail %+v", cfg.Auth.SignUp, cfg.Mail)
+	}
+
+	t.Setenv("UZEK_SIGNUP", "true")
+	t.Setenv("UZEK_SMTP_ADDR", "smtp.example.com:587")
+	t.Setenv("UZEK_SMTP_USER", "u")
+	t.Setenv("UZEK_SMTP_PASSWORD", "p")
+	t.Setenv("UZEK_SMTP_FROM", "no-reply@example.com")
+	cfg, err = Load(filepath.Join(t.TempDir(), "missing.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := MailConfig{Addr: "smtp.example.com:587", User: "u", Password: "p", From: "no-reply@example.com"}
+	if !cfg.Auth.SignUp || cfg.Mail != want {
+		t.Errorf("from env: sign-up %v, mail %+v", cfg.Auth.SignUp, cfg.Mail)
+	}
+}

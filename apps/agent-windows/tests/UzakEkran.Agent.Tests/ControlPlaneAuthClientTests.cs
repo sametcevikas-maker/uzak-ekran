@@ -178,6 +178,20 @@ public class ControlPlaneAuthClientTests
         Assert.Contains("UZEK_ENROLLMENT_KEY", result.Describe());
     }
 
+    [Theory]
+    [InlineData("123456789", " Bu bilgisayarın ID'si: 123 456 789")]
+    [InlineData(null, "")] // a server from before ADR-017
+    public async Task Registration_TellsTheComputersNumber(string? number, string shown)
+    {
+        var server = new FakeControlPlane { Number = number };
+        using var client = CreateClient(server);
+
+        var result = await client.RegisterAsync();
+
+        Assert.Equal(number, result.Number);
+        Assert.Equal("✓ Kayıt başarılı. Cihaz panelde görünecek." + shown, result.Describe());
+    }
+
     [Fact]
     public async Task Plain503_IsStillUnreachable()
     {
@@ -227,6 +241,9 @@ public class ControlPlaneAuthClientTests
 
         /// <summary>Answer /register with this status and no error code.</summary>
         public HttpStatusCode? Fail { get; init; }
+
+        /// <summary>The nine digits /register answers with; null: a server that has none.</summary>
+        public string? Number { get; init; }
 
         /// <summary>X-Enrollment-Key of the last /register request (null: not sent).</summary>
         public string? LastEnrollmentKey { get; private set; }
@@ -285,6 +302,7 @@ public class ControlPlaneAuthClientTests
                 access_token = Jwt(exp, $"access-{_issued}"),
                 refresh_token = $"refresh-{_issued}",
                 expires_in = (long)Lifetime.TotalSeconds,
+                number = Number,
             });
         }
 

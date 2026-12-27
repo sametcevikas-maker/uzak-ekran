@@ -275,6 +275,10 @@ jobs:
           UZEK_EXPECT_MESHD_BUNDLE: '1'
         run: dotnet test apps/agent-windows/tests/UzakEkran.Agent.Mesh.Tests/UzakEkran.Agent.Mesh.Tests.csproj -c Release --filter "FullyQualifiedName~EmbeddedBundle"
 
+      - name: Installer sign-in test (kur.ps1 -Eposta)
+        shell: powershell
+        run: apps/agent-windows/tests/kur-hesap.test.ps1
+
       - name: Installer test (kur.ps1)
         shell: powershell
         run: |

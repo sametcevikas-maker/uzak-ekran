@@ -59,7 +59,8 @@ public enum RegistrationStatus
 /// Why the server refused the enrollment key: "used", "expired" or "revoked" for a one-time
 /// key, "unknown" or "missing" otherwise. Null from a server that does not say.
 /// </param>
-public sealed record RegistrationResult(RegistrationStatus Status, string Message, string? KeyReason = null)
+/// <param name="Number">The nine digits others ask for permission to connect with (ADR-017); null from an older server.</param>
+public sealed record RegistrationResult(RegistrationStatus Status, string Message, string? KeyReason = null, string? Number = null)
 {
     /// <summary>
     /// True when retrying later can succeed without changing this agent's configuration
@@ -77,7 +78,8 @@ public sealed record RegistrationResult(RegistrationStatus Status, string Messag
     /// <summary>Turkish, user-facing explanation of the result.</summary>
     public string Describe() => Status switch
     {
-        RegistrationStatus.Success => "✓ Kayıt başarılı. Cihaz panelde görünecek.",
+        RegistrationStatus.Success => "✓ Kayıt başarılı. Cihaz panelde görünecek." +
+            (Number is { Length: 9 } ? $" Bu bilgisayarın ID'si: {Number[..3]} {Number[3..6]} {Number[6..]}" : ""),
         RegistrationStatus.Unreachable => $"✗ Sunucuya ulaşılamadı ({Message}). Adresi ve ağı kontrol edin.",
         RegistrationStatus.EnrollmentKeyMissing =>
             "✗ Kayıt anahtarı girilmemiş (appsettings.json, Agent:EnrollmentKey). " + NewKeyHint,
@@ -335,7 +337,7 @@ public sealed class ControlPlaneAuthClient : IDisposable
                 }
                 StoreTokens(tokens);
                 _logger.LogInformation("Node {NodeId} registered", NodeId);
-                return new RegistrationResult(RegistrationStatus.Success, "registered");
+                return new RegistrationResult(RegistrationStatus.Success, "registered", Number: tokens.Number);
             }
 
             var error = Deserialize(text);
@@ -451,6 +453,7 @@ public sealed class ControlPlaneAuthClient : IDisposable
         [JsonPropertyName("access_token")] public string AccessToken { get; set; } = string.Empty;
         [JsonPropertyName("refresh_token")] public string RefreshToken { get; set; } = string.Empty;
         [JsonPropertyName("expires_in")] public long ExpiresIn { get; set; }
+        [JsonPropertyName("number")] public string? Number { get; set; }
         [JsonPropertyName("error")] public string? Error { get; set; }
         [JsonPropertyName("code")] public string? Code { get; set; }
         [JsonPropertyName("reason")] public string? Reason { get; set; }
