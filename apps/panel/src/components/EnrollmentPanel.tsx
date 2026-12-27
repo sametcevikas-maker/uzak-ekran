@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Ban, KeyRound, Loader2, Monitor, Plus } from 'lucide-react';
-import { useAppStore } from '@/store';
+import { MoveComputerDialog } from '@/components/MoveComputerDialog';
+import { useCompanies } from '@/hooks/useCompanies';
+import { isOperator, useAppStore } from '@/store';
 import { fetchComputers, isPhone } from '@/lib/computers';
+import type { Computer } from '@/types';
 import {
   deleteComputer,
   ENROLLMENT_CHANGED,
@@ -90,7 +93,7 @@ export function ConfirmButton({
   );
 }
 
-function KeyRow({ k, busy, onRevoke }: { k: EnrollmentKey; busy: boolean; onRevoke: () => void }) {
+function KeyRow({ k, company, busy, onRevoke }: { k: EnrollmentKey; company: string; busy: boolean; onRevoke: () => void }) {
   const status = STATUS[k.status];
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -104,6 +107,7 @@ function KeyRow({ k, busy, onRevoke }: { k: EnrollmentKey; busy: boolean; onRevo
             ? `${k.usedBy} kullandı, ${formatTime(k.usedAt)}`
             : `${formatTime(k.createdAt)} oluşturuldu, ${formatTime(k.expiresAt)} ${k.status === 'active' ? 'tarihine kadar geçerli' : 'son geçerlilik'}`}
           {k.createdBy && ` · ${k.createdBy}`}
+          {company && ` · ${company}`}
         </p>
       </div>
       {k.status === 'active' && (
@@ -125,6 +129,9 @@ export function EnrollmentPanel() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const operator = useAppStore(isOperator);
+  const { companies, labelOf } = useCompanies();
+  const [moving, setMoving] = useState<Computer | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -164,7 +171,7 @@ export function EnrollmentPanel() {
   const active = enrollment?.keys.filter((k) => k.status === 'active') ?? [];
   const past = enrollment?.keys.filter((k) => k.status !== 'active') ?? [];
   const keyRow = (k: EnrollmentKey) => (
-    <KeyRow key={k.id} k={k} busy={busy} onRevoke={() => act(k.label || 'Adsız anahtar', () => revokeEnrollmentKey(k.id))} />
+    <KeyRow key={k.id} k={k} company={labelOf(k.company)} busy={busy} onRevoke={() => act(k.label || 'Adsız anahtar', () => revokeEnrollmentKey(k.id))} />
   );
 
   return (
@@ -204,13 +211,13 @@ export function EnrollmentPanel() {
           <code>UZEK_DB_PATH</code>) ayarlanınca açılır.
         </Notice>
       )}
-      {enrollment?.mode === 'open' && (
+      {operator && enrollment?.mode === 'open' && (
         <Notice>Açık kayıt kipi: sunucuya ulaşan herkes anahtarsız bilgisayar kaydedebilir. Yalnız geliştirme içindir.</Notice>
       )}
-      {enrollment?.mode === 'key' && enrollment.available && (
+      {operator && enrollment?.mode === 'key' && enrollment.available && (
         <Notice>
           Ortak anahtar da açık: sunucunun <code>.env</code> dosyasındaki <code>UZEK_ENROLLMENT_KEY</code>&apos;i bilen herkes yeni
-          bilgisayar kaydedebilir. Bütün bilgisayarlarınız aşağıda görünüyorsa o satırı boşaltıp{' '}
+          bilgisayar kaydedebilir, ana firmaya. Başka bir firmaya vermeyin. Bütün bilgisayarlarınız aşağıda görünüyorsa o satırı boşaltıp{' '}
           <code>docker compose up -d control-plane</code> çalıştırarak kapatabilirsiniz; kayıtlı bilgisayarlar çalışmaya devam
           eder.
         </Notice>
@@ -245,18 +252,31 @@ export function EnrollmentPanel() {
               <div>
                 <p className="font-medium">{c.name}</p>
                 <p className="text-sm text-muted-foreground">
-                  {[c.hostname !== c.name && c.hostname, isPhone(c) ? 'telefon' : c.online ? 'çevrimiçi' : `son görülme ${formatTime(c.lastSeen)}`]
+                  {[labelOf(c.company), c.hostname !== c.name && c.hostname, isPhone(c) ? 'telefon' : c.online ? 'çevrimiçi' : `son görülme ${formatTime(c.lastSeen)}`]
                     .filter(Boolean)
                     .join(' · ')}
                 </p>
               </div>
-              <ConfirmButton
-                label="Sil"
-                confirmLabel="Evet, sil ve engelle"
-                name={c.name}
-                disabled={busy}
-                onConfirm={() => act(c.name, () => deleteComputer(c.id))}
-              />
+              <div className="flex flex-wrap gap-2">
+                {operator && companies.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setMoving(c)}
+                    disabled={busy}
+                    aria-label={`${c.name}: firmaya taşı`}
+                    className="rounded-lg border border-border px-3 py-1.5 hover:bg-accent disabled:opacity-50"
+                  >
+                    Firmaya taşı
+                  </button>
+                )}
+                <ConfirmButton
+                  label="Sil"
+                  confirmLabel="Evet, sil ve engelle"
+                  name={c.name}
+                  disabled={busy}
+                  onConfirm={() => act(c.name, () => deleteComputer(c.id))}
+                />
+              </div>
             </li>
           ))}
         </ul>
@@ -277,7 +297,7 @@ export function EnrollmentPanel() {
                 <div>
                   <p className="font-medium">{b.nodeId}</p>
                   <p className="text-sm text-muted-foreground">
-                    {[b.hostname, `${formatTime(b.blockedAt)} silindi`, b.blockedBy].filter(Boolean).join(' · ')}
+                    {[labelOf(b.company), b.hostname, `${formatTime(b.blockedAt)} silindi`, b.blockedBy].filter(Boolean).join(' · ')}
                   </p>
                 </div>
                 <button
@@ -294,6 +314,8 @@ export function EnrollmentPanel() {
           </ul>
         </section>
       )}
+
+      {moving && <MoveComputerDialog computer={moving} onClose={() => setMoving(null)} />}
     </div>
   );
 }

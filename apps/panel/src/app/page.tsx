@@ -110,6 +110,8 @@ export default function Dashboard() {
                   // A session that ran out keeps the meeting: signing in goes back to it.
                   setMeetingId(null);
                   logout();
+                  // Ends the open sessions, and leaves nothing for who signs in next.
+                  window.location.reload();
                 }}
                 className="p-2 rounded-lg hover:bg-accent transition-colors"
                 aria-label="Çıkış yap"

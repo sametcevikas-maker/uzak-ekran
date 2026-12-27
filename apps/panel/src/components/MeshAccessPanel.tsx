@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useAppStore } from '@/store';
+import { useCompanies } from '@/hooks/useCompanies';
+import { isOperator, useAppStore } from '@/store';
 import {
   describeRule,
   fetchAclRules,
@@ -32,6 +33,10 @@ function meshAddress(n: MeshNode): string {
 export function MeshAccessPanel() {
   const access = useAppStore((s) => s.meshAccess);
   const loadError = useAppStore((s) => s.meshAccessError);
+  const operator = useAppStore(isOperator);
+  const { labelOf } = useCompanies();
+  const computers = useAppStore((s) => s.computers);
+  const companyOf = (n: MeshNode) => labelOf(computers.find((c) => c.id === n.nodeId)?.company);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -49,8 +54,8 @@ export function MeshAccessPanel() {
 
   useEffect(() => {
     loadMeshAccess();
-    loadRules();
-  }, [loadRules]);
+    if (operator) loadRules();
+  }, [loadRules, operator]);
 
   const change = async (node: MeshNode, approve: boolean) => {
     setBusy(node.nodeId);
@@ -121,7 +126,7 @@ export function MeshAccessPanel() {
                     <div className="space-y-1">
                       <p className="font-medium">{n.name}</p>
                       <p className="text-sm text-muted-foreground">
-                        {[n.hostname, n.os, meshAddress(n)].filter((x) => x && x !== '-').join(' · ')}
+                        {[companyOf(n), n.hostname, n.os, meshAddress(n)].filter((x) => x && x !== '-').join(' · ')}
                         {' · '}
                         {n.online ? 'çevrimiçi' : `son görülme ${formatTime(n.lastSeen)}`}
                       </p>
@@ -174,7 +179,9 @@ export function MeshAccessPanel() {
                       <tr key={n.nodeId} className="border-b border-border last:border-0">
                         <td className="py-2 pr-4">
                           <span className="font-medium">{n.name}</span>
-                          {n.os && <span className="text-muted-foreground"> · {n.os}</span>}
+                          <span className="text-muted-foreground">
+                            {[n.os, companyOf(n)].filter(Boolean).map((x) => ` · ${x}`)}
+                          </span>
                         </td>
                         <td className="py-2 pr-4 font-mono">{meshAddress(n)}</td>
                         <td className="py-2 pr-4">
@@ -232,28 +239,31 @@ export function MeshAccessPanel() {
         </>
       )}
 
-      <section className="bg-card border border-border rounded-xl p-6 space-y-3" aria-labelledby="mesh-acl">
-        <h3 id="mesh-acl" className="text-lg font-semibold">
-          Erişim kuralları (ACL)
-        </h3>
-        {rulesError && <p className="text-sm text-red-700 dark:text-red-400">Kurallar alınamadı: {rulesError}</p>}
-        {rules && rules.length === 0 && (
-          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
-            Kural yok: hiçbir bilgisayar diğerine erişemez.
+      {operator && (
+        <section className="bg-card border border-border rounded-xl p-6 space-y-3" aria-labelledby="mesh-acl">
+          <h3 id="mesh-acl" className="text-lg font-semibold">
+            Erişim kuralları (ACL)
+          </h3>
+          {rulesError && <p className="text-sm text-red-700 dark:text-red-400">Kurallar alınamadı: {rulesError}</p>}
+          {rules && rules.length === 0 && (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+              Kural yok: hiçbir bilgisayar diğerine erişemez.
+            </p>
+          )}
+          {rules && rules.length > 0 && (
+            <ol className="list-decimal list-inside space-y-1 text-sm">
+              {rules.map((r, i) => (
+                <li key={i}>{describeRule(r)}</li>
+              ))}
+            </ol>
+          )}
+          <p className="text-xs text-muted-foreground">
+            Kurallar yukarıdan aşağı denenir, yalnız onaylı bilgisayarlara uygulanır; hiçbir kuralın izin vermediği trafik düşer.
+            Kuralları control plane ayarındaki <code>policy.default_acl</code> ya da <code>POST /api/v1/policy</code> ile değiştirebilirsiniz.
+            İki firmanın bilgisayarları, kurallar izin verse de birbirine erişemez.
           </p>
-        )}
-        {rules && rules.length > 0 && (
-          <ol className="list-decimal list-inside space-y-1 text-sm">
-            {rules.map((r, i) => (
-              <li key={i}>{describeRule(r)}</li>
-            ))}
-          </ol>
-        )}
-        <p className="text-xs text-muted-foreground">
-          Kurallar yukarıdan aşağı denenir, yalnız onaylı bilgisayarlara uygulanır; hiçbir kuralın izin vermediği trafik düşer.
-          Kuralları control plane ayarındaki <code>policy.default_acl</code> ya da <code>POST /api/v1/policy</code> ile değiştirebilirsiniz.
-        </p>
-      </section>
+        </section>
+      )}
     </div>
   );
 }

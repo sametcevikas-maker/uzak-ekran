@@ -191,6 +191,21 @@ describe('WebRTCProvider signaling', () => {
     expect(status()).toBe('connecting');
   });
 
+  it('stops and says so when the account may not use the computer', async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    act(() => socket.serverUp());
+    await flush();
+    act(() => socket.fire('signal-refused', { target: 'node-2' }));
+    expect(status()).toBe('connecting');
+
+    act(() => socket.fire('signal-refused', { target: COMPUTER }));
+    expect(ctx.connections.get(COMPUTER)).toMatchObject({ status: 'failed', error: 'Bu bilgisayara bağlanma izniniz yok.' });
+    expect(pc.close).toHaveBeenCalled();
+    expect(liveSockets()).toHaveLength(0);
+    expect(pcs()).toHaveLength(1);
+  });
+
   // Shown at once, the frames of a phone's uneven path stutter; the browser smooths them only if
   // the agent does not ask it for a zero playout delay.
   it.each([

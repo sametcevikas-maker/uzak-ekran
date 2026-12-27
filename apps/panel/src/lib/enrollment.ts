@@ -18,6 +18,8 @@ export interface EnrollmentKey {
   usedAt: string | null;
   /** Node ID of the computer that used it. */
   usedBy: string;
+  /** ID of the company its computer joins. */
+  company?: string;
   status: KeyStatus;
 }
 
@@ -41,6 +43,7 @@ export interface BlockedComputer {
   hostname: string;
   blockedBy: string;
   blockedAt: string;
+  company?: string;
 }
 
 interface ApiKey {
@@ -52,6 +55,7 @@ interface ApiKey {
   used_at?: string | null;
   used_by?: string;
   status?: string;
+  company?: string;
 }
 
 interface ApiBlocked {
@@ -60,6 +64,7 @@ interface ApiBlocked {
   hostname?: string;
   blocked_by?: string;
   blocked_at?: string;
+  company?: string;
 }
 
 export class EnrollmentApiError extends Error {
@@ -72,6 +77,7 @@ const MESSAGES: Record<string, string> = {
   storage_required: 'Tek kullanımlık anahtar için sunucuda kalıcı depolama açık olmalı (storage.path ya da UZEK_DB_PATH).',
   key_used: 'Anahtar bu arada kullanılmış. O bilgisayarı istemiyorsanız aşağıdan silin.',
   key_not_found: 'Anahtar bulunamadı.',
+  company_not_found: 'Firma bulunamadı (silinmiş olabilir).',
   storage: 'Sunucu veritabanına yazamadı; değişiklik yapılmadı.',
 };
 
@@ -118,6 +124,7 @@ function toKey(k: ApiKey): EnrollmentKey {
     usedAt: k.used_at ?? null,
     usedBy: k.used_by ?? '',
     status: (k.status as KeyStatus) ?? 'expired',
+    company: k.company,
   };
 }
 
@@ -126,12 +133,15 @@ export async function fetchEnrollment(): Promise<Enrollment> {
   return { keys: (body?.keys ?? []).map(toKey), mode: body?.mode ?? 'key', available: !!body?.available };
 }
 
-/** Creates a key for one new computer. `key` is shown once and cannot be read again. */
-export async function createEnrollmentKey(label: string, expiresInSeconds: number): Promise<{ key: string; info: EnrollmentKey }> {
+/**
+ * Creates a key for one new computer, of the given company or else the caller's own.
+ * `key` is shown once and cannot be read again.
+ */
+export async function createEnrollmentKey(label: string, expiresInSeconds: number, company?: string): Promise<{ key: string; info: EnrollmentKey }> {
   const body = (await request('/enrollment-keys', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label, expires_in: expiresInSeconds }),
+    body: JSON.stringify({ label, expires_in: expiresInSeconds, company }),
   })) as { key: string; info: ApiKey };
   return { key: body.key, info: toKey(body.info) };
 }
@@ -148,6 +158,7 @@ export async function fetchBlockedComputers(): Promise<BlockedComputer[]> {
     hostname: b.hostname ?? '',
     blockedBy: b.blocked_by ?? '',
     blockedAt: b.blocked_at ?? '',
+    company: b.company,
   }));
 }
 

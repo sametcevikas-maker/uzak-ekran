@@ -63,7 +63,7 @@ export function WakeButton({ computer }: { computer: Computer }) {
           <span>
             {attempt.state === 'failed'
               ? attempt.text
-              : `Uyandırma sinyalini ${viaName} gönderdi. Açılması bir iki dakika sürebilir.`}
+              : `${viaName ? `Uyandırma sinyalini ${viaName} gönderdi.` : 'Uyandırma sinyali gönderildi.'} Açılması bir iki dakika sürebilir.`}
           </span>
         </p>
       )}

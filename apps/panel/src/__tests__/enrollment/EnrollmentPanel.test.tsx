@@ -6,9 +6,8 @@ import { EnrollmentPanel } from '@/components/EnrollmentPanel';
 import { InviteModal } from '@/components/InviteModal';
 import { copyText } from '@/lib/enrollment';
 import { useAppStore } from '@/store';
+import { signedIn } from '../chat/rows';
 
-// A token whose exp is an hour away, so no refresh is attempted.
-const token = `x.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))}.y`;
 const KEY = 'UZK-7K2QD-0M9XV-R4T8B-HJ3WC-5NPEA';
 
 type Json = Record<string, unknown>;
@@ -20,6 +19,7 @@ let nodes: Json[];
 let mode: string;
 let available: boolean;
 let old: boolean;
+let companies: Json[];
 let calls: { url: string; method: string; body: unknown }[];
 
 function answer(body: unknown, status = 200) {
@@ -40,13 +40,15 @@ beforeEach(() => {
   mode = 'one_time';
   available = true;
   old = false;
+  companies = [];
   calls = [];
-  useAppStore.setState({ auth: { authenticated: true, token, refreshToken: 'r', user: null }, computers: [] });
+  useAppStore.setState({ auth: signedIn(), companies: null, computers: [] });
   global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace('/api/control-plane', '');
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
     if (url === '/nodes') return answer({ nodes });
+    if (url === '/companies') return answer({ companies });
     if (old) return answer('404 page not found', 404);
     if (url === '/enrollment-keys' && method === 'GET') return answer({ keys, mode, available });
     if (url === '/enrollment-keys') {
@@ -117,6 +119,14 @@ describe('EnrollmentPanel', () => {
     await waitFor(() => expect(screen.queryByText(/Engellenen bilgisayarlar/)).not.toBeInTheDocument());
   });
 
+  it('says nothing of the shared key to a company admin', async () => {
+    mode = 'key';
+    useAppStore.setState({ auth: signedIn('company_admin') });
+    render(<EnrollmentPanel />);
+    expect(await screen.findByText('Bekleyen anahtar yok.')).toBeInTheDocument();
+    expect(screen.queryByText(/Ortak anahtar/)).not.toBeInTheDocument();
+  });
+
   it('explains the shared key, missing storage and an old control plane', async () => {
     mode = 'key';
     const first = render(<EnrollmentPanel />);
@@ -163,6 +173,19 @@ describe('InviteModal', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Anahtarı aldım, kapat' }));
     open();
     expect(screen.queryByText(KEY)).not.toBeInTheDocument();
+  });
+
+  it('asks which company the computer joins, where there are several', async () => {
+    companies = [
+      { id: 'main', name: 'Ana firma', accounts: 1, computers: 0 },
+      { id: 'c_1', name: 'Kuzey Ltd', accounts: 0, computers: 0 },
+    ];
+    render(<InviteModal />);
+    open();
+    fireEvent.change(await screen.findByLabelText('Hangi firmanın?'), { target: { value: 'c_1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Anahtar oluştur' }));
+    expect(await screen.findByText('Kayıt anahtarı (Kuzey Ltd)')).toBeInTheDocument();
+    expect(calls).toContainEqual({ url: '/enrollment-keys', method: 'POST', body: { label: '', expires_in: 86400, company: 'c_1' } });
   });
 
   it('shows why no key could be made', async () => {

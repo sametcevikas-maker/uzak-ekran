@@ -1,13 +1,19 @@
 'use client';
 
-import { useAppStore } from '@/store';
+import { isOperator, useAppStore } from '@/store';
 import { AccountsSection } from '@/components/AccountsSection';
+import { CompaniesSection } from '@/components/CompaniesSection';
+import { useCompanies } from '@/hooks/useCompanies';
+import { ROLES, roleOf } from '@/lib/accounts';
 import { User, Shield, Palette } from 'lucide-react';
 
 const THEME_LABELS = { light: 'Açık', dark: 'Karanlık', system: 'Sistem' } as const;
 
 export function SettingsPanel() {
   const { settings, updateSettings, auth } = useAppStore();
+  const operator = useAppStore(isOperator);
+  const { companies } = useCompanies();
+  const company = companies.find((c) => c.id === auth.user?.company);
 
   return (
     <div className="max-w-3xl mx-auto space-y-8">
@@ -31,10 +37,21 @@ export function SettingsPanel() {
             <dt className="text-sm font-medium mb-1">E-posta</dt>
             <dd className="text-muted-foreground truncate">{auth.user?.email || '-'}</dd>
           </div>
+          <div className="min-w-0">
+            <dt className="text-sm font-medium mb-1">Yetki</dt>
+            <dd className="text-muted-foreground truncate">{ROLES[roleOf(auth.user?.role)].label}</dd>
+          </div>
+          {company && (
+            <div className="min-w-0">
+              <dt className="text-sm font-medium mb-1">Firma</dt>
+              <dd className="text-muted-foreground truncate">{company.name}</dd>
+            </div>
+          )}
         </dl>
       </section>
 
       <AccountsSection />
+      {operator && companies.length > 0 && <CompaniesSection />}
 
       {/* Appearance */}
       <section className="bg-card border border-border rounded-xl p-6 space-y-6">

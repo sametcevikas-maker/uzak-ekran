@@ -9,6 +9,9 @@ import {
   installCommand,
   registerCommand,
 } from '@/lib/enrollment';
+import { useCompanies } from '@/hooks/useCompanies';
+import { MAIN_COMPANY } from '@/lib/accounts';
+import { useAppStore } from '@/store';
 
 const LIFETIMES = [
   { seconds: 3600, label: '1 saat' },
@@ -56,11 +59,16 @@ export function InviteModal() {
   const [created, setCreated] = useState<{ key: string; expiresAt: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { companies } = useCompanies();
+  const own = useAppStore((s) => s.auth.user?.company) ?? MAIN_COMPANY;
+  const [chosenCompany, setCompany] = useState('');
+  const company = companies.find((c) => c.id === (chosenCompany || own));
 
   useEffect(() => {
     const handleOpen = () => {
       setOpen(true);
       setLabel('');
+      setCompany('');
       setLifetime(LIFETIMES[1].seconds);
       setCreated(null);
       setError(null);
@@ -79,7 +87,7 @@ export function InviteModal() {
     setBusy(true);
     setError(null);
     try {
-      const { key, info } = await createEnrollmentKey(label.trim(), lifetime);
+      const { key, info } = await createEnrollmentKey(label.trim(), lifetime, company?.id);
       setCreated({ key, expiresAt: info.expiresAt });
       window.dispatchEvent(new Event(ENROLLMENT_CHANGED));
     } catch (err) {
@@ -126,6 +134,25 @@ export function InviteModal() {
                 className="w-full rounded-lg border border-input bg-background px-3 py-2 focus:outline-none focus:ring-2 focus:ring-ring"
               />
             </div>
+            {companies.length > 1 && (
+              <div>
+                <label htmlFor="invite-company" className="mb-1 block text-sm font-medium">
+                  Hangi firmanın?
+                </label>
+                <select
+                  id="invite-company"
+                  value={company?.id}
+                  onChange={(e) => setCompany(e.target.value)}
+                  className="w-full rounded-lg border border-input bg-background px-3 py-2 focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label htmlFor="invite-lifetime" className="mb-1 block text-sm font-medium">
                 Geçerlilik süresi
@@ -159,7 +186,7 @@ export function InviteModal() {
           </form>
         ) : (
           <div className="space-y-5">
-            <CopyBox label="Kayıt anahtarı" text={created.key} />
+            <CopyBox label={companies.length > 1 && company ? `Kayıt anahtarı (${company.name})` : 'Kayıt anahtarı'} text={created.key} />
             <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
               <p>

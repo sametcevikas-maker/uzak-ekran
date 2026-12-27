@@ -21,6 +21,7 @@ interface ApiNode {
   registered_at?: string;
   metadata?: Record<string, string> | null;
   online?: boolean;
+  company?: string;
 }
 
 export function toComputer(n: ApiNode): Computer {
@@ -40,6 +41,7 @@ export function toComputer(n: ApiNode): Computer {
     registeredAt: n.registered_at ?? '',
     online: !!n.online,
     metadata: n.metadata ?? {},
+    company: n.company,
   };
 }
 

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, devtools } from 'zustand/middleware';
-import type { Computer, ConnectionState, FileTransfer, ClipboardItem, Screenshot, Notification, Settings, AuthState } from '@/types';
+import type { Company, Computer, ConnectionState, FileTransfer, ClipboardItem, Screenshot, Notification, Settings, AuthState } from '@/types';
 import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
 import type { MeshAccess } from '@/lib/meshAccess';
 import type { TouchMode } from '@/hooks/useTouchControl';
@@ -27,6 +27,10 @@ interface AppState {
   updateComputer: (id: string, updates: Partial<Computer>) => void;
   removeComputer: (id: string) => void;
   getComputer: (id: string) => Computer | undefined;
+
+  /** From GET /companies: all of them for who runs the server, else the account's own. */
+  companies: Company[] | null;
+  setCompanies: (companies: Company[]) => void;
 
   // Connections
   connections: Map<string, ConnectionState>;
@@ -125,12 +129,32 @@ interface AppState {
 /** Signed in with an account that may use the computers, not only meetings. */
 export const mayUseComputers = (state: AppState) => state.auth.authenticated && state.auth.user?.role !== 'meeting';
 
+/** Runs the server: every company, and what they share. */
+export const isOperator = (state: AppState) => state.auth.authenticated && state.auth.user?.role === 'admin';
+
+/**
+ * Adds, changes and removes the computers and accounts of a company, or of all of them. The
+ * control plane decides; this only keeps buttons away that it would refuse.
+ */
+export const mayManage = (state: AppState) => isOperator(state) || (state.auth.authenticated && state.auth.user?.role === 'company_admin');
+
 /** The pages of an account for meetings only. */
-export const MEETING_VIEWS: AppState['activeView'][] = ['chat', 'meetings', 'recordings'];
+const MEETING_VIEWS: AppState['activeView'][] = ['chat', 'meetings', 'recordings'];
+
+/** The pages of who manages computers. */
+const MANAGER_VIEWS: AppState['activeView'][] = ['mesh', 'enrollment'];
+
+/** Whether the account has a page. */
+export function hasView(state: AppState, view: AppState['activeView']): boolean {
+  if (!mayUseComputers(state)) return MEETING_VIEWS.includes(view);
+  return mayManage(state) || !MANAGER_VIEWS.includes(view);
+}
 
 /** The page to show. */
-export const shownView = (state: AppState): AppState['activeView'] =>
-  mayUseComputers(state) || MEETING_VIEWS.includes(state.activeView) ? state.activeView : 'meetings';
+export function shownView(state: AppState): AppState['activeView'] {
+  if (hasView(state, state.activeView)) return state.activeView;
+  return mayUseComputers(state) ? 'computers' : 'meetings';
+}
 
 const defaultSettings: Settings = {
   theme: 'dark',
@@ -175,7 +199,8 @@ export const useAppStore = create<AppState>()(
         // Auth
         auth: defaultAuth,
         setAuth: (auth) => set((state) => ({ auth: { ...state.auth, ...auth } })),
-        logout: () => set({ auth: defaultAuth, meshAccess: null, meshAccessError: null, meetingList: null, meetingListError: null }),
+        // Whoever signs in next may not see what this account saw.
+        logout: () => set({ auth: defaultAuth, computers: [], companies: null, meshAccess: null, meshAccessError: null, meetingList: null, meetingListError: null }),
 
         // Computers
         computers: [],
@@ -188,6 +213,9 @@ export const useAppStore = create<AppState>()(
         removeComputer: (id) =>
           set((state) => ({ computers: state.computers.filter((c) => c.id !== id) })),
         getComputer: (id) => get().computers.find((c) => c.id === id),
+
+        companies: null,
+        setCompanies: (companies) => set({ companies }),
 
         // Connections
         connections: new Map(),
