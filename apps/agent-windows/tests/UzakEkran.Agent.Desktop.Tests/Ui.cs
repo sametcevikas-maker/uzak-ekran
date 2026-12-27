@@ -32,6 +32,8 @@ internal static class Ui
         {
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             using var loop = new ApplicationContext();
+            // Otherwise an error in a window's event opens a dialog that waits for somebody to close it.
+            Application.ThreadException += (_, e) => done.TrySetException(e.Exception);
             async void Go()
             {
                 try

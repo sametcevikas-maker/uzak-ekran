@@ -57,8 +57,8 @@ jobs:
           $t = 'apps/agent-windows/tests/UzakEkran.Agent.Desktop.Tests/UzakEkran.Agent.Desktop.Tests.csproj'
           dotnet tool install -g dotnet-stack
           dotnet test $t -c Release --no-build --filter "FullyQualifiedName~Deney" --logger "console;verbosity=detailed"
-          foreach ($i in 1..18) {
-            $f = if ($i -le 8) { 'FullyQualifiedName!~Deney' } else { 'FullyQualifiedName!~Deney&FullyQualifiedName!~WebPanelView' }
+          foreach ($i in 1..14) {
+            $f = if ($i -le 14) { 'FullyQualifiedName!~Deney' } else { 'FullyQualifiedName!~Deney&FullyQualifiedName!~WebPanelView' }
             "=== tur $i $f"
             dotnet test $t -c Release --no-build --filter $f 2>&1 | Select-String 'FAIL|Passed!|Failed!|Not within|Assert|Expected|Actual|rror Message' | ForEach-Object Line
             $s = Get-ChildItem $env:RUNNER_TEMP -Filter 'stack-*.txt'

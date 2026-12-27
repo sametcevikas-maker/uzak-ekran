@@ -23,6 +23,27 @@ public sealed class Deney(ITestOutputHelper output)
             <!doctype html><title>x</title><script>
             window.log = [`start:${document.visibilityState}`];
             document.addEventListener('visibilitychange', () => log.push(`${Math.round(performance.now())}:${document.visibilityState}`));
+            window.probe = async () => {
+              const late = (what) => new Promise((r) => setTimeout(() => r(what), 2500));
+              const wav = 'data:audio/wav;base64,WAVE';
+              const out = [];
+              const element = new Audio(wav);
+              out.push('element:' + await Promise.race([element.play().then(() => 'plays', (e) => e.name), late('waits')]));
+              await new Promise((r) => setTimeout(r, 600));
+              out.push('at:' + element.currentTime.toFixed(2));
+              const context = new AudioContext();
+              let error = '';
+              context.onerror = () => { error = 'error'; };
+              out.push('context:' + context.state);
+              await Promise.race([context.resume().catch((e) => { error += e.name; }), late()]);
+              out.push('resumed:' + context.state + error);
+              const to = context.createMediaStreamDestination();
+              const osc = context.createOscillator(); osc.connect(to); osc.start();
+              const live = new Audio(); live.srcObject = to.stream;
+              out.push('stream:' + await Promise.race([live.play().then(() => 'plays', (e) => e.name), late('waits')]));
+              out.push('mic:' + await Promise.race([navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'open', (e) => e.name), late('waits')]));
+              window.result = out.join(' ');
+            };
             </script>x
             """;
         var folder = Directory.CreateTempSubdirectory("uzek-deney-").FullName;
@@ -36,7 +57,7 @@ public sealed class Deney(ITestOutputHelper output)
             {
                 var c = await server.GetContextAsync();
                 c.Response.ContentType = "text/html";
-                c.Response.OutputStream.Write(Encoding.UTF8.GetBytes(page));
+                c.Response.OutputStream.Write(Encoding.UTF8.GetBytes(page.Replace("WAVE", Convert.ToBase64String(Ringtone.Wave(2, 0.1)))));
                 c.Response.Close();
             }
         });
@@ -65,29 +86,36 @@ public sealed class Deney(ITestOutputHelper output)
             core.NavigationCompleted -= Done;
         }
 
+        core.PermissionRequested += (_, e) => Say($"  asked for {e.PermissionKind}");
+        async Task Probe(string what)
+        {
+            await core.ExecuteScriptAsync("window.result = ''; probe()");
+            var result = "\"\"";
+            for (var i = 0; i < 60 && result == "\"\""; i++)
+            {
+                await Task.Delay(250);
+                result = await core.ExecuteScriptAsync("window.result");
+            }
+            Say($"{what}: {result}");
+        }
+        async Task Permit(CoreWebView2PermissionState state)
+        {
+            foreach (var kind in new[] { CoreWebView2PermissionKind.Autoplay, CoreWebView2PermissionKind.Microphone })
+                await core.Profile.SetPermissionStateAsync(kind, "http://localhost:58123", state);
+        }
+
         await Look("before any page");
-        await Go("http://localhost:58123/");
-        await Look("first page, never shown");
+        await Go("http://localhost:58123/1");
         window.ShowPage();
-        await Look("ShowPage, window hidden");
+        await Probe("no permission, hidden");
+        await Permit(CoreWebView2PermissionState.Allow);
+        await Go("http://localhost:58123/2");
+        await Probe("allowed, hidden");
         window.BringUp();
         await Look("window shown");
-        window.Hide();
-        await Look("window hidden");
-        await Go("http://localhost:58123/2");
-        window.ShowPage();
-        await Look("next page, window hidden");
-        window.BringUp();
-        await Look("window shown again");
-        window.WindowState = FormWindowState.Minimized;
-        await Look("window minimised");
-        window.WindowState = FormWindowState.Normal;
-        await Look("window restored");
-        window.ShowMessage("Koptu", "", ("Dene", () => { }));
-        await Look("message in place of the page");
-        window.ShowPage();
-        await Look("page back");
-        window.Hide();
-        await Look("window hidden");
+        await Probe("allowed, visible");
+        await Permit(CoreWebView2PermissionState.Default);
+        await Go("http://localhost:58123/3");
+        await Probe("no permission, visible");
     });
 }

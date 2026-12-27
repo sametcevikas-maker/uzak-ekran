@@ -67,8 +67,8 @@ internal sealed class DesktopContext : ApplicationContext
         _window.Dress(Look.Of(settings.Dark));
         _window.Restore(settings);
         _window.FormClosing += Closing;
-        _window.Activated += (_, _) => ShowCall();
-        _window.Deactivate += (_, _) => ShowCall();
+        _window.Activated += FocusChanged;
+        _window.Deactivate += FocusChanged;
         _ = _window.Handle; // the browser needs a window, seen or not
 
         _callWindow = new CallWindow(_icon);
@@ -332,6 +332,8 @@ internal sealed class DesktopContext : ApplicationContext
         ShowCall();
     }
 
+    private void FocusChanged(object? sender, EventArgs e) => ShowCall();
+
     /// <summary>The small window, unless the page itself is in front and shows the call.</summary>
     private void ShowCall()
     {
@@ -353,6 +355,9 @@ internal sealed class DesktopContext : ApplicationContext
         if (disposing)
         {
             SystemEvents.SessionEnding -= SessionEnds;
+            // A window that goes loses the focus too, when there is no small window any more.
+            _window.Activated -= FocusChanged;
+            _window.Deactivate -= FocusChanged;
             _retry.Dispose();
             _ringEnd.Dispose();
             _signedOut.Dispose();
