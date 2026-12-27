@@ -38,3 +38,23 @@ func TestUpdateMetadata(t *testing.T) {
 		t.Error("metadata of an unknown node")
 	}
 }
+
+func TestSetOS(t *testing.T) {
+	r := NewRegistry(zap.NewNop().Sugar())
+	if _, err := r.RegisterSimple("phone", "key", "iPhone"); err != nil {
+		t.Fatal(err)
+	}
+	r.SetOS("phone", "")
+	if n, _ := r.Get("phone"); n.OS != "windows" {
+		t.Errorf("an empty report changed the OS to %q", n.OS)
+	}
+	r.SetOS("phone", "telefon")
+	// Enrolling again (a restarted gateway) keeps it.
+	if _, err := r.RegisterSimple("phone", "key", "iPhone"); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := r.Get("phone"); n.OS != "telefon" {
+		t.Errorf("OS = %q", n.OS)
+	}
+	r.SetOS("other", "linux") // unknown: ignored
+}

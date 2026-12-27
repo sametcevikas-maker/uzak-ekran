@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Ban, KeyRound, Loader2, Monitor, Plus } from 'lucide-react';
 import { useAppStore } from '@/store';
-import { fetchComputers } from '@/lib/computers';
+import { fetchComputers, isPhone } from '@/lib/computers';
 import {
   deleteComputer,
   ENROLLMENT_CHANGED,
@@ -237,7 +237,7 @@ export function EnrollmentPanel() {
 
       <section className="rounded-xl border border-border bg-card p-6" aria-labelledby="enrollment-computers">
         <h3 id="enrollment-computers" className="mb-2 flex items-center gap-2 text-lg font-semibold">
-          <Monitor className="w-5 h-5" /> Kayıtlı bilgisayarlar ({computers.length})
+          <Monitor className="w-5 h-5" /> Kayıtlı cihazlar ({computers.length})
         </h3>
         <ul className="divide-y divide-border">
           {computers.map((c) => (
@@ -245,7 +245,7 @@ export function EnrollmentPanel() {
               <div>
                 <p className="font-medium">{c.name}</p>
                 <p className="text-sm text-muted-foreground">
-                  {[c.hostname !== c.name && c.hostname, c.online ? 'çevrimiçi' : `son görülme ${formatTime(c.lastSeen)}`]
+                  {[c.hostname !== c.name && c.hostname, isPhone(c) ? 'telefon' : c.online ? 'çevrimiçi' : `son görülme ${formatTime(c.lastSeen)}`]
                     .filter(Boolean)
                     .join(' · ')}
                 </p>

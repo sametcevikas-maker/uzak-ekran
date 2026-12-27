@@ -749,7 +749,7 @@ genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 #### Telefon ve tableti mesh'e ekleme
 
 Telefon, ücretsiz **WireGuard** uygulamasıyla (App Store, Google Play) sürekli açık duran bir
-bilgisayarınız üzerinden mesh'e girer. Gerçek telefonla henüz denenmedi. Telefonda aynı anda tek VPN
+bilgisayarınız üzerinden mesh'e girer. iPhone'la aynı Wi-Fi'da denendi, dışarıdan henüz denenmedi. Telefonda aynı anda tek VPN
 açık olabilir; WireGuard açıkken Tailscale kapanır.
 
 1. Panelde **Cihaz Kaydı** > **Yeni anahtar** ile tek kullanımlık bir anahtar alın.
@@ -770,6 +770,9 @@ açık olabilir; WireGuard açıkken Tailscale kapanır.
    Açılmıyorsa sunucunun güvenlik duvarında bu porta ve 8080'e (canlı bağlantı) izin verin.
    Toplantı ve aramaların görüntüsü ile sesi bu adresten geçmez; sunucunun toplantı adresi başka bir ağdaysa
    o ağdan bağlanın.
+
+Telefon **Bilgisayarlarım** listesinde görünmez, çünkü ona bağlanılmaz; **Mesh Ağı** ve **Cihaz Kaydı**
+sayfalarındadır.
 
 Kaybolan telefonu `meshctl telefon sil "Ayşe iPhone"` ile ya da **Mesh Ağı** sayfasında onayını
 kaldırarak kesin. O telefonda açık kalmış panel oturumu bununla kapanmaz.

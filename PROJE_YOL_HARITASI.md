@@ -207,9 +207,9 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    - Hız ölçümü eklendi (`meshctl hiz`), Windows'un 64 KB'lik UDP tamponu büyütüldü (500 Mbit/s,
      50 ms'lik benzetimde TCP 205'ten 435 Mbit/s'ye çıktı). Gerçek PC'lerde ölçülmedi.
    - Telefon ve tablet: resmi WireGuard uygulaması bir PC'nin meshd'si üzerinden mesh'e giriyor
-     ([ADR-012](docs/adr/012-telefon-gecidi.md)). Laboratuvarda düz WireGuard istemcisiyle denendi;
-     gerçek telefon, modemde port yönlendirme ve Windows'ta geçit denenmedi. Telefon panelin
-     bilgisayar listesinde de (çevrimdışı) görünüyor.
+     ([ADR-012](docs/adr/012-telefon-gecidi.md)). 27 Aralık'ta iPhone aynı Wi-Fi'da Windows
+     geçide bağlandı ve paneli mesh adresinden açtı. Dışarıdan bağlantı, modemde port yönlendirme
+     ve görüntünün mesh'ten geçmesi denenmedi.
    - Ajan yönetici olarak (servis ya da yükseltilmiş) çalışmıyorsa mesh kapalı kalır.
      Windows'ta mesh bağdaştırıcısına gelen bağlantılar varsayılan olarak yalnız ping'e
      açık (`Agent:Mesh:WindowsFirewall`). Mesh, control plane'de kayıt anahtarı

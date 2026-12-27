@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, Film, Loader2, Play, RefreshCw, Trash2, X } from 'lucide-react';
 import { useAppStore } from '@/store';
+import { isPhone } from '@/lib/computers';
 import { canRecord, deleteRecording, fetchRecordings, formatLength, recordingUrl, type Recording } from '@/lib/recordings';
 import { formatBytes, formatDate } from '@/lib/utils';
 import type { Computer } from '@/types';
@@ -58,7 +59,7 @@ export function RecordingsPanel() {
     return error === undefined ? [] : [{ computer, error }];
   });
   const offline = recorders.filter((c) => !c.online);
-  const outdated = computers.filter((c) => c.online && !canRecord(c));
+  const outdated = computers.filter((c) => c.online && !canRecord(c) && !isPhone(c));
   const names = (list: Computer[]) => list.map((c) => c.name).join(', ');
 
   const download = async (computer: Computer, recording: Recording) => {

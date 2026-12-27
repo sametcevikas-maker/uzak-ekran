@@ -9,11 +9,12 @@ import type { Computer } from '@/types';
 import { useConnectComputer, useOpenComputer } from '@/hooks/useOpenComputer';
 import { useAgentRelease } from '@/hooks/useAgentRelease';
 import { refreshComputers } from '@/hooks/useComputerList';
+import { isPhone } from '@/lib/computers';
 import { requestAgentUpdate } from '@/lib/agentUpdate';
 import { deleteComputer } from '@/lib/enrollment';
 
 export function ComputerGrid() {
-  const { computers, selectedComputerId, setSelectedComputerId, setPrivateComputerId, addNotification, setActiveView, setTransferTargetId } = useAppStore();
+  const { computers: registered, selectedComputerId, setSelectedComputerId, setPrivateComputerId, addNotification, setActiveView, setTransferTargetId } = useAppStore();
   const { disconnect, connections } = useWebRTC();
   const openComputer = useOpenComputer();
   const connectComputer = useConnectComputer();
@@ -21,6 +22,7 @@ export function ComputerGrid() {
   const [searchQuery, setSearchQuery] = useState('');
   const [showOffline, setShowOffline] = useState(true);
 
+  const computers = registered.filter((computer) => !isPhone(computer));
   const filteredComputers = computers.filter((computer) => {
     const matchesSearch = computer.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       computer.hostname.toLowerCase().includes(searchQuery.toLowerCase());

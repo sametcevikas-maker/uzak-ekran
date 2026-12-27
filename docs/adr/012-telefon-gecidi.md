@@ -1,6 +1,6 @@
 # ADR-012: Telefon ve tabletler mesh'e WireGuard uygulamasıyla, bir PC'nin içinde çalışan kendi düğümleri üzerinden bağlanır
 
-**Durum**: Kabul edildi — 26 Aralık 2026 (kullanıcı kararı; laboratuvarda denendi, gerçek telefonla denenmedi)
+**Durum**: Kabul edildi — 26 Aralık 2026 (kullanıcı kararı; laboratuvarda denendi; 27 Aralık'ta iPhone aynı Wi-Fi'da Windows geçide bağlandı)
 **Kod**: `apps/meshd/phones`, `apps/meshd/cmd/meshd/phones.go`, `apps/meshd/cmd/meshctl/telefon.go`
 **Dayandığı karar**: [ADR-004](004-mesh-vpn-wireguard-go.md) (meshd = wireguard-go + magicbind), [ADR-006](006-tek-kullanimlik-kayit-anahtari.md) (kayıt anahtarı)
 
@@ -75,7 +75,9 @@ Yerel API'de telefon ekleyip silmek `state_dir/admin.token`'daki değeri ister. 
 
 - `apps/meshd/phones` testleri: iki telefon, iki geçit düğümü ve bir PC tek süreçte; kimin kime ulaştığı ACL'e göre, telefonlar arası sızma, telefonun yeni porttan yeniden bağlanması.
 - `apps/meshd/scripts/e2e-control.sh` "Telefon" adımı, gerçek ikili dosyalarla: ekleme, onay bekleme, onaydan sonra geçide ve öteki PC'ye ping, meshd'nin yeniden başlaması, onayı geri alma, silme ve portun kapanması. Telefonun yerinde düz wireguard-go var (`internal/phonesim`).
-- Denenmedi: gerçek iPhone/iPad/Android, gerçek modemde port yönlendirme, Windows'ta geçit.
+- Sahada (27 Aralık 2026): iPhone, aynı Wi-Fi'da Windows geçide karekodla girdi; panel mesh adresinden açıldı. Ekran görüntüsü mesh'ten değil, ev ağının genel IPv6 adresi üzerinden geldi.
+- Denenmedi: iPad/Android, dışarıdan bağlantı ve modemde port yönlendirme, görüntünün mesh'ten geçmesi. Windows mesh bağdaştırıcısını genel ağ sayar; ajanın güvenlik duvarı kuralı yalnız özel ve etki alanı ağlarını kapsadığı için bu yol kapalı olabilir.
+- Telefonun düğümü mesh girişinde `os: telefon` bildirir; panel onu bağlanılacak bilgisayarlar arasında göstermez.
 
 ## Elenen seçenekler
 

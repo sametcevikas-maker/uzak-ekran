@@ -372,6 +372,8 @@ telefon ekle "Ayşe iPhone" -state "$WORK/state-a" -anahtar "$phone_key" -adres 
 grep -q "^Endpoint = ev.example.com:$PHONE_PORT$" "$WORK/telefon.conf" || fail "telefon ayarında dış adres yok"
 grep -rqF "$(sed -n 's/^PrivateKey = //p' "$WORK/telefon.conf")" "$WORK/state-a" && fail "telefonun gizli anahtarı diskte kaldı"
 P_ID=$(curl -fsS "http://$A_API/phones" | jqf "d['phones'][0]['node_id']")
+p_os=$(curl -fsS "$CP/api/v1/nodes" -H "$AUTHZ" | jqf "[n['os'] for n in d['nodes'] if n['id'] == '$P_ID'][0]")
+[ "$p_os" = telefon ] || fail "telefon panelde bilgisayar görünüyor (os=$p_os)"
 phone_ping "$B_IP" 2s >/dev/null 2>&1 && fail "onaylanmamış telefon mesh'e girdi"
 mesh_approve "$P_ID" approve
 phone_ping "$B_IP" 20s || fail "telefon -> B ping geçmedi"
