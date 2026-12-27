@@ -76,6 +76,8 @@ test('the page signs in, reads everything, and hears what changes', async () => 
   expect(Socket.last.sent[1]).toBe('pong');
   act(() => Socket.last.says({ type: 'presence', user_id: 'u3', online: true }));
   expect(useChatStore.getState().overview?.people[1].online).toBe(true);
+  act(() => Socket.last.says({ type: 'people', people: [{ id: 'u4', name: 'Yeni', email: 'yeni@b.c', guest: false, online: false }] })); // an account was added
+  expect(useChatStore.getState().overview?.people.map((p) => p.name)).toEqual(['Yeni']);
 
   act(() => Socket.last.says(chatUpdate(2, 'u2', 'iki', 1)));
   expect(toasts()).toEqual(['Ayşe: iki']);

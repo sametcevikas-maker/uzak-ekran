@@ -1585,6 +1585,11 @@ func main() {
 		Companies:   companyStore,
 		NodeCompany: registry.Company,
 		Changed: func(before, after *auth.User) {
+			if before == nil {
+				chats.PeopleChanged(after.Company)
+				return
+			}
+			chats.PeopleChanged(before.Company)
 			for _, n := range registry.List() {
 				company, _ := registry.Company(n.ID)
 				if before.MayUse(n.ID, company) && (after == nil || !after.MayUse(n.ID, company)) {

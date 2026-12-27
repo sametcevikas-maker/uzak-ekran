@@ -12,6 +12,7 @@ import {
   type Chat,
   type ChatFile,
   type ChatOverview,
+  type ChatPerson,
   type Message,
 } from '@/lib/chat';
 
@@ -56,6 +57,7 @@ interface ChatState {
   putChat: (chat: Chat, message?: Message) => void;
   dropChat: (id: string) => void;
   setOnline: (user: string, online: boolean) => void;
+  setPeople: (people: ChatPerson[]) => void;
   open: (id: string | null) => void;
   /** Reads the newest messages of a conversation. */
   load: (id: string) => Promise<void>;
@@ -125,6 +127,8 @@ export const useChatStore = create<ChatState>()((set, get) => {
         const at = <T extends { id: string; online: boolean }>(list: T[]) => list.map((p) => (p.id === user ? { ...p, online } : p));
         return { overview: { ...s.overview, people: at(s.overview.people), chats: s.overview.chats.map((c) => ({ ...c, members: at(c.members) })) } };
       }),
+
+    setPeople: (people) => set((s) => (s.overview ? { overview: { ...s.overview, people } } : s)),
 
     open: (id) => set({ openId: id }),
 
