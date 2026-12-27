@@ -292,6 +292,16 @@ disariya_kapali() { # port
 	! ss -Hltn "sport = :$1" | awk '{ print $4 }' | grep -qv '^\(127\.0\.0\.1\|\[::1\]\):'
 }
 
+# meshd control plane'e giremese de çalışır görünür; asıl bakılacak yer bağlantısıdır.
+mesh_bagli() {
+	local i
+	for i in $(seq 1 10); do
+		curl -fsS --max-time 5 "$MESHD/status" | jq -e '.control.connected and any(.derp[]?; .connected)' >/dev/null && return 0
+		sleep 1
+	done
+	return 1
+}
+
 stun_yanitliyor() { dc exec -T coturn turnutils_stunclient -p 3478 "$(ayar UZEK_LOCAL_IP)" | grep -qi 'reflexive addr'; }
 
 durum() {
@@ -306,6 +316,7 @@ durum() {
 	denetle "https ve sertifika" curl -fsS --retry 12 --retry-delay 5 --retry-all-errors --max-time 10 "https://$alan/healthz"
 	denetle "panel sayfası" curl -fsS --max-time 10 "https://$alan/"
 	denetle "STUN/TURN" stun_yanitliyor
+	[ -z "$(ayar COMPOSE_PROFILES)" ] || denetle "sunucu mesh ağına bağlı" mesh_bagli
 	for p in 8080 3000 8081 7880 4822; do denetle "$p portu dışarıya kapalı" disariya_kapali "$p"; done
 	bitis=$(echo | openssl s_client -connect "$alan:443" -servername "$alan" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || true)
 	[ -z "$bitis" ] || echo "  Sertifika $(date -d "$bitis" +%d.%m.%Y) tarihine kadar geçerli (kendiliğinden yenilenir)"
@@ -313,7 +324,7 @@ durum() {
 	return $SORUN
 }
 
-telefon_kimligi() { curl -fsS "$MESHD/phones" | jq -r --arg ad "$1" '.phones[]? | select(.name == $ad) | .node_id'; }
+telefon_kimligi() { curl -fsS "$MESHD/phones" | jq -r --arg ad "$1" '.phones[]? | select(.name == $ad) | .node_id // "kayitsiz"'; }
 
 telefon() {
 	kurulu_olmali
@@ -334,8 +345,9 @@ telefon() {
 		kimlik=$(telefon_kimligi "$ad")
 		[ -n "$kimlik" ] || dur "\"$ad\" adında telefon yok. Telefonlar: sudo ./sunucu.sh telefon"
 		dc exec -T meshd meshctl telefon sil "$ad" >/dev/null
-		# Kaydı da silinir: anahtarı ele geçse bile yeniden katılamaz.
-		istek DELETE "/nodes/$kimlik" >/dev/null || dur "$ad bağlanamaz ama kaydı silinemedi: panelde Cihaz Kaydı sayfasından silin."
+		# Kaydı da silinir: anahtarı ele geçse bile yeniden katılamaz. Eski bir yedeğe
+		# dönülünce sunucu telefonu tanımıyor olabilir; o zaman silinecek kayıt yoktur.
+		[ "$kimlik" = kayitsiz ] || istek DELETE "/nodes/$kimlik" >/dev/null || dur "$ad bağlanamaz ama kaydı silinemedi: panelde Cihaz Kaydı sayfasından silin."
 		echo "$ad silindi."
 		;;
 	*) dur "Kullanım: telefon | telefon ekle <ad> | telefon sil <ad>" ;;

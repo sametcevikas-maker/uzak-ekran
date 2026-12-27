@@ -62,7 +62,7 @@ Panel oturumları taşınmaz, herkes yeniden giriş yapar. `.env`'deki yönetici
 | `telefon sil <ad>` | Telefonu çıkarır |
 | `yedekle` | Veritabanlarını `/var/backups/uzak-ekran/` altına yazar. Her gece 04:00'te kendiliğinden çalışır, son 14 yedek durur |
 | `yedekle --hepsi` | Gönderilen dosyalar ve toplantı kayıtlarıyla birlikte; kendiliğinden silinmez |
-| `geri-yukle <dosya>` | Yedeği yükler; önce şu anki veriyi yedekler |
+| `geri-yukle <dosya>` | Yedeği yükler; önce şu anki veriyi yedekler. O yedekten sonra eklenen telefonlar silinip yeniden eklenmeli |
 | `guncelle` | Yeni sürümü indirir, yedek alır, derler, başlatır |
 | `geri-al` | Son güncellemeden önceki sürüme döner |
 
