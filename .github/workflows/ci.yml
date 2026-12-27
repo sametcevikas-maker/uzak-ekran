@@ -47,6 +47,19 @@ jobs:
       - name: Build solution
         run: dotnet build apps/agent-windows/UzakEkran.Agent.sln --configuration Release --no-restore
 
+      - name: Deney (gecici)
+        continue-on-error: true
+        run: |
+          $t = 'apps/agent-windows/tests/UzakEkran.Agent.Desktop.Tests/UzakEkran.Agent.Desktop.Tests.csproj'
+          Get-Service Audiosrv, AudioEndpointBuilder | Format-Table Name, Status, StartType
+          Get-CimInstance Win32_SoundDevice | Format-Table Name, Status
+          dotnet tool install -g dotnet-stack
+          dotnet test $t -c Release --no-build --filter "FullyQualifiedName~Deney" --logger "console;verbosity=detailed"
+          $run = Start-Process dotnet -ArgumentList "test $t -c Release --no-build --filter FullyQualifiedName~ACallRings --logger console;verbosity=detailed" -PassThru -NoNewWindow
+          Start-Sleep 35
+          Get-Process testhost -ErrorAction SilentlyContinue | ForEach-Object { dotnet-stack report -p $_.Id }
+          $run.WaitForExit(120000)
+
       # sln'deki bütün test projeleri (Synergy, Input, FileTransfer, Agent)
       - name: Run all agent tests
         env:
