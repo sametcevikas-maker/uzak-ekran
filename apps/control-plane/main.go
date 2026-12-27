@@ -1003,6 +1003,12 @@ func main() {
 			log.Fatalw("Cannot open the meetings database", "path", path, "error", err)
 		}
 		defer db.Close()
+		planPath := store.CalendarPath(cfg.Storage.Path)
+		plans, err := store.OpenCalendar(planPath)
+		if err != nil {
+			log.Fatalw("Cannot open the calendar database", "path", planPath, "error", err)
+		}
+		defer plans.Close()
 		meetingRooms, err = meetings.New(db, userStore, meetings.Options{
 			LiveKitURL: cfg.Meetings.LiveKitURL,
 			Key:        cfg.Meetings.Key,
@@ -1010,6 +1016,7 @@ func main() {
 			SecureURL:  cfg.Meetings.SecureURL,
 
 			RecordingsDir: store.MeetingRecordingsDir(cfg.Storage.Path),
+			Calendar:      plans,
 			Log:           log,
 		})
 		if err != nil {

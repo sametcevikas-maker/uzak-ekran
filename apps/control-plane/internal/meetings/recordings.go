@@ -267,7 +267,7 @@ func (s *Service) invite(meeting, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := *a.all[id]
-	r.People = slices.DeleteFunc(append(people, r.People...), func(user string) bool { return s.removed[meeting][user] })
+	r.People = slices.DeleteFunc(append(people, r.People...), func(user string) bool { return s.isOut(meeting, user) })
 	slices.Sort(r.People)
 	r.People = slices.Compact(r.People)
 	a.all[id] = &r

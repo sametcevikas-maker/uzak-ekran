@@ -158,6 +158,7 @@ type api struct {
 	url    string
 
 	db       *store.Meetings
+	plans    *store.Calendar
 	server   string // the media server's address
 	recorded string // the folder of recordings
 }
@@ -178,9 +179,14 @@ func newAPI(t *testing.T) *api {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	plans, err := store.OpenCalendar(filepath.Join(t.TempDir(), "calendar.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { plans.Close() })
 	a := &api{
 		t: t, users: users, media: &media{t: t, rooms: map[string][]string{}},
-		db: db, recorded: filepath.Join(t.TempDir(), "meeting-recordings"),
+		db: db, plans: plans, recorded: filepath.Join(t.TempDir(), "meeting-recordings"),
 	}
 	server := httptest.NewServer(a.media)
 	t.Cleanup(server.Close)
@@ -197,7 +203,7 @@ func (a *api) restart() *api {
 	a = &next
 	var err error
 	a.rooms, err = meetings.New(a.db, a.users, meetings.Options{
-		LiveKitURL: a.server, Key: key, Secret: secret, SecureURL: "https://panel.test", RecordingsDir: a.recorded, Log: zap.NewNop().Sugar(),
+		LiveKitURL: a.server, Key: key, Secret: secret, SecureURL: "https://panel.test", RecordingsDir: a.recorded, Calendar: a.plans, Log: zap.NewNop().Sugar(),
 	})
 	if err != nil {
 		a.t.Fatal(err)

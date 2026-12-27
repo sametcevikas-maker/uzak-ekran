@@ -93,7 +93,12 @@ func (a *api) ended(u *auth.User) map[string]any {
 }
 
 func (a *api) open(method, path string, header ...string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, "/api/v1/meetings/recordings/play/"+path, nil)
+	return a.public(method, "/recordings/play/"+path, header...)
+}
+
+// public asks without an account.
+func (a *api) public(method, path string, header ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "/api/v1/meetings"+path, nil)
 	for i := 0; i < len(header); i += 2 {
 		req.Header.Set(header[i], header[i+1])
 	}

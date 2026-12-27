@@ -2,6 +2,7 @@ package meetings
 
 import (
 	"context"
+	"time"
 
 	"uzek.local/control-plane/internal/recorder"
 )
@@ -18,3 +19,5 @@ func (s *Service) SetRecorder(record func(context.Context, recorder.Options) (Ru
 func (s *Service) SetFreeSpace(free uint64) {
 	s.archive.free = func(string) (uint64, error) { return free, nil }
 }
+
+func (s *Service) SetNow(now func() time.Time) { s.now = now }

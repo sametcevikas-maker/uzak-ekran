@@ -6,6 +6,7 @@ import (
 	"net/http/httputil"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ var statuses = []struct {
 	{errNoRecording, http.StatusNotFound, "recording_not_found"},
 	{errRecording, http.StatusConflict, "recording"},
 	{errDiskFull, http.StatusInsufficientStorage, "disk_full"},
+	{ErrNoFeed, http.StatusNotFound, "no_calendar"},
 }
 
 // RegisterRoutes mounts the API on g, which has to let in KindUser and
@@ -44,9 +46,12 @@ var statuses = []struct {
 // nil: the panel then learns that there are no meetings on this server.
 //
 //	GET    /meetings                          {available, can_create, secure_url, media, meetings}
-//	POST   /meetings                          {title, starts_at?, invited: [user id]}
+//	POST   /meetings                          {title, invited: [user id], starts_at?, minutes,
+//	                                          zone, repeat, every, days, until}
 //	GET    /meetings/people                   who can be invited
 //	GET    /meetings/:id                      what somebody with the link sees first
+//	PUT    /meetings/:id                      host: like POST
+//	PUT    /meetings/:id/skipped              {at, skipped}: host; one time of a meeting that repeats
 //	DELETE /meetings/:id                      host: also deletes the chat
 //	POST   /meetings/:id/join                 {name, device} -> {token, identity}
 //	POST   /meetings/:id/end                  host
@@ -61,6 +66,12 @@ var statuses = []struct {
 //	POST   /meetings/recordings/:recording/link  -> {link, moments}
 //	GET    /meetings/recordings/play/:link/:name  public: the video. The name is
 //	                                          what a download is called
+//	GET    /meetings/calendar?from=&to=       {meetings, occurrences}
+//	POST   /meetings/:id/ics                  -> {link}
+//	GET    /meetings/ics/:link/:name          public: the meeting for another calendar
+//	GET    /meetings/feed                     {token}: of the address of one's calendar, or ""
+//	POST   /meetings/feed                     {on}: a new one, or none -> {token}
+//	GET    /meetings/feed/:token/:name        public: all of a person's meetings
 func (s *Service) RegisterRoutes(g, public gin.IRoutes) {
 	if s == nil {
 		g.GET("/meetings", func(c *gin.Context) {
@@ -84,6 +95,14 @@ func (s *Service) RegisterRoutes(g, public gin.IRoutes) {
 	g.GET("/meetings/recordings", s.as(s.listRecordings))
 	g.DELETE("/meetings/recordings/:recording", s.as(s.removeRecording))
 	g.POST("/meetings/recordings/:recording/link", s.as(s.linkRecording))
+	g.PUT("/meetings/:id", s.as(s.changeMeeting))
+	g.PUT("/meetings/:id/skipped", s.as(s.skipMeeting))
+	g.GET("/meetings/calendar", s.as(s.showCalendar))
+	g.POST("/meetings/:id/ics", s.as(s.linkEvent))
+	g.GET("/meetings/feed", s.as(s.showFeed))
+	g.POST("/meetings/feed", s.as(s.switchFeed))
+	public.GET("/meetings/ics/:link/:name", s.openEvent)
+	public.GET("/meetings/feed/:token/:name", s.openFeed)
 	public.GET("/meetings/recordings/play/:link/:name", s.playRecording)
 	public.HEAD("/meetings/recordings/play/:link/:name", s.playRecording)
 }
@@ -125,7 +144,7 @@ func read(c *gin.Context, into any) error {
 }
 
 func (s *Service) list(c *gin.Context, u *auth.User) error {
-	mine, err := s.store.MeetingsOf(u.ID, listLimit)
+	mine, err := s.store.MeetingsOf(u.ID, allMeetings)
 	if err != nil {
 		return err
 	}
@@ -144,6 +163,9 @@ func (s *Service) list(c *gin.Context, u *auth.User) error {
 			out = append(out, v)
 		}
 	}
+	// One that repeats is as new as its next time, however old it is.
+	slices.SortStableFunc(out, func(a, b view) int { return b.when().Compare(a.when()) })
+	out = out[:min(len(out), listLimit)]
 	c.JSON(http.StatusOK, gin.H{
 		"available": true, "media": mediaErr == nil, "can_create": u.Role != auth.RoleMeeting,
 		"name": u.DisplayName(), "secure_url": s.opts.SecureURL, "meetings": out,
@@ -152,15 +174,11 @@ func (s *Service) list(c *gin.Context, u *auth.User) error {
 }
 
 func (s *Service) createMeeting(c *gin.Context, u *auth.User) error {
-	var req struct {
-		Title    string    `json:"title"`
-		StartsAt time.Time `json:"starts_at"`
-		Invited  []string  `json:"invited"`
-	}
+	var req planRequest
 	if err := read(c, &req); err != nil {
 		return err
 	}
-	m, err := s.create(u, req.Title, req.StartsAt, req.Invited)
+	m, err := s.create(u, req)
 	if err != nil {
 		return err
 	}
@@ -189,7 +207,18 @@ func (s *Service) show(c *gin.Context, u *auth.User) error {
 	rooms, _ := s.live(c.Request.Context())
 	view := s.viewOf(m, u, rooms)
 	view.ChatID = chat
-	c.JSON(http.StatusOK, gin.H{"meeting": view, "name": u.DisplayName(), "secure_url": s.opts.SecureURL})
+	answer := gin.H{"meeting": view, "name": u.DisplayName(), "secure_url": s.opts.SecureURL}
+	if view.IsHost {
+		people, err := s.store.People(m.ID)
+		if err != nil {
+			return err
+		}
+		answer["invited"] = slices.DeleteFunc(people, func(id string) bool {
+			_, known := s.users.Get(id)
+			return id == m.HostID || !known
+		})
+	}
+	c.JSON(http.StatusOK, answer)
 	return nil
 }
 
@@ -200,6 +229,9 @@ func (s *Service) deleteMeeting(c *gin.Context, u *auth.User) error {
 	}
 	if err := s.store.DeleteMeeting(m.ID); err != nil {
 		return err
+	}
+	if err := s.dropPlan(m.ID); err != nil {
+		s.opts.Log.Warnw("Plan of a deleted meeting not deleted", "meeting", m.ID, "error", err)
 	}
 	s.opts.Log.Infow("Meeting deleted", "meeting", m.ID, "by", u.ID)
 	// Nobody gets into the room any more; whoever is in it is put out.
