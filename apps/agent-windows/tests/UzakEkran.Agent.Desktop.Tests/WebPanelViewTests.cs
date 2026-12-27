@@ -38,7 +38,7 @@ public sealed class WebPanelViewTests : IDisposable
         const post = (path, body) => fetch(path, { method: 'POST', body: JSON.stringify(body) });
         const say = (call) => chrome.webview.postMessage({ type: 'state', signedIn: true, unread: 0, busy: false, dark: true, call });
         chrome.webview.addEventListener('message', async (e) => {
-          post('/order', e.data);
+          post('/order', [e.data.type, e.data.call, e.data.video]);
           say(null);
           // The voice of the other side, which has to be heard although nobody has clicked in the page.
           const voice = new Audio();
@@ -151,7 +151,7 @@ public sealed class WebPanelViewTests : IDisposable
         Assert.False(app.Window.Visible);
         Ui.Button(app.CallWindow, "Görüntülü").PerformClick();
         await Ui.Until(() => _posted.ContainsKey("/order"), "the answer");
-        Assert.Equal("""{"type":"answer","call":"m1","video":true}""", _posted["/order"]);
+        Assert.Equal("""["answer","m1",true]""", _posted["/order"]);
         await Ui.Until(() => _posted.ContainsKey("/voice"), "the voice of the other side");
         Assert.Equal("\"plays\"", _posted["/voice"]);
         await Ui.Until(() => _posted.GetValueOrDefault("/seen") == "true", "the page is seen");
