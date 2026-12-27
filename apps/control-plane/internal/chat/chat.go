@@ -18,6 +18,7 @@ import (
 	"go.uber.org/zap"
 
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/links"
 )
 
 const (
@@ -173,7 +174,7 @@ type Service struct {
 	opts  Options
 	now   func() time.Time
 	hub   *hub
-	key   []byte // signs links to files; a new one at every start
+	links *links.Signer // to files
 
 	starting sync.Mutex // held while a call is made
 	mu       sync.Mutex
@@ -182,8 +183,9 @@ type Service struct {
 
 // New returns the conversations kept in store. Run its loop with Run.
 func New(store Store, users Users, opts Options) (*Service, error) {
-	s := &Service{store: store, users: users, opts: opts, now: time.Now, key: make([]byte, 32), calls: map[string]*liveCall{}}
-	if _, err := rand.Read(s.key); err != nil {
+	s := &Service{store: store, users: users, opts: opts, now: time.Now, calls: map[string]*liveCall{}}
+	var err error
+	if s.links, err = links.New(); err != nil {
 		return nil, err
 	}
 	if err := s.openFiles(); err != nil {

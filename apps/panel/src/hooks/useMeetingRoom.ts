@@ -23,6 +23,7 @@ const CHANGES = [
   RoomEvent.ConnectionStateChanged,
   RoomEvent.AudioPlaybackStatusChanged,
   RoomEvent.ActiveDeviceChanged,
+  RoomEvent.RecordingStatusChanged,
 ] as const;
 
 /** Renders again whenever something in the room changes. The room itself holds the state. */

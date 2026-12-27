@@ -116,13 +116,16 @@ export async function deleteRecording(nodeId: string, recordingId: string): Prom
   await request('DELETE', path(nodeId, recordingId));
 }
 
-/** What a downloaded recording is called: "PCASZYHOME 2026-12-25 23.15.mp4". */
-export function recordingFileName(recording: Recording, computerName: string): string {
-  const d = new Date(recording.startedAt);
+/** What a downloaded video is called: "PCASZYHOME 2026-12-25 23.15.mp4". */
+export function videoFileName(what: string, startedAt: string, extension: string): string {
+  const d = new Date(startedAt);
   const two = (n: number) => String(n).padStart(2, '0');
   const time = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}`;
-  return `${computerName.replace(/[\\/:*?"<>|%#]/g, '_')} ${time}.${recording.type === 'video/webm' ? 'webm' : 'mp4'}`;
+  return `${what.replace(/[\\/:*?"<>|%#]/g, '_')} ${time}.${extension}`;
 }
+
+export const recordingFileName = (recording: Recording, computerName: string) =>
+  videoFileName(computerName, recording.startedAt, recording.type === 'video/webm' ? 'webm' : 'mp4');
 
 /**
  * An address a player can read the recording from; it works for a few hours

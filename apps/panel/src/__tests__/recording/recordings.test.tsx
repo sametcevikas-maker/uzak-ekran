@@ -117,7 +117,7 @@ describe('the recordings page', () => {
   let requests: string[];
   let answers: Record<string, { status: number; body: unknown }>;
   const show = async (computers: Computer[]) => {
-    useAppStore.setState({ computers, notifications: [] });
+    useAppStore.setState((s) => ({ computers, notifications: [], auth: { ...s.auth, authenticated: true } }));
     await act(async () => void render(<RecordingsPanel />));
   };
   const press = (name: string | RegExp) => act(async () => void fireEvent.click(screen.getAllByRole('button', { name })[0]));

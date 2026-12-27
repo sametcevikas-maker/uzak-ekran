@@ -1,8 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, Film, Loader2, Play, RefreshCw, Trash2, X } from 'lucide-react';
-import { useAppStore } from '@/store';
+import { Download, Film, Loader2, Play, RefreshCw, Trash2 } from 'lucide-react';
+import { MeetingRecordings } from '@/components/meeting/MeetingRecordings';
+import { RecordingPlayer } from '@/components/RecordingPlayer';
+import { mayUseComputers, useAppStore } from '@/store';
 import { canRecord, deleteRecording, fetchRecordings, formatLength, recordingUrl, type Recording } from '@/lib/recordings';
 import { formatBytes, formatDate } from '@/lib/utils';
 import type { Computer } from '@/types';
@@ -12,8 +14,19 @@ type Answer = { recordings: Recording[]; error?: undefined } | { error: string }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'Bilinmeyen hata.');
 
-/** The recordings on all computers. Each stays on the computer it was made on. */
+/** All recordings: of meetings, on the server, and of computers, each on its own. */
 export function RecordingsPanel() {
+  const computersAllowed = useAppStore(mayUseComputers);
+  return (
+    <div className="space-y-10">
+      <h2 className="text-2xl font-bold">Kayıtlar</h2>
+      <MeetingRecordings />
+      {computersAllowed && <ComputerRecordings />}
+    </div>
+  );
+}
+
+function ComputerRecordings() {
   const computers = useAppStore((s) => s.computers);
   const addNotification = useAppStore((s) => s.addNotification);
   const [answers, setAnswers] = useState<Record<string, Answer | undefined>>({});
@@ -86,10 +99,12 @@ export function RecordingsPanel() {
   };
 
   return (
-    <div>
-      <div className="mb-6 flex items-start justify-between gap-4">
+    <section aria-labelledby="computer-recordings">
+      <div className="mb-4 flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold">Kayıtlar</h2>
+          <h3 id="computer-recordings" className="text-lg font-semibold">
+            Bilgisayarlar
+          </h3>
           <p className="text-muted-foreground">
             {rows.length > 0 && `${rows.length} kayıt, ${formatBytes(rows.reduce((sum, r) => sum + r.recording.sizeBytes, 0))}. `}
             Her kayıt alındığı bilgisayarda durur; izlemek için o bilgisayarın açık olması gerekir.
@@ -155,7 +170,7 @@ export function RecordingsPanel() {
       {rows.length === 0 && !loading && failed.length === 0 && (
         <div className="py-16 text-center">
           <Film className="mx-auto mb-4 h-16 w-16 text-muted-foreground/50" />
-          <h3 className="mb-1 text-lg font-medium">{online.length > 0 ? 'Henüz kayıt yok' : 'Gösterilecek kayıt yok'}</h3>
+          <h4 className="mb-1 text-lg font-medium">{online.length > 0 ? 'Henüz kayıt yok' : 'Gösterilecek kayıt yok'}</h4>
           {online.length > 0 && (
             <p className="mx-auto max-w-md text-muted-foreground">
               Uzak ekran açıkken üstteki kırmızı kayıt düğmesine basın. Telefonda: üst çubuktaki dokunma biçimi simgesi, sonra
@@ -183,119 +198,16 @@ export function RecordingsPanel() {
 
       {playing && (
         <RecordingPlayer
-          computer={playing.computer}
-          recording={playing.recording}
+          key={playing.recording.id}
+          title={playing.computer.name}
+          details={`${formatDate(playing.recording.startedAt)} · ${formatLength(playing.recording.durationMs)}`}
+          open={async () => ({ url: await recordingUrl(playing.computer.id, playing.recording, playing.computer.name) })}
+          // There is no sound in it, and phones start only a muted video by themselves.
+          muted
           onDownload={() => void download(playing.computer, playing.recording)}
           onClose={() => setPlaying(null)}
         />
       )}
-    </div>
-  );
-}
-
-function RecordingPlayer({
-  computer,
-  recording,
-  onDownload,
-  onClose,
-}: {
-  computer: Computer;
-  recording: Recording;
-  onDownload: () => void;
-  onClose: () => void;
-}) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const resumeAt = useRef(0);
-  const [attempt, setAttempt] = useState(0);
-  const [src, setSrc] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let stopped = false;
-    setSrc(null);
-    setError(null);
-    recordingUrl(computer.id, recording, computer.name).then(
-      (url) => !stopped && setSrc(url),
-      (e: unknown) => !stopped && setError(messageOf(e)),
-    );
-    return () => {
-      stopped = true;
-    };
-    // The computer's entry in the list is replaced every few seconds.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [computer.id, recording.id, attempt]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.fullscreenElement) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black" role="dialog" aria-modal="true" aria-label="Kayıt">
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-card px-2">
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-accent"
-          aria-label="Kapat"
-        >
-          <X className="h-5 w-5" />
-        </button>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold">{computer.name}</p>
-          <p className="truncate text-xs text-muted-foreground">
-            {formatDate(recording.startedAt)} · {formatLength(recording.durationMs)}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onDownload}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-accent"
-          aria-label="Kaydı indir"
-          title="İndir"
-        >
-          <Download className="h-5 w-5" />
-        </button>
-      </div>
-      <div className="relative min-h-0 flex-1">
-        {src && !error && (
-          <video
-            ref={videoRef}
-            src={src}
-            className="h-full w-full object-contain"
-            controls
-            autoPlay
-            playsInline
-            // There is no sound in it, and phones start only a muted video by themselves.
-            muted
-            onLoadedMetadata={(e) => {
-              if (resumeAt.current > 0) e.currentTarget.currentTime = resumeAt.current;
-            }}
-            onError={(e) => {
-              resumeAt.current = e.currentTarget.currentTime;
-              setError('Kayıt okunamadı. Bilgisayarın bağlantısı kopmuş olabilir.');
-            }}
-          />
-        )}
-        {!src && !error && (
-          <Loader2 className="absolute left-1/2 top-1/2 h-10 w-10 -translate-x-1/2 -translate-y-1/2 animate-spin text-white" />
-        )}
-        {error && (
-          <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center text-white" role="alert">
-            <p className="max-w-sm">{error}</p>
-            <button
-              type="button"
-              onClick={() => setAttempt((n) => n + 1)}
-              className="rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground hover:bg-primary/90"
-            >
-              Tekrar dene
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
+    </section>
   );
 }

@@ -23,6 +23,10 @@ export interface Meeting {
   endedAt: string | null;
   /** How many devices are in it now. */
   people: number;
+  /** It is being recorded now. */
+  recording: boolean;
+  /** How many recordings of it this account can watch; known in the list only. */
+  recordings: number;
   /** Set for a call: the conversation it is in. */
   chatId: string | null;
 }
@@ -83,9 +87,14 @@ const MESSAGES: Record<string, string> = {
   bad_request: 'Sunucu bu bilgiyi kabul etmedi.',
   not_in_meeting: 'Bu kişi artık toplantıda değil.',
   media_down: 'Toplantı sunucusu yanıt vermiyor. Biraz sonra yeniden deneyin.',
+  no_recordings: 'Bu sunucuda toplantı kaydı kapalı.',
+  recording_not_found: 'Kayıt bulunamadı; silinmiş olabilir.',
+  recording: 'Bu kayıt sürüyor; önce kaydı durdurun.',
+  disk_full: 'Sunucuda kayıt için yer yok: en az 2 GB boş yer gerekiyor.',
 };
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Asks the control plane's /meetings API. */
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const token = await getValidAccessToken();
   if (!token) throw new MeetingError('Oturum kapalı.', 'signed_out', 401);
   let res: Response;
@@ -118,6 +127,8 @@ interface MeetingRow {
   starts_at: string | null;
   ended_at: string | null;
   people: number;
+  recording?: boolean;
+  recordings?: number;
   chat_id?: string;
 }
 
@@ -130,6 +141,8 @@ const toMeeting = (m: MeetingRow): Meeting => ({
   startsAt: m.starts_at,
   endedAt: m.ended_at,
   people: m.people,
+  recording: !!m.recording,
+  recordings: m.recordings ?? 0,
   chatId: m.chat_id ?? null,
 });
 

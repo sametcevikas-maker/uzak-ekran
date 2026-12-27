@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httputil"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/links"
+	"uzek.local/control-plane/internal/recorder"
 )
 
 // ProxyPath is where browsers reach LiveKit's signaling, on the control plane.
@@ -30,11 +33,15 @@ var statuses = []struct {
 	{errBadRequest, http.StatusBadRequest, "bad_request"},
 	{errNobody, http.StatusNotFound, "not_in_meeting"},
 	{errMedia, http.StatusServiceUnavailable, "media_down"},
+	{errNoRecordings, http.StatusConflict, "no_recordings"},
+	{errNoRecording, http.StatusNotFound, "recording_not_found"},
+	{errRecording, http.StatusConflict, "recording"},
+	{errDiskFull, http.StatusInsufficientStorage, "disk_full"},
 }
 
 // RegisterRoutes mounts the API on g, which has to let in KindUser and
-// KindMeeting tokens only. s may be nil: the panel then learns that there are
-// no meetings on this server.
+// KindMeeting tokens only, and on public, for links that need none. s may be
+// nil: the panel then learns that there are no meetings on this server.
 //
 //	GET    /meetings                          {available, can_create, secure_url, media, meetings}
 //	POST   /meetings                          {title, starts_at?, invited: [user id]}
@@ -48,7 +55,13 @@ var statuses = []struct {
 //	PUT    /meetings/:id/hand                 {device, raised}
 //	POST   /meetings/:id/participants/:who/mute  {track}: host
 //	DELETE /meetings/:id/participants/:who    host
-func (s *Service) RegisterRoutes(g gin.IRoutes) {
+//	POST   /meetings/:id/recording            {on}: host; in a call, everybody
+//	GET    /meetings/recordings               {recordings}: what one may watch
+//	DELETE /meetings/recordings/:recording    host
+//	POST   /meetings/recordings/:recording/link  -> {link, moments}
+//	GET    /meetings/recordings/play/:link/:name  public: the video. The name is
+//	                                          what a download is called
+func (s *Service) RegisterRoutes(g, public gin.IRoutes) {
 	if s == nil {
 		g.GET("/meetings", func(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"available": false, "meetings": []view{}})
@@ -67,6 +80,12 @@ func (s *Service) RegisterRoutes(g gin.IRoutes) {
 	g.PUT("/meetings/:id/hand", s.as(s.raiseHand))
 	g.POST("/meetings/:id/participants/:who/mute", s.as(s.muteParticipant))
 	g.DELETE("/meetings/:id/participants/:who", s.as(s.removeParticipant))
+	g.POST("/meetings/:id/recording", s.as(s.switchRecording))
+	g.GET("/meetings/recordings", s.as(s.listRecordings))
+	g.DELETE("/meetings/recordings/:recording", s.as(s.removeRecording))
+	g.POST("/meetings/recordings/:recording/link", s.as(s.linkRecording))
+	public.GET("/meetings/recordings/play/:link/:name", s.playRecording)
+	public.HEAD("/meetings/recordings/play/:link/:name", s.playRecording)
 }
 
 // as runs a handler with the signed-in account, as the store knows it now.
@@ -111,10 +130,18 @@ func (s *Service) list(c *gin.Context, u *auth.User) error {
 		return err
 	}
 	rooms, mediaErr := s.live(c.Request.Context())
+	recordings := map[string]int{}
+	for _, r := range s.recordingsFor(u) {
+		if r.End != "" {
+			recordings[r.Meeting]++
+		}
+	}
 	out := make([]view, 0, len(mine))
 	for _, m := range mine {
 		if _, isCall, _ := s.callOf(m.ID, u.ID); !isCall { // calls are in the chat
-			out = append(out, viewOf(m, u, rooms))
+			v := s.viewOf(m, u, rooms)
+			v.Recordings = recordings[m.ID]
+			out = append(out, v)
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -138,7 +165,7 @@ func (s *Service) createMeeting(c *gin.Context, u *auth.User) error {
 		return err
 	}
 	s.opts.Log.Infow("Meeting created", "meeting", m.ID, "by", u.ID, "invited", len(req.Invited))
-	c.JSON(http.StatusCreated, gin.H{"meeting": viewOf(m, u, nil)})
+	c.JSON(http.StatusCreated, gin.H{"meeting": s.viewOf(m, u, nil)})
 	return nil
 }
 
@@ -160,7 +187,7 @@ func (s *Service) show(c *gin.Context, u *auth.User) error {
 		return ErrNotFound
 	}
 	rooms, _ := s.live(c.Request.Context())
-	view := viewOf(m, u, rooms)
+	view := s.viewOf(m, u, rooms)
 	view.ChatID = chat
 	c.JSON(http.StatusOK, gin.H{"meeting": view, "name": u.DisplayName(), "secure_url": s.opts.SecureURL})
 	return nil
@@ -302,6 +329,88 @@ func (s *Service) removeParticipant(c *gin.Context, u *auth.User) error {
 	s.opts.Log.Infow("Removed from a meeting", "meeting", m.ID, "user", user, "by", u.ID)
 	c.Status(http.StatusNoContent)
 	return nil
+}
+
+func (s *Service) switchRecording(c *gin.Context, u *auth.User) error {
+	var req struct {
+		On bool `json:"on"`
+	}
+	if err := read(c, &req); err != nil {
+		return err
+	}
+	m, err := s.find(c.Param("id"))
+	if err != nil {
+		return err
+	}
+	if req.On {
+		err = s.startRecording(c.Request.Context(), m, u)
+	} else {
+		err = s.stopRecording(c.Request.Context(), m, u)
+	}
+	if err != nil {
+		return err
+	}
+	c.Status(http.StatusNoContent)
+	return nil
+}
+
+func (s *Service) listRecordings(c *gin.Context, u *auth.User) error {
+	c.JSON(http.StatusOK, gin.H{"available": s.archive != nil, "recordings": s.recordingsFor(u)})
+	return nil
+}
+
+func (s *Service) removeRecording(c *gin.Context, u *auth.User) error {
+	if err := s.deleteRecording(c.Param("recording"), u); err != nil {
+		return err
+	}
+	c.Status(http.StatusNoContent)
+	return nil
+}
+
+func (s *Service) linkRecording(c *gin.Context, u *auth.User) error {
+	r, err := s.watched(c.Param("recording"), u)
+	if err != nil {
+		return err
+	}
+	if r.End == "" {
+		return errRecording
+	}
+	moments := r.Moments
+	if moments == nil {
+		moments = []recorder.Moment{}
+	}
+	c.JSON(http.StatusOK, gin.H{"link": s.archive.links.Link(r.ID, s.now()), "moments": moments})
+	return nil
+}
+
+func (s *Service) playRecording(c *gin.Context) {
+	if s.archive == nil {
+		s.fail(c, errNoRecording)
+		return
+	}
+	id, ok := s.archive.links.ID(c.Param("link"), s.now())
+	if !ok {
+		s.fail(c, errNoRecording)
+		return
+	}
+	video, err := os.Open(s.archive.video(id))
+	if errors.Is(err, os.ErrNotExist) {
+		err = errNoRecording
+	}
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	defer video.Close()
+	h := c.Writer.Header()
+	h.Set("Content-Type", "video/webm")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("ETag", `"`+id+`"`)
+	if c.Query("download") != "" {
+		h.Set("Content-Disposition", "attachment")
+	}
+	http.ServeContent(links.Slow(c.Writer), c.Request, "", time.Time{}, video)
 }
 
 // signalingPaths is all of LiveKit's HTTP API that a browser uses.

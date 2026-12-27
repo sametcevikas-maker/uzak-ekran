@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"regexp"
 	"slices"
@@ -44,6 +45,11 @@ var (
 	errBadRequest = errors.New("bad request")
 	errNobody     = errors.New("nobody by that name is in the meeting")
 	errMedia      = errors.New("the meeting server does not answer")
+
+	errNoRecordings = errors.New("recordings are not set up on this server")
+	errNoRecording  = errors.New("no such recording")
+	errRecording    = errors.New("this is still being recorded")
+	errDiskFull     = errors.New("the server has no room for a recording")
 )
 
 // Meeting is a meeting, whether planned, under way or over.
@@ -79,6 +85,8 @@ type Store interface {
 	SetJoined(id, user string, at time.Time) error
 	HasJoined(id, user string) (bool, error)
 	AddMessage(id string, msg Message) (int64, error)
+	// People returns who is invited or was in the meeting.
+	People(id string) ([]string, error)
 	// Messages returns the last ones, oldest first.
 	Messages(id string, limit int) ([]Message, error)
 }
@@ -99,7 +107,9 @@ type Options struct {
 	// SecureURL is the panel's https address, for people who opened it over
 	// http, where browsers give no camera and no microphone. May be empty.
 	SecureURL string
-	Log       *zap.SugaredLogger
+	// RecordingsDir is where recordings are kept; "" turns them off.
+	RecordingsDir string
+	Log           *zap.SugaredLogger
 }
 
 // Service is the panel's meetings. A nil *Service is one that is not set up.
@@ -109,6 +119,8 @@ type Service struct {
 	media *livekit
 	opts  Options
 	now   func() time.Time
+	// archive is the recordings (recordings.go); nil when they are off.
+	archive *archive
 	// callOf tells the calls of the chat (internal/chat) from meetings; see SetCalls.
 	callOf func(meeting, user string) (chat string, isCall, allowed bool)
 
@@ -124,11 +136,17 @@ func New(store Store, users Users, opts Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{
+	s := &Service{
 		store: store, users: users, media: media, opts: opts, now: time.Now,
 		callOf:  func(string, string) (string, bool, bool) { return "", false, false },
 		removed: map[string]map[string]bool{},
-	}, nil
+	}
+	if opts.RecordingsDir != "" {
+		if err := s.openArchive(opts.RecordingsDir); err != nil {
+			return nil, fmt.Errorf("recordings of meetings: %w", err)
+		}
+	}
+	return s, nil
 }
 
 // SetCalls gives the way to tell calls from meetings: a call is not listed, and
@@ -318,6 +336,7 @@ func (s *Service) join(ctx context.Context, id string, u *auth.User, name, devic
 	if err != nil {
 		return "", "", err
 	}
+	s.watchable(m.ID, u.ID, true)
 	return token, who, s.store.SetJoined(m.ID, u.ID, s.now())
 }
 
@@ -399,6 +418,7 @@ func (s *Service) remove(ctx context.Context, m Meeting, user string) error {
 	}
 	s.removed[m.ID][user] = true
 	s.mu.Unlock()
+	s.watchable(m.ID, user, false)
 	return s.putOut(ctx, m.ID, user)
 }
 
@@ -469,11 +489,15 @@ type view struct {
 	Ended    *time.Time `json:"ended_at"`
 	// People is how many devices are in it now; 0 when nobody is.
 	People int `json:"people"`
+	// Recording is true while it is being recorded.
+	Recording bool `json:"recording"`
+	// Recordings is how many this person can watch. Only in the list.
+	Recordings int `json:"recordings,omitempty"`
 	// ChatID is the conversation this is a call of; "" for a meeting.
 	ChatID string `json:"chat_id,omitempty"`
 }
 
-func viewOf(m Meeting, u *auth.User, rooms map[string]int) view {
+func (s *Service) viewOf(m Meeting, u *auth.User, rooms map[string]int) view {
 	at := func(t time.Time) *time.Time {
 		if t.IsZero() {
 			return nil
@@ -484,6 +508,7 @@ func viewOf(m Meeting, u *auth.User, rooms map[string]int) view {
 	return view{
 		ID: m.ID, Title: m.Title, HostName: m.HostName, IsHost: hosts(m, u),
 		Created: m.CreatedAt.UTC(), Starts: at(m.StartsAt), Ended: at(m.EndedAt), People: rooms[m.ID],
+		Recording: s.recording(m.ID),
 	}
 }
 

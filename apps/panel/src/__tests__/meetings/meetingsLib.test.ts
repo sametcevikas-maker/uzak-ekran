@@ -31,6 +31,8 @@ const meeting = (id: string, more: Partial<Meeting> = {}): Meeting => ({
   startsAt: null,
   endedAt: null,
   people: 0,
+  recording: false,
+  recordings: 0,
   chatId: null,
   ...more,
 });

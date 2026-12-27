@@ -876,11 +876,11 @@ func main() {
 
 	// Initialize telemetry
 	tel, err := telemetry.New(telemetry.Config{
-		Enabled:        cfg.Telemetry.Enabled,
-		ServiceName:    cfg.Telemetry.ServiceName,
-		OTLPEndpoint:   cfg.Telemetry.OTLPEndpoint,
-		MetricsPort:    cfg.Telemetry.MetricsPort,
-		SamplingRate:   cfg.Telemetry.SamplingRate,
+		Enabled:      cfg.Telemetry.Enabled,
+		ServiceName:  cfg.Telemetry.ServiceName,
+		OTLPEndpoint: cfg.Telemetry.OTLPEndpoint,
+		MetricsPort:  cfg.Telemetry.MetricsPort,
+		SamplingRate: cfg.Telemetry.SamplingRate,
 	}, log)
 	if err != nil {
 		log.Fatalw("Failed to initialize telemetry", "error", err)
@@ -1008,7 +1008,9 @@ func main() {
 			Key:        cfg.Meetings.Key,
 			Secret:     cfg.Meetings.Secret,
 			SecureURL:  cfg.Meetings.SecureURL,
-			Log:        log,
+
+			RecordingsDir: store.MeetingRecordingsDir(cfg.Storage.Path),
+			Log:           log,
 		})
 		if err != nil {
 			log.Fatalw("Invalid meetings configuration", "error", err)
@@ -1329,148 +1331,147 @@ func main() {
 		}
 
 		rawWS, err := upgrader.Upgrade(c.Writer, c.Request, nil)
-	if err != nil {
-		log.Errorw("WebSocket upgrade failed", "error", err)
-		return
-	}
-	// All writes to this connection go through ws.WriteMessage, which is
-	// serialised: signaling reaches it from several goroutines.
-	ws := newLegacyConn(rawWS)
-
-	// Set WebSocket timeouts - short read deadline to detect dead connections
-	ws.SetReadDeadline(time.Now().Add(30 * time.Second))
-	ws.EnableWriteCompression(false)
-
-	// Track last activity for idle timeout
-	lastActivity := time.Now()
-	activityMu := sync.Mutex{}
-
-	updateActivity := func() {
-		activityMu.Lock()
-		lastActivity = time.Now()
-		ws.SetReadDeadline(time.Now().Add(30 * time.Second))
-		activityMu.Unlock()
-		// Keep the node listed as online in the panel while it is connected.
-		registry.Touch(nodeID)
-	}
-	updateActivity()
-
-	// Pongs to our pings and any message from the agent count as activity;
-	// otherwise the 30s read deadline drops a healthy connection.
-	ws.SetPongHandler(func(string) error {
-		updateActivity()
-		return nil
-	})
-
-	// Enable keep-alive ping handler - respond to pings immediately
-	ws.SetPingHandler(func(appData string) error {
-		updateActivity()
-		return ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
-	})
-
-	done := make(chan struct{}) // closed with the connection
-	defer close(done)
-
-	// Send periodic pings to keep connection alive (every 10 seconds)
-	go func() {
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-			}
-			if err := ws.WriteControl(websocket.PingMessage, []byte{}, time.Now().Add(15*time.Second)); err != nil {
-				log.Debugw("Failed to send ping", "error", err)
-				return
-			}
-		}
-	}()
-
-	// Idle timeout monitor (close if no activity for 60 seconds)
-	go func() {
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-			}
-			activityMu.Lock()
-			idle := time.Since(lastActivity)
-			activityMu.Unlock()
-			if idle > 60*time.Second {
-				log.Infow("Closing idle WebSocket", "nodeID", nodeID, "remote", rawWS.RemoteAddr().String(), "idle", idle)
-				ws.Close()
-				return
-			}
-		}
-	}()
-
-	defer ws.Close()
-
-	// The remote address tells an agent's overlapping connections apart.
-	remote := rawWS.RemoteAddr().String()
-	log.Infow("WebSocket connected for node: "+nodeID, "remote", remote, "userAgent", c.Request.UserAgent())
-
-	// The node is offline only when its last connection is gone: a reconnect
-	// may overlap with this one, in either order.
-	agents.add(nodeID, ws)
-	defer func() {
-		if !agents.remove(nodeID, ws) {
-			registry.MarkOffline(nodeID)
-		}
-	}()
-
-	// Deleted while this connection was being set up: SetOnDelete's callback
-	// did not see it.
-	if _, ok := registry.Get(nodeID); !ok {
-		return
-	}
-
-	// Handle WebSocket messages - bridge between legacy WS and Socket.IO
-	for {
-		_, msg, err := ws.ReadMessage()
 		if err != nil {
-			log.Infow("Legacy WebSocket closed", "nodeID", nodeID, "remote", remote, "error", err)
-			break
+			log.Errorw("WebSocket upgrade failed", "error", err)
+			return
+		}
+		// All writes to this connection go through ws.WriteMessage, which is
+		// serialised: signaling reaches it from several goroutines.
+		ws := newLegacyConn(rawWS)
+
+		// Set WebSocket timeouts - short read deadline to detect dead connections
+		ws.SetReadDeadline(time.Now().Add(30 * time.Second))
+		ws.EnableWriteCompression(false)
+
+		// Track last activity for idle timeout
+		lastActivity := time.Now()
+		activityMu := sync.Mutex{}
+
+		updateActivity := func() {
+			activityMu.Lock()
+			lastActivity = time.Now()
+			ws.SetReadDeadline(time.Now().Add(30 * time.Second))
+			activityMu.Unlock()
+			// Keep the node listed as online in the panel while it is connected.
+			registry.Touch(nodeID)
 		}
 		updateActivity()
 
-		// Parse and route signaling message
-		var signalMsg map[string]interface{}
-		if err := json.Unmarshal(msg, &signalMsg); err != nil {
-			log.Errorw("Failed to parse signaling message", "error", err)
-			continue
+		// Pongs to our pings and any message from the agent count as activity;
+		// otherwise the 30s read deadline drops a healthy connection.
+		ws.SetPongHandler(func(string) error {
+			updateActivity()
+			return nil
+		})
+
+		// Enable keep-alive ping handler - respond to pings immediately
+		ws.SetPingHandler(func(appData string) error {
+			updateActivity()
+			return ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+		})
+
+		done := make(chan struct{}) // closed with the connection
+		defer close(done)
+
+		// Send periodic pings to keep connection alive (every 10 seconds)
+		go func() {
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+				}
+				if err := ws.WriteControl(websocket.PingMessage, []byte{}, time.Now().Add(15*time.Second)); err != nil {
+					log.Debugw("Failed to send ping", "error", err)
+					return
+				}
+			}
+		}()
+
+		// Idle timeout monitor (close if no activity for 60 seconds)
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+				}
+				activityMu.Lock()
+				idle := time.Since(lastActivity)
+				activityMu.Unlock()
+				if idle > 60*time.Second {
+					log.Infow("Closing idle WebSocket", "nodeID", nodeID, "remote", rawWS.RemoteAddr().String(), "idle", idle)
+					ws.Close()
+					return
+				}
+			}
+		}()
+
+		defer ws.Close()
+
+		// The remote address tells an agent's overlapping connections apart.
+		remote := rawWS.RemoteAddr().String()
+		log.Infow("WebSocket connected for node: "+nodeID, "remote", remote, "userAgent", c.Request.UserAgent())
+
+		// The node is offline only when its last connection is gone: a reconnect
+		// may overlap with this one, in either order.
+		agents.add(nodeID, ws)
+		defer func() {
+			if !agents.remove(nodeID, ws) {
+				registry.MarkOffline(nodeID)
+			}
+		}()
+
+		// Deleted while this connection was being set up: SetOnDelete's callback
+		// did not see it.
+		if _, ok := registry.Get(nodeID); !ok {
+			return
 		}
 
-		msgType, _ := signalMsg["type"].(string)
-		log.Debugw("Received signaling message (legacy WS)", "nodeID", nodeID, "type", msgType)
-
-		// Handle ping/pong for keepalive
-		if msgType == "ping" {
-			pongMsg := map[string]interface{}{
-				"type": "pong",
-			}
-			pongBytes, _ := json.Marshal(pongMsg)
-			if err := ws.WriteMessage(websocket.TextMessage, pongBytes); err != nil {
-				log.Errorw("WebSocket write failed", "error", err)
+		// Handle WebSocket messages - bridge between legacy WS and Socket.IO
+		for {
+			_, msg, err := ws.ReadMessage()
+			if err != nil {
+				log.Infow("Legacy WebSocket closed", "nodeID", nodeID, "remote", remote, "error", err)
 				break
 			}
-			continue
-		}
+			updateActivity()
 
+			// Parse and route signaling message
+			var signalMsg map[string]interface{}
+			if err := json.Unmarshal(msg, &signalMsg); err != nil {
+				log.Errorw("Failed to parse signaling message", "error", err)
+				continue
+			}
 
-		if desktops.HandleAgentMessage(nodeID, msgType, msg) || updates.HandleAgentMessage(nodeID, msgType, msg) ||
-			wakes.HandleAgentMessage(nodeID, msgType, msg) || recorded.HandleAgentMessage(nodeID, msgType, msg) {
-			continue
-		}
-		if serverOnly(msgType) {
-			log.Warnw("Not relaying a message only the server may send", "from", nodeID, "type", msgType)
-			continue
-		}
+			msgType, _ := signalMsg["type"].(string)
+			log.Debugw("Received signaling message (legacy WS)", "nodeID", nodeID, "type", msgType)
+
+			// Handle ping/pong for keepalive
+			if msgType == "ping" {
+				pongMsg := map[string]interface{}{
+					"type": "pong",
+				}
+				pongBytes, _ := json.Marshal(pongMsg)
+				if err := ws.WriteMessage(websocket.TextMessage, pongBytes); err != nil {
+					log.Errorw("WebSocket write failed", "error", err)
+					break
+				}
+				continue
+			}
+
+			if desktops.HandleAgentMessage(nodeID, msgType, msg) || updates.HandleAgentMessage(nodeID, msgType, msg) ||
+				wakes.HandleAgentMessage(nodeID, msgType, msg) || recorded.HandleAgentMessage(nodeID, msgType, msg) {
+				continue
+			}
+			if serverOnly(msgType) {
+				log.Warnw("Not relaying a message only the server may send", "from", nodeID, "type", msgType)
+				continue
+			}
 
 			// Forward to target via Socket.IO bridge AND legacy WS bridge
 			if target, ok := signalMsg["target"].(string); ok && target != "" {
@@ -1503,19 +1504,19 @@ func main() {
 				log.Infow("Signaling message received (no target)", "from", nodeID, "type", msgType)
 			}
 
-		// Acknowledge all messages to keep connection alive
-		if msgType != "ping" && msgType != "pong" {
-			ackMsg := map[string]interface{}{
-				"type": "ack",
-				"original_type": msgType,
-			}
-			ackBytes, _ := json.Marshal(ackMsg)
-			if err := ws.WriteMessage(websocket.TextMessage, ackBytes); err != nil {
-				log.Errorw("WebSocket write failed for ack", "error", err)
-				break
+			// Acknowledge all messages to keep connection alive
+			if msgType != "ping" && msgType != "pong" {
+				ackMsg := map[string]interface{}{
+					"type":          "ack",
+					"original_type": msgType,
+				}
+				ackBytes, _ := json.Marshal(ackMsg)
+				if err := ws.WriteMessage(websocket.TextMessage, ackBytes); err != nil {
+					log.Errorw("WebSocket write failed for ack", "error", err)
+					break
+				}
 			}
 		}
-	}
 	})
 
 	// Node registration endpoint (see internal/node/enroll.go).
@@ -1536,7 +1537,7 @@ func main() {
 	// guests who see nothing else.
 	inMeetings := router.Group("/api/v1")
 	inMeetings.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindUser, auth.KindMeeting))
-	meetingRooms.RegisterRoutes(inMeetings)
+	meetingRooms.RegisterRoutes(inMeetings, router.Group("/api/v1"))
 	chats.RegisterRoutes(inMeetings, router.Group("/api/v1"))
 	if meetingRooms != nil {
 		router.Any(meetings.ProxyPath+"/*path", meetingRooms.ProxyHandler())
@@ -1657,6 +1658,7 @@ func main() {
 			return ctx.Err()
 		case sig := <-sigCh:
 			log.Infof("Received signal %s, shutting down...", sig)
+			meetingRooms.Close() // saves what is being recorded
 			grpcServer.GracefulStop()
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()

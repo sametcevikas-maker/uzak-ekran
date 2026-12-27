@@ -1,18 +1,13 @@
 package chat
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"uzek.local/control-plane/internal/auth"
 )
@@ -20,7 +15,6 @@ import (
 const (
 	maxFileName = 200 // characters
 	unsentAge   = 24 * time.Hour
-	linkAge     = 6 * time.Hour
 	// uploadStall is how long an upload may stand still.
 	uploadStall = time.Minute
 )
@@ -186,29 +180,12 @@ func (s *Service) seen(id string, u *auth.User) (File, error) {
 	return f, nil
 }
 
-// link lets whoever has it read a file for a while: a picture or a download in
-// a page cannot send an access token.
-func (s *Service) link(id string) string {
-	until := strconv.FormatInt(s.now().Add(linkAge).Unix(), 36)
-	return id + "." + until + "." + s.sign(id, until)
-}
-
-func (s *Service) sign(id, until string) string {
-	mac := hmac.New(sha256.New, s.key)
-	mac.Write([]byte(id + "." + until))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-}
-
 // linked returns the file a link is for.
 func (s *Service) linked(link string) (File, error) {
-	parts := strings.Split(link, ".")
-	if len(parts) != 3 || !utf8.ValidString(link) || !hmac.Equal([]byte(parts[2]), []byte(s.sign(parts[0], parts[1]))) {
+	id, ok := s.links.ID(link, s.now())
+	if !ok {
 		return File{}, ErrNotFound
 	}
-	until, err := strconv.ParseInt(parts[1], 36, 64)
-	if err != nil || s.now().Unix() > until {
-		return File{}, ErrNotFound
-	}
-	f, _, _, _, err := s.store.File(parts[0])
+	f, _, _, _, err := s.store.File(id)
 	return f, err
 }

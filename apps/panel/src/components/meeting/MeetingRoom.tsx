@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectionState, Track, type Participant, type Room } from 'livekit-client';
 import {
   Check,
+  Circle,
   Hand,
   Link2,
   Loader2,
@@ -18,6 +19,7 @@ import {
   PhoneOff,
   Settings,
   Smile,
+  Square,
   Users,
   Video,
   VideoOff,
@@ -32,6 +34,7 @@ import { DeviceChoice, isMirrored, Picture, Sound, type DeviceKind } from '@/com
 import { aboutOf, handOf, nameOf, pictureOf, Tile, type Source } from '@/components/meeting/Tile';
 import { COMPACT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { REACTIONS, useMeetingChat, useReactions, useRoomChanges, useScreenOn } from '@/hooks/useMeetingRoom';
+import { useMeetingRecording } from '@/hooks/useMeetingRecording';
 import { useComputerControl, useComputerShare, type ComputerShare } from '@/hooks/useSharedComputer';
 import { chatName, endCall, type Chat } from '@/lib/chat';
 import { copyText } from '@/lib/enrollment';
@@ -135,6 +138,9 @@ export function MeetingRoom({
   const news = talk ? talk.unread : chat.messages.filter((m) => m.id > seen && m.userId !== user?.id).length;
   const unread = chatOpen ? 0 : news;
 
+  const mayRecord = isHost || !!chatId; // a call is of all who are in it
+  const recording = useMeetingRecording(room, id, mayRecord);
+
   const failed = (title: string, error: unknown, message = error instanceof Error ? error.message : 'Bilinmeyen hata.') =>
     addNotification({ type: 'warning', title, message });
 
@@ -210,7 +216,12 @@ export function MeetingRoom({
     return (
       <div className="cursor-move p-1.5">
         {sounds}
-        <div className="aspect-video">
+        <div className="relative aspect-video">
+          {recording.on && (
+            <span className="absolute left-2 top-2 z-10 rounded bg-black/70 px-1.5 py-0.5 text-xs text-white">
+              <RecordingMark />
+            </span>
+          )}
           {calling ? <Calling chat={talk} ringing={ringing} me={me} userId={user?.id} small /> : <Tile participant={shown.participant} source={shown.source} emoji={reactions.shown[shown.participant.identity]} />}
         </div>
         <ShareNews share={share} people={people} small />
@@ -242,8 +253,33 @@ export function MeetingRoom({
           <h2 className="truncate font-medium">{title}</h2>
           <p className="text-sm text-muted-foreground">
             <Clock since={room.localParticipant.joinedAt} /> · {people.length} kişi
+            {recording.on && (
+              <span className="text-foreground">
+                {' · '}
+                <RecordingMark />
+              </span>
+            )}
           </p>
         </div>
+        {mayRecord && !calling && (
+          <button
+            type="button"
+            onClick={() => void recording.toggle()}
+            disabled={recording.busy}
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-accent disabled:opacity-60"
+            title={recording.on ? 'Kaydı durdur' : `${chatId ? 'Aramayı' : 'Toplantıyı'} kaydet; içeridekiler bunu görür`}
+            aria-label={recording.on ? 'Kaydı durdur' : 'Kaydet'}
+          >
+            {recording.busy ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : recording.on ? (
+              <Square className="h-5 w-5 fill-red-500 text-red-500" />
+            ) : (
+              <Circle className="h-5 w-5 fill-red-500 text-red-500" />
+            )}
+            {!compact && (recording.on ? 'Kaydı durdur' : 'Kaydet')}
+          </button>
+        )}
         {!chatId && <CopyLink link={meetingLink(id, secureUrl)} compact={compact} />}
         <button
           type="button"
@@ -289,6 +325,12 @@ export function MeetingRoom({
             </BannerButton>
           </Banner>
         )
+      )}
+      {recording.news && (
+        <Banner>
+          Bu {chatId ? 'arama' : 'toplantı'} kaydediliyor. Söyledikleriniz, görüntünüz ve paylaştıklarınız kayda girer.
+          <BannerButton onClick={recording.dismiss}>Tamam</BannerButton>
+        </Banner>
       )}
       {sharingScreen && (
         <Banner>
@@ -442,6 +484,12 @@ export function MeetingRoom({
     </div>
   );
 }
+
+const RecordingMark = () => (
+  <span role="status" className="inline-flex items-center gap-1 whitespace-nowrap">
+    <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" aria-hidden="true" /> Kaydediliyor
+  </span>
+);
 
 /** While nobody else is there: who is called, and one's own camera. */
 function Calling({ chat, ringing, me, userId, small }: { chat: Chat; ringing: boolean; me: Participant; userId?: string; small?: boolean }) {

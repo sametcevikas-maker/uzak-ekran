@@ -1,6 +1,6 @@
 'use client';
 
-import { mayUseComputers, shownView, useAppStore } from '@/store';
+import { MEETING_VIEWS, mayUseComputers, shownView, useAppStore } from '@/store';
 import { unreadCount, useChatStore } from '@/store/chat';
 import { pendingMeshNodes } from '@/lib/meshAccess';
 import { LayoutDashboard, Settings, Download, Clipboard, Camera, Film, Monitor, Network, KeyRound, MessageSquare, Video, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -27,7 +27,7 @@ interface SidebarProps {
 export function Sidebar({ drawer }: SidebarProps) {
   const { sidebarOpen: columnOpen, setSidebarOpen, setActiveView } = useAppStore();
   const computersAllowed = useAppStore(mayUseComputers);
-  const items = computersAllowed ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.id === 'meetings' || item.id === 'chat');
+  const items = computersAllowed ? NAV_ITEMS : NAV_ITEMS.filter((item) => MEETING_VIEWS.includes(item.id));
   const activeView = useAppStore(shownView);
   const sidebarOpen = drawer ? true : columnOpen;
   // Nodes waiting for approval, shown as a badge on "Mesh Ağı".

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarPlus, Check, Copy, Loader2, MessageSquare, Video } from 'lucide-react';
+import { AlertTriangle, CalendarPlus, Check, Copy, Loader2, Film, MessageSquare, Video } from 'lucide-react';
 import { ConfirmButton } from '@/components/EnrollmentPanel';
 import { ChatLines } from '@/components/meeting/ChatLines';
 import { loadMeetings } from '@/hooks/useMeetingList';
@@ -53,6 +53,7 @@ function CopyInvitation({ meeting }: { meeting: Meeting }) {
 
 function MeetingRow({ meeting, now, onChanged, onError }: { meeting: Meeting; now: number; onChanged: () => void; onError: (message: string) => void }) {
   const setMeetingId = useAppStore((s) => s.setMeetingId);
+  const setActiveView = useAppStore((s) => s.setActiveView);
   const openId = useAppStore((s) => s.meetingId);
   const me = useAppStore((s) => s.auth.user?.id);
   const [chat, setChat] = useState<ChatMessage[] | null>(null);
@@ -91,6 +92,7 @@ function MeetingRow({ meeting, now, onChanged, onError }: { meeting: Meeting; no
           <p className="break-words font-medium">{meeting.title}</p>
           <p className="text-sm text-muted-foreground">
             {live && <span className="text-green-700 dark:text-green-400">{meeting.people} kişi içeride · </span>}
+            {meeting.recording && <span className="text-red-700 dark:text-red-400">Kaydediliyor · </span>}
             {meeting.endedAt ? `${formatMeetingTime(meeting.startsAt ?? meeting.createdAt)}, bitti` : formatMeetingTime(meeting.startsAt ?? meeting.createdAt)}
             {' · '}
             {meeting.hostName}
@@ -114,6 +116,12 @@ function MeetingRow({ meeting, now, onChanged, onError }: { meeting: Meeting; no
             <button type="button" onClick={() => void toggleChat()} disabled={busy} className={PLAIN} aria-expanded={!!chat} aria-label={`${meeting.title}: yazışma`}>
               <MessageSquare className="h-4 w-4" />
               Yazışma
+            </button>
+          )}
+          {meeting.recordings > 0 && (
+            <button type="button" onClick={() => setActiveView('recordings')} className={PLAIN} aria-label={`${meeting.title}: kayıtlar`}>
+              <Film className="h-4 w-4" />
+              {meeting.recordings > 1 ? `${meeting.recordings} kayıt` : 'Kayıt'}
             </button>
           )}
           {meeting.isHost && <ConfirmButton label="Sil" confirmLabel="Evet, yazışmasıyla sil" name={meeting.title} disabled={busy} onConfirm={() => void remove()} />}
