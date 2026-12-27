@@ -1,9 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { CalendarPlus, CalendarX, Check, Copy, Film, MessageSquare, Pencil, Repeat, Video } from 'lucide-react';
+import { CalendarPlus, CalendarX, Check, Copy, Film, MessageSquare, Pencil, Repeat, UserPlus, Video } from 'lucide-react';
 import { ConfirmButton } from '@/components/EnrollmentPanel';
 import { ChatLines } from '@/components/meeting/ChatLines';
+import { GuestAccessOf } from '@/components/meeting/GuestAccess';
 import { messageOf, PLAIN, PRIMARY } from '@/components/meeting/parts';
 import { loadMeetings } from '@/hooks/useMeetingList';
 import { describeRepeat, eventAddress, formatMinutes, skipMeeting, type Occurrence } from '@/lib/calendar';
@@ -47,7 +48,9 @@ export function MeetingRow({ meeting, occurrence, now, onChanged, onError, onEdi
   const openId = useAppStore((s) => s.meetingId);
   const me = useAppStore((s) => s.auth.user?.id);
   const [chat, setChat] = useState<ChatMessage[] | null>(null);
+  const [guests, setGuests] = useState(false);
   const [busy, setBusy] = useState(false);
+  const secureUrl = useAppStore((s) => s.meetingList?.secureUrl ?? '');
 
   const addNotification = useAppStore((s) => s.addNotification);
 
@@ -110,6 +113,7 @@ export function MeetingRow({ meeting, occurrence, now, onChanged, onError, onEdi
           <p className="break-words font-medium">{meeting.title}</p>
           <p className="text-sm text-muted-foreground">
             {live && <span className="text-green-700 dark:text-green-400">{meeting.people} kişi içeride · </span>}
+            {meeting.waiting > 0 && <span className="text-yellow-700 dark:text-yellow-400">{meeting.waiting} misafir kapıda bekliyor · </span>}
             {meeting.recording && <span className="text-red-700 dark:text-red-400">Kaydediliyor · </span>}
             {formatMeetingTime(time)}
             {meeting.endedAt && ', bitti'}
@@ -137,6 +141,19 @@ export function MeetingRow({ meeting, occurrence, now, onChanged, onError, onEdi
             </button>
           )}
           {!meeting.endedAt && <CopyInvitation meeting={meeting} />}
+          {!meeting.endedAt && meeting.isHost && (
+            <button
+              type="button"
+              onClick={() => setGuests(!guests)}
+              className={PLAIN}
+              aria-expanded={guests}
+              aria-label={`${meeting.title}: misafir linki${meeting.guestLink ? ' (açık)' : ''}`}
+              title="Hesabı olmayan kişiler için link"
+            >
+              <UserPlus className={`h-4 w-4 ${meeting.guestLink ? 'text-green-700 dark:text-green-400' : ''}`} />
+              Misafir linki
+            </button>
+          )}
           {!planned && (
             <button type="button" onClick={() => void toggleChat()} disabled={busy} className={PLAIN} aria-expanded={!!chat} aria-label={`${meeting.title}: yazışma`}>
               <MessageSquare className="h-4 w-4" />
@@ -178,6 +195,11 @@ export function MeetingRow({ meeting, occurrence, now, onChanged, onError, onEdi
           )}
         </div>
       </div>
+      {guests && !meeting.endedAt && (
+        <div className="rounded-lg border border-border p-3">
+          <GuestAccessOf meeting={meeting} secureUrl={secureUrl} />
+        </div>
+      )}
       {chat && (
         <div className="max-h-96 overflow-y-auto rounded-lg border border-border p-3">
           {chat.length > 0 ? <ChatLines messages={chat} me={me} /> : <p className="text-sm text-muted-foreground">Bu toplantıda yazışma olmamış.</p>}

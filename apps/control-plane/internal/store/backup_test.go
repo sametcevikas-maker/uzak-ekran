@@ -23,8 +23,14 @@ func TestBackupOfAnOpenDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	guests, err := OpenGuests(GuestsPath(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guests.Close()
+
 	written, err := Backup(path, to)
-	if err != nil || !slices.Equal(written, []string{"uzek.db"}) {
+	if err != nil || !slices.Equal(written, []string{"guests.db", "uzek.db"}) {
 		t.Fatalf("wrote %v: %v", written, err)
 	}
 	if err := db.SetSetting("policy", `{"a":2}`); err != nil {

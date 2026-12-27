@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 )
 
-// Backup copies the database at path and the ones kept next to it (meetings,
-// calendar, chat) into the directory dir, each as it is at one moment, also
-// while a control plane is using them. A file that is already in dir is not
-// replaced. It returns the names it wrote.
+// Backup copies the database at path and every other one next to it (*.db:
+// meetings, calendar, chat, guests) into the directory dir, each as it is at one
+// moment, also while a control plane is using them. A file that is already in
+// dir is not replaced. It returns the names it wrote.
 func Backup(path, dir string) ([]string, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("store: %w", err)
@@ -18,13 +18,17 @@ func Backup(path, dir string) ([]string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("store: creating %s: %w", dir, err)
 	}
+	files, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("store: %w", err)
+	}
 	var written []string
-	for _, from := range []string{path, MeetingsPath(path), CalendarPath(path), ChatPath(path)} {
-		if _, err := os.Stat(from); os.IsNotExist(err) {
-			continue // turned off here
+	for _, f := range files {
+		name := f.Name()
+		if f.IsDir() || name != filepath.Base(path) && filepath.Ext(name) != ".db" {
+			continue
 		}
-		name := filepath.Base(from)
-		if err := backup(from, filepath.Join(dir, name)); err != nil {
+		if err := backup(filepath.Join(filepath.Dir(path), name), filepath.Join(dir, name)); err != nil {
 			return written, fmt.Errorf("store: copying %s: %w", name, err)
 		}
 		written = append(written, name)

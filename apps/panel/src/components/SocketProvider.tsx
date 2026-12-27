@@ -22,6 +22,9 @@ interface SocketContextValue {
   off: (event: string, handler?: (data: any) => void) => void;
 }
 
+/** The notice that the server cannot be reached; it goes once it can. */
+const AWAY = 'server-away';
+
 const SocketContext = createContext<SocketContextValue | null>(null);
 
 /**
@@ -82,6 +85,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     socket.on('connect', () => {
       console.log('Socket connected');
       errorShown = false;
+      const { notifications, removeNotification } = useAppStore.getState();
+      notifications.filter((n) => n.key === AWAY).forEach((n) => removeNotification(n.id));
       setConnected(true);
     });
 
@@ -101,6 +106,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       if (errorShown) return;
       errorShown = true;
       useAppStore.getState().addNotification({
+        key: AWAY,
         type: 'error',
         title: 'Bağlantı Hatası',
         message: 'Sunucuya bağlanılamadı. Yeniden deneniyor...',

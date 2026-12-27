@@ -7,21 +7,23 @@ import { initials, personColor } from '@/lib/meetings';
 
 /** What the control plane says about a participant (metadata of its token). */
 export interface About {
-  email: string;
   host: boolean;
+  /** An account for meetings only, or none at all. */
   guest: boolean;
+  /** No account: they came in with a link. */
+  link: boolean;
 }
 
 export function aboutOf(participant: Participant): About {
   try {
     const about = JSON.parse(participant.metadata || '{}') as Partial<About>;
-    return { email: about.email ?? '', host: !!about.host, guest: !!about.guest };
+    return { host: !!about.host, guest: !!about.guest, link: !!about.link };
   } catch {
-    return { email: '', host: false, guest: false };
+    return { host: false, guest: false, link: false };
   }
 }
 
-export const nameOf = (participant: Participant) => participant.name || aboutOf(participant).email || 'Adsız';
+export const nameOf = (participant: Participant) => participant.name || 'Adsız';
 
 /** The account of a participant; one account can be in with several devices. */
 export const userOf = (participant: Participant) => participant.identity.split(':')[0];

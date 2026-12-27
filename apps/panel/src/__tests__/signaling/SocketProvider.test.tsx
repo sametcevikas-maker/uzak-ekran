@@ -101,11 +101,13 @@ describe('SocketProvider', () => {
     const socket = sockets[0];
     act(() => socket.connectError());
     act(() => socket.connectError());
+    expect(errorNotifications()).toHaveLength(1);
     act(() => socket.serverUp());
+    expect(errorNotifications()).toHaveLength(0); // it says "trying again", which is over
     act(() => socket.serverDown());
     act(() => socket.connectError());
 
-    expect(errorNotifications()).toHaveLength(2);
+    expect(errorNotifications()).toHaveLength(1);
   });
 
   it('keeps retrying instead of giving up after a few attempts', () => {

@@ -10,7 +10,7 @@ Element.prototype.scrollIntoView = () => undefined; // jsdom has none
 
 const plan = (more: Partial<Plan> = {}): Plan => ({ firstAt: '2027-01-04T07:00:00Z', minutes: 60, zone: 'UTC', repeat: 'weekly', every: 1, days: [1], until: '', ...more });
 const meeting = (id: string, more: Partial<Meeting> = {}): Meeting => ({
-  id, title: id, hostName: 'Ali', isHost: true, createdAt: '2027-01-01T00:00:00Z', startsAt: null, plan: null, endedAt: null, people: 0, recording: false, recordings: 0, chatId: null, ...more,
+  id, title: id, hostName: 'Ali', isHost: true, createdAt: '2027-01-01T00:00:00Z', startsAt: null, plan: null, endedAt: null, people: 0, recording: false, recordings: 0, guestLink: false, waiting: 0, chatId: null, ...more,
 });
 
 test('how it repeats is said in words', () => {

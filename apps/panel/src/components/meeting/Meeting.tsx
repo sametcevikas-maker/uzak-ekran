@@ -1,49 +1,34 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createLocalAudioTrack, createLocalVideoTrack, DisconnectReason, Room, ScreenSharePresets, VideoPresets } from 'livekit-client';
+import { createLocalAudioTrack, createLocalVideoTrack, VideoPresets } from 'livekit-client';
 import { Loader2 } from 'lucide-react';
-import { Lobby, type Entrance } from '@/components/meeting/Lobby';
+import { goodbye, type Goodbye } from '@/components/meeting/goodbye';
+import { Ended } from '@/components/meeting/Ended';
+import { Lobby } from '@/components/meeting/Lobby';
 import { MeetingRoom } from '@/components/meeting/MeetingRoom';
+import { closeTracks, useEnterRoom, warn, type Entrance } from '@/hooks/useEnterRoom';
 import { loadMeetings } from '@/hooks/useMeetingList';
 import { useVisibleArea } from '@/hooks/useVisibleArea';
 import { callMessage, callOverText, hangUp } from '@/lib/calls';
 import { chatName } from '@/lib/chat';
-import { deviceProblem, devicesAllowed, joinMeeting, MeetingError, meetingServerUrl } from '@/lib/meetings';
+import { deviceProblem, devicesAllowed, fetchMeeting, formatMeetingTime, joinMeeting, meetingLink } from '@/lib/meetings';
 import { clamp } from '@/lib/utils';
 import { useAppStore } from '@/store';
 import { chatOf, useChatStore } from '@/store/chat';
 
-/** What to say when the meeting, or the call, ended for this person without their asking. */
-function goodbye(reason: DisconnectReason | undefined, call: boolean): { text: string; back: boolean } {
-  switch (reason) {
-    case DisconnectReason.ROOM_DELETED:
-    case DisconnectReason.ROOM_CLOSED:
-      return { text: call ? 'Arama bitti.' : 'Toplantı bitti.', back: false };
-    case DisconnectReason.PARTICIPANT_REMOVED:
-      return { text: call ? 'Aramayı başlatan kişi sizi çıkardı.' : 'Toplantıyı yöneten kişi sizi çıkardı.', back: false };
-    case DisconnectReason.DUPLICATE_IDENTITY:
-      return { text: `Bu ${call ? 'aramaya' : 'toplantıya'} başka bir sekmeden katıldınız.`, back: true };
-    default:
-      return { text: `${call ? 'Aramayla' : 'Toplantıyla'} bağlantı koptu.`, back: true };
-  }
+/** What an account sees of a meeting before going in. */
+async function look(id: string) {
+  const { meeting, name, secureUrl } = await fetchMeeting(id);
+  const when = meeting.people > 0 ? `${meeting.people} kişi içeride` : meeting.startsAt && !meeting.endedAt ? formatMeetingTime(meeting.startsAt) : 'Henüz kimse yok';
+  return { title: meeting.title, details: `${when}, yöneten ${meeting.hostName}`, recording: meeting.recording, name, secureLink: secureUrl && meetingLink(id, secureUrl) };
 }
-
-function closeTracks(entrance: Entrance) {
-  entrance.microphone?.stop();
-  entrance.camera?.stop();
-}
-
-const warn = (title: string, message: string) => useAppStore.getState().addNotification({ type: 'warning', title, message });
 
 /** An open meeting or call: its lobby, then the room, over whatever else the panel shows. */
 export default function Meeting({ id }: { id: string }) {
   const setMeetingId = useAppStore((s) => s.setMeetingId);
   const call = useAppStore((s) => s.meetingCall);
-  const [joined, setJoined] = useState<{ room: Room; name: string; title: string; unheard: boolean } | null>(null);
-  const [ended, setEnded] = useState<{ text: string; back: boolean } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [ended, setEnded] = useState<Goodbye | null>(null);
   const small = useAppStore((s) => s.meetingSmall);
   const setSmall = useAppStore((s) => s.setMeetingSmall);
   const area = useVisibleArea(!small);
@@ -55,15 +40,11 @@ export default function Meeting({ id }: { id: string }) {
     inCall.current = ended ? null : call?.chatId ?? null;
   }, [ended, call]);
 
-  // The room of this component, also while it is still being entered.
-  const current = useRef<Room | null>(null);
   const open = useRef(true);
   useEffect(() => {
     open.current = true;
     return () => {
       open.current = false;
-      void current.current?.disconnect();
-      current.current = null;
       // Whoever closes a call hangs up; not React when it only tries this effect twice.
       setTimeout(() => {
         if (!open.current && inCall.current) hangUp(inCall.current, id);
@@ -77,62 +58,14 @@ export default function Meeting({ id }: { id: string }) {
     setTimeout(() => void loadMeetings(), 1500);
   }, [setMeetingId]);
 
-  const join = async (entrance: Entrance): Promise<boolean> => {
-    const { meetingPrefs } = useAppStore.getState();
-    setBusy(true);
-    setError('');
-    const room = new Room({
-      adaptiveStream: true, // asks for no more picture than a tile shows
-      dynacast: true, // sends no size that nobody asks for
-      // Half of a large screen, the usual smaller size, is stretched on a laptop: its text blurs.
-      publishDefaults: { screenShareSimulcastLayers: [ScreenSharePresets.h360fps15, ScreenSharePresets.h720fps30] },
-      audioCaptureDefaults: { deviceId: meetingPrefs.microphoneId },
-      videoCaptureDefaults: { deviceId: meetingPrefs.cameraId },
-      audioOutput: { deviceId: meetingPrefs.speakerId },
-    });
-    current.current = room;
-    try {
-      const { token } = await joinMeeting(id, entrance.name);
-      if (open.current) await room.connect(meetingServerUrl(), token);
-    } catch (err) {
-      if (!open.current) closeTracks(entrance);
-      else setError(err instanceof MeetingError ? err.message : 'Toplantı sunucusuna bağlanılamadı. Biraz sonra yeniden deneyin.');
-      current.current = null;
-      setBusy(false);
-      return false;
-    }
-    if (!open.current) {
-      closeTracks(entrance);
-      void room.disconnect();
-      return false;
-    }
-
-    room.once('disconnected', (reason) => {
-      if (current.current !== room) return; // left on purpose
-      current.current = null;
-      setJoined(null);
+  const { joined, busy, error, join, leave } = useEnterRoom(
+    async (name) => (await joinMeeting(id, name)).token,
+    (reason) => {
       if (!call) setSmall(false);
       setEnded(goodbye(reason, !!call));
-    });
-    for (const [track, what] of [[entrance.microphone, 'Mikrofon'], [entrance.camera, 'Kamera']] as const) {
-      if (!track) continue;
-      room.localParticipant.publishTrack(track).catch((err: unknown) => {
-        track.stop();
-        warn(`${what} gönderilemiyor`, deviceProblem(err, what));
-      });
-    }
-    // The lobby has shown whether the microphone is on; a call has nothing before it that could.
-    setJoined({ room, name: entrance.name, title: entrance.title, unheard: !!call && !entrance.microphone });
-    setBusy(false);
-    return true;
-  };
-
-  const leave = () => {
-    const room = current.current;
-    current.current = null;
-    void room?.disconnect();
-    close();
-  };
+    },
+  );
+  const lookHere = useCallback(() => look(id), [id]);
 
   // Somebody may decline, or give up, before this browser is even in the room.
   const me = useAppStore((s) => s.auth.user?.id);
@@ -152,29 +85,29 @@ export default function Meeting({ id }: { id: string }) {
       onPointerDown={small ? drag.start : undefined}
     >
       {joined ? (
-        <MeetingRoom id={id} room={joined.room} name={joined.name} title={joined.title} chatId={call?.chatId} unheard={joined.unheard} small={small} onSmall={setSmall} onLeave={leave} />
+        <MeetingRoom
+          id={id}
+          room={joined.room}
+          name={joined.name}
+          title={joined.title}
+          chatId={call?.chatId}
+          // A lobby has shown whether the microphone is on; a call has nothing before it that could.
+          unheard={!!call && joined.silent}
+          small={small}
+          onSmall={setSmall}
+          onLeave={() => {
+            leave();
+            close();
+          }}
+        />
       ) : call && (over || ended?.back === false) ? (
         <CallOver text={over || ended!.text} onClose={close} />
       ) : ended ? (
-        <div className="flex h-full flex-col items-center justify-center gap-6 p-4 text-center">
-          <p className="text-xl" role="status">
-            {ended.text}
-          </p>
-          <div className="flex flex-wrap justify-center gap-3">
-            {ended.back && (
-              <button type="button" onClick={() => setEnded(null)} className="rounded-lg bg-primary px-4 py-2 text-primary-foreground hover:bg-primary/90">
-                Yeniden katıl
-              </button>
-            )}
-            <button type="button" onClick={close} className="rounded-lg border border-border px-4 py-2 hover:bg-accent">
-              Kapat
-            </button>
-          </div>
-        </div>
+        <Ended text={ended.text} onBack={ended.back ? () => setEnded(null) : undefined} onClose={close} />
       ) : call ? (
         <CallEntrance name={chat ? chatName(chat, me) : 'Arama'} video={call.video} error={error} onJoin={join} onClose={close} />
       ) : (
-        <Lobby id={id} busy={busy} error={error} onJoin={join} onClose={close} />
+        <Lobby look={lookHere} busy={busy} error={error} onJoin={join} onClose={close} />
       )}
     </div>
   );
@@ -190,7 +123,8 @@ function CallEntrance({ name, video, error, onJoin, onClose }: { name: string; v
       allowed ? createLocalAudioTrack({ deviceId: microphoneId }).catch((e: unknown) => void warn('Mikrofon', deviceProblem(e, 'Mikrofon'))) : undefined,
       allowed && video ? createLocalVideoTrack({ deviceId: cameraId, resolution: VideoPresets.h720.resolution }).catch((e: unknown) => void warn('Kamera', deviceProblem(e, 'Kamera'))) : undefined,
     ]);
-    await onJoin({ name: '', title: name, microphone: microphone ?? undefined, camera: camera ?? undefined });
+    const tracks = { microphone: microphone ?? undefined, camera: camera ?? undefined };
+    if (!(await onJoin({ name: '', title: name, take: () => tracks }))) closeTracks(tracks);
   });
   const started = useRef(false);
   useEffect(() => {
