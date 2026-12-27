@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { ComputerGrid } from '@/components/ComputerGrid';
+import { EnrollmentPanel } from '@/components/EnrollmentPanel';
 import { FileTransferPanel } from '@/components/FileTransferPanel';
 import { useWebRTC } from '@/components/WebRTCProvider';
 import { useAppStore } from '@/store';
@@ -105,6 +106,33 @@ describe('computer card menu', () => {
     expect(deletes()).toEqual(['/api/control-plane/nodes/pc']);
     expect(disconnect).toHaveBeenCalledWith('pc');
     expect(useAppStore.getState().computers).toEqual([]);
+  });
+});
+
+describe('a phone in the mesh', () => {
+  it('is not among the computers one can connect to', () => {
+    const phone = { ...computer('iPhone'), os: 'telefon' };
+    useAppStore.setState({ computers: [computer('pc'), phone] });
+    webrtc();
+    render(<ComputerGrid />);
+    expect(screen.getByText('1 çevrimiçi / 1 toplam')).toBeInTheDocument();
+    expect(screen.queryByText('iPhone')).not.toBeInTheDocument();
+  });
+
+  it('can still be removed on the enrollment page', async () => {
+    const node = { id: 'iPhone', name: 'iPhone', hostname: 'iPhone', os: 'telefon', online: true };
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => (url.endsWith('/enrollment-keys') ? { keys: [], mode: 'one_time', available: true } : { nodes: url.endsWith('/nodes') ? [node] : [] }),
+    }));
+    useAppStore.setState({ computers: [{ ...computer('iPhone'), os: 'telefon' }] });
+    render(<EnrollmentPanel />);
+    await flush();
+    const row = screen.getByText('iPhone').closest('li')!;
+    expect(row).toHaveTextContent('telefon');
+    expect(row).not.toHaveTextContent('çevrimiçi');
+    expect(within(row).getByRole('button', { name: /Sil/ })).toBeInTheDocument();
   });
 });
 

@@ -1586,6 +1586,7 @@ func main() {
 		PollTimeout:   cfg.Mesh.PollTimeout,
 		DERPVerifyKey: cfg.Mesh.DERPVerifyKey,
 		Disabled:      meshDisabled,
+		OnLogin:       registry.SetOS,
 	})
 
 	// Management API: panel users only

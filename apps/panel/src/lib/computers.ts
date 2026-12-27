@@ -43,6 +43,12 @@ export function toComputer(n: ApiNode): Computer {
   };
 }
 
+/**
+ * A phone that joined the mesh through one of the computers (ADR-012). It is
+ * registered like a computer but has no agent, so nothing can connect to it.
+ */
+export const isPhone = (computer: Pick<Computer, 'os'>) => computer.os === 'telefon';
+
 /** Fetches the registered computers, or null when signed out or unreachable. */
 export async function fetchComputers(): Promise<Computer[] | null> {
   const token = await getValidAccessToken();
