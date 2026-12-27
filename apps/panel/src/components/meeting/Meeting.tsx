@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createLocalAudioTrack, createLocalVideoTrack, DisconnectReason, Room, VideoPresets } from 'livekit-client';
+import { createLocalAudioTrack, createLocalVideoTrack, DisconnectReason, Room, ScreenSharePresets, VideoPresets } from 'livekit-client';
 import { Loader2 } from 'lucide-react';
 import { Lobby, type Entrance } from '@/components/meeting/Lobby';
 import { MeetingRoom } from '@/components/meeting/MeetingRoom';
@@ -84,6 +84,8 @@ export default function Meeting({ id }: { id: string }) {
     const room = new Room({
       adaptiveStream: true, // asks for no more picture than a tile shows
       dynacast: true, // sends no size that nobody asks for
+      // Half of a large screen, the usual smaller size, is stretched on a laptop: its text blurs.
+      publishDefaults: { screenShareSimulcastLayers: [ScreenSharePresets.h360fps15, ScreenSharePresets.h720fps30] },
       audioCaptureDefaults: { deviceId: meetingPrefs.microphoneId },
       videoCaptureDefaults: { deviceId: meetingPrefs.cameraId },
       audioOutput: { deviceId: meetingPrefs.speakerId },

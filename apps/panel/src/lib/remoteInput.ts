@@ -1,5 +1,15 @@
 // Mapping from browser input events to the agent's input data channel protocol.
 
+/** Where mouse and keyboard messages go. Positions are pixels of the picture that is shown here. */
+export interface InputPort {
+  /** False when nothing can be sent now. */
+  send(data: ArrayBuffer): boolean;
+  /** The pointer passes here; may be dropped in favor of a later position. */
+  move(x: number, y: number): void;
+  /** The pointer is here, ahead of a button that must land there. */
+  moveNow(x: number, y: number): void;
+}
+
 /** Agent mouse buttons (UzakEkran.Agent.Core MouseButton). */
 export const AgentMouseButton = { Left: 0, Right: 1, Middle: 2, XButton1: 3, XButton2: 4 } as const;
 
