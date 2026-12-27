@@ -44,7 +44,7 @@ var upgrader = websocket.Upgrader{
 // tunnel serves the WebSocket of a private session.
 func (s *Service) tunnel(c *gin.Context) {
 	t, ok := s.takeTicket(c.Query("ticket"))
-	if !ok {
+	if !ok || !s.opts.May(t.user, t.nodeID) {
 		fail(c, http.StatusForbidden, "bad_ticket", "unknown, used or expired ticket")
 		return
 	}
@@ -69,7 +69,10 @@ func (s *Service) tunnel(c *gin.Context) {
 		return
 	}
 	defer guacd.Close()
-	defer s.addSession(t.nodeID, t.user)()
+	defer s.addSession(t.nodeID, t.user, func() { guacd.Close() })()
+	if !s.opts.May(t.user, t.nodeID) { // since Recheck did not see this session yet
+		return
+	}
 
 	started := time.Now()
 	log.Infow("Private session opened")

@@ -177,7 +177,7 @@ func (s *Service) recording(meeting string) bool {
 // call, which has none, both sides.
 func (s *Service) mayRecord(m Meeting, u *auth.User) bool {
 	_, isCall, allowed := s.callOf(m.ID, u.ID)
-	return hosts(m, u) || isCall && allowed
+	return s.hosts(m, u) || isCall && allowed
 }
 
 // startRecording records a meeting that u is in. Everybody in it is told by
@@ -364,12 +364,12 @@ func (s *Service) Close() {
 	s.archive.watching.Wait()
 }
 
-// belongsTo tells whether u may delete it.
-func (r *Recording) belongsTo(u *auth.User) bool {
+// belongsTo tells whether u may delete a recording.
+func (s *Service) belongsTo(r *Recording, u *auth.User) bool {
 	if r.Call {
 		return slices.Contains(r.People, u.ID)
 	}
-	return r.HostID == u.ID || u.Role == auth.RoleAdmin
+	return s.leads(r.HostID, u)
 }
 
 // watched returns a recording that u may watch.
@@ -380,7 +380,7 @@ func (s *Service) watched(id string, u *auth.User) (*Recording, error) {
 	s.archive.mu.Lock()
 	defer s.archive.mu.Unlock()
 	r := s.archive.all[id]
-	if r == nil || !r.belongsTo(u) && !slices.Contains(r.People, u.ID) {
+	if r == nil || !s.belongsTo(r, u) && !slices.Contains(r.People, u.ID) {
 		return nil, errNoRecording
 	}
 	return r, nil
@@ -395,8 +395,8 @@ func (s *Service) recordingsFor(u *auth.User) []recordingView {
 	s.archive.mu.Lock()
 	defer s.archive.mu.Unlock()
 	for _, r := range s.archive.all {
-		if r.belongsTo(u) || slices.Contains(r.People, u.ID) {
-			out = append(out, r.view(u))
+		if s.belongsTo(r, u) || slices.Contains(r.People, u.ID) {
+			out = append(out, s.recordingView(r, u))
 		}
 	}
 	slices.SortFunc(out, func(a, b recordingView) int {
@@ -410,7 +410,7 @@ func (s *Service) deleteRecording(id string, u *auth.User) error {
 	if err != nil {
 		return err
 	}
-	if !r.belongsTo(u) {
+	if !s.belongsTo(r, u) {
 		return errNotHost
 	}
 	a := s.archive
@@ -444,9 +444,9 @@ type recordingView struct {
 	CanDelete bool      `json:"can_delete"`
 }
 
-func (r *Recording) view(u *auth.User) recordingView {
+func (s *Service) recordingView(r *Recording, u *auth.User) recordingView {
 	return recordingView{
 		ID: r.ID, Meeting: r.Meeting, Title: r.Title, HostName: r.HostName, Started: r.StartedAt,
-		LengthMs: r.LengthMs, Size: r.Size, End: r.End, Call: r.Call, CanDelete: r.belongsTo(u),
+		LengthMs: r.LengthMs, Size: r.Size, End: r.End, Call: r.Call, CanDelete: s.belongsTo(r, u),
 	}
 }

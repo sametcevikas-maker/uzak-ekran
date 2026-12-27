@@ -9,16 +9,26 @@ import (
 	"uzek.local/control-plane/internal/auth"
 )
 
-func ListNodesHandler(registry *Registry) gin.HandlerFunc {
+// nodeJSON is a node as the API shows it.
+type nodeJSON struct {
+	*Node
+	Company string `json:"company"`
+}
+
+// ListNodesHandler serves GET /api/v1/nodes: the nodes the caller may use.
+func ListNodesHandler(registry *Registry, visible func(c *gin.Context, nodeID string) bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		onlineOnly := c.Query("online_only") == "true"
-		var nodes []*Node
-		if onlineOnly {
+		nodes := registry.List()
+		if c.Query("online_only") == "true" {
 			nodes = registry.ListOnline()
-		} else {
-			nodes = registry.List()
 		}
-		c.JSON(http.StatusOK, gin.H{"nodes": nodes})
+		out := []nodeJSON{}
+		for _, n := range nodes {
+			if visible(c, n.ID) {
+				out = append(out, nodeJSON{n, registry.companies.OfNode(n.PublicKey)})
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"nodes": out})
 	}
 }
 
@@ -38,7 +48,7 @@ func GetNodeHandler(registry *Registry) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
 			return
 		}
-		c.JSON(http.StatusOK, node)
+		c.JSON(http.StatusOK, nodeJSON{node, registry.companies.OfNode(node.PublicKey)})
 	}
 }
 

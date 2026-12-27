@@ -105,16 +105,16 @@ func New(nodes Nodes, opts Options) *Service {
 	return &Service{opts: opts, nodes: nodes, client: &http.Client{Timeout: 10 * time.Second}}
 }
 
-// RegisterRoutes mounts the API on admin, a group that only lets panel users
-// in.
+// RegisterRoutes mounts the API on users, a group that only lets panel users in,
+// and on manage, one for who manages the computer :id.
 //
 //	GET  /agent-release      {version}: the newest release, "" when unknown
 //	POST /nodes/:id/update   {version}: update that computer's agent to it
-func (s *Service) RegisterRoutes(admin gin.IRoutes) {
-	admin.GET("/agent-release", func(c *gin.Context) {
+func (s *Service) RegisterRoutes(users, manage gin.IRoutes) {
+	users.GET("/agent-release", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"version": s.Latest(c.Request.Context())})
 	})
-	admin.POST("/nodes/:id/update", s.update)
+	manage.POST("/nodes/:id/update", s.update)
 }
 
 // Latest is the newest agent release, "" when there is none or GitHub has

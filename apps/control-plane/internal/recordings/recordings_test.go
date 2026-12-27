@@ -85,7 +85,7 @@ func newFixture(t *testing.T) *fixture {
 	})
 	router := gin.New()
 	agents := router.Group("", func(c *gin.Context) { c.Set(auth.CtxNodeID, c.GetHeader("Node")) })
-	f.s.RegisterRoutes(router, agents, router)
+	f.s.RegisterRoutes(router, router, agents, router)
 	server := httptest.NewUnstartedServer(router)
 	server.Config.WriteTimeout = 300 * time.Millisecond
 	server.Start()
@@ -310,4 +310,11 @@ func TestAgentsSayWhetherTheyRecord(t *testing.T) {
 	if f.s.HandleAgentMessage("pc", "offer", nil) {
 		t.Error("took a message that is not about recordings")
 	}
+}
+
+func TestALinkEndsWithTheRightToTheComputer(t *testing.T) {
+	f := newFixture(t)
+	path := f.link()
+	f.s.opts.May = func(string, string) bool { return false }
+	f.want(http.MethodGet, path, http.StatusNotFound, "link_expired")
 }

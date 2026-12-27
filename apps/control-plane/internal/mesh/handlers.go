@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,10 @@ type HandlerOptions struct {
 	Reports *Reports
 	// OnLogin, when set, is told the operating system a node logged in with.
 	OnLogin func(nodeID, os string)
+	// Visible says which nodes a panel user sees; nil: all of them.
+	Visible func(c *gin.Context, nodeID string) bool
+	// Manage lets through who may approve the node :id; nil: every panel user.
+	Manage gin.HandlerFunc
 }
 
 const maxBody = 64 << 10
@@ -41,17 +46,23 @@ const maxBody = 64 << 10
 //	POST /mesh/login         node token: keys, endpoints -> network map
 //	POST /mesh/poll          node token: long poll for a newer map
 //	POST /mesh/derp/verify   DERP servers (verify key)
-//	GET  /mesh/nodes         panel users: every node's mesh state
-//	POST /mesh/nodes/:id/approve  panel users: let a node into the mesh
-//	POST /mesh/nodes/:id/revoke   panel users: take the approval back
+//	GET  /mesh/nodes         panel users: the mesh state of the nodes they see
+//	POST /mesh/nodes/:id/approve  who manages it: let a node into the mesh
+//	POST /mesh/nodes/:id/revoke   who manages it: take the approval back
 //	POST /mesh/status        node token: path report (report.go)
-//	GET  /mesh/paths         panel users: every node's paths (report.go)
+//	GET  /mesh/paths         panel users: paths of the nodes they see (report.go)
 func RegisterRoutes(g *gin.RouterGroup, o HandlerOptions) {
 	if o.PollTimeout <= 0 {
 		o.PollTimeout = 20 * time.Second
 	}
 	// The HTTP server's write timeout is 30 s.
 	o.PollTimeout = min(o.PollTimeout, 25*time.Second)
+	if o.Visible == nil {
+		o.Visible = func(*gin.Context, string) bool { return true }
+	}
+	if o.Manage == nil {
+		o.Manage = func(*gin.Context) {}
+	}
 	nodes := g.Group("/mesh", o.AuthMgr.GinMiddleware(), auth.RequireKind(auth.KindNode))
 	nodes.POST("/login", loginHandler(o))
 	nodes.POST("/poll", pollHandler(o))
@@ -60,10 +71,11 @@ func RegisterRoutes(g *gin.RouterGroup, o HandlerOptions) {
 
 	users := g.Group("/mesh", o.AuthMgr.GinMiddleware(), auth.RequireKind(auth.KindUser))
 	users.GET("/nodes", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"nodes": o.Store.List(), "require_approval": o.Store.RequiresApproval()})
+		list := slices.DeleteFunc(o.Store.List(), func(n NodeStatus) bool { return !o.Visible(c, n.NodeID) })
+		c.JSON(http.StatusOK, gin.H{"nodes": list, "require_approval": o.Store.RequiresApproval()})
 	})
-	users.POST("/nodes/:id/approve", approvalHandler(o, true))
-	users.POST("/nodes/:id/revoke", approvalHandler(o, false))
+	users.POST("/nodes/:id/approve", o.Manage, approvalHandler(o, true))
+	users.POST("/nodes/:id/revoke", o.Manage, approvalHandler(o, false))
 	registerReportRoutes(g, o)
 }
 

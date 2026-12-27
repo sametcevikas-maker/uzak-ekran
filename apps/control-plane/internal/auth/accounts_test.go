@@ -10,6 +10,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
+
+	"uzek.local/control-plane/internal/companies"
 )
 
 type memSettings struct {
@@ -30,6 +32,15 @@ func (m *memSettings) SetSetting(key, value string) error {
 	return nil
 }
 
+func (m *memSettings) SetSettings(values map[string]string) error {
+	for key, value := range values {
+		if err := m.SetSetting(key, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 const adminPass, newPass = "admin-password-1", "phone-password-1"
 
 type accountsAPI struct {
@@ -38,6 +49,9 @@ type accountsAPI struct {
 	users   *UserStore
 	router  *gin.Engine
 	removed []string
+	changed []*User // as they are now
+	firms   *companies.Store
+	nodes   map[string]string // company by node ID
 }
 
 func newAccountsAPI(t *testing.T, settings SettingsStore) *accountsAPI {
@@ -53,10 +67,26 @@ func newAccountsAPI(t *testing.T, settings SettingsStore) *accountsAPI {
 			t.Fatal(err)
 		}
 	}
-	a := &accountsAPI{t: t, m: newTestManager(t), users: users, router: gin.New()}
-	a.m.SetUserExists(func(id string) bool { _, ok := users.Get(id); return ok })
+	a := &accountsAPI{t: t, m: newTestManager(t), users: users, router: gin.New(), nodes: map[string]string{}}
+	if a.firms = companies.New(); settings != nil {
+		if a.firms, err = companies.Load(settings.(companies.Settings)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.m.SetUserKind(users.Kind)
 	RegisterUserRoutes(a.router.Group("/api/v1"), a.m, users, log)
-	RegisterAccountRoutes(a.router.Group("/api/v1"), a.m, users, func(id string) { a.removed = append(a.removed, id) }, log)
+	RegisterAccountRoutes(a.router.Group("/api/v1"), a.m, users, AccountOptions{
+		Companies:   a.firms,
+		NodeCompany: func(id string) (string, bool) { c, ok := a.nodes[id]; return c, ok },
+		Changed: func(before, after *User) {
+			if after == nil {
+				a.removed = append(a.removed, before.ID)
+			} else {
+				a.changed = append(a.changed, after)
+			}
+		},
+		Log: log,
+	})
 	return a
 }
 
@@ -227,7 +257,7 @@ func TestGuestAccountsReachOnlyWhatNamesThem(t *testing.T) {
 	if added, _ := body["user"].(map[string]any); status != http.StatusCreated || added["role"] != RoleMeeting || added["name"] != "Ali Veli" {
 		t.Fatalf("add: %d %v", status, body)
 	}
-	for _, bad := range []string{`"role":"admin"`, `"name":"` + strings.Repeat("a", maxNameLength+1) + `"`} {
+	for _, bad := range []string{`"role":"owner"`, `"name":"` + strings.Repeat("a", maxNameLength+1) + `"`} {
 		if status, body = a.call(http.MethodPost, "/auth/users", admin, `{"email":"b@example.com","password":"`+newPass+`",`+bad+`}`); status != http.StatusBadRequest {
 			t.Errorf("%s: %d %v", bad, status, body)
 		}

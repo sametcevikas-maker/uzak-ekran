@@ -151,14 +151,14 @@ func (s *Service) chatsOf(u *auth.User) ([]chatView, error) {
 	return out, nil
 }
 
-// people lists whom u can write to: everybody, or nobody for a guest.
+// people lists whom u can write to: everybody in the company, or nobody for a guest.
 func (s *Service) people(u *auth.User) []personView {
 	out := []personView{}
 	if u.Role == auth.RoleMeeting {
 		return out
 	}
 	for _, p := range s.users.List() {
-		if p.ID != u.ID {
+		if p.ID != u.ID && p.Company == u.Company {
 			out = append(out, personView{ID: p.ID, Name: p.DisplayName(), Email: p.Email, Guest: p.Role == auth.RoleMeeting, Online: s.hub.online(p.ID)})
 		}
 	}
@@ -167,15 +167,16 @@ func (s *Service) people(u *auth.User) []personView {
 }
 
 // presenceChanged tells those who can see an account that it came or left:
-// full accounts, and guests who share a conversation with it.
+// full accounts of its company, and guests who share a conversation with it.
 func (s *Service) presenceChanged(user string, online bool) {
+	changed, known := s.users.Get(user)
 	var shares map[string]bool // looked up only if a guest is there
 	for _, watcher := range s.hub.users() {
 		if watcher == user {
 			continue
 		}
 		u, ok := s.users.Get(watcher)
-		if !ok {
+		if !ok || known && u.Company != changed.Company {
 			continue
 		}
 		if u.Role == auth.RoleMeeting {

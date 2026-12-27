@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -557,5 +558,37 @@ func TestAutoApprove(t *testing.T) {
 	nodes, require := env.meshNodes(env.userToken())
 	if require || !nodes["a"].Approved || nodes["a"].ApprovedBy != "auto" || !env.store.Verify(ka).Allowed {
 		t.Fatalf("auto approve: %v %+v", require, nodes["a"])
+	}
+}
+
+func TestCompaniesAreSeparateMeshes(t *testing.T) {
+	env := newTestEnv(t) // the rules let everybody reach everybody
+	place := func(id, company string) {
+		env.mu.Lock()
+		defer env.mu.Unlock()
+		meta := env.nodes[id]
+		meta.Company = company
+		env.nodes[id] = meta
+	}
+	tokens, keys := map[string]string{}, map[string]string{}
+	for _, id := range []string{"a1", "a2", "b1"} {
+		tokens[id], keys[id] = env.addNode(id), newKey()
+		place(id, id[:1])
+		env.login(tokens[id], keys[id], nil)
+	}
+	peers := func(id string) []string {
+		out := []string{}
+		for _, p := range env.login(tokens[id], keys[id], nil).Peers {
+			out = append(out, p.NodeID)
+		}
+		return out
+	}
+	if a, b := peers("a1"), peers("b1"); !slices.Equal(a, []string{"a2"}) || len(b) != 0 {
+		t.Fatalf("a1 reaches %v, b1 reaches %v", a, b)
+	}
+	place("a2", "b")
+	env.store.Changed()
+	if a, b := peers("a1"), peers("b1"); len(a) != 0 || !slices.Equal(b, []string{"a2"}) {
+		t.Fatalf("after a2 moved: a1 reaches %v, b1 reaches %v", a, b)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/companies"
 )
 
 // One-time enrollment keys (ADR-006). A panel user creates one for one new
@@ -121,9 +122,10 @@ func hashOneTimeKey(s string) (string, bool) {
 	return hex.EncodeToString(sum[:]), true
 }
 
-// CreateKey makes a one-time key valid for ttl (0: DefaultKeyTTL). The first
-// result is the key, which cannot be recovered later.
-func (r *Registry) CreateKey(label, by string, ttl time.Duration) (string, EnrollmentKey, error) {
+// CreateKey makes a one-time key valid for ttl (0: DefaultKeyTTL); the
+// computer that uses it joins company. The first result is the key, which
+// cannot be recovered later.
+func (r *Registry) CreateKey(label, by, company string, ttl time.Duration) (string, EnrollmentKey, error) {
 	store := r.persister()
 	if store == nil {
 		return "", EnrollmentKey{}, ErrStorageRequired
@@ -149,11 +151,31 @@ func (r *Registry) CreateKey(label, by string, ttl time.Duration) (string, Enrol
 	}
 	now := r.now()
 	k := EnrollmentKey{ID: hex.EncodeToString(id), Label: label, CreatedBy: by, CreatedAt: now, ExpiresAt: now.Add(ttl)}
+	if err := r.placeKey(store, k.ID, company); err != nil {
+		return "", EnrollmentKey{}, err
+	}
 	if err := store.CreateEnrollmentKey(k, hash); err != nil {
 		return "", EnrollmentKey{}, err
 	}
 	r.log.Infow("One-time enrollment key created", "keyID", k.ID, "label", label, "by", by, "expires", k.ExpiresAt)
 	return key, k, nil
+}
+
+// placeKey says which company a key about to be created belongs to, and
+// forgets that of keys that are no longer stored.
+func (r *Registry) placeKey(store Persister, id, company string) error {
+	if company == companies.Main {
+		return nil // what a key without an entry belongs to
+	}
+	keys, err := store.EnrollmentKeys()
+	if err != nil {
+		return err
+	}
+	known := make([]string, 0, len(keys))
+	for _, k := range keys {
+		known = append(known, k.ID)
+	}
+	return r.companies.PlaceKey(id, company, known)
 }
 
 // Keys lists the one-time keys, newest first.
@@ -181,8 +203,26 @@ func (r *Registry) RevokeKey(id, by string) (EnrollmentKey, error) {
 
 type keyJSON struct {
 	EnrollmentKey
-	Status string `json:"status"`
+	Status  string `json:"status"`
+	Company string `json:"company"`
 }
+
+type blockedJSON struct {
+	BlockedNode
+	Company string `json:"company"`
+}
+
+// Caller is who manages computers through the API: a panel user, for one
+// company or for all of them.
+type Caller struct {
+	Email string
+	// Company is the caller's own; All callers manage every company.
+	Company string
+	All     bool
+}
+
+// Manages reports whether the caller manages a company's computers.
+func (c Caller) Manages(company string) bool { return c.All || c.Company == company }
 
 func userEmail(c *gin.Context) string {
 	v, _ := c.Get(auth.CtxClaims)
@@ -193,16 +233,16 @@ func userEmail(c *gin.Context) string {
 }
 
 // RegisterEnrollmentRoutes mounts the enrollment management API on g, a group
-// that only lets panel users in:
+// that only lets managers in; each sees the companies caller says:
 //
 //	GET    /enrollment-keys      one-time keys and the enrollment mode
-//	POST   /enrollment-keys      {label, expires_in (seconds)} -> the key, once
+//	POST   /enrollment-keys      {label, expires_in (seconds), company} -> the key, once
 //	DELETE /enrollment-keys/:id  revoke an unused key
 //	GET    /blocked-nodes        computers deleted in the panel
 //	DELETE /blocked-nodes/:id    let one enroll again
 //
 // mode is config.EnrollmentMode, shown in the panel.
-func RegisterEnrollmentRoutes(g gin.IRoutes, registry *Registry, mode string) {
+func RegisterEnrollmentRoutes(g gin.IRoutes, registry *Registry, mode string, caller func(*gin.Context) Caller) {
 	storageError := func(c *gin.Context, what string, err error) {
 		registry.log.Errorw(what, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "database error", "code": "storage"})
@@ -214,9 +254,12 @@ func RegisterEnrollmentRoutes(g gin.IRoutes, registry *Registry, mode string) {
 			storageError(c, "Listing enrollment keys failed", err)
 			return
 		}
+		by := caller(c)
 		out := make([]keyJSON, 0, len(keys))
 		for _, k := range keys {
-			out = append(out, keyJSON{k, k.Status(registry.now())})
+			if company := registry.companies.OfKey(k.ID); by.Manages(company) {
+				out = append(out, keyJSON{k, k.Status(registry.now()), company})
+			}
 		}
 		c.JSON(http.StatusOK, gin.H{"keys": out, "mode": mode, "available": registry.persister() != nil})
 	})
@@ -225,6 +268,8 @@ func RegisterEnrollmentRoutes(g gin.IRoutes, registry *Registry, mode string) {
 		var req struct {
 			Label     string `json:"label"`
 			ExpiresIn int64  `json:"expires_in"`
+			// Company the computer joins; the caller's own when empty.
+			Company string `json:"company"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body", "code": "bad_request"})
@@ -235,7 +280,15 @@ func RegisterEnrollmentRoutes(g gin.IRoutes, registry *Registry, mode string) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": ErrBadKeyRequest.Error(), "code": "bad_request"})
 			return
 		}
-		key, k, err := registry.CreateKey(req.Label, userEmail(c), time.Duration(req.ExpiresIn)*time.Second)
+		by := caller(c)
+		if req.Company == "" {
+			req.Company = by.Company
+		}
+		if _, ok := registry.companies.Get(req.Company); !ok || !by.Manages(req.Company) {
+			c.JSON(http.StatusNotFound, gin.H{"error": companies.ErrNotFound.Error(), "code": "company_not_found"})
+			return
+		}
+		key, k, err := registry.CreateKey(req.Label, by.Email, req.Company, time.Duration(req.ExpiresIn)*time.Second)
 		switch {
 		case errors.Is(err, ErrStorageRequired):
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "storage_required"})
@@ -245,12 +298,17 @@ func RegisterEnrollmentRoutes(g gin.IRoutes, registry *Registry, mode string) {
 			storageError(c, "Creating an enrollment key failed", err)
 		default:
 			c.Header("Cache-Control", "no-store")
-			c.JSON(http.StatusCreated, gin.H{"key": key, "info": keyJSON{k, KeyActive}})
+			c.JSON(http.StatusCreated, gin.H{"key": key, "info": keyJSON{k, KeyActive, req.Company}})
 		}
 	})
 
 	g.DELETE("/enrollment-keys/:id", func(c *gin.Context) {
-		k, err := registry.RevokeKey(c.Param("id"), userEmail(c))
+		by, company := caller(c), registry.companies.OfKey(c.Param("id"))
+		if !by.Manages(company) {
+			c.JSON(http.StatusNotFound, gin.H{"error": ErrKeyNotFound.Error(), "code": "key_not_found"})
+			return
+		}
+		k, err := registry.RevokeKey(c.Param("id"), by.Email)
 		switch {
 		case errors.Is(err, ErrKeyNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "key_not_found"})
@@ -259,16 +317,28 @@ func RegisterEnrollmentRoutes(g gin.IRoutes, registry *Registry, mode string) {
 		case k.UsedAt != nil:
 			c.JSON(http.StatusConflict, gin.H{"error": "the key was already used; delete the computer instead", "code": "key_used"})
 		default:
-			c.JSON(http.StatusOK, keyJSON{k, k.Status(registry.now())})
+			c.JSON(http.StatusOK, keyJSON{k, k.Status(registry.now()), company})
 		}
 	})
 
 	g.GET("/blocked-nodes", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"nodes": registry.BlockedNodes()})
+		by, out := caller(c), []blockedJSON{}
+		for _, b := range registry.BlockedNodes() {
+			if company := registry.companies.OfNode(b.PublicKey); by.Manages(company) {
+				out = append(out, blockedJSON{b, company})
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"nodes": out})
 	})
 
 	g.DELETE("/blocked-nodes/:id", func(c *gin.Context) {
-		err := registry.Unblock(c.Param("id"), userEmail(c))
+		by := caller(c)
+		company, blocked := registry.blockedCompany(c.Param("id"))
+		if !blocked || !by.Manages(company) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "blocked computer not found", "code": "node_unknown"})
+			return
+		}
+		err := registry.Unblock(c.Param("id"), by.Email)
 		switch {
 		case errors.Is(err, ErrNodeNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "blocked computer not found", "code": "node_unknown"})

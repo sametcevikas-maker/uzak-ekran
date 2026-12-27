@@ -47,7 +47,14 @@ type Options struct {
 	// SendToAgent delivers a message to a node's agent; false when it is not
 	// connected.
 	SendToAgent func(nodeID string, message []byte) bool
-	Log         *zap.SugaredLogger
+	// May says whether a panel user may use a computer; nil: always. It is
+	// asked again when a session opens and by Recheck.
+	May func(userID, nodeID string) bool
+	// TrustReported says whether to connect to the addresses this computer's
+	// agent reports; nil: always. The server connects, so whoever controls the
+	// agent chooses what the server reaches on its own network.
+	TrustReported func(nodeID string) bool
+	Log           *zap.SugaredLogger
 }
 
 const (
@@ -95,7 +102,8 @@ type login struct {
 
 // session is an open private session.
 type session struct {
-	user string
+	user  string
+	close func()
 }
 
 type releaseResult struct {
@@ -111,6 +119,12 @@ func New(nodes Nodes, opts Options) *Service {
 	}
 	if opts.KeyboardLayout == "" {
 		opts.KeyboardLayout = "tr-tr-qwerty"
+	}
+	if opts.May == nil {
+		opts.May = func(string, string) bool { return true }
+	}
+	if opts.TrustReported == nil {
+		opts.TrustReported = func(string) bool { return true }
 	}
 	if opts.Log == nil {
 		opts.Log = zap.NewNop().Sugar()
@@ -171,8 +185,8 @@ func (s *Service) takeTicket(id string) (ticket, bool) {
 	return t, ok
 }
 
-func (s *Service) addSession(nodeID, user string) (remove func()) {
-	se := &session{user: user}
+func (s *Service) addSession(nodeID, user string, close func()) (remove func()) {
+	se := &session{user: user, close: close}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.active[nodeID] == nil {
@@ -187,6 +201,35 @@ func (s *Service) addSession(nodeID, user string) (remove func()) {
 			delete(s.active, nodeID)
 		}
 	}
+}
+
+// Recheck closes the sessions of users who may no longer use the computer.
+// Tickets are checked when they are used.
+func (s *Service) Recheck() {
+	type held struct{ user, nodeID string }
+	s.mu.Lock()
+	open := map[*session]held{}
+	for nodeID, sessions := range s.active {
+		for se := range sessions {
+			open[se] = held{se.user, nodeID}
+		}
+	}
+	s.mu.Unlock()
+	for se, h := range open {
+		if !s.opts.May(h.user, h.nodeID) {
+			s.opts.Log.Infow("Private session ended: no longer allowed", "nodeID", h.nodeID, "user", h.user)
+			se.close()
+		}
+	}
+}
+
+// addresses returns where Remote Desktop of a computer may be reached, best
+// first.
+func (s *Service) addresses(nodeID string, meta map[string]string) []string {
+	if meta[metaManual] == "" && !s.opts.TrustReported(nodeID) {
+		return nil
+	}
+	return candidates(meta)
 }
 
 // hasSession says whether user has an open private session on nodeID.

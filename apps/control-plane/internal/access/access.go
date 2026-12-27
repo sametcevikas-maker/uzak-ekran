@@ -1,0 +1,340 @@
+// Package access decides which computers a panel user may use and manage, and
+// who may send signaling messages to whom (ADR-016).
+//
+// It asks the stores every time. A token says who somebody is, never what they
+// may do: rights end when an admin takes them away, not when a token expires.
+package access
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
+	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/companies"
+	"uzek.local/control-plane/internal/node"
+)
+
+// Guard answers for the accounts and computers of one server.
+type Guard struct {
+	Users     *auth.UserStore
+	Nodes     *node.Registry
+	Companies *companies.Store
+	// NodesSignal lets computers send signaling messages to each other. Only
+	// for development without an enrollment key: the test page is a "computer".
+	NodesSignal bool
+	// Moved is called after a computer was put in another company.
+	Moved func(nodeID string)
+	Log   *zap.SugaredLogger
+}
+
+// MayUse reports whether a user may see and connect to a computer.
+func (g *Guard) MayUse(userID, nodeID string) bool {
+	u, ok := g.Users.Get(userID)
+	if !ok {
+		return false
+	}
+	company, ok := g.Nodes.Company(nodeID)
+	return ok && u.MayUse(nodeID, company)
+}
+
+// UsersOf lists the accounts that may use a computer now.
+func (g *Guard) UsersOf(nodeID string) []string {
+	ids := []string{}
+	company, ok := g.Nodes.Company(nodeID)
+	if !ok {
+		return ids
+	}
+	for _, u := range g.Users.List() {
+		if u.MayUse(nodeID, company) {
+			ids = append(ids, u.ID)
+		}
+	}
+	return ids
+}
+
+// SameCompany reports whether two computers belong to the same company.
+func (g *Guard) SameCompany(a, b string) bool {
+	of, ok := g.Nodes.Company(a)
+	other, ok2 := g.Nodes.Company(b)
+	return ok && ok2 && of == other
+}
+
+// userPrefix starts the signaling address of a panel user's connection:
+// "user:<account>:<socket>". No computer may have an ID like that.
+const userPrefix = "user:"
+
+// Address is the signaling address of one connection of a panel user.
+func Address(userID, socketID string) string { return userPrefix + userID + ":" + socketID }
+
+// UserOf returns the account of a signaling address, false for a computer's.
+func UserOf(address string) (string, bool) {
+	rest, ok := strings.CutPrefix(address, userPrefix)
+	id, _, _ := strings.Cut(rest, ":")
+	return id, ok
+}
+
+// MaySignal reports whether a signaling message may go from one address to
+// another. Who can signal a computer can open its screen, so this is what
+// keeps a user to their computers.
+func (g *Guard) MaySignal(from, to string) bool {
+	sender, fromUser := UserOf(from)
+	receiver, toUser := UserOf(to)
+	switch {
+	case fromUser && toUser:
+		return false
+	case fromUser:
+		return g.MayUse(sender, to)
+	case toUser:
+		return g.MayUse(receiver, from)
+	}
+	return g.NodesSignal && g.SameCompany(from, to)
+}
+
+// User returns the account a request comes from.
+func (g *Guard) User(c *gin.Context) (*auth.User, bool) {
+	return g.Users.Get(c.GetString(auth.CtxUserID))
+}
+
+// Visible reports whether the caller of a request may use a computer.
+func (g *Guard) Visible(c *gin.Context, nodeID string) bool {
+	return g.MayUse(c.GetString(auth.CtxUserID), nodeID)
+}
+
+// Caller is the caller of a request, for the enrollment routes.
+func (g *Guard) Caller(c *gin.Context) node.Caller {
+	u, ok := g.User(c)
+	if !ok || !u.Manages(u.Company) {
+		return node.Caller{}
+	}
+	return node.Caller{Email: u.Email, Company: u.Company, All: u.Operator()}
+}
+
+func refuse(c *gin.Context, status int, code, msg string) {
+	c.AbortWithStatusJSON(status, gin.H{"error": msg, "code": code})
+}
+
+// UseNode lets a request about the computer :id through if its caller may use
+// that computer. To anybody else there is no such computer.
+func (g *Guard) UseNode(c *gin.Context) {
+	if !g.Visible(c, c.Param("id")) {
+		refuse(c, http.StatusNotFound, "node_not_found", "node not found")
+	}
+}
+
+// ManageNode is UseNode for what only who manages the computer may do.
+func (g *Guard) ManageNode(c *gin.Context) {
+	if g.UseNode(c); c.IsAborted() {
+		return
+	}
+	u, _ := g.User(c)
+	if company, ok := g.Nodes.Company(c.Param("id")); u == nil || !ok || !u.Manages(company) {
+		refuse(c, http.StatusForbidden, "not_admin", "only an admin may do this")
+	}
+}
+
+// Managers lets admins through: of the server, or of their company.
+func (g *Guard) Managers(c *gin.Context) {
+	if u, ok := g.User(c); !ok || !u.Manages(u.Company) {
+		refuse(c, http.StatusForbidden, "not_admin", "only an admin may do this")
+	}
+}
+
+// Operators lets through who runs the server.
+func (g *Guard) Operators(c *gin.Context) {
+	if u, ok := g.User(c); !ok || !u.Operator() {
+		refuse(c, http.StatusForbidden, "not_operator", "only who runs the server may do this")
+	}
+}
+
+type companyJSON struct {
+	companies.Company
+	Accounts  int `json:"accounts"`
+	Computers int `json:"computers"`
+}
+
+func (g *Guard) view(c companies.Company) companyJSON {
+	return companyJSON{c, g.accountsIn(c.ID), len(g.Nodes.InCompany(c.ID))}
+}
+
+func (g *Guard) accountsIn(company string) int {
+	n := 0
+	for _, u := range g.Users.List() {
+		if u.Company == company {
+			n++
+		}
+	}
+	return n
+}
+
+// RegisterCompanyRoutes mounts the companies on users, a group that only lets
+// panel users in:
+//
+//	GET    /companies            the caller's own, or all for who runs the server
+//	POST   /companies            {name}
+//	PUT    /companies/:id        {name}
+//	DELETE /companies/:id        an empty one
+//	PUT    /nodes/:id/company    {company}: move a computer
+//
+// All but the first are for who runs the server.
+func (g *Guard) RegisterCompanyRoutes(users gin.IRouter) {
+	fail := func(c *gin.Context, err error) {
+		for _, known := range []struct {
+			err    error
+			status int
+			code   string
+		}{
+			{companies.ErrNoStorage, http.StatusConflict, "storage_required"},
+			{companies.ErrNotFound, http.StatusNotFound, "company_not_found"},
+			{companies.ErrBadName, http.StatusBadRequest, "bad_name"},
+			{companies.ErrNameTaken, http.StatusConflict, "name_taken"},
+			{companies.ErrTooMany, http.StatusConflict, "too_many"},
+			{companies.ErrMain, http.StatusConflict, "main_company"},
+			{companies.ErrInUse, http.StatusConflict, "company_in_use"},
+			{node.ErrNodeNotFound, http.StatusNotFound, "node_not_found"},
+		} {
+			if errors.Is(err, known.err) {
+				refuse(c, known.status, known.code, known.err.Error())
+				return
+			}
+		}
+		g.Log.Errorw("Company change failed", "error", err)
+		refuse(c, http.StatusInternalServerError, "storage", "database error")
+	}
+
+	users.GET("/companies", func(c *gin.Context) {
+		u, ok := g.User(c)
+		if !ok {
+			refuse(c, http.StatusUnauthorized, "unknown_user", "user no longer exists")
+			return
+		}
+		list := []companyJSON{}
+		for _, company := range g.Companies.List() {
+			if u.Operator() || u.Company == company.ID {
+				list = append(list, g.view(company))
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"companies": list, "can_manage": u.Operator(), "available": g.Companies.CanStore()})
+	})
+
+	operate := users.Group("", g.Operators)
+	name := func(c *gin.Context) (string, bool) {
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			refuse(c, http.StatusBadRequest, "bad_request", "invalid request body")
+			return "", false
+		}
+		return req.Name, true
+	}
+
+	operate.POST("/companies", func(c *gin.Context) {
+		name, ok := name(c)
+		if !ok {
+			return
+		}
+		by, _ := g.User(c)
+		company, err := g.Companies.Add(name, by.Email)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		g.Log.Infow("Company added", "company", company.ID, "by", by.ID)
+		c.JSON(http.StatusCreated, gin.H{"company": g.view(company)})
+	})
+
+	operate.PUT("/companies/:id", func(c *gin.Context) {
+		name, ok := name(c)
+		if !ok {
+			return
+		}
+		company, err := g.Companies.Rename(c.Param("id"), name)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"company": g.view(company)})
+	})
+
+	operate.DELETE("/companies/:id", func(c *gin.Context) {
+		by, _ := g.User(c)
+		if err := g.removeCompany(c.Param("id"), by.Email); err != nil {
+			fail(c, err)
+			return
+		}
+		g.Log.Infow("Company deleted", "company", c.Param("id"), "by", by.ID)
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	operate.PUT("/nodes/:id/company", func(c *gin.Context) {
+		var req struct {
+			Company string `json:"company" binding:"required"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			refuse(c, http.StatusBadRequest, "bad_request", "company required")
+			return
+		}
+		by, _ := g.User(c)
+		if err := g.move(c.Param("id"), req.Company, by.Email); err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"company": req.Company})
+	})
+}
+
+// removeCompany deletes a company nobody and nothing is in. Its unused
+// enrollment keys end with it.
+func (g *Guard) removeCompany(id, by string) error {
+	g.Companies.Edit.Lock()
+	defer g.Companies.Edit.Unlock()
+	if id != companies.Main && (g.accountsIn(id) > 0 || len(g.Nodes.InCompany(id)) > 0) {
+		return companies.ErrInUse
+	}
+	if !g.Users.CanStore() {
+		return companies.ErrNoStorage // the saved accounts were not loaded: some may be in it
+	}
+	if err := g.Companies.Remove(id); err != nil {
+		return err
+	}
+	// A key left over would be refused anyway: its company is gone.
+	keys, err := g.Nodes.Keys()
+	for _, k := range keys {
+		if g.Companies.OfKey(k.ID) == id {
+			_, e := g.Nodes.RevokeKey(k.ID, by)
+			err = errors.Join(err, e)
+		}
+	}
+	if err != nil {
+		g.Log.Warnw("Could not revoke the keys of a deleted company", "company", id, "error", err)
+	}
+	return nil
+}
+
+func (g *Guard) move(nodeID, company, by string) error {
+	g.Companies.Edit.Lock()
+	defer g.Companies.Edit.Unlock()
+	if from, ok := g.Nodes.Company(nodeID); ok && from == company {
+		return nil
+	}
+	if err := g.Nodes.Move(nodeID, company, by); err != nil {
+		return err
+	}
+	g.Forget(nodeID)
+	if g.Moved != nil {
+		g.Moved(nodeID)
+	}
+	return nil
+}
+
+// Forget takes a computer that was deleted or moved out of what accounts may
+// use. Should that fail nothing opens up: rights only count within a company.
+func (g *Guard) Forget(nodeID string) {
+	if err := g.Users.ForgetComputer(nodeID); err != nil {
+		g.Log.Errorw("Could not take a computer out of the accounts' rights", "nodeID", nodeID, "error", err)
+	}
+}

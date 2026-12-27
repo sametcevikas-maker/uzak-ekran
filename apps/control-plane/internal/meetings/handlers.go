@@ -191,7 +191,7 @@ func (s *Service) listPeople(c *gin.Context, u *auth.User) error {
 	if u.Role == auth.RoleMeeting {
 		return errGuest
 	}
-	c.JSON(http.StatusOK, gin.H{"people": s.people(u.ID)})
+	c.JSON(http.StatusOK, gin.H{"people": s.people(u)})
 	return nil
 }
 

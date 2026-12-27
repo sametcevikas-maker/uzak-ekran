@@ -87,13 +87,14 @@ type Manager struct {
 	// exchanged, so a node deleted from the registry cannot renew its tokens.
 	nodeExists func(nodeID string) bool
 
-	// userExists, when set, is checked for every panel access token.
-	userExists func(userID string) bool
+	// userKind, when set, is checked for every panel access token.
+	userKind func(userID string) string
 }
 
-// SetUserExists installs the check that rejects the access tokens of deleted
-// panel accounts.
-func (m *Manager) SetUserExists(fn func(userID string) bool) { m.userExists = fn }
+// SetUserKind installs the check that rejects the access tokens of deleted
+// panel accounts, and those from before an account's role changed to or from
+// meetings only (UserStore.Kind).
+func (m *Manager) SetUserKind(fn func(userID string) string) { m.userKind = fn }
 
 // SetNodeExists installs the check used when refreshing node tokens.
 func (m *Manager) SetNodeExists(fn func(nodeID string) bool) { m.nodeExists = fn }
@@ -170,13 +171,9 @@ func (m *Manager) GenerateToken(nodeID string) (string, string, error) {
 
 // GenerateUserToken issues a token pair for a panel user or a meeting guest.
 func (m *Manager) GenerateUserToken(u *User) (*TokenPair, error) {
-	kind := KindUser
-	if u.Role == RoleMeeting {
-		kind = KindMeeting
-	}
 	return m.issue(Claims{
 		RegisteredClaims: jwt.RegisteredClaims{Subject: u.ID},
-		Kind:             kind,
+		Kind:             u.kind(),
 		Email:            u.Email,
 		Name:             u.Name,
 		Role:             u.Role,
@@ -221,7 +218,7 @@ func (m *Manager) ValidateToken(tokenString string) (*Claims, error) {
 	if claims.Type != TypeAccess {
 		return nil, ErrInvalidToken
 	}
-	if claims.Kind != KindNode && m.userExists != nil && !m.userExists(claims.Subject) {
+	if claims.Kind != KindNode && m.userKind != nil && m.userKind(claims.Subject) != claims.Kind {
 		return nil, ErrInvalidToken
 	}
 	return claims, nil

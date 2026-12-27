@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/bcrypt"
+
+	"uzek.local/control-plane/internal/companies"
 	"uzek.local/control-plane/internal/config"
 )
 
@@ -24,6 +27,12 @@ type User struct {
 	Email string `json:"email"`
 	Name  string `json:"name"`
 	Role  string `json:"role"`
+	// Company is the one the account belongs to (internal/companies).
+	Company string `json:"company"`
+	// AllComputers: the account may use every computer of its company, also
+	// ones added later. Otherwise only those in Computers (node IDs).
+	AllComputers bool     `json:"all_computers"`
+	Computers    []string `json:"computers,omitempty"`
 	// Builtin accounts come from config or the environment; the others were
 	// added from the panel.
 	Builtin      bool       `json:"builtin"`
@@ -40,6 +49,35 @@ func (u *User) DisplayName() string {
 		return name
 	}
 	return u.Name
+}
+
+// Operator reports whether the account runs the server: every company, the
+// access rules, and the companies themselves.
+func (u *User) Operator() bool { return u.Role == RoleAdmin }
+
+// Manages reports whether the account manages a company's accounts and
+// computers.
+func (u *User) Manages(company string) bool {
+	return u.Operator() || u.Role == RoleCompanyAdmin && u.Company == company
+}
+
+// MayUse reports whether the account may see and connect to a computer.
+func (u *User) MayUse(nodeID, company string) bool {
+	switch {
+	case u.Role == RoleMeeting:
+		return false
+	case u.Manages(company):
+		return true
+	}
+	return u.Company == company && (u.AllComputers || slices.Contains(u.Computers, nodeID))
+}
+
+// kind is the kind of token the account gets.
+func (u *User) kind() string {
+	if u.Role == RoleMeeting {
+		return KindMeeting
+	}
+	return KindUser
 }
 
 // UserStore holds panel users: built-in ones from config and the environment,
@@ -85,7 +123,11 @@ func NewUserStore(users []config.UserConfig, bootstrapEmail, bootstrapPassword s
 		if _, err := bcrypt.Cost([]byte(uc.PasswordHash)); err != nil {
 			return nil, fmt.Errorf("auth.users[%d] (%s): password_hash is not a bcrypt hash", i, email)
 		}
-		s.add(&User{ID: userID(email), Email: email, Name: orDefault(uc.Name, email), Role: orDefault(uc.Role, RoleAdmin), Builtin: true, passwordHash: []byte(uc.PasswordHash)})
+		role := orDefault(uc.Role, RoleAdmin)
+		s.add(&User{
+			ID: userID(email), Email: email, Name: orDefault(uc.Name, email), Role: role,
+			Company: companies.Main, AllComputers: role != RoleMeeting, Builtin: true, passwordHash: []byte(uc.PasswordHash),
+		})
 	}
 	if bootstrapEmail != "" && bootstrapPassword != "" {
 		h, err := HashPassword(bootstrapPassword)
@@ -93,7 +135,7 @@ func NewUserStore(users []config.UserConfig, bootstrapEmail, bootstrapPassword s
 			return nil, fmt.Errorf("UZEK_ADMIN_PASSWORD: %w", err)
 		}
 		email := normalizeEmail(bootstrapEmail)
-		s.add(&User{ID: userID(email), Email: email, Name: email, Role: RoleAdmin, Builtin: true, passwordHash: []byte(h)})
+		s.add(&User{ID: userID(email), Email: email, Name: email, Role: RoleAdmin, Company: companies.Main, AllComputers: true, Builtin: true, passwordHash: []byte(h)})
 		log.Infow("Bootstrap admin user loaded from environment", "email", email)
 	}
 	if len(s.byEmail) == 0 {
@@ -114,11 +156,22 @@ func (s *UserStore) add(u *User) {
 	s.byID[u.ID] = u
 }
 
+// Get returns an account. Accounts are replaced when they change, never
+// written to, so the caller may keep reading the one it got.
 func (s *UserStore) Get(id string) (*User, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	u, ok := s.byID[id]
 	return u, ok
+}
+
+// Kind returns the kind of token an account may use now, "" when there is no
+// such account.
+func (s *UserStore) Kind(id string) string {
+	if u, ok := s.Get(id); ok {
+		return u.kind()
+	}
+	return ""
 }
 
 // Authenticate checks an email/password pair in roughly constant time.

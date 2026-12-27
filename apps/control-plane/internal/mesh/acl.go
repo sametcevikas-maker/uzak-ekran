@@ -35,6 +35,7 @@ type aclNode struct {
 	Name     string
 	Hostname string
 	Tags     []string
+	Company  string
 	Addrs    []netip.Addr
 }
 
@@ -199,13 +200,17 @@ type compiledRule struct {
 type policyView struct {
 	rules   []compiledRule
 	filters map[string][]FilterRule
+	company map[string]string // by node ID
 }
 
 // compilePolicy evaluates rules against nodes. Invalid rules are skipped
 // (ValidateRules refuses them when a policy is stored); no rules allow
 // nothing.
 func compilePolicy(rules []config.ACLRule, nodes []*aclNode) *policyView {
-	v := &policyView{filters: make(map[string][]FilterRule, len(nodes))}
+	v := &policyView{filters: make(map[string][]FilterRule, len(nodes)), company: make(map[string]string, len(nodes))}
+	for _, n := range nodes {
+		v.company[n.ID] = n.Company
+	}
 	for _, r := range rules {
 		action := strings.ToLower(r.Action)
 		if action != "accept" && action != "deny" {
@@ -266,10 +271,14 @@ func compilePolicy(rules []config.ACLRule, nodes []*aclNode) *policyView {
 	return v
 }
 
-// related reports whether a and b are peers: some accept rule lets one
-// reach the other. Deny rules and ports are left to the receiving node's
-// packet filter.
+// related reports whether a and b are peers: they belong to the same company
+// and some accept rule lets one reach the other. Deny rules and ports are left
+// to the receiving node's packet filter; it need not know about companies,
+// since only peers can send it anything.
 func (v *policyView) related(a, b string) bool {
+	if v.company[a] != v.company[b] {
+		return false
+	}
 	for _, r := range v.rules {
 		if !r.accept {
 			continue

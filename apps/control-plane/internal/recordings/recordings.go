@@ -33,8 +33,11 @@ type Options struct {
 	SendToAgent func(nodeID string, message []byte) bool
 	// AnswerTimeout is how long an agent may take to answer.
 	AnswerTimeout time.Duration
-	Now           func() time.Time
-	Log           *zap.SugaredLogger
+	// May says whether a panel user may use a computer; nil: always. It is
+	// asked at every use of a link.
+	May func(userID, nodeID string) bool
+	Now func() time.Time
+	Log *zap.SugaredLogger
 }
 
 // metaRecordings is "true" for a computer whose agent answers questions about
@@ -92,6 +95,7 @@ type answer struct {
 // link is a recording that a player may read without the panel's token, which
 // a <video> element cannot send.
 type link struct {
+	user      string // panel user it was made for
 	nodeID    string
 	recording Recording
 	expires   time.Time
@@ -114,6 +118,9 @@ func New(nodes Nodes, opts Options) *Service {
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.May == nil {
+		opts.May = func(string, string) bool { return true }
 	}
 	if opts.Log == nil {
 		opts.Log = zap.NewNop().Sugar()
@@ -206,7 +213,7 @@ func (s *Service) list(ctx context.Context, nodeID string) ([]Recording, error) 
 	return good, nil
 }
 
-func (s *Service) addLink(nodeID string, r Recording) (string, error) {
+func (s *Service) addLink(user, nodeID string, r Recording) (string, error) {
 	id, err := secret()
 	if err != nil {
 		return "", err
@@ -222,7 +229,7 @@ func (s *Service) addLink(nodeID string, r Recording) (string, error) {
 	if len(s.links) >= maxLinks {
 		return "", errTooManyLinks
 	}
-	s.links[id] = &link{nodeID: nodeID, recording: r, expires: now.Add(linkTTL)}
+	s.links[id] = &link{user: user, nodeID: nodeID, recording: r, expires: now.Add(linkTTL)}
 	return id, nil
 }
 
@@ -232,7 +239,7 @@ func (s *Service) useLink(id string) (link, bool) {
 	defer s.mu.Unlock()
 	l, ok := s.links[id]
 	now := s.opts.Now()
-	if !ok || !now.Before(l.expires) {
+	if !ok || !now.Before(l.expires) || !s.opts.May(l.user, l.nodeID) {
 		delete(s.links, id)
 		return link{}, false
 	}

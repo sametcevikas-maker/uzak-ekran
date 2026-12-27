@@ -294,10 +294,21 @@ func (d *DB) GetSetting(key string) (string, bool, error) {
 
 // SetSetting saves a setting.
 func (d *DB) SetSetting(key, value string) error {
-	_, err := d.db.Exec(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		key, value, time.Now().UnixMilli())
-	return err
+	return d.SetSettings(map[string]string{key: value})
+}
+
+// SetSettings saves several settings, all or none.
+func (d *DB) SetSettings(values map[string]string) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		for key, value := range values {
+			if _, err := tx.Exec(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+				ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+				key, value, time.Now().UnixMilli()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // DeleteSetting removes a saved setting.

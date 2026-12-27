@@ -196,3 +196,21 @@ func TestKeepsTheLastNetworksAndRefusesBrokenOnes(t *testing.T) {
 		t.Error("wrong messages taken")
 	}
 }
+
+func TestOnlyTheSameCompanyIsAsked(t *testing.T) {
+	f := newFixture(t, "pc", "stranger", "colleague")
+	f.s.opts.SameCompany = func(_, other string) bool { return other != "stranger" }
+	f.reports("pc", on(home, pcMAC))
+	f.reports("stranger", on(home, "02-00-00-00-00-10"))
+	f.reply["stranger"], f.reply["colleague"] = "", ""
+	f.expect(http.StatusConflict, "no_sender")
+
+	f.reports("colleague", on(home, "02-00-00-00-00-11"))
+	f.expect(http.StatusOK, "colleague")
+	// Who may not see the computer that helped does not hear its name.
+	f.s.opts.Visible = func(_ *gin.Context, id string) bool { return id != "colleague" }
+	f.expect(http.StatusOK, "")
+	if f.asked["stranger"] != nil {
+		t.Fatal("another company's computer was asked")
+	}
+}

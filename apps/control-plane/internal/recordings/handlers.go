@@ -13,8 +13,9 @@ import (
 	"uzek.local/control-plane/internal/auth"
 )
 
-// RegisterRoutes mounts the API: on admin, a group that only lets panel users
-// in; on agents, one for node tokens; and on public.
+// RegisterRoutes mounts the API: on use, a group that lets in panel users who may
+// use the computer :id; on manage, one for who manages it; on agents, one for
+// node tokens; and on public.
 //
 //	GET    /nodes/:id/recordings             {recordings}: newest first
 //	DELETE /nodes/:id/recordings/:recording
@@ -23,10 +24,10 @@ import (
 //	POST   /recordings/answers/:request      the agent's answer
 //	GET    /recordings/play/:link/:name      the video. The name is for the
 //	                                         browser: what a download is called
-func (s *Service) RegisterRoutes(admin, agents, public gin.IRoutes) {
-	admin.GET("/nodes/:id/recordings", s.listRecordings)
-	admin.DELETE("/nodes/:id/recordings/:recording", s.deleteRecording)
-	admin.POST("/nodes/:id/recordings/:recording/link", s.createLink)
+func (s *Service) RegisterRoutes(use, manage, agents, public gin.IRoutes) {
+	use.GET("/nodes/:id/recordings", s.listRecordings)
+	manage.DELETE("/nodes/:id/recordings/:recording", s.deleteRecording)
+	use.POST("/nodes/:id/recordings/:recording/link", s.createLink)
 	agents.POST("/recordings/answers/:request", s.takeAnswer)
 	public.GET("/recordings/play/:link/:name", s.play)
 	public.HEAD("/recordings/play/:link/:name", s.play)
@@ -103,7 +104,7 @@ func (s *Service) createLink(c *gin.Context) {
 		if r.ID != c.Param("recording") {
 			continue
 		}
-		id, err := s.addLink(nodeID, r)
+		id, err := s.addLink(c.GetString(auth.CtxUserID), nodeID, r)
 		if err != nil {
 			s.failWith(c, err)
 			return
@@ -160,7 +161,9 @@ func (s *Service) play(c *gin.Context) {
 			// A paused player stops reading. When this runs out it asks again
 			// from where it was.
 			_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(s.opts.AnswerTimeout + 5*time.Minute))
-			s.useLink(c.Param("link"))
+			if _, ok := s.useLink(c.Param("link")); !ok {
+				return nil, errNotFound
+			}
 			b, err := s.ask(c.Request.Context(), l.nodeID, request{Op: "read", Recording: l.recording.ID, Offset: offset, Length: length}, length)
 			if err != nil && !errors.Is(err, context.Canceled) {
 				s.opts.Log.Warnw("Could not read a recording", "nodeID", l.nodeID, "recording", l.recording.ID, "offset", offset, "error", err)

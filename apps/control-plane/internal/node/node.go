@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/time/rate"
 
+	"uzek.local/control-plane/internal/companies"
 	pb "uzek.local/control-plane/proto"
 )
 
@@ -67,6 +68,7 @@ type Registry struct {
 	now      func() time.Time // time.Now; tests replace it
 
 	store     Persister           // nil: memory only (see persist.go)
+	companies *companies.Store    // which company each computer belongs to
 	seenDirty map[string]struct{} // nodes whose last_seen changed since the last flush
 }
 
@@ -148,14 +150,61 @@ func (r *Registry) PublicKey(nodeID string) (string, bool) {
 	return n.PublicKey, true
 }
 
+// UseCompanies installs the saved companies. Call it before Load.
+func (r *Registry) UseCompanies(c *companies.Store) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.companies = c
+}
+
+// Company returns the company a node belongs to, false for an unknown node.
+func (r *Registry) Company(nodeID string) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	n, ok := r.nodes[nodeID]
+	if !ok {
+		return "", false
+	}
+	return r.companies.OfNode(n.PublicKey), true
+}
+
+// InCompany returns the IDs of a company's nodes.
+func (r *Registry) InCompany(company string) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	ids := []string{}
+	for id, n := range r.nodes {
+		if r.companies.OfNode(n.PublicKey) == company {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// Move puts a node in another company.
+func (r *Registry) Move(nodeID, company, by string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n, ok := r.nodes[nodeID]
+	if !ok {
+		return ErrNodeNotFound
+	}
+	if err := r.companies.PlaceNode(n.PublicKey, company, nil); err != nil {
+		return err
+	}
+	r.log.Infow("Node moved to another company", "id", nodeID, "company", company, "by", by)
+	return nil
+}
+
 func NewRegistry(log *zap.SugaredLogger) *Registry {
 	return &Registry{
-		nodes:    make(map[string]*Node),
-		byPubKey: make(map[string]*Node),
-		blocked:  make(map[string]BlockedNode),
-		log:      log,
-		limiter:  rate.NewLimiter(rate.Every(time.Second), 100),
-		now:      time.Now,
+		nodes:     make(map[string]*Node),
+		byPubKey:  make(map[string]*Node),
+		blocked:   make(map[string]BlockedNode),
+		companies: companies.New(),
+		log:       log,
+		limiter:   rate.NewLimiter(rate.Every(time.Second), 100),
+		now:       time.Now,
 	}
 }
 
@@ -330,7 +379,8 @@ type admission struct {
 	// known: a registered node proved its identity and no key was checked,
 	// so it must still be registered.
 	known bool
-	// keyHash is the one-time key to use up, keyID its ID for the log.
+	// keyHash is the one-time key to use up. keyID, its ID, says which company
+	// the node joins.
 	keyHash, keyID string
 }
 
@@ -377,8 +427,15 @@ func (r *Registry) enroll(nodeID, publicKey, hostname string, adm admission) (*N
 			return nil, ErrStorageRequired
 		}
 		// One transaction: the key is used up only if the node is saved, and
-		// the node is known (and needs no key) after a restart.
-		if err := r.store.EnrollNode(*node, adm.keyHash, r.now()); err != nil {
+		// the node is known (and needs no key) after a restart. Its company is
+		// saved first: a node must never be seen in the main company by mistake.
+		err := r.companies.PlaceNode(publicKey, r.companies.OfKey(adm.keyID), func() error {
+			return r.store.EnrollNode(*node, adm.keyHash, r.now())
+		})
+		if errors.Is(err, companies.ErrNotFound) {
+			return nil, ErrKeyNotUsable // the key's company was deleted
+		}
+		if err != nil {
 			return nil, err
 		}
 		delete(r.blocked, publicKey)

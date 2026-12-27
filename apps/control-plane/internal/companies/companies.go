@@ -1,0 +1,313 @@
+// Package companies keeps the companies that share this server and which
+// computer belongs to which one (ADR-016).
+//
+// A computer is known here by its public key, not by its node ID: one that is
+// deleted in the panel and let back in later returns to its own company. A
+// computer or enrollment key without an entry belongs to Main, which is where
+// everything was before there were companies.
+package companies
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	// Main is the ID of the company that always exists: the one that runs the
+	// server.
+	Main = "main"
+	// mainName is its name until someone renames it.
+	mainName = "Ana firma"
+
+	// settingsKey is the settings row that holds everything. Not a table: a
+	// control plane from before companies must still open the database.
+	settingsKey = "companies"
+
+	maxCompanies  = 200
+	maxNameLength = 60
+)
+
+var (
+	ErrNoStorage = errors.New("companies need persistent storage (storage.path)")
+	ErrNotFound  = errors.New("company not found")
+	ErrBadName   = fmt.Errorf("a company needs a name of at most %d characters", maxNameLength)
+	ErrNameTaken = errors.New("a company with this name already exists")
+	ErrTooMany   = errors.New("too many companies")
+	ErrMain      = errors.New("the main company cannot be deleted")
+	ErrInUse     = errors.New("the company still has accounts or computers")
+)
+
+// Settings is where the companies are kept (internal/store).
+type Settings interface {
+	GetSetting(key string) (string, bool, error)
+	SetSetting(key, value string) error
+}
+
+// Company is one customer of the server, or the one that runs it.
+type Company struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	CreatedBy string     `json:"created_by,omitempty"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+}
+
+// state is what is saved. It is replaced as a whole, never changed in place.
+type state struct {
+	Companies []Company `json:"companies"`
+	// Nodes maps a computer's public key to its company, Keys a one-time
+	// enrollment key's ID. Entries outlive a deleted company on purpose: its
+	// computers must not turn up in Main.
+	Nodes map[string]string `json:"nodes"`
+	Keys  map[string]string `json:"keys"`
+}
+
+// Store holds the companies.
+type Store struct {
+	// Edit is held by whoever adds or deletes a company, or puts an account in
+	// one, so that no account ends up in a company deleted meanwhile.
+	Edit sync.Mutex
+
+	mu       sync.RWMutex
+	settings Settings // nil: only Main, nothing can be added
+	state    state
+}
+
+// New returns a store with only the main company and no storage.
+func New() *Store {
+	return &Store{state: state{Companies: []Company{{ID: Main, Name: mainName}}}}
+}
+
+// Load reads the saved companies. On an error the caller must not go on: with
+// an empty store every computer would belong to Main.
+func Load(settings Settings) (*Store, error) {
+	s := New()
+	raw, found, err := settings.GetSetting(settingsKey)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		var saved state
+		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+			return nil, fmt.Errorf("saved companies: %w", err)
+		}
+		if !slices.ContainsFunc(saved.Companies, func(c Company) bool { return c.ID == Main }) {
+			saved.Companies = append(s.state.Companies, saved.Companies...)
+		}
+		s.state = saved
+	}
+	s.settings = settings
+	return s, nil
+}
+
+// change saves what edit makes of a copy of the state and puts it in place.
+// commit, when given, runs in between; if it fails nothing changes.
+func (s *Store) change(edit func(*state) error, commit func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := state{Companies: slices.Clone(s.state.Companies), Nodes: maps.Clone(s.state.Nodes), Keys: maps.Clone(s.state.Keys)}
+	if next.Nodes == nil {
+		next.Nodes = map[string]string{}
+	}
+	if next.Keys == nil {
+		next.Keys = map[string]string{}
+	}
+	if err := edit(&next); err != nil {
+		return err
+	}
+	if s.settings == nil {
+		return ErrNoStorage
+	}
+	if err := s.save(next); err != nil {
+		return err
+	}
+	if commit != nil {
+		if err := commit(); err != nil {
+			return errors.Join(err, s.save(s.state))
+		}
+	}
+	s.state = next
+	return nil
+}
+
+func (s *Store) save(st state) error {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if err := s.settings.SetSetting(settingsKey, string(raw)); err != nil {
+		return fmt.Errorf("saving companies: %w", err)
+	}
+	return nil
+}
+
+// CanStore reports whether companies can be added.
+func (s *Store) CanStore() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.settings != nil
+}
+
+// List returns the companies: Main first, then by name.
+func (s *Store) List() []Company {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := slices.Clone(s.state.Companies)
+	slices.SortFunc(out, func(a, b Company) int {
+		if (a.ID == Main) != (b.ID == Main) {
+			if a.ID == Main {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	return out
+}
+
+// Get returns a company.
+func (s *Store) Get(id string) (Company, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.state.get(id)
+}
+
+func (st *state) get(id string) (Company, bool) {
+	i := slices.IndexFunc(st.Companies, func(c Company) bool { return c.ID == id })
+	if i < 0 {
+		return Company{}, false
+	}
+	return st.Companies[i], true
+}
+
+// checkName returns the name as it is saved. except is the company that may
+// already have it.
+func (st *state) checkName(name, except string) (string, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" || utf8.RuneCountInString(name) > maxNameLength {
+		return "", ErrBadName
+	}
+	for _, c := range st.Companies {
+		if c.ID != except && strings.EqualFold(c.Name, name) {
+			return "", ErrNameTaken
+		}
+	}
+	return name, nil
+}
+
+// Add creates a company.
+func (s *Store) Add(name, by string) (Company, error) {
+	id := make([]byte, 6)
+	if _, err := rand.Read(id); err != nil {
+		return Company{}, err
+	}
+	now := time.Now().UTC()
+	c := Company{ID: "c_" + hex.EncodeToString(id), CreatedBy: by, CreatedAt: &now}
+	err := s.change(func(st *state) (err error) {
+		if len(st.Companies) >= maxCompanies {
+			return ErrTooMany
+		}
+		if c.Name, err = st.checkName(name, ""); err != nil {
+			return err
+		}
+		st.Companies = append(st.Companies, c)
+		return nil
+	}, nil)
+	return c, err
+}
+
+// Rename changes a company's name.
+func (s *Store) Rename(id, name string) (Company, error) {
+	var out Company
+	err := s.change(func(st *state) (err error) {
+		i := slices.IndexFunc(st.Companies, func(c Company) bool { return c.ID == id })
+		if i < 0 {
+			return ErrNotFound
+		}
+		if st.Companies[i].Name, err = st.checkName(name, id); err != nil {
+			return err
+		}
+		out = st.Companies[i]
+		return nil
+	}, nil)
+	return out, err
+}
+
+// Remove deletes a company. The caller holds Edit and has checked that no
+// account and no computer is left in it.
+func (s *Store) Remove(id string) error {
+	if id == Main {
+		return ErrMain
+	}
+	return s.change(func(st *state) error {
+		i := slices.IndexFunc(st.Companies, func(c Company) bool { return c.ID == id })
+		if i < 0 {
+			return ErrNotFound
+		}
+		st.Companies = slices.Delete(st.Companies, i, i+1)
+		return nil
+	}, nil)
+}
+
+// OfNode returns the company of the computer with this public key. It may be
+// one that was deleted.
+func (s *Store) OfNode(publicKey string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return orMain(s.state.Nodes[publicKey])
+}
+
+// PlaceNode puts a computer in a company. commit, which may be nil, saves the
+// computer itself; if it fails the computer stays where it was.
+func (s *Store) PlaceNode(publicKey, company string, commit func() error) error {
+	if company == Main && s.OfNode(publicKey) == Main {
+		if commit == nil {
+			return nil
+		}
+		return commit() // nothing to save here, also without storage
+	}
+	return s.change(func(st *state) error { return st.place(st.Nodes, publicKey, company) }, commit)
+}
+
+// OfKey returns the company a one-time enrollment key belongs to.
+func (s *Store) OfKey(keyID string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return orMain(s.state.Keys[keyID])
+}
+
+// PlaceKey says which company the computer that uses a one-time key joins.
+// Entries of keys that are not in known are dropped.
+func (s *Store) PlaceKey(keyID, company string, known []string) error {
+	return s.change(func(st *state) error {
+		maps.DeleteFunc(st.Keys, func(id, _ string) bool { return !slices.Contains(known, id) })
+		return st.place(st.Keys, keyID, company)
+	}, nil)
+}
+
+func (st *state) place(in map[string]string, key, company string) error {
+	if _, ok := st.get(company); !ok {
+		return ErrNotFound
+	}
+	if company == Main {
+		delete(in, key)
+	} else {
+		in[key] = company
+	}
+	return nil
+}
+
+func orMain(id string) string {
+	if id == "" {
+		return Main
+	}
+	return id
+}

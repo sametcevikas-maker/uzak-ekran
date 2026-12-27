@@ -82,7 +82,7 @@ func newFixture(t *testing.T) *fixture {
 		},
 	})
 	f.router = gin.New()
-	f.s.RegisterRoutes(f.router)
+	f.s.RegisterRoutes(f.router, f.router)
 	return f
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -146,6 +147,7 @@ type settings map[string]string
 
 func (s settings) GetSetting(k string) (string, bool, error) { v, ok := s[k]; return v, ok, nil }
 func (s settings) SetSetting(k, v string) error              { s[k] = v; return nil }
+func (s settings) SetSettings(all map[string]string) error   { maps.Copy(s, all); return nil }
 
 // api is a control plane with an admin and, once added, other accounts.
 type api struct {
@@ -192,7 +194,7 @@ func newAPI(t *testing.T) *api {
 	t.Cleanup(server.Close)
 	a.server = server.URL
 	a.tokens = auth.NewManager(config.AuthConfig{JWTSecret: strings.Repeat("s", 40), TokenExpiry: time.Hour, RefreshExpiry: time.Hour}, log)
-	a.tokens.SetUserExists(func(id string) bool { _, ok := users.Get(id); return ok })
+	a.tokens.SetUserKind(users.Kind)
 	return a.restart()
 }
 
@@ -222,7 +224,21 @@ func (a *api) admin() *auth.User { return a.users.List()[0] }
 
 func (a *api) add(email string, guest bool) *auth.User {
 	a.t.Helper()
-	u, err := a.users.Add(auth.NewAccount{Email: email, Password: "some-password", Guest: guest})
+	role := auth.RoleMember
+	if guest {
+		role = auth.RoleMeeting
+	}
+	u, err := a.users.Add(auth.NewAccount{Email: email, Password: "some-password", Access: auth.Access{Role: role}})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	return u
+}
+
+// stranger adds a full account of another company.
+func (a *api) stranger(email string) *auth.User {
+	a.t.Helper()
+	u, err := a.users.Add(auth.NewAccount{Email: email, Password: "some-password", Company: "c_other"})
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -560,5 +576,27 @@ func TestCallsAreForTheirConversation(t *testing.T) {
 	a.want(http.StatusNotFound, "meeting_not_found", a.admin(), "GET", "/"+id, "")
 	if present, _ = a.rooms.Present(t.Context(), id); len(present) != 0 {
 		t.Fatalf("still in it: %v", present)
+	}
+}
+
+func TestCompaniesMeetByAddressOnly(t *testing.T) {
+	a := newAPI(t)
+	other := a.stranger("other@beta.test")
+	for _, p := range a.want(http.StatusOK, "", a.admin(), "GET", "/people", "")["people"].([]any) {
+		if p.(map[string]any)["id"] == other.ID {
+			t.Fatal("somebody of another company is offered")
+		}
+	}
+	a.want(http.StatusBadRequest, "bad_request", a.admin(), "POST", "", `{"title":"x","invited":["`+other.ID+`"]}`)
+
+	// With the address they come in, but an admin does not run their meetings.
+	id := a.create(other, `{"title":"Beta"}`)
+	if strings.Contains(a.join(a.admin(), id).Metadata, `"host":true`) {
+		t.Fatal("the admin hosts another company's meeting")
+	}
+	a.want(http.StatusForbidden, "not_host", a.admin(), "POST", "/"+id+"/end", "")
+	mine := a.create(a.add("ayse@test.local", false), `{"title":"Acme"}`)
+	if !strings.Contains(a.join(a.admin(), mine).Metadata, `"host":true`) {
+		t.Fatal("the admin does not host the company's own meeting")
 	}
 }

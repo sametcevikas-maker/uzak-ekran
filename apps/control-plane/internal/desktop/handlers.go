@@ -13,8 +13,9 @@ import (
 	"uzek.local/control-plane/internal/auth"
 )
 
-// RegisterRoutes mounts the management API on admin, a group that only lets
-// panel users in, and the tunnel on public (its ticket is the authorization:
+// RegisterRoutes mounts the API on use, a group that lets in panel users who may
+// use the computer :id, and on operate, one for who runs the server; and the
+// tunnel on public (its ticket is the authorization:
 // a browser cannot send headers with a WebSocket).
 //
 //	GET  /nodes/:id/desktop          can this computer be reached, and where
@@ -22,11 +23,11 @@ import (
 //	POST /nodes/:id/desktop/sessions {username, password, width, ...} -> ticket
 //	POST /nodes/:id/desktop/release  give the screen back to the computer
 //	GET  /desktop/tunnel?ticket=...  WebSocket, subprotocol "guacamole"
-func (s *Service) RegisterRoutes(admin, public gin.IRoutes) {
-	admin.GET("/nodes/:id/desktop", s.getTarget)
-	admin.PUT("/nodes/:id/desktop", s.setAddress)
-	admin.POST("/nodes/:id/desktop/sessions", s.createSession)
-	admin.POST("/nodes/:id/desktop/release", s.releaseScreen)
+func (s *Service) RegisterRoutes(use, operate, public gin.IRoutes) {
+	use.GET("/nodes/:id/desktop", s.getTarget)
+	operate.PUT("/nodes/:id/desktop", s.setAddress)
+	use.POST("/nodes/:id/desktop/sessions", s.createSession)
+	use.POST("/nodes/:id/desktop/release", s.releaseScreen)
 	public.GET("/desktop/tunnel", s.tunnel)
 }
 
@@ -48,7 +49,7 @@ func (s *Service) getTarget(c *gin.Context) {
 		fail(c, http.StatusNotFound, "node_not_found", "node not found")
 		return
 	}
-	addrs := candidates(meta)
+	addrs := s.addresses(c.Param("id"), meta)
 	body := gin.H{
 		"enabled":   s.Enabled(),
 		"state":     meta[metaState],
@@ -152,7 +153,7 @@ func (s *Service) createSession(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	addrs := candidates(meta)
+	addrs := s.addresses(c.Param("id"), meta)
 	if len(addrs) == 0 {
 		code := "no_address"
 		if meta[metaState] == StateUnsupported {

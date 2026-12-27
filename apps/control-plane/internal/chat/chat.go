@@ -269,7 +269,7 @@ func (s *Service) mine(id string, u *auth.User) (Chat, Member, error) {
 	return c, m, nil
 }
 
-// others returns the accounts with these ids, each once and without u; false when one does not exist.
+// others returns the accounts with these ids, each once and without u; false when one is not of u's company.
 func (s *Service) others(u *auth.User, ids []string) ([]*auth.User, bool) {
 	var out []*auth.User
 	seen := map[string]bool{u.ID: true}
@@ -279,7 +279,7 @@ func (s *Service) others(u *auth.User, ids []string) ([]*auth.User, bool) {
 		}
 		seen[id] = true
 		other, ok := s.users.Get(id)
-		if !ok {
+		if !ok || other.Company != u.Company {
 			return nil, false
 		}
 		out = append(out, other)
@@ -417,7 +417,7 @@ func (s *Service) addPeople(id string, u *auth.User, ids []string) error {
 	return s.tell(id, u, Event{What: "added", Names: names(people)})
 }
 
-// removePerson takes somebody out of a group: themselves, or anybody by the one who made it.
+// removePerson takes somebody out of a group: themselves, or anybody by the one who made it or an admin.
 func (s *Service) removePerson(id string, u *auth.User, user string) error {
 	c, _, err := s.mine(id, u)
 	if err != nil {
@@ -429,7 +429,7 @@ func (s *Service) removePerson(id string, u *auth.User, user string) error {
 	}
 	event := Event{What: "left"}
 	if user != u.ID {
-		if c.CreatedBy != u.ID && u.Role != auth.RoleAdmin {
+		if c.CreatedBy != u.ID && !u.Manages(u.Company) {
 			return errNotYours
 		}
 		event = Event{What: "removed", Names: []string{s.nameOf(m.UserID, m.Name)}}

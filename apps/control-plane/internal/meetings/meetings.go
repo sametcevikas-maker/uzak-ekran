@@ -237,7 +237,7 @@ func (s *Service) create(u *auth.User, req planRequest) (Meeting, error) {
 		return Meeting{}, errGuest
 	}
 	title, ok := clean(req.Title, maxTitle)
-	if !ok || !s.invitable(req.Invited) {
+	if !ok || !s.invitable(u, req.Invited) {
 		return Meeting{}, errBadRequest
 	}
 	if title == "" {
@@ -270,13 +270,26 @@ func (s *Service) find(id string) (Meeting, error) {
 	return s.store.Meeting(id)
 }
 
-// hosts tells whether u runs the meeting: its creator, or an admin.
-func hosts(m Meeting, u *auth.User) bool { return m.HostID == u.ID || u.Role == auth.RoleAdmin }
+// hosts tells whether u runs the meeting.
+func (s *Service) hosts(m Meeting, u *auth.User) bool { return s.leads(m.HostID, u) }
+
+// leads tells whether u runs what a host set up: the host, or an admin of the
+// host's company. What a deleted account leaves is for who runs the server.
+func (s *Service) leads(host string, u *auth.User) bool {
+	if host == u.ID {
+		return true
+	}
+	h, ok := s.users.Get(host)
+	if !ok {
+		return u.Operator()
+	}
+	return h.Company == u.Company && u.Manages(h.Company)
+}
 
 // hosted returns the meeting if u runs it.
 func (s *Service) hosted(id string, u *auth.User) (Meeting, error) {
 	m, err := s.find(id)
-	if err == nil && !hosts(m, u) {
+	if err == nil && !s.hosts(m, u) {
 		err = errNotHost
 	}
 	return m, err
@@ -336,7 +349,7 @@ func (s *Service) join(ctx context.Context, id string, u *auth.User, name, devic
 	if name == "" {
 		name = u.DisplayName()
 	}
-	if hosts(m, u) && !m.EndedAt.IsZero() {
+	if s.hosts(m, u) && !m.EndedAt.IsZero() {
 		// The host comes back: the meeting goes on.
 		if err := s.store.SetEnded(m.ID, time.Time{}); err != nil {
 			return "", "", err
@@ -349,7 +362,7 @@ func (s *Service) join(ctx context.Context, id string, u *auth.User, name, devic
 	if _, err := s.live(ctx); err != nil {
 		return "", "", err
 	}
-	metadata, err := json.Marshal(about{Email: u.Email, Host: hosts(m, u), Guest: u.Role == auth.RoleMeeting})
+	metadata, err := json.Marshal(about{Email: u.Email, Host: s.hosts(m, u), Guest: u.Role == auth.RoleMeeting})
 	if err != nil {
 		return "", "", err
 	}
@@ -436,7 +449,7 @@ func (s *Service) joined(id string, u *auth.User) (Meeting, error) {
 // remove puts a person out, with all their devices, until the meeting ends, or
 // until the next time of one that repeats.
 func (s *Service) remove(ctx context.Context, m Meeting, user string) error {
-	if u, ok := s.users.Get(user); user == m.HostID || ok && hosts(m, u) {
+	if u, ok := s.users.Get(user); user == m.HostID || ok && s.hosts(m, u) {
 		return errNotHost
 	}
 	var until time.Time
@@ -555,7 +568,7 @@ func (s *Service) viewOf(m Meeting, u *auth.User, rooms map[string]int) view {
 		return &t
 	}
 	v := view{
-		ID: m.ID, Title: m.Title, HostName: m.HostName, IsHost: hosts(m, u),
+		ID: m.ID, Title: m.Title, HostName: m.HostName, IsHost: s.hosts(m, u),
 		Created: m.CreatedAt.UTC(), Ended: at(m.EndedAt), People: rooms[m.ID],
 		Recording: s.recording(m.ID),
 	}
@@ -581,11 +594,12 @@ type person struct {
 	Email string `json:"email"`
 }
 
-func (s *Service) people(besides string) []person {
+// people lists the others in u's company.
+func (s *Service) people(u *auth.User) []person {
 	out := []person{}
-	for _, u := range s.users.List() {
-		if u.ID != besides {
-			out = append(out, person{ID: u.ID, Name: u.DisplayName(), Email: u.Email})
+	for _, p := range s.users.List() {
+		if p.ID != u.ID && p.Company == u.Company {
+			out = append(out, person{ID: p.ID, Name: p.DisplayName(), Email: p.Email})
 		}
 	}
 	slices.SortFunc(out, func(a, b person) int { return strings.Compare(a.Name, b.Name) })

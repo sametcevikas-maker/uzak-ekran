@@ -1,0 +1,209 @@
+package auth
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"uzek.local/control-plane/internal/companies"
+)
+
+// must adds an account and returns its ID and access token.
+func (a *accountsAPI) must(token, email, rest string) (id, access string) {
+	a.t.Helper()
+	status, body := a.call(http.MethodPost, "/auth/users", token, `{"email":"`+email+`","password":"`+newPass+`"`+rest+`}`)
+	if status != http.StatusCreated {
+		a.t.Fatalf("adding %s: %d %v", email, status, body)
+	}
+	_, access, _ = a.login(email, newPass)
+	return body["user"].(map[string]any)["id"].(string), access
+}
+
+func (a *accountsAPI) emails(token string) []string {
+	a.t.Helper()
+	status, body := a.call(http.MethodGet, "/auth/users", token, "")
+	if status != http.StatusOK {
+		a.t.Fatalf("list: %d %v", status, body)
+	}
+	var out []string
+	for _, u := range body["users"].([]any) {
+		out = append(out, strings.Split(u.(map[string]any)["email"].(string), "@")[0])
+	}
+	return out
+}
+
+func TestNewMemberHasNoComputersUntilGiven(t *testing.T) {
+	settings := &memSettings{values: map[string]string{}}
+	a := newAccountsAPI(t, settings)
+	a.nodes["pc-1"], a.nodes["pc-2"] = companies.Main, companies.Main
+	_, admin, _ := a.login("admin@test.local", adminPass)
+	id, _ := a.must(admin, "ayse@x.com", "")
+
+	uses := func(node string) bool {
+		u, _ := a.users.Get(id)
+		return u.MayUse(node, companies.Main)
+	}
+	if uses("pc-1") {
+		t.Fatal("nobody gave this account a computer")
+	}
+	status, body := a.call(http.MethodPut, "/auth/users/"+id, admin, `{"role":"member","computers":["pc-2","pc-1","pc-1"]}`)
+	if u, _ := body["user"].(map[string]any); status != http.StatusOK || len(u["computers"].([]any)) != 2 {
+		t.Fatalf("giving computers: %d %v", status, body)
+	}
+	if !uses("pc-1") || !uses("pc-2") || uses("pc-3") {
+		t.Fatal("the account uses other computers than it was given")
+	}
+	if len(a.changed) != 1 || a.changed[0].ID != id {
+		t.Fatalf("change hook: %v", a.changed)
+	}
+
+	a = newAccountsAPI(t, settings) // restart
+	if !uses("pc-1") || uses("pc-3") {
+		t.Fatal("the rights did not survive a restart")
+	}
+	if err := a.users.ForgetComputer("pc-1"); err != nil || uses("pc-1") || !uses("pc-2") {
+		t.Fatalf("after pc-1 was deleted: %v", err)
+	}
+	a.nodes["pc-1"] = companies.Main
+	_, admin, _ = a.login("admin@test.local", adminPass)
+	if status, body = a.call(http.MethodPut, "/auth/users/"+id, admin, `{"all_computers":true}`); status != http.StatusOK || !uses("pc-3") {
+		t.Fatalf("all computers: %d %v", status, body)
+	}
+}
+
+func TestACompanyAdminStaysInTheirCompany(t *testing.T) {
+	a := newAccountsAPI(t, &memSettings{values: map[string]string{}})
+	beta, err := a.firms.Add("Beta", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.nodes["main-pc"], a.nodes["beta-pc"] = companies.Main, beta.ID
+	_, admin, _ := a.login("admin@test.local", adminPass)
+	mineID, _ := a.must(admin, "mine@x.com", "")
+	bossID, boss := a.must(admin, "boss@beta.com", `,"role":"company_admin","company":"`+beta.ID+`"`)
+	workerID, worker := a.must(boss, "worker@beta.com", `,"computers":["beta-pc"]`)
+
+	if u, _ := a.users.Get(workerID); u.Company != beta.ID {
+		t.Fatalf("the new account's company: %s", u.Company)
+	}
+	if got := a.emails(boss); !slices.Equal(got, []string{"boss", "worker"}) {
+		t.Errorf("the company's admin sees %v", got)
+	}
+	if got := a.emails(worker); !slices.Equal(got, []string{"worker"}) {
+		t.Errorf("a member sees %v", got)
+	}
+	if got := a.emails(admin); len(got) != 4 {
+		t.Errorf("the server's admin sees %v", got)
+	}
+
+	for _, c := range []struct {
+		what, method, path, token, body string
+		status                          int
+	}{
+		{"account in another company", "POST", "", boss, `{"email":"a@x.com","password":"` + newPass + `","company":"main"}`, 404},
+		{"account in no company", "POST", "", admin, `{"email":"a@x.com","password":"` + newPass + `","company":"nope"}`, 404},
+		{"another company's computer", "POST", "", boss, `{"email":"a@x.com","password":"` + newPass + `","computers":["main-pc"]}`, 400},
+		{"another company's computer, by the server's admin", "PUT", "/" + workerID, admin, `{"computers":["main-pc"]}`, 400},
+		{"a server admin made by a company's", "POST", "", boss, `{"email":"a@x.com","password":"` + newPass + `","role":"admin"}`, 403},
+		{"a server admin in a customer's company", "PUT", "/" + workerID, admin, `{"role":"admin"}`, 400},
+		{"another company's account", "PUT", "/" + mineID, boss, `{"all_computers":true}`, 404},
+		{"deleting another company's account", "DELETE", "/" + mineID, boss, ``, 404},
+		{"one's own rights", "PUT", "/" + bossID, boss, `{"role":"member"}`, 409},
+		{"a member adding", "POST", "", worker, `{"email":"a@x.com","password":"` + newPass + `"}`, 403},
+		{"a member giving themselves more", "PUT", "/" + workerID, worker, `{"all_computers":true}`, 403},
+	} {
+		if status, body := a.call(c.method, "/auth/users"+c.path, c.token, c.body); status != c.status {
+			t.Errorf("%s: %d %v, want %d", c.what, status, body, c.status)
+		}
+	}
+
+	// An admin of the main company does not manage who runs the server.
+	_, deputy := a.must(admin, "deputy@x.com", `,"role":"company_admin"`)
+	secondID, _ := a.must(admin, "second@x.com", `,"role":"admin"`)
+	if status, body := a.call("DELETE", "/auth/users/"+secondID, deputy, ""); status != 403 {
+		t.Errorf("deleting the server's admin: %d %v", status, body)
+	}
+	boss2, _ := a.users.Get(bossID)
+	if boss2.MayUse("main-pc", companies.Main) || !boss2.MayUse("beta-pc", beta.ID) || boss2.Manages(companies.Main) {
+		t.Error("the company's admin reaches other computers than the company's")
+	}
+}
+
+// A control plane from before companies reads accountsKey and lets everybody in
+// it use every computer.
+func TestAnOlderServerDoesNotWidenRights(t *testing.T) {
+	settings := &memSettings{values: map[string]string{
+		accountsKey: `[{"id":"u_old","email":"old@x.com","password_hash":"x","created_at":"2026-12-26T00:00:00Z"}]`,
+	}}
+	a := newAccountsAPI(t, settings)
+	if old, ok := a.users.Get("u_old"); !ok || old.Role != RoleMember || !old.AllComputers || old.Company != companies.Main {
+		t.Fatalf("an account from before companies: %+v", old)
+	}
+	beta, _ := a.firms.Add("Beta", "")
+	_, admin, _ := a.login("admin@test.local", adminPass)
+	a.must(admin, "all@x.com", `,"all_computers":true`)
+	someID, _ := a.must(admin, "some@x.com", "")
+	a.must(admin, "guest@x.com", `,"role":"meeting"`)
+	a.must(admin, "beta@beta.com", `,"role":"company_admin","company":"`+beta.ID+`"`)
+	a.must(admin, "beta-guest@beta.com", `,"role":"meeting","company":"`+beta.ID+`"`)
+
+	in := func(row string) []string {
+		var saved []savedAccount
+		if err := json.Unmarshal([]byte(settings.values[row]), &saved); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, s := range saved {
+			out = append(out, strings.Split(s.Email, "@")[0])
+		}
+		return out
+	}
+	check := func(row string, want ...string) {
+		t.Helper()
+		if got := in(row); !slices.Equal(got, want) {
+			t.Errorf("%s holds %v, want %v", row, got, want)
+		}
+	}
+	check(accountsKey, "all", "old")
+	check(guestsKey, "guest")
+	check(companyAccountsKey, "beta-guest", "beta", "some")
+
+	if status, _ := a.call("PUT", "/auth/users/u_old", admin, `{"computers":[]}`); status != 200 {
+		t.Fatal(status)
+	}
+	if status, _ := a.call("PUT", "/auth/users/"+someID, admin, `{"all_computers":true}`); status != 200 {
+		t.Fatal(status)
+	}
+	check(accountsKey, "all", "some")
+	check(companyAccountsKey, "beta-guest", "beta", "old")
+
+	// Should an email be in two rows after a rollback, the narrower one counts.
+	settings.values[accountsKey] = strings.Replace(settings.values[accountsKey], "all@x.com", "old@x.com", 1)
+	a = newAccountsAPI(t, settings)
+	if old, _ := a.users.Get("u_old"); old == nil || old.AllComputers {
+		t.Fatalf("the wider account won: %+v", old)
+	}
+}
+
+func TestAChangeOfKindEndsTheOldTokens(t *testing.T) {
+	a := newAccountsAPI(t, &memSettings{values: map[string]string{}})
+	_, admin, _ := a.login("admin@test.local", adminPass)
+	id, _ := a.must(admin, "ali@x.com", `,"all_computers":true`)
+	_, access, refresh := a.login("ali@x.com", newPass)
+	if status, _ := a.call("PUT", "/auth/users/"+id, admin, `{"role":"meeting"}`); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	if status, _ := a.call("GET", "/auth/users", access, ""); status != http.StatusUnauthorized {
+		t.Fatalf("a member's token of a guest: %d", status)
+	}
+	_, body := a.call("POST", "/auth/refresh", "", `{"refresh_token":"`+refresh+`"}`)
+	renewed, _ := body["access_token"].(string)
+	if status, _ := a.call("GET", "/auth/me", renewed, ""); status != http.StatusOK {
+		t.Fatalf("the renewed token: %d", status)
+	}
+	if status, _ := a.call("GET", "/auth/users", renewed, ""); status != http.StatusForbidden {
+		t.Fatalf("the renewed token reaches the accounts: %d", status)
+	}
+}
