@@ -33,7 +33,7 @@ const meeting = (id: string, more: Partial<Meeting> = {}): Meeting => ({
   endedAt: null,
   people: 0,
   recording: false,
-  recordings: 0,
+  recordings: 0, guestLink: false, waiting: 0,
   chatId: null,
   ...more,
 });
@@ -115,6 +115,7 @@ test('with more people than tiles, you and the last to speak are seen, in the or
 
 test('initials follow Turkish letters', () => {
   expect(initials('ismail şen kaya')).toBe('İK');
+  expect(initials('Ayşe Yılmaz (misafir)')).toBe('AY');
   expect(initials('  ')).toBe('?');
 });
 

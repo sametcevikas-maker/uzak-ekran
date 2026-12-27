@@ -34,6 +34,7 @@ import { DeviceChoice, isMirrored, Picture, Sound, type DeviceKind } from '@/com
 import { aboutOf, handOf, nameOf, pictureOf, Tile, type Source } from '@/components/meeting/Tile';
 import { COMPACT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { REACTIONS, useMeetingChat, useReactions, useRoomChanges, useScreenOn } from '@/hooks/useMeetingRoom';
+import { useGuests, type GuestList } from '@/hooks/useGuests';
 import { useMeetingRecording } from '@/hooks/useMeetingRecording';
 import { useComputerControl, useComputerShare, type ComputerShare } from '@/hooks/useSharedComputer';
 import { chatName, endCall, type Chat } from '@/lib/chat';
@@ -56,7 +57,8 @@ type Menu = 'share' | 'reactions' | 'devices' | 'leave' | null;
  * A meeting this person is in. `small`: a window in the corner, next to the
  * rest of the panel. `chatId`: it is a call in this conversation, which then
  * takes the place of the meeting's own chat. `unheard`: this person came in
- * without a microphone and has not been told yet.
+ * without a microphone and has not been told yet. `guest`: the user id of
+ * somebody without an account, who sees the meeting and nothing of the panel.
  */
 export function MeetingRoom({
   id,
@@ -64,6 +66,7 @@ export function MeetingRoom({
   name,
   title,
   chatId,
+  guest,
   unheard,
   small,
   onSmall,
@@ -74,15 +77,17 @@ export function MeetingRoom({
   name: string;
   title: string;
   chatId?: string;
+  guest?: string;
   unheard: boolean;
   small: boolean;
-  onSmall: (small: boolean) => void;
+  onSmall?: (small: boolean) => void;
   onLeave: () => void;
 }) {
   useRoomChanges(room);
   useScreenOn();
   const compact = useMediaQuery(COMPACT_QUERY);
-  const user = useAppStore((s) => s.auth.user);
+  const account = useAppStore((s) => s.auth.user?.id);
+  const myId = guest ?? account;
   const meetingsUrl = useAppStore((s) => s.meetingList?.secureUrl);
   const chatUrl = useChatStore((s) => s.overview?.secureUrl);
   const secureUrl = meetingsUrl || chatUrl || '';
@@ -101,6 +106,7 @@ export function MeetingRoom({
   const people: Participant[] = [me, ...others];
   const isHost = aboutOf(me).host;
   const handUp = !!handOf(me);
+  const guests = useGuests(isHost && !chatId ? id : null, room);
 
   // One of this person's computers, and whether they see it here too.
   const share = useComputerShare(room);
@@ -108,7 +114,7 @@ export function MeetingRoom({
   // A phone's keyboard leaves room for little more than the computer's picture.
   const [typing, setTyping] = useState(false);
   const computers = useAppStore((s) => s.computers);
-  const online = useAppStore(mayUseComputers) ? computers.filter((c) => c.online && !isPhone(c) && !c.shared) : [];
+  const online = useAppStore(mayUseComputers) && !guest ? computers.filter((c) => c.online && !isPhone(c) && !c.shared) : [];
   const sharingScreen = me.isScreenShareEnabled && !share.computer;
 
   const shares = [...others, ...(share.live && preview ? [me] : [])].filter((p) => pictureOf(p, Track.Source.ScreenShare));
@@ -125,9 +131,10 @@ export function MeetingRoom({
       ? { participant: shares[shares.length - 1], source: Track.Source.ScreenShare as Source }
       : null;
 
-  const mainComputer = main?.source === Track.Source.ScreenShare && computerOf(main.participant) !== null ? main.participant : null;
+  // To a guest a shared computer is a screen like any other: they cannot ask to use it.
+  const mainComputer = !guest && main?.source === Track.Source.ScreenShare && computerOf(main.participant) !== null ? main.participant : null;
   const theirs = mainComputer && !mainComputer.isLocal ? mainComputer : shares.filter((p) => !p.isLocal && computerOf(p) !== null).pop();
-  const theirControl = useComputerControl(room, theirs?.identity ?? '');
+  const theirControl = useComputerControl(room, guest ? '' : theirs?.identity ?? '');
 
   // What was there on arrival is not news, nor what came while the chat was open.
   const lastId = chat.messages[chat.messages.length - 1]?.id ?? 0;
@@ -136,7 +143,7 @@ export function MeetingRoom({
     if (chatOpen) setRead(lastId);
   }, [chatOpen, lastId]);
   const seen = chat.arrival === null ? Infinity : Math.max(read, chat.arrival);
-  const news = talk ? talk.unread : chat.messages.filter((m) => m.id > seen && m.userId !== user?.id).length;
+  const news = talk ? talk.unread : chat.messages.filter((m) => m.id > seen && m.userId !== myId).length;
   const unread = chatOpen ? 0 : news;
 
   const mayRecord = isHost || !!chatId; // a call is of all who are in it
@@ -223,15 +230,16 @@ export function MeetingRoom({
               <RecordingMark />
             </span>
           )}
-          {calling ? <Calling chat={talk} ringing={ringing} me={me} userId={user?.id} small /> : <Tile participant={shown.participant} source={shown.source} emoji={reactions.shown[shown.participant.identity]} />}
+          {calling ? <Calling chat={talk} ringing={ringing} me={me} userId={myId} small /> : <Tile participant={shown.participant} source={shown.source} emoji={reactions.shown[shown.participant.identity]} />}
         </div>
         <ShareNews share={share} people={people} small />
+        <GuestNews guests={guests} small />
         <div className="mt-1.5 flex items-center justify-center gap-2 compact:gap-1">
           {mayUseDevices && (
             <SmallButton label={me.isMicrophoneEnabled ? 'Mikrofonu kapat' : 'Mikrofonu aç'} icon={me.isMicrophoneEnabled ? Mic : MicOff} off={!me.isMicrophoneEnabled} onClick={() => void toggleMicrophone()} />
           )}
           {(sharingScreen || share.computer) && <SmallButton label="Paylaşımı durdur" icon={MonitorX} off onClick={stopSharing} />}
-          <SmallButton label={chatId ? 'Aramayı büyüt' : 'Toplantıyı büyüt'} icon={Maximize2} badge={unread} onClick={() => onSmall(false)} />
+          <SmallButton label={chatId ? 'Aramayı büyüt' : 'Toplantıyı büyüt'} icon={Maximize2} badge={unread} onClick={() => onSmall?.(false)} />
           <SmallButton label="Ayrıl" icon={PhoneOff} off onClick={onLeave} />
         </div>
       </div>
@@ -281,17 +289,19 @@ export function MeetingRoom({
             {!compact && (recording.on ? 'Kaydı durdur' : 'Kaydet')}
           </button>
         )}
-        {!chatId && <CopyLink link={meetingLink(id, secureUrl)} compact={compact} />}
-        <button
-          type="button"
-          onClick={() => onSmall(true)}
-          className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-accent"
-          title={`${chatId ? 'Arama' : 'Toplantı'} köşede sürerken panelin geri kalanını kullanın`}
-          aria-label="Küçült"
-        >
-          <Minimize2 className="h-5 w-5" />
-          {!compact && 'Küçült'}
-        </button>
+        {!chatId && !guest && <CopyLink link={meetingLink(id, secureUrl)} compact={compact} />}
+        {onSmall && (
+          <button
+            type="button"
+            onClick={() => onSmall(true)}
+            className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-accent"
+            title={`${chatId ? 'Arama' : 'Toplantı'} köşede sürerken panelin geri kalanını kullanın`}
+            aria-label="Küçült"
+          >
+            <Minimize2 className="h-5 w-5" />
+            {!compact && 'Küçült'}
+          </button>
+        )}
       </header>
 
       {reconnecting && (
@@ -347,10 +357,11 @@ export function MeetingRoom({
         </Banner>
       )}
       <ShareNews share={share} people={people} />
+      <GuestNews guests={guests} onAll={() => setPanel('people')} />
 
       <div className="relative flex min-h-0 flex-1 gap-2 px-2">
         {calling ? (
-          <Calling chat={talk} ringing={ringing} me={me} userId={user?.id} />
+          <Calling chat={talk} ringing={ringing} me={me} userId={myId} />
         ) : (
           <Stage
             main={main}
@@ -387,9 +398,16 @@ export function MeetingRoom({
                 <Conversation chat={talk} />
               </>
             ) : panel === 'chat' ? (
-              <ChatPanel messages={chat.messages} error={chat.error} me={user?.id} onSend={chat.send} onClose={() => setPanel(null)} />
+              <ChatPanel messages={chat.messages} error={chat.error} me={myId} guest={!!guest} onSend={chat.send} onClose={() => setPanel(null)} />
             ) : (
-              <PeoplePanel id={id} people={people} canManage={isHost} onClose={() => setPanel(null)} />
+              <PeoplePanel
+                id={id}
+                people={people}
+                canManage={isHost}
+                guest={!!guest}
+                access={isHost && !chatId ? { list: guests, title, secureUrl } : undefined}
+                onClose={() => setPanel(null)}
+              />
             )}
           </aside>
         )}
@@ -476,9 +494,9 @@ export function MeetingRoom({
           )
         )}
         <BarButton label={handUp ? 'Elini indir' : 'El kaldır'} icon={Hand} on={handUp} onClick={() => void toggleHand()} />
-        <BarButton label="Tepki gönder" icon={Smile} on={menu === 'reactions'} onClick={() => openMenu('reactions')} />
+        {!guest && <BarButton label="Tepki gönder" icon={Smile} on={menu === 'reactions'} onClick={() => openMenu('reactions')} />}
         <BarButton label="Yazışma" icon={MessageSquare} on={panel === 'chat'} badge={unread} onClick={() => openPanel('chat')} />
-        <BarButton label="Katılanlar" icon={Users} on={panel === 'people'} badge={hands} onClick={() => openPanel('people')} />
+        <BarButton label="Katılanlar" icon={Users} on={panel === 'people'} badge={hands + (guests.guests?.waiting.length ?? 0)} onClick={() => openPanel('people')} />
         {mayUseDevices && !compact && <BarButton label="Kamera, mikrofon ve hoparlör seç" icon={Settings} on={menu === 'devices'} onClick={() => openMenu('devices')} />}
         <BarButton label={direct ? 'Aramayı bitir' : 'Ayrıl'} icon={PhoneOff} off onClick={isHost && !direct && !ringing ? () => openMenu('leave') : onLeave} />
       </footer>
@@ -691,6 +709,21 @@ function ShareNews({ share, people, small }: { share: ComputerShare; people: Par
         </Row>
       ))}
     </>
+  );
+}
+
+/** To whoever runs the meeting: a guest is at the door. */
+function GuestNews({ guests, small, onAll }: { guests: GuestList; small?: boolean; onAll?: () => void }) {
+  const [first, ...others] = guests.guests?.waiting ?? [];
+  if (!first) return null;
+  const Row = small ? SmallNews : Banner;
+  return (
+    <Row>
+      <span className="min-w-0">{first.name} toplantıya girmek istiyor.</span>
+      <BannerButton onClick={() => void guests.answer(first.id, true)}>İçeri al</BannerButton>
+      <BannerButton onClick={() => void guests.answer(first.id, false)}>Geri çevir</BannerButton>
+      {others.length > 0 && (onAll ? <BannerButton onClick={onAll}>{others.length} kişi daha bekliyor</BannerButton> : <span>{others.length} kişi daha bekliyor</span>)}
+    </Row>
   );
 }
 

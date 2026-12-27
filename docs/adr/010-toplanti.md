@@ -77,7 +77,7 @@ Https sayfası, imaja derlenmiş `http://…:8080` adresine bağlanamaz. Panel h
 
 - Uçtan uca şifreleme yoktur: görüntü ve ses tarayıcı ile LiveKit arasında şifrelidir, sunucu açıp dağıtır.
 - Tek LiveKit sunucusu. Yayılan tek IP (`node_ip`) olduğundan katılanların hepsi o adrese ulaşabilmelidir.
-- Hesapsız misafir ve arka plan bulanıklaştırma yoktur.
+- Arka plan bulanıklaştırma yoktur. Hesapsız misafir [ADR-018](018-misafir-linki.md)'dedir.
 - Kayıt [ADR-013](013-toplanti-kaydi.md)'te, tekrarlayan toplantılar ve takvim [ADR-014](014-takvim.md)'tedir.
 - iPhone ve iPad'de tarayıcıdan ekran paylaşılamaz (izlenir).
 - Bilgisayarın sesi, toplantının kendi sesini geri göndermemek için yalnız tarayıcı bunu ayırabiliyorsa paylaşılır (`restrictOwnAudio`); öbürlerinde sekme sesi paylaşılır.

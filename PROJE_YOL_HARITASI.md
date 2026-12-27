@@ -56,6 +56,10 @@
 - **Windows'ta kendi penceresi (27 Aralık, [ADR-015](docs/adr/015-masaustu-penceresi.md)):** ajanla gelen "Uzak
   Ekran" programı paneli WebView2 ile kendi penceresinde açıyor. Pencere kapalıyken de arama çalıyor, mesaj ve
   toplantı haber veriliyor. Wine'da ve Windows CI'da denendi, gerçek bilgisayarda denenmedi.
+- **Toplantıya misafir linki (28 Aralık, [ADR-018](docs/adr/018-misafir-linki.md)):** hesabı olmayan kişi bir
+  linkle, program kurmadan tarayıcıdan katılıyor; toplantıyı yöneten onu kapıda içeri alıyor ya da geri
+  çeviriyor. Misafir kayıtları, kişileri, bilgisayarları ve gelmeden önce yazılanları göremiyor, paylaşılan
+  bilgisayarı kontrol edemiyor. Konteynerde gerçek LiveKit'le uçtan uca denendi; gerçek cihazda denenmedi.
 - **E-postayla üyelik ve ID ile izin (27 Aralık, [ADR-017](docs/adr/017-uyelik-ve-id-ile-izin.md)):** isteyen
   kişisel ya da kurumsal hesabını kendisi açıyor, aynı hesabın bilgisayarları doğrudan, ayrı hesaplarınki ID ile
   izin alınarak bağlanıyor. Bilgisayar `kur.cmd -Eposta` ile, kayıt anahtarı üretmeden ekleniyor. Üyelik
@@ -128,7 +132,7 @@
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod; 13 Ara ses panele bağlandı; 27 Ara firma ve kullanıcı ayrımı, üyelik ve ID ile izin) | 🟡 Kısmi (ses bağlı ve sahada doğrulandı) | 3-5 hafta |
-| **5b** Toplantılar (plana 26 Ara'da eklendi) | — | 27 Ara 2026 (oda, ekran paylaşımı, kalıcı sohbet, arama, dosya; bilgisayar kontrolü, kayıt, takvim; Windows penceresi) | 🟡 Kısmi: bilgisayar kontrolü, kayıt, takvim ve Windows penceresi gerçek cihazda denenmedi; hesapsız misafir ve telefonda bildirim yok | 1 hafta |
+| **5b** Toplantılar (plana 26 Ara'da eklendi) | — | 28 Ara 2026 (oda, ekran paylaşımı, kalıcı sohbet, arama, dosya; bilgisayar kontrolü, kayıt, takvim; Windows penceresi; hesapsız misafir) | 🟡 Kısmi: misafir linki gerçek cihazda denenmedi; telefonda bildirim yok | 1 hafta |
 | **6** Otomatik Güncelleme | Hafta 23-25 | 26 Ara 2026 (panelden güncelleme) | 🟡 Kısmi: panelden güncelleme ve geri alma var (sahada denenmedi); imzalama, kanallar, kademeli dağıtım yok | ~1 hafta (+ sahada deneme) |
 | **7** Mobil & Web | Hafta 26-30 | — | ⬜ Başlanmadı | 6+ hafta |
 

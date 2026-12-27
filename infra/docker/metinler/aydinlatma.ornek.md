@@ -12,6 +12,7 @@
 - Bilgisayar: adı, işletim sistemi, program sürümü, IP ve ağ kartı (MAC) adresleri, son görülme zamanı ve o bilgisayarda açık olan hesap. Bilgisayarınızı listede göstermek, bağlantı kurmak, uzaktan uyandırmak ve güncellemek için. Hukuki sebep: sözleşmenin ifası (m. 5/2-c).
 - Bağlantı izinleri: kimden izin istediğiniz, kime ne kadar süreyle izin verdiğiniz. Bilgisayarınıza yalnız izin verdiklerinizin ulaşması için. Hukuki sebep: sözleşmenin ifası (m. 5/2-c).
 - Sohbet, arama, toplantı ve takvim: yazdığınız iletiler, gönderdiğiniz dosyalar, aramaların zamanı ve süresi, toplantı kayıtlarındaki ses ve görüntü, takvim kayıtları. Bu özellikleri size ve yazıştığınız ya da davet ettiğiniz kişilere sunmak için. Hukuki sebep: sözleşmenin ifası (m. 5/2-c).
+- Toplantı misafirleri (hesabı olmadan linkle katılanlar): yazdığınız ad, toplantıda yazdıklarınız, IP adresi, biri kaydı başlatırsa kayıttaki ses ve görüntünüz. Çağrıldığınız toplantıya katılabilmeniz ve kapıda kim olduğunuzun görünmesi için. Hukuki sebep: temel haklarınıza zarar vermemek kaydıyla sizin ve sizi çağıranın meşru menfaati (m. 5/2-f).
 - Güvenlik kayıtları: IP adresi, istek ve giriş zamanları, başarısız girişte yazılan e-posta. Kötüye kullanımı ve arızaları bulmak için. Hukuki sebep: temel haklarınıza zarar vermemek kaydıyla meşru menfaatimiz (m. 5/2-f).
 
 Telefon dışındaki üyelik bilgileri olmadan hesap açılamaz.
@@ -41,6 +42,7 @@ Verileriniz satılmaz ve reklam için kullanılmaz.
 
 - Hesap, bilgisayar ve izin bilgileri: hesabınız durdukça. Hesabınız silinince bunlar da silinir; kurumsal üyelikte bilgisayarlar firmanın son hesabıyla birlikte silinir.
 - Sohbet, dosya, toplantı ve takvim kayıtları: siz silene kadar. Hesabınız silinse de karşı taraftakilerin sohbetinde ve toplantısında kalır; silinmesini bizden isteyebilirsiniz.
+- Toplantı misafirinin adı ve giriş izni: toplantı bitene kadar, en çok 12 saat. Yazdıkları ve kaydı toplantıyla birlikte, toplantıyı açan silene kadar.
 - Güvenlik kayıtları: [DOLDURUN: süre].
 - Yedekler: [DOLDURUN: süre].
 

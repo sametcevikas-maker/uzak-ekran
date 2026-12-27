@@ -40,6 +40,10 @@ var statuses = []struct {
 	{errDiskFull, http.StatusInsufficientStorage, "disk_full"},
 	{errQuota, http.StatusInsufficientStorage, "quota"},
 	{ErrNoFeed, http.StatusNotFound, "no_calendar"},
+	{errNoLink, http.StatusNotFound, "no_link"},
+	{errNoGuest, http.StatusUnauthorized, "no_guest"},
+	{errRefused, http.StatusForbidden, "refused"},
+	{errTooMany, http.StatusTooManyRequests, "too_many"},
 }
 
 // RegisterRoutes mounts the API on g, which has to let in KindUser and
@@ -55,6 +59,7 @@ var statuses = []struct {
 //	PUT    /meetings/:id/skipped              {at, skipped}: host; one time of a meeting that repeats
 //	DELETE /meetings/:id                      host: also deletes the chat
 //	POST   /meetings/:id/join                 {name, device} -> {token, identity}
+//	GET    /meetings/:id/emails               {emails: {user id: email}} of the accounts in it
 //	POST   /meetings/:id/end                  host
 //	GET    /meetings/:id/messages
 //	POST   /meetings/:id/messages             {name, text}
@@ -73,6 +78,8 @@ var statuses = []struct {
 //	GET    /meetings/feed                     {token}: of the address of one's calendar, or ""
 //	POST   /meetings/feed                     {on}: a new one, or none -> {token}
 //	GET    /meetings/feed/:token/:name        public: all of a person's meetings
+//
+// Those for guests are at registerGuestRoutes.
 func (s *Service) RegisterRoutes(g, public gin.IRoutes) {
 	if s == nil {
 		g.GET("/meetings", func(c *gin.Context) {
@@ -86,6 +93,7 @@ func (s *Service) RegisterRoutes(g, public gin.IRoutes) {
 	g.GET("/meetings/:id", s.as(s.show))
 	g.DELETE("/meetings/:id", s.as(s.deleteMeeting))
 	g.POST("/meetings/:id/join", s.as(s.joinMeeting))
+	g.GET("/meetings/:id/emails", s.as(s.showEmails))
 	g.POST("/meetings/:id/end", s.as(s.endMeeting))
 	g.GET("/meetings/:id/messages", s.as(s.listMessages))
 	g.POST("/meetings/:id/messages", s.as(s.addMessage))
@@ -106,6 +114,7 @@ func (s *Service) RegisterRoutes(g, public gin.IRoutes) {
 	public.GET("/meetings/feed/:token/:name", s.openFeed)
 	public.GET("/meetings/recordings/play/:link/:name", s.playRecording)
 	public.HEAD("/meetings/recordings/play/:link/:name", s.playRecording)
+	s.registerGuestRoutes(g, public)
 }
 
 // as runs a handler with the signed-in account, as the store knows it now.
@@ -228,6 +237,9 @@ func (s *Service) deleteMeeting(c *gin.Context, u *auth.User) error {
 	if err != nil {
 		return err
 	}
+	if err := s.setLink(m.ID, false, false); err != nil {
+		return err
+	}
 	if err := s.store.DeleteMeeting(m.ID); err != nil {
 		return err
 	}
@@ -256,6 +268,30 @@ func (s *Service) joinMeeting(c *gin.Context, u *auth.User) error {
 		return err
 	}
 	c.JSON(http.StatusOK, gin.H{"token": token, "identity": who})
+	return nil
+}
+
+// showEmails tells people with an account who the others with one are: the name
+// that shows is whatever they typed. Guests do not learn it.
+func (s *Service) showEmails(c *gin.Context, u *auth.User) error {
+	m, err := s.joined(c.Param("id"), u)
+	if err == nil {
+		err = s.mayEnter(m, u.ID)
+	}
+	if err != nil {
+		return err
+	}
+	here, err := s.Present(c.Request.Context(), m.ID)
+	if err != nil {
+		return errMedia
+	}
+	emails := map[string]string{}
+	for id := range here {
+		if p, ok := s.users.Get(id); ok {
+			emails[id] = p.Email
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"emails": emails})
 	return nil
 }
 
@@ -302,15 +338,19 @@ func (s *Service) addMessage(c *gin.Context, u *auth.User) error {
 }
 
 func (s *Service) raiseHand(c *gin.Context, u *auth.User) error {
+	m, err := s.joined(c.Param("id"), u)
+	if err != nil {
+		return err
+	}
+	return s.showHand(c, m, u.ID)
+}
+
+func (s *Service) showHand(c *gin.Context, m Meeting, user string) error {
 	var req struct {
 		Device string `json:"device"`
 		Raised bool   `json:"raised"`
 	}
 	if err := read(c, &req); err != nil {
-		return err
-	}
-	m, err := s.joined(c.Param("id"), u)
-	if err != nil {
 		return err
 	}
 	if !deviceID.MatchString(req.Device) {
@@ -320,7 +360,7 @@ func (s *Service) raiseHand(c *gin.Context, u *auth.User) error {
 	if req.Raised {
 		value = s.now().UTC().Format(time.RFC3339Nano) // who was first speaks first
 	}
-	if err := s.media.setAttribute(c.Request.Context(), m.ID, identity(u.ID, req.Device), handAttribute, value); err != nil {
+	if err := s.media.setAttribute(c.Request.Context(), m.ID, identity(user, req.Device), handAttribute, value); err != nil {
 		return err
 	}
 	c.Status(http.StatusNoContent)
@@ -498,7 +538,8 @@ func (s *Service) ProxyHandler() gin.HandlerFunc {
 			err = s.mayEnter(m, userOf(who))
 		}
 		if err == nil {
-			if _, ok := s.users.Get(userOf(who)); !ok {
+			_, ok := s.users.Get(userOf(who))
+			if !ok && !s.admitted(m.ID, userOf(who)) {
 				err = errRemoved
 			}
 		}

@@ -161,6 +161,7 @@ type api struct {
 
 	db       *store.Meetings
 	plans    *store.Calendar
+	guests   *store.Guests
 	server   string // the media server's address
 	recorded string // the folder of recordings
 }
@@ -186,9 +187,14 @@ func newAPI(t *testing.T) *api {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { plans.Close() })
+	guests, err := store.OpenGuests(filepath.Join(t.TempDir(), "guests.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { guests.Close() })
 	a := &api{
 		t: t, users: users, media: &media{t: t, rooms: map[string][]string{}},
-		db: db, plans: plans, recorded: filepath.Join(t.TempDir(), "meeting-recordings"),
+		db: db, plans: plans, guests: guests, recorded: filepath.Join(t.TempDir(), "meeting-recordings"),
 	}
 	server := httptest.NewServer(a.media)
 	t.Cleanup(server.Close)
@@ -205,7 +211,7 @@ func (a *api) restart() *api {
 	a = &next
 	var err error
 	a.rooms, err = meetings.New(a.db, a.users, meetings.Options{
-		LiveKitURL: a.server, Key: key, Secret: secret, SecureURL: "https://panel.test", RecordingsDir: a.recorded, Calendar: a.plans, Log: zap.NewNop().Sugar(),
+		LiveKitURL: a.server, Key: key, Secret: secret, SecureURL: "https://panel.test", RecordingsDir: a.recorded, Calendar: a.plans, Guests: a.guests, Log: zap.NewNop().Sugar(),
 	})
 	if err != nil {
 		a.t.Fatal(err)
@@ -311,7 +317,7 @@ func TestInvitedPeopleSeeAMeetingAndJoinIt(t *testing.T) {
 	if c.Name != "ali" || c.Video["room"] != id || c.Video["roomJoin"] != true || len(c.Video) != 2 {
 		t.Fatalf("token: %+v", c)
 	}
-	if !strings.Contains(c.Metadata, `"email":"ali@test.local"`) || !strings.Contains(c.Metadata, `"host":false`) || !strings.Contains(c.Metadata, `"guest":true`) {
+	if strings.Contains(c.Metadata, "@") || !strings.Contains(c.Metadata, `"host":false`) || !strings.Contains(c.Metadata, `"guest":true`) {
 		t.Fatalf("metadata: %s", c.Metadata)
 	}
 	if left := time.Until(c.ExpiresAt.Time); left > 15*time.Minute {
