@@ -780,6 +780,44 @@ func TestLiveUpdates(t *testing.T) {
 	}
 }
 
+func TestOpenPanelsGetTheNewListOfPeople(t *testing.T) {
+	a := newAPI(t)
+	samet, other := a.panel(a.token(a.samet)), a.panel(a.token(a.stranger("other@beta.test")))
+	samet.want("ready")
+	other.want("ready")
+	listed := func(email string) bool {
+		for _, p := range samet.want("people")["people"].([]any) {
+			if p.(obj)["email"] == email {
+				return true
+			}
+		}
+		return false
+	}
+
+	added, err := a.users.Add(auth.NewAccount{Email: "yeni@b.c", Password: "some-password", Company: a.samet.Company})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chats.PeopleChanged(added.Company)
+	if !listed("yeni@b.c") {
+		t.Fatal("the new account is not in the list")
+	}
+	if err := a.users.Remove(added.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.chats.PeopleChanged(added.Company)
+	if listed("yeni@b.c") {
+		t.Fatal("the deleted account is still in the list")
+	}
+
+	// The other company hears of its own accounts only.
+	a.stranger("mate@beta.test")
+	a.chats.PeopleChanged("c_other")
+	if got := other.want("people")["people"].([]any); len(got) != 1 || got[0].(obj)["email"] != "mate@beta.test" {
+		t.Fatalf("the other company got %v", got)
+	}
+}
+
 func TestCompaniesDoNotSeeEachOther(t *testing.T) {
 	a := newAPI(t)
 	other := a.stranger("other@beta.test")

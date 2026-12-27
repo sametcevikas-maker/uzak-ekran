@@ -421,8 +421,9 @@ type AccountOptions struct {
 	Companies *companies.Store
 	// NodeCompany returns the company of a computer, false for an unknown one.
 	NodeCompany func(nodeID string) (string, bool)
-	// Changed is called after an account's rights changed; after is nil when it
-	// was deleted. It closes what the account may no longer use.
+	// Changed is called after an account was added (before is nil), got other
+	// rights, or was deleted (after is nil). It closes what the account may no
+	// longer use, and tells the others.
 	Changed func(before, after *User)
 	Log     *zap.SugaredLogger
 }
@@ -571,6 +572,9 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		if err != nil {
 			fail(c, err)
 			return
+		}
+		if o.Changed != nil {
+			o.Changed(nil, u)
 		}
 		log.Infow("Panel account added", "account", u.ID, "company", company, "role", u.Role, "by", by.ID)
 		c.JSON(http.StatusCreated, gin.H{"user": u})

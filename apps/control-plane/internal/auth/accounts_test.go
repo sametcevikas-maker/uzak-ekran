@@ -49,6 +49,7 @@ type accountsAPI struct {
 	users   *UserStore
 	router  *gin.Engine
 	removed []string
+	added   []string
 	changed []*User // as they are now
 	firms   *companies.Store
 	nodes   map[string]string // company by node ID
@@ -79,7 +80,9 @@ func newAccountsAPI(t *testing.T, settings SettingsStore) *accountsAPI {
 		Companies:   a.firms,
 		NodeCompany: func(id string) (string, bool) { c, ok := a.nodes[id]; return c, ok },
 		Changed: func(before, after *User) {
-			if after == nil {
+			if before == nil {
+				a.added = append(a.added, after.ID)
+			} else if after == nil {
 				a.removed = append(a.removed, before.ID)
 			} else {
 				a.changed = append(a.changed, after)
@@ -125,6 +128,9 @@ func TestAddedAccountSignsInAndDeletingItRevokesIt(t *testing.T) {
 	id := added["id"].(string)
 	if added["email"] != "phone@example.com" || added["role"] != RoleMember || added["builtin"] != false {
 		t.Fatalf("added account: %v", added)
+	}
+	if len(a.added) != 1 || a.added[0] != id {
+		t.Fatalf("added hook: %v", a.added)
 	}
 	if strings.Contains(settings.values[accountsKey], newPass) {
 		t.Fatal("the password must be stored hashed")

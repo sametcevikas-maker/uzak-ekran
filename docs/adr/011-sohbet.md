@@ -31,7 +31,7 @@ tarayıcı ──HTTP /api/v1/chat…──► control plane ──► chat.db, 
 
 - Panelin Socket.IO bağlantısı bilgisayarların sinyali içindir ve "yalnız toplantı" hesabını almaz. O kapıyı aralamak yerine ayrı bir bağlantı açıldı. `/api/v1` altında olduğu için https'i dağıtan sunucuda yeni bir yol gerekmez.
 - Token adrese yazılmaz (adresler günlüklere düşer); ilk mesajla gider.
-- Sunucu "şu değişti" demez, sohbetin o kişinin göreceği son hâlini yollar. Panel bağlanınca her şeyi bir kez okur, sonrasını dinler; arada gelenleri sıraya koyar.
+- Sunucu "şu değişti" demez, sohbetin o kişinin göreceği son hâlini yollar. Panel bağlanınca her şeyi bir kez okur, sonrasını dinler; arada gelenleri sıraya koyar. Hesap eklenince, silinince ya da yetkisi değişince firmasındaki panellere kişi listesi yeniden gider.
 - İki taraf da 25 saniyede bir ses duyar. WebSocket geçmeyen bir ağda panel her deneme aralığında (en çok 15 sn) listeyi yeniden okur.
 
 ### Kim neyi görür

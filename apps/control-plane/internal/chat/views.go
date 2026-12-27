@@ -88,6 +88,12 @@ type presence struct {
 	Online bool   `json:"online"`
 }
 
+// peopleUpdate is the whole list again: an account was added, changed or deleted.
+type peopleUpdate struct {
+	Type   string       `json:"type"` // "people"
+	People []personView `json:"people"`
+}
+
 func at(t time.Time) *time.Time {
 	if t.IsZero() {
 		return nil
@@ -164,6 +170,19 @@ func (s *Service) people(u *auth.User) []personView {
 	}
 	slices.SortFunc(out, func(a, b personView) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return out
+}
+
+// PeopleChanged tells the open panels of a company whom they can write to now.
+// It is called after an account was added, changed or deleted.
+func (s *Service) PeopleChanged(company string) {
+	if s == nil {
+		return
+	}
+	for _, watcher := range s.hub.users() {
+		if u, ok := s.users.Get(watcher); ok && u.Company == company {
+			s.hub.send(watcher, peopleUpdate{Type: "people", People: s.people(u)})
+		}
+	}
 }
 
 // presenceChanged tells those who can see an account that it came or left:

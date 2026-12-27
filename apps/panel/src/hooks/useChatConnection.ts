@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import { getValidAccessToken } from '@/lib/auth';
-import { ChatError, chatName, fetchChats, forgetFileUrls, messagePreview, toChat, toMessage, type Chat, type ChatRow, type Message, type MessageRow } from '@/lib/chat';
+import { ChatError, chatName, fetchChats, forgetFileUrls, messagePreview, toChat, toMessage, type Chat, type ChatPerson, type ChatRow, type Message, type MessageRow } from '@/lib/chat';
 import { controlPlaneSocketUrl } from '@/lib/controlPlane';
 import { inDesktopWindow } from '@/lib/desktop';
 import { notifyOutside } from '@/lib/outside';
@@ -63,12 +63,14 @@ type Update =
   | { type: 'ready' | 'ping' }
   | { type: 'chat'; chat: ChatRow; message?: MessageRow }
   | { type: 'gone'; chat_id: string }
-  | { type: 'presence'; user_id: string; online: boolean };
+  | { type: 'presence'; user_id: string; online: boolean }
+  | { type: 'people'; people: ChatPerson[] };
 
 function apply(update: Update) {
   const store = useChatStore.getState();
   if (update.type === 'gone') store.dropChat(update.chat_id);
   else if (update.type === 'presence') store.setOnline(update.user_id, update.online);
+  else if (update.type === 'people') store.setPeople(update.people);
   else if (update.type === 'chat') {
     const chat = toChat(update.chat);
     const message = update.message && toMessage(update.message);
