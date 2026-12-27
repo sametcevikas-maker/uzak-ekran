@@ -1,3 +1,6 @@
+// Tests read clocks; everybody's is the same.
+process.env.TZ = 'UTC';
+
 module.exports = {
   testEnvironment: 'jsdom',
   testPathIgnorePatterns: ['<rootDir>/.next/', '<rootDir>/node_modules/'],

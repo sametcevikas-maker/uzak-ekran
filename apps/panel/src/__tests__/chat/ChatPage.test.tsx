@@ -127,7 +127,7 @@ test('an account for meetings only answers: no people, no groups', async () => {
   show([group], { canStart: false, people: [] });
   expect(screen.queryByRole('tab')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Yeni grup' })).toBeNull();
-  expect(within(screen.getByRole('navigation')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Sohbet3', 'Toplantılar']);
+  expect(within(screen.getByRole('navigation')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Sohbet3', 'Toplantılar', 'Kayıtlar']);
   act(() => useChatStore.getState().open('c1'));
   fireEvent.click(await screen.findByRole('button', { name: 'Grup bilgileri' }));
   const dialog = screen.getByRole('dialog', { name: 'Grup bilgileri' });

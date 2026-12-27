@@ -10,6 +10,8 @@ import { useAppStore } from '@/store';
 const token = `x.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))}.y`;
 const user = (role: string) => ({ id: 'u1', email: 'a@b.c', name: 'Ali', role, twoFactorEnabled: false, createdAt: '' });
 
+Element.prototype.scrollIntoView = () => undefined; // jsdom has none
+
 type Row = Record<string, unknown>;
 const row = (id: string, more: Row = {}): Row => ({
   id,
@@ -89,7 +91,17 @@ it('plans a meeting with the people who are to see it', async () => {
   fireEvent.change(time, { target: { value: '2999-01-02T10:30' } });
   fireEvent.submit(form);
   expect(await screen.findByText(/planlandı/)).toHaveTextContent('2 Ocak 2999');
-  expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ title: 'Haftalık', invited: ['u2'], starts_at: new Date('2999-01-02T10:30').toISOString() });
+  expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+    title: 'Haftalık',
+    invited: ['u2'],
+    starts_at: new Date('2999-01-02T10:30').toISOString(),
+    minutes: 60,
+    zone: 'UTC',
+    repeat: '',
+    every: 0,
+    days: [],
+    until: '',
+  });
 });
 
 it('shows what was written in a past meeting, and deletes it only when asked twice', async () => {
