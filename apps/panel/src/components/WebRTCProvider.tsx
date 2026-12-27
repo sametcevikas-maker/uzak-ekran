@@ -25,6 +25,7 @@ import {
 import { FileTransferEngine, fileSource, type TransferInfo } from '@/lib/filetransfer/engine';
 import { isFileProtocolMessage, type DirectoryListing } from '@/lib/filetransfer/protocol';
 import { parseUriList } from '@/lib/filetransfer/uriList';
+import { refreshComputers } from '@/hooks/useComputerList';
 import { TOUCH_QUERY } from '@/hooks/useMediaQuery';
 import { DISPLAY_LIST, parseDisplayList } from '@/lib/displays';
 import { withSmoothPlayback } from '@/lib/lowLatency';
@@ -338,6 +339,14 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       everConnected = true;
       if (!p2pUp()) updateConnection(computerId, { status: 'connecting' });
       void sendOfferIfNeeded();
+    });
+
+    // The control plane did not pass the offer on: this account may not use the computer (any more).
+    socket.on('signal-refused', (msg: SignalingMessage) => {
+      if (msg.target !== computerId || p2pUp()) return;
+      updateConnection(computerId, { status: 'failed', error: 'Bu bilgisayara bağlanma izniniz yok.' });
+      closeSession(computerId, pc);
+      void refreshComputers();
     });
 
     socket.on('offer', async (msg: SignalingMessage) => {

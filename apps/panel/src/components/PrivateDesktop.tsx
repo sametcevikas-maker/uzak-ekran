@@ -19,7 +19,7 @@ import {
   type PrivateTarget,
 } from '@/lib/privateDesktop';
 import { loadGuacamole, supportedMedia, type SessionEnd } from '@/lib/privateSession';
-import { useAppStore } from '@/store';
+import { isOperator, useAppStore } from '@/store';
 import type { Computer } from '@/types';
 import { PRIVATE_BAR_HEIGHT, PrivateScreen } from './PrivateScreen';
 import { useWebRTC } from './WebRTCProvider';
@@ -44,6 +44,7 @@ const messageOf = (error: unknown) =>
 
 function PrivateComputer({ computer, onClose }: { computer: Computer; onClose: () => void }) {
   const { addNotification, privateVideo } = useAppStore();
+  const operator = useAppStore(isOperator);
   const { connections, disconnect, setRecording } = useWebRTC();
   const openComputer = useOpenComputer();
   const touchDevice = useMediaQuery(TOUCH_QUERY);
@@ -219,7 +220,7 @@ function PrivateComputer({ computer, onClose }: { computer: Computer; onClose: (
           </button>
         </form>
 
-        {target?.enabled && (
+        {target?.enabled && operator && (
           <AddressField
             key={target.manual}
             computerId={computer.id}

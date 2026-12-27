@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -281,7 +282,7 @@ func (r *Reports) Paths() []NodePaths {
 // registerReportRoutes mounts
 //
 //	POST /mesh/status   node token: the node's path report
-//	GET  /mesh/paths    panel users: every node's last report
+//	GET  /mesh/paths    panel users: the last report of the nodes they see
 func registerReportRoutes(g *gin.RouterGroup, o HandlerOptions) {
 	if o.Reports == nil {
 		o.Reports = NewReports(o.Store)
@@ -305,6 +306,10 @@ func registerReportRoutes(g *gin.RouterGroup, o HandlerOptions) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 	g.GET("/mesh/paths", o.AuthMgr.GinMiddleware(), auth.RequireKind(auth.KindUser), func(c *gin.Context) {
-		c.JSON(http.StatusOK, PathsResponse{Disabled: o.Disabled, Nodes: reports.Paths()})
+		nodes := slices.DeleteFunc(reports.Paths(), func(n NodePaths) bool { return !o.Visible(c, n.NodeID) })
+		for i := range nodes {
+			nodes[i].Peers = slices.DeleteFunc(nodes[i].Peers, func(p PeerPath) bool { return !o.Visible(c, p.NodeID) })
+		}
+		c.JSON(http.StatusOK, PathsResponse{Disabled: o.Disabled, Nodes: nodes})
 	})
 }

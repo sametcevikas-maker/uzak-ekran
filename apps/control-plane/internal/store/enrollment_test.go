@@ -22,6 +22,7 @@ import (
 	"go.uber.org/zap"
 
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/companies"
 	"uzek.local/control-plane/internal/config"
 	"uzek.local/control-plane/internal/node"
 )
@@ -40,10 +41,12 @@ type server struct {
 	node  string // agent
 	now   time.Time
 	key   string // shared key, "" for one-time keys only
+	firms *companies.Store
+	by    node.Caller // who the panel user is
 }
 
 func newServer(t *testing.T, shared string) *server {
-	s := &server{t: t, path: filepath.Join(t.TempDir(), "uzek.db"), now: time.Now(), key: shared}
+	s := &server{t: t, path: filepath.Join(t.TempDir(), "uzek.db"), now: time.Now(), key: shared, by: node.Caller{Email: "admin@x", Company: companies.Main, All: true}}
 	s.restart()
 	t.Cleanup(func() { s.db.Close() })
 	return s
@@ -55,6 +58,12 @@ func (s *server) restart() {
 		s.db.Close()
 	}
 	s.reg, _, s.db = restart(s.t, s.path)
+	firms, err := companies.Load(s.db)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.firms = firms
+	s.reg.UseCompanies(firms)
 	log := zap.NewNop().Sugar()
 	m := auth.NewManager(config.AuthConfig{
 		JWTSecret: strings.Repeat("x", 48), Issuer: "test", TokenExpiry: time.Hour, RefreshExpiry: time.Hour,
@@ -74,7 +83,7 @@ func (s *server) restart() {
 	}, log))
 	admin := g.Group("", m.GinMiddleware(), auth.RequireKind(auth.KindUser))
 	admin.DELETE("/nodes/:id", node.DeleteNodeHandler(s.reg, m))
-	node.RegisterEnrollmentRoutes(admin, s.reg, "one_time")
+	node.RegisterEnrollmentRoutes(admin, s.reg, "one_time", func(*gin.Context) node.Caller { return s.by })
 	s.h = g
 }
 
@@ -395,4 +404,73 @@ func TestUpgradeFromSchema1(t *testing.T) {
 	}
 	s.wantRegister("node from the old database, old shared key", pc, "the-old-shared-key", 200, "", "")
 	s.wantRegister("new computer, old shared key", newAgent(t, "pc-2"), "the-old-shared-key", 401, "enrollment_key", "unknown")
+}
+
+func TestAKeysCompanyGetsTheComputer(t *testing.T) {
+	s := newServer(t, sharedKey)
+	beta, err := s.firms.Add("Beta", "admin@x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, boss := s.by, node.Caller{Email: "boss@beta", Company: beta.ID}
+	company := func(id string) string { c, _ := s.reg.Company(id); return c }
+
+	s.by = boss
+	key, keyID := s.newKey(0)
+	if code, out := s.panel(http.MethodPost, "/enrollment-keys", map[string]any{"company": companies.Main}); code != 404 {
+		t.Fatalf("a key for another company: %d %v", code, out)
+	}
+	pc, own := newAgent(t, "beta-pc"), newAgent(t, "main-pc")
+	s.wantRegister("Beta's computer", pc, key, 200, "", "")
+	s.wantRegister("shared key", own, sharedKey, 200, "", "")
+	if company("beta-pc") != beta.ID || company("main-pc") != companies.Main {
+		t.Fatalf("beta-pc is in %s, main-pc in %s", company("beta-pc"), company("main-pc"))
+	}
+
+	// Each side manages its own keys and blocked computers.
+	s.by = operator
+	_, mainKey := s.newKey(0)
+	if k := s.listedKey(keyID); k["company"] != beta.ID {
+		t.Fatalf("the server's admin sees %v", k)
+	}
+	s.panel(http.MethodDelete, "/nodes/beta-pc", nil)
+	s.panel(http.MethodDelete, "/nodes/main-pc", nil)
+	s.by = boss
+	_, out := s.panel(http.MethodGet, "/enrollment-keys", nil)
+	if keys := out["keys"].([]any); len(keys) != 1 {
+		t.Fatalf("Beta sees the keys %v", keys)
+	}
+	if code, _ := s.panel(http.MethodDelete, "/enrollment-keys/"+mainKey, nil); code != 404 {
+		t.Fatalf("Beta revokes another company's key: %d", code)
+	}
+	_, out = s.panel(http.MethodGet, "/blocked-nodes", nil)
+	if nodes := out["nodes"].([]any); len(nodes) != 1 || nodes[0].(map[string]any)["node_id"] != "beta-pc" {
+		t.Fatalf("Beta sees the blocked computers %v", nodes)
+	}
+	if code, _ := s.panel(http.MethodDelete, "/blocked-nodes/"+node.BlockID(own.pub), nil); code != 404 {
+		t.Fatalf("Beta lets another company's computer in: %d", code)
+	}
+
+	// A computer that is let back in is where it was, also after a restart.
+	s.restart()
+	if code, out := s.panel(http.MethodDelete, "/blocked-nodes/"+node.BlockID(pc.pub), nil); code != 200 {
+		t.Fatalf("unblock: %d %v", code, out)
+	}
+	if got := company("beta-pc"); got != beta.ID {
+		t.Fatalf("back in, but in %s", got)
+	}
+	s.wantRegister("back in", pc, key, 200, "", "")
+
+	// The key of a company that is deleted meanwhile lets nobody in.
+	gamma, _ := s.firms.Add("Gamma", "")
+	s.by = node.Caller{Company: gamma.ID}
+	key, _ = s.newKey(0)
+	if err := s.firms.Remove(gamma.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.wantRegister("a deleted company's key", newAgent(t, "gamma-pc"), key, 401, "enrollment_key", "")
+	if _, ok := s.reg.Company("gamma-pc"); ok {
+		t.Fatal("the computer is registered")
+	}
+	s.wantRegister("an address like a panel user's", newAgent(t, "user:u_1:x"), sharedKey, 400, "", "")
 }

@@ -18,7 +18,7 @@ interface TokenResponse {
   access_token: string;
   refresh_token: string;
   expires_in: number;
-  user: { id: string; email: string; name: string; role: string };
+  user: { id: string; email: string; name: string; role: string; company?: string };
 }
 
 function toUser(u: TokenResponse['user']): User {
@@ -27,6 +27,7 @@ function toUser(u: TokenResponse['user']): User {
     email: u.email,
     name: u.name || u.email.split('@')[0],
     role: u.role,
+    company: u.company,
     twoFactorEnabled: false,
     createdAt: new Date().toISOString(),
   };

@@ -241,7 +241,7 @@ func newGateway(t *testing.T, opts Options) *gateway {
 		}
 		c.Set(auth.CtxClaims, &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: user}, Kind: auth.KindUser})
 	})
-	g.svc.RegisterRoutes(admin, r.Group("/api/v1"))
+	g.svc.RegisterRoutes(admin, admin, r.Group("/api/v1"))
 	g.Server = httptest.NewServer(r)
 	t.Cleanup(g.Close)
 	return g
@@ -559,5 +559,55 @@ func TestAgentReportsItsAddress(t *testing.T) {
 	meta, _ := g.nodes.Metadata("pc")
 	if meta[metaAddresses] != "192.168.1.5" || meta[metaState] != "on" || meta[metaManual] != "100.1.2.3:3389" {
 		t.Errorf("metadata %v", meta)
+	}
+}
+
+func TestSessionEndsWithTheRightToTheComputer(t *testing.T) {
+	var mu sync.Mutex
+	allowed := true
+	g := newGateway(t, Options{May: func(user, node string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return allowed && user == "samet" && node == "pc"
+	}})
+	g.call(t, "PUT", "/nodes/pc/desktop", `{"address":"`+rdpServer(t)+`"}`)
+	ws, _ := g.open(t)
+	g.svc.Recheck()
+	readMessage(t, ws) // still open: guacd's first instruction
+
+	_, body := g.call(t, "POST", "/nodes/pc/desktop/sessions", loginBody)
+	mu.Lock()
+	allowed = false
+	mu.Unlock()
+	g.svc.Recheck()
+	ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		_, _, err := ws.ReadMessage()
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			t.Fatal("the session goes on")
+		}
+		if err != nil {
+			break
+		}
+	}
+	if _, res, err := websocket.DefaultDialer.Dial(g.tunnelURL(body["ticket"].(string)), nil); err == nil || res == nil || res.StatusCode != http.StatusForbidden {
+		t.Fatalf("a ticket from before still opens a session: %v", err)
+	}
+}
+
+func TestAnotherCompanysAgentDoesNotChooseTheAddress(t *testing.T) {
+	g := newGateway(t, Options{TrustReported: func(string) bool { return false }})
+	host, port, _ := net.SplitHostPort(rdpServer(t))
+	g.nodes.meta["pc"] = map[string]string{metaAddresses: host, metaPort: port, metaState: StateOn}
+	if status, body := g.call(t, "POST", "/nodes/pc/desktop/sessions", loginBody); status != http.StatusConflict || body["code"] != "no_address" {
+		t.Fatalf("connected where the agent said: %d %v", status, body)
+	}
+	if _, body := g.call(t, "GET", "/nodes/pc/desktop", ""); body["reachable"] != "" {
+		t.Fatalf("probed where the agent said: %v", body)
+	}
+	g.call(t, "PUT", "/nodes/pc/desktop", `{"address":"`+net.JoinHostPort(host, port)+`"}`)
+	if status, body := g.call(t, "POST", "/nodes/pc/desktop/sessions", loginBody); status != http.StatusCreated {
+		t.Fatalf("the address set in the panel: %d %v", status, body)
 	}
 }

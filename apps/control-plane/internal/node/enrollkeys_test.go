@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"uzek.local/control-plane/internal/companies"
 )
 
 func TestOneTimeKeyFormat(t *testing.T) {
@@ -79,7 +81,7 @@ func TestKeyStatus(t *testing.T) {
 
 func TestOneTimeKeysNeedStorage(t *testing.T) {
 	r, _ := newClockedRegistry()
-	if _, _, err := r.CreateKey("x", "admin@x", 0); !errors.Is(err, ErrStorageRequired) {
+	if _, _, err := r.CreateKey("x", "admin@x", companies.Main, 0); !errors.Is(err, ErrStorageRequired) {
 		t.Fatalf("CreateKey without a store: %v", err)
 	}
 	if keys, err := r.Keys(); err != nil || len(keys) != 0 {

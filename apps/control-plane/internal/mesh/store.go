@@ -50,6 +50,9 @@ type NodeMeta struct {
 	Name     string
 	Hostname string
 	Tags     []string
+	// Company is the one the node belongs to: whatever the rules say, a node
+	// has no peers in another company.
+	Company string
 	// Identity is the public key the node enrolled with. An approval is
 	// tied to it: a node that enrolls again under the same ID with another
 	// key (for example after a control plane restart emptied the registry)
@@ -699,7 +702,7 @@ func (s *Store) peerEntries() ([]*entry, []*aclNode) {
 			continue
 		}
 		keep = append(keep, e)
-		nodes = append(nodes, &aclNode{ID: e.nodeID, Name: meta.Name, Hostname: meta.Hostname, Tags: meta.Tags, Addrs: []netip.Addr{e.v4, e.v6}})
+		nodes = append(nodes, &aclNode{ID: e.nodeID, Name: meta.Name, Hostname: meta.Hostname, Tags: meta.Tags, Company: meta.Company, Addrs: []netip.Addr{e.v4, e.v6}})
 	}
 	return keep, nodes
 }

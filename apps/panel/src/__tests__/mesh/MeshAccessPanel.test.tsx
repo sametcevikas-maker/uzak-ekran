@@ -4,11 +4,9 @@ import '@testing-library/jest-dom';
 import { jest } from '@jest/globals';
 import { MeshAccessPanel } from '@/components/MeshAccessPanel';
 import { Sidebar } from '@/components/Sidebar';
-import { useAppStore } from '@/store';
+import { shownView, useAppStore } from '@/store';
+import { signedIn } from '../chat/rows';
 import { describeRule, pendingMeshNodes, toMeshNode } from '@/lib/meshAccess';
-
-// A token whose exp is an hour away, so no refresh is attempted.
-const token = `x.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))}.y`;
 
 type ApiNode = Record<string, unknown>;
 
@@ -41,7 +39,7 @@ beforeEach(() => {
   rules = [{ action: 'accept', src: ['*'], dst: ['*'], ports: ['*'], protocol: '*' }];
   calls = [];
   useAppStore.setState({
-    auth: { authenticated: true, token, refreshToken: 'r', user: null },
+    auth: signedIn(),
     meshAccess: null,
     meshAccessError: null,
   });
@@ -126,6 +124,23 @@ describe('Sidebar mesh badge', () => {
     render(<Sidebar />);
     expect(screen.getByText('Mesh Ağı')).toBeInTheDocument();
     expect(screen.getByTitle('2 bilgisayar onay bekliyor')).toHaveTextContent('2');
+  });
+});
+
+describe('Sidebar pages', () => {
+  const managing = ['Mesh Ağı', 'Cihaz Kaydı'];
+
+  it.each([
+    ['admin', managing, []],
+    ['company_admin', managing, []],
+    ['member', ['Bilgisayarlar', 'Ayarlar'], managing],
+    ['meeting', ['Sohbet', 'Toplantılar', 'Kayıtlar'], ['Bilgisayarlar', 'Ayarlar', ...managing]],
+  ])('of a %s account', (role, shown, hidden) => {
+    useAppStore.setState({ auth: signedIn(role), sidebarOpen: true, activeView: 'mesh' });
+    render(<Sidebar />);
+    for (const label of shown) expect(screen.getByText(label)).toBeInTheDocument();
+    for (const label of hidden) expect(screen.queryByText(label)).not.toBeInTheDocument();
+    expect(shownView(useAppStore.getState())).toBe({ member: 'computers', meeting: 'meetings' }[role] ?? 'mesh');
   });
 });
 

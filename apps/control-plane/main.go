@@ -28,9 +28,11 @@ import (
 	"google.golang.org/grpc/health"
 	healthgrpc "google.golang.org/grpc/health/grpc_health_v1"
 
+	"uzek.local/control-plane/internal/access"
 	"uzek.local/control-plane/internal/agentupdate"
 	"uzek.local/control-plane/internal/auth"
 	"uzek.local/control-plane/internal/chat"
+	"uzek.local/control-plane/internal/companies"
 	"uzek.local/control-plane/internal/config"
 	"uzek.local/control-plane/internal/derp"
 	"uzek.local/control-plane/internal/desktop"
@@ -817,7 +819,7 @@ const testPageHTML = `<!DOCTYPE html>
 // only, so that no peer may have it relayed to them.
 func serverOnly(msgType string) bool {
 	switch msgType {
-	case "update", "desktop-release", "wake", "recording-request":
+	case "update", "desktop-release", "wake", "recording-request", "allowed-users", "signal-refused":
 		return true
 	}
 	return false
@@ -876,11 +878,11 @@ func main() {
 
 	// Initialize telemetry
 	tel, err := telemetry.New(telemetry.Config{
-		Enabled:        cfg.Telemetry.Enabled,
-		ServiceName:    cfg.Telemetry.ServiceName,
-		OTLPEndpoint:   cfg.Telemetry.OTLPEndpoint,
-		MetricsPort:    cfg.Telemetry.MetricsPort,
-		SamplingRate:   cfg.Telemetry.SamplingRate,
+		Enabled:      cfg.Telemetry.Enabled,
+		ServiceName:  cfg.Telemetry.ServiceName,
+		OTLPEndpoint: cfg.Telemetry.OTLPEndpoint,
+		MetricsPort:  cfg.Telemetry.MetricsPort,
+		SamplingRate: cfg.Telemetry.SamplingRate,
 	}, log)
 	if err != nil {
 		log.Fatalw("Failed to initialize telemetry", "error", err)
@@ -889,6 +891,10 @@ func main() {
 
 	// Initialize node registry
 	registry := node.NewRegistry(log)
+
+	// Which company each computer belongs to (ADR-016). Without a database
+	// there is only the main one.
+	companyStore := companies.New()
 
 	// Initialize DERP map manager
 	derpMap := derp.NewMapManager(cfg.DERP, log)
@@ -915,6 +921,11 @@ func main() {
 			log.Fatalw("Cannot open the database", "path", cfg.Storage.Path, "error", err)
 		}
 		defer db.Close()
+		if companyStore, err = companies.Load(db); err != nil {
+			// Going on would show every company's computers to the main one.
+			log.Fatalw("Cannot load the companies from the database", "path", cfg.Storage.Path, "error", err)
+		}
+		registry.UseCompanies(companyStore)
 		registry.SetPersister(db)
 		accountSettings = db
 		n, err := registry.Load()
@@ -986,10 +997,7 @@ func main() {
 			log.Infow("Panel accounts loaded from the database", "accounts", n)
 		}
 	}
-	authMgr.SetUserExists(func(id string) bool {
-		_, ok := userStore.Get(id)
-		return ok
-	})
+	authMgr.SetUserKind(userStore.Kind)
 	var meetingRooms *meetings.Service // nil without a media server or a database
 	switch {
 	case !cfg.Meetings.Enabled():
@@ -1142,14 +1150,28 @@ func main() {
 		return ws != nil && ws.WriteMessage(websocket.TextMessage, message) == nil
 	}
 
+	// Who may use which computer (internal/access).
+	guard := &access.Guard{
+		Users: userStore, Nodes: registry, Companies: companyStore,
+		NodesSignal: enrollment == config.EnrollmentOpen, Log: log,
+	}
+	// tellAllowed lets a computer's agent know who may use it now. It ends the
+	// session of anybody else: that does not run through this server.
+	tellAllowed := func(nodeID string) {
+		message, err := json.Marshal(gin.H{"type": "allowed-users", "payload": gin.H{"users": guard.UsersOf(nodeID)}})
+		if err == nil {
+			sendToAgent(nodeID, message)
+		}
+	}
+
 	// Updating a computer's agent from the panel (internal/agentupdate).
 	updates := agentupdate.New(registry, agentupdate.Options{SendToAgent: sendToAgent, Log: log})
 
 	// Waking a sleeping computer through one next to it (internal/wake).
-	wakes := wake.New(registry, wake.Options{SendToAgent: sendToAgent, Log: log})
+	wakes := wake.New(registry, wake.Options{SendToAgent: sendToAgent, SameCompany: guard.SameCompany, Visible: guard.Visible, Log: log})
 
 	// Watching the recordings on the computers (internal/recordings).
-	recorded := recordings.New(registry, recordings.Options{SendToAgent: sendToAgent, Log: log})
+	recorded := recordings.New(registry, recordings.Options{SendToAgent: sendToAgent, May: guard.MayUse, Log: log})
 
 	// Private mode: Windows Remote Desktop in the panel (internal/desktop).
 	desktops := desktop.New(registry, desktop.Options{
@@ -1157,13 +1179,22 @@ func main() {
 		Security:       cfg.Desktop.Security,
 		KeyboardLayout: cfg.Desktop.KeyboardLayout,
 		SendToAgent:    sendToAgent,
-		Log:            log,
+		May:            guard.MayUse,
+		// Another company's agent must not choose what this server connects to.
+		TrustReported: func(nodeID string) bool {
+			company, ok := registry.Company(nodeID)
+			return ok && company == companies.Main
+		},
+		Log: log,
 	})
 
 	// A deleted node leaves the mesh and loses its signaling connection now,
 	// not when its token expires.
 	registry.SetOnDelete(func(id string) {
 		meshStore.Remove(id)
+		guard.Forget(id)
+		tellAllowed(id) // nobody
+		desktops.Recheck()
 		bridge.mu.RLock()
 		sio := bridge.socketIOConns[id]
 		bridge.mu.RUnlock()
@@ -1173,6 +1204,12 @@ func main() {
 		}
 	})
 
+	guard.Moved = func(id string) {
+		meshStore.Changed()
+		tellAllowed(id)
+		desktops.Recheck()
+	}
+
 	// Initialize Socket.IO server for signaling
 	ioServer := socket.NewServer(nil, nil)
 
@@ -1180,6 +1217,32 @@ func main() {
 	signalingNsp := ioServer.Of("/signaling", func(args ...any) {
 		// No-op initialization handler
 	})
+
+	// relay passes a signaling message on to a panel (Socket.IO) or an agent
+	// (WebSocket), if the sender may send it there. Who sent it and what it is
+	// the receiver learns from the server, not from the message.
+	relay := func(from, target, msgType string, msg map[string]interface{}) bool {
+		if serverOnly(msgType) || !guard.MaySignal(from, target) {
+			return false
+		}
+		forwarded := make(map[string]interface{}, len(msg)+2)
+		for key, value := range msg {
+			forwarded[key] = value
+		}
+		forwarded["type"] = msgType
+		forwarded["peerId"] = from
+
+		log.Infow("Relaying signaling", "type", msgType, "from", from, "target", target)
+		signalingNsp.To(socket.Room(target)).Emit(msgType, forwarded)
+		if _, toUser := access.UserOf(target); toUser {
+			return true
+		}
+		message, err := json.Marshal(forwarded)
+		if err != nil || !sendToAgent(target, message) {
+			log.Warnw("Signaling not delivered to an agent", "type", msgType, "target", target, "error", err)
+		}
+		return true
+	}
 
 	// Set up connection handler
 	signalingNsp.On("connection", func(args ...any) {
@@ -1221,7 +1284,7 @@ func main() {
 				cli.Disconnect(true)
 				return
 			}
-			nodeID = "user:" + claims.Subject + ":" + string(cli.Id())
+			nodeID = access.Address(claims.Subject, string(cli.Id()))
 			cli.SetData(map[string]interface{}{"nodeID": nodeID, "userID": claims.Subject})
 		default:
 			cli.Disconnect(true)
@@ -1256,25 +1319,10 @@ func main() {
 				return
 			}
 
-			forwarded := make(map[string]interface{}, len(msg)+2)
-			for key, value := range msg {
-				forwarded[key] = value
-			}
-			forwarded["type"] = eventType
-			forwarded["peerId"] = nodeID
-
-			log.Infow("Bridging signaling from Socket.IO", "type", eventType, "from", nodeID, "target", target)
-			signalingNsp.To(socket.Room(target)).Emit(eventType, forwarded)
-
-			ws := agents.get(target)
-			if ws == nil {
-				log.Warnw("No legacy WebSocket connected for signaling target", "type", eventType, "target", target)
-				return
-			}
-			jsonBytes, marshalErr := json.Marshal(forwarded)
-			if marshalErr == nil {
-				if writeErr := ws.WriteMessage(websocket.TextMessage, jsonBytes); writeErr != nil {
-					log.Warnw("Failed to forward Socket.IO signaling to legacy WebSocket", "type", eventType, "target", target, "error", writeErr)
+			if !relay(nodeID, target, eventType, msg) {
+				log.Warnw("Signaling refused", "type", eventType, "from", nodeID, "target", target)
+				if eventType == "offer" {
+					cli.Emit("signal-refused", gin.H{"target": target})
 				}
 			}
 		}
@@ -1344,193 +1392,167 @@ func main() {
 		}
 
 		rawWS, err := upgrader.Upgrade(c.Writer, c.Request, nil)
-	if err != nil {
-		log.Errorw("WebSocket upgrade failed", "error", err)
-		return
-	}
-	// All writes to this connection go through ws.WriteMessage, which is
-	// serialised: signaling reaches it from several goroutines.
-	ws := newLegacyConn(rawWS)
-
-	// Set WebSocket timeouts - short read deadline to detect dead connections
-	ws.SetReadDeadline(time.Now().Add(30 * time.Second))
-	ws.EnableWriteCompression(false)
-
-	// Track last activity for idle timeout
-	lastActivity := time.Now()
-	activityMu := sync.Mutex{}
-
-	updateActivity := func() {
-		activityMu.Lock()
-		lastActivity = time.Now()
-		ws.SetReadDeadline(time.Now().Add(30 * time.Second))
-		activityMu.Unlock()
-		// Keep the node listed as online in the panel while it is connected.
-		registry.Touch(nodeID)
-	}
-	updateActivity()
-
-	// Pongs to our pings and any message from the agent count as activity;
-	// otherwise the 30s read deadline drops a healthy connection.
-	ws.SetPongHandler(func(string) error {
-		updateActivity()
-		return nil
-	})
-
-	// Enable keep-alive ping handler - respond to pings immediately
-	ws.SetPingHandler(func(appData string) error {
-		updateActivity()
-		return ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
-	})
-
-	done := make(chan struct{}) // closed with the connection
-	defer close(done)
-
-	// Send periodic pings to keep connection alive (every 10 seconds)
-	go func() {
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-			}
-			if err := ws.WriteControl(websocket.PingMessage, []byte{}, time.Now().Add(15*time.Second)); err != nil {
-				log.Debugw("Failed to send ping", "error", err)
-				return
-			}
-		}
-	}()
-
-	// Idle timeout monitor (close if no activity for 60 seconds)
-	go func() {
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-			}
-			activityMu.Lock()
-			idle := time.Since(lastActivity)
-			activityMu.Unlock()
-			if idle > 60*time.Second {
-				log.Infow("Closing idle WebSocket", "nodeID", nodeID, "remote", rawWS.RemoteAddr().String(), "idle", idle)
-				ws.Close()
-				return
-			}
-		}
-	}()
-
-	defer ws.Close()
-
-	// The remote address tells an agent's overlapping connections apart.
-	remote := rawWS.RemoteAddr().String()
-	log.Infow("WebSocket connected for node: "+nodeID, "remote", remote, "userAgent", c.Request.UserAgent())
-
-	// The node is offline only when its last connection is gone: a reconnect
-	// may overlap with this one, in either order.
-	agents.add(nodeID, ws)
-	defer func() {
-		if !agents.remove(nodeID, ws) {
-			registry.MarkOffline(nodeID)
-		}
-	}()
-
-	// Deleted while this connection was being set up: SetOnDelete's callback
-	// did not see it.
-	if _, ok := registry.Get(nodeID); !ok {
-		return
-	}
-
-	// Handle WebSocket messages - bridge between legacy WS and Socket.IO
-	for {
-		_, msg, err := ws.ReadMessage()
 		if err != nil {
-			log.Infow("Legacy WebSocket closed", "nodeID", nodeID, "remote", remote, "error", err)
-			break
+			log.Errorw("WebSocket upgrade failed", "error", err)
+			return
+		}
+		// All writes to this connection go through ws.WriteMessage, which is
+		// serialised: signaling reaches it from several goroutines.
+		ws := newLegacyConn(rawWS)
+
+		// Set WebSocket timeouts - short read deadline to detect dead connections
+		ws.SetReadDeadline(time.Now().Add(30 * time.Second))
+		ws.EnableWriteCompression(false)
+
+		// Track last activity for idle timeout
+		lastActivity := time.Now()
+		activityMu := sync.Mutex{}
+
+		updateActivity := func() {
+			activityMu.Lock()
+			lastActivity = time.Now()
+			ws.SetReadDeadline(time.Now().Add(30 * time.Second))
+			activityMu.Unlock()
+			// Keep the node listed as online in the panel while it is connected.
+			registry.Touch(nodeID)
 		}
 		updateActivity()
 
-		// Parse and route signaling message
-		var signalMsg map[string]interface{}
-		if err := json.Unmarshal(msg, &signalMsg); err != nil {
-			log.Errorw("Failed to parse signaling message", "error", err)
-			continue
+		// Pongs to our pings and any message from the agent count as activity;
+		// otherwise the 30s read deadline drops a healthy connection.
+		ws.SetPongHandler(func(string) error {
+			updateActivity()
+			return nil
+		})
+
+		// Enable keep-alive ping handler - respond to pings immediately
+		ws.SetPingHandler(func(appData string) error {
+			updateActivity()
+			return ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+		})
+
+		done := make(chan struct{}) // closed with the connection
+		defer close(done)
+
+		// Send periodic pings to keep connection alive (every 10 seconds)
+		go func() {
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+				}
+				if err := ws.WriteControl(websocket.PingMessage, []byte{}, time.Now().Add(15*time.Second)); err != nil {
+					log.Debugw("Failed to send ping", "error", err)
+					return
+				}
+			}
+		}()
+
+		// Idle timeout monitor (close if no activity for 60 seconds)
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+				}
+				activityMu.Lock()
+				idle := time.Since(lastActivity)
+				activityMu.Unlock()
+				if idle > 60*time.Second {
+					log.Infow("Closing idle WebSocket", "nodeID", nodeID, "remote", rawWS.RemoteAddr().String(), "idle", idle)
+					ws.Close()
+					return
+				}
+			}
+		}()
+
+		defer ws.Close()
+
+		// The remote address tells an agent's overlapping connections apart.
+		remote := rawWS.RemoteAddr().String()
+		log.Infow("WebSocket connected for node: "+nodeID, "remote", remote, "userAgent", c.Request.UserAgent())
+
+		// The node is offline only when its last connection is gone: a reconnect
+		// may overlap with this one, in either order.
+		agents.add(nodeID, ws)
+		defer func() {
+			if !agents.remove(nodeID, ws) {
+				registry.MarkOffline(nodeID)
+			}
+		}()
+
+		// Deleted while this connection was being set up: SetOnDelete's callback
+		// did not see it.
+		if _, ok := registry.Get(nodeID); !ok {
+			return
 		}
 
-		msgType, _ := signalMsg["type"].(string)
-		log.Debugw("Received signaling message (legacy WS)", "nodeID", nodeID, "type", msgType)
-
-		// Handle ping/pong for keepalive
-		if msgType == "ping" {
-			pongMsg := map[string]interface{}{
-				"type": "pong",
-			}
-			pongBytes, _ := json.Marshal(pongMsg)
-			if err := ws.WriteMessage(websocket.TextMessage, pongBytes); err != nil {
-				log.Errorw("WebSocket write failed", "error", err)
+		// Handle WebSocket messages - bridge between legacy WS and Socket.IO
+		for {
+			_, msg, err := ws.ReadMessage()
+			if err != nil {
+				log.Infow("Legacy WebSocket closed", "nodeID", nodeID, "remote", remote, "error", err)
 				break
 			}
-			continue
-		}
+			updateActivity()
 
+			// Parse and route signaling message
+			var signalMsg map[string]interface{}
+			if err := json.Unmarshal(msg, &signalMsg); err != nil {
+				log.Errorw("Failed to parse signaling message", "error", err)
+				continue
+			}
 
-		if desktops.HandleAgentMessage(nodeID, msgType, msg) || updates.HandleAgentMessage(nodeID, msgType, msg) ||
-			wakes.HandleAgentMessage(nodeID, msgType, msg) || recorded.HandleAgentMessage(nodeID, msgType, msg) {
-			continue
-		}
-		if serverOnly(msgType) {
-			log.Warnw("Not relaying a message only the server may send", "from", nodeID, "type", msgType)
-			continue
-		}
+			msgType, _ := signalMsg["type"].(string)
+			log.Debugw("Received signaling message (legacy WS)", "nodeID", nodeID, "type", msgType)
 
-			// Forward to target via Socket.IO bridge AND legacy WS bridge
-			if target, ok := signalMsg["target"].(string); ok && target != "" {
-				log.Infow("Bridging message from legacy WS", "from", nodeID, "target", target, "type", msgType)
+			// Handle ping/pong for keepalive
+			if msgType == "ping" {
+				pongMsg := map[string]interface{}{
+					"type": "pong",
+				}
+				pongBytes, _ := json.Marshal(pongMsg)
+				if err := ws.WriteMessage(websocket.TextMessage, pongBytes); err != nil {
+					log.Errorw("WebSocket write failed", "error", err)
+					break
+				}
+				continue
+			}
 
-				// 1. Send to Socket.IO target room (for Socket.IO clients)
-				signalingNsp.To(socket.Room(target)).Emit(msgType, signalMsg)
-
-				// 2. Forward to legacy WebSocket target (for legacy WS agents)
-				targetWS := agents.get(target)
-				if targetWS != nil {
-					// Add peerId to forwarded message
-					forwarded := make(map[string]interface{}, len(signalMsg)+1)
-					for key, value := range signalMsg {
-						forwarded[key] = value
-					}
-					forwarded["peerId"] = nodeID
-					jsonBytes, marshalErr := json.Marshal(forwarded)
-					if marshalErr == nil {
-						if writeErr := targetWS.WriteMessage(websocket.TextMessage, jsonBytes); writeErr != nil {
-							log.Warnw("Failed to forward legacy WS signaling to legacy WS target", "type", msgType, "target", target, "error", writeErr)
-						} else {
-							log.Infow("Forwarded legacy WS signaling to legacy WS target", "from", nodeID, "target", target, "type", msgType)
-						}
-					}
-				} else {
-					log.Warnw("No legacy WebSocket connected for signaling target", "type", msgType, "target", target)
+			if desktops.HandleAgentMessage(nodeID, msgType, msg) || updates.HandleAgentMessage(nodeID, msgType, msg) ||
+				wakes.HandleAgentMessage(nodeID, msgType, msg) || recorded.HandleAgentMessage(nodeID, msgType, msg) {
+				continue
+			}
+			if msgType == "join" {
+				// Somebody may have lost this computer while its agent was away.
+				tellAllowed(nodeID)
+			} else if target, ok := signalMsg["target"].(string); ok && target != "" {
+				if !relay(nodeID, target, msgType, signalMsg) {
+					log.Warnw("Signaling refused", "type", msgType, "from", nodeID, "target", target)
 				}
 			} else {
 				log.Infow("Signaling message received (no target)", "from", nodeID, "type", msgType)
 			}
 
-		// Acknowledge all messages to keep connection alive
-		if msgType != "ping" && msgType != "pong" {
-			ackMsg := map[string]interface{}{
-				"type": "ack",
-				"original_type": msgType,
-			}
-			ackBytes, _ := json.Marshal(ackMsg)
-			if err := ws.WriteMessage(websocket.TextMessage, ackBytes); err != nil {
-				log.Errorw("WebSocket write failed for ack", "error", err)
-				break
+			// Acknowledge all messages to keep connection alive
+			if msgType != "ping" && msgType != "pong" {
+				ackMsg := map[string]interface{}{
+					"type":          "ack",
+					"original_type": msgType,
+				}
+				ackBytes, _ := json.Marshal(ackMsg)
+				if err := ws.WriteMessage(websocket.TextMessage, ackBytes); err != nil {
+					log.Errorw("WebSocket write failed for ack", "error", err)
+					break
+				}
 			}
 		}
-	}
 	})
 
 	// Node registration endpoint (see internal/node/enroll.go).
@@ -1559,22 +1581,39 @@ func main() {
 
 	// Panel login/refresh (public) and /auth/me
 	auth.RegisterUserRoutes(router.Group("/api/v1"), authMgr, userStore, log)
-	auth.RegisterAccountRoutes(router.Group("/api/v1"), authMgr, userStore, func(userID string) {
-		go meetingRooms.AccountRemoved(userID)
-		go chats.AccountRemoved(userID)
-		// Close the deleted account's signaling sockets ("user:<id>:<sid>").
-		var open []*socket.Socket
-		bridge.mu.RLock()
-		for nodeID, cli := range bridge.socketIOConns {
-			if strings.HasPrefix(nodeID, "user:"+userID+":") {
-				open = append(open, cli)
+	auth.RegisterAccountRoutes(router.Group("/api/v1"), authMgr, userStore, auth.AccountOptions{
+		Companies:   companyStore,
+		NodeCompany: registry.Company,
+		Changed: func(before, after *auth.User) {
+			for _, n := range registry.List() {
+				company, _ := registry.Company(n.ID)
+				if before.MayUse(n.ID, company) && (after == nil || !after.MayUse(n.ID, company)) {
+					tellAllowed(n.ID)
+				}
 			}
-		}
-		bridge.mu.RUnlock()
-		for _, cli := range open {
-			cli.Disconnect(true)
-		}
-	}, log)
+			desktops.Recheck()
+			if after == nil {
+				go meetingRooms.AccountRemoved(before.ID)
+				go chats.AccountRemoved(before.ID)
+			} else if (before.Role == auth.RoleMeeting) == (after.Role == auth.RoleMeeting) {
+				return
+			}
+			// The account is gone, or its token is of the wrong kind now: close
+			// its signaling sockets.
+			var open []*socket.Socket
+			bridge.mu.RLock()
+			for address, cli := range bridge.socketIOConns {
+				if id, ok := access.UserOf(address); ok && id == before.ID {
+					open = append(open, cli)
+				}
+			}
+			bridge.mu.RUnlock()
+			for _, cli := range open {
+				cli.Disconnect(true)
+			}
+		},
+		Log: log,
+	})
 
 	// REST API: computers and panel users
 	api := router.Group("/api/v1")
@@ -1593,29 +1632,38 @@ func main() {
 		DERPVerifyKey: cfg.Mesh.DERPVerifyKey,
 		Disabled:      meshDisabled,
 		OnLogin:       registry.SetOS,
+		Visible:       guard.Visible,
+		Manage:        guard.ManageNode,
 	})
 
-	// Management API: panel users only
-	admin := router.Group("/api/v1")
-	admin.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindUser))
+	// Computers: a panel user reaches those they may use, an admin manages those
+	// of their company (internal/access).
+	users := router.Group("/api/v1")
+	users.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindUser))
 	{
-		admin.GET("/nodes", node.ListNodesHandler(registry))
-		admin.POST("/nodes", node.RegisterNodeHandler(registry, authMgr))
-		admin.GET("/nodes/:id", node.GetNodeHandler(registry))
-		admin.DELETE("/nodes/:id", node.DeleteNodeHandler(registry, authMgr))
-		admin.PUT("/nodes/:id/tags", node.SetTagsHandler(registry))
-		node.RegisterEnrollmentRoutes(admin, registry, enrollment)
+		use := users.Group("", guard.UseNode)
+		manage := users.Group("", guard.ManageNode)
+		managers := users.Group("", guard.Managers)
+		operators := users.Group("", guard.Operators)
 
-		admin.GET("/policy", policy.GetPolicyHandler(policyEngine))
-		admin.POST("/policy", policy.UpdatePolicyHandler(policyEngine, authMgr))
+		users.GET("/nodes", node.ListNodesHandler(registry, guard.Visible))
+		use.GET("/nodes/:id", node.GetNodeHandler(registry))
+		manage.DELETE("/nodes/:id", node.DeleteNodeHandler(registry, authMgr))
+		manage.PUT("/nodes/:id/tags", node.SetTagsHandler(registry))
+		managers.POST("/nodes", node.RegisterNodeHandler(registry, authMgr))
+		node.RegisterEnrollmentRoutes(managers, registry, enrollment, guard.Caller)
+		guard.RegisterCompanyRoutes(users)
 
-		desktops.RegisterRoutes(admin, router.Group("/api/v1"))
-		updates.RegisterRoutes(admin)
-		wakes.RegisterRoutes(admin)
+		operators.GET("/policy", policy.GetPolicyHandler(policyEngine))
+		operators.POST("/policy", policy.UpdatePolicyHandler(policyEngine, authMgr))
+
+		desktops.RegisterRoutes(use, operators, router.Group("/api/v1"))
+		updates.RegisterRoutes(users, manage)
+		wakes.RegisterRoutes(use)
 
 		fromAgents := router.Group("/api/v1")
 		fromAgents.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindNode))
-		recorded.RegisterRoutes(admin, fromAgents, router.Group("/api/v1"))
+		recorded.RegisterRoutes(use, manage, fromAgents, router.Group("/api/v1"))
 	}
 
 	// Serve WebRTC test page at /test-webrtc-auto.html (same-origin, no CORS issues)
@@ -1734,8 +1782,9 @@ func newMeshStore(cfg *config.Config, registry *node.Registry, policyEngine *pol
 			if !ok {
 				return mesh.NodeMeta{}, false
 			}
+			company, _ := registry.Company(id)
 			identity, ok := registry.PublicKey(id)
-			return mesh.NodeMeta{Name: name, Hostname: hostname, Tags: tags, Identity: identity}, ok
+			return mesh.NodeMeta{Name: name, Hostname: hostname, Tags: tags, Company: company, Identity: identity}, ok
 		},
 		Rules:       policyEngine.Rules,
 		AutoApprove: cfg.Mesh.AutoApprove,

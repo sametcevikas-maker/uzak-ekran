@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, Film, Loader2, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { MeetingRecordings } from '@/components/meeting/MeetingRecordings';
 import { RecordingPlayer } from '@/components/RecordingPlayer';
-import { mayUseComputers, useAppStore } from '@/store';
+import { mayManage, mayUseComputers, useAppStore } from '@/store';
 import { isPhone } from '@/lib/computers';
 import { canRecord, deleteRecording, fetchRecordings, formatLength, recordingUrl, type Recording } from '@/lib/recordings';
 import { formatBytes, formatDate } from '@/lib/utils';
@@ -29,6 +29,7 @@ export function RecordingsPanel() {
 
 function ComputerRecordings() {
   const computers = useAppStore((s) => s.computers);
+  const mayDelete = useAppStore(mayManage);
   const addNotification = useAppStore((s) => s.addNotification);
   const [answers, setAnswers] = useState<Record<string, Answer | undefined>>({});
   const [pending, setPending] = useState(0);
@@ -153,16 +154,18 @@ function ComputerRecordings() {
               >
                 <Download className="h-5 w-5" />
               </button>
-              <button
-                type="button"
-                onClick={() => void remove(computer, recording)}
-                disabled={deleting !== null}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-red-500 disabled:opacity-50"
-                aria-label="Sil"
-                title="Sil"
-              >
-                {deleting === key ? <Loader2 className="h-5 w-5 animate-spin" /> : <Trash2 className="h-5 w-5" />}
-              </button>
+              {mayDelete && (
+                <button
+                  type="button"
+                  onClick={() => void remove(computer, recording)}
+                  disabled={deleting !== null}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-red-500 disabled:opacity-50"
+                  aria-label="Sil"
+                  title="Sil"
+                >
+                  {deleting === key ? <Loader2 className="h-5 w-5 animate-spin" /> : <Trash2 className="h-5 w-5" />}
+                </button>
+              )}
             </li>
           ))}
         </ul>

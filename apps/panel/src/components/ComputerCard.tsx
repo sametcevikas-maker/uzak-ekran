@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, FolderOpen, Trash2, MoreVertical, AlertTriangle, CheckCircle, Loader2, Lock, RefreshCw } from 'lucide-react';
+import { Monitor, Cpu, HardDrive, MemoryStick, Wifi, WifiOff, MousePointer2, FolderOpen, Trash2, MoreVertical, AlertTriangle, Building2, Loader2, Lock, RefreshCw } from 'lucide-react';
 import type { Computer } from '@/types';
 import { agentUpdate } from '@/lib/agentUpdate';
 import { canWake } from '@/lib/wake';
@@ -17,13 +17,18 @@ interface ComputerCardProps {
   selected: boolean;
   /** The newest agent release, "" when unknown. */
   latestAgent: string;
-  onUpdate: (version: string) => void;
+  /** Its company, "" where there is only one. */
+  company?: string;
+  /** What only who manages the computer is offered. */
+  onUpdate?: (version: string) => void;
   /** Opens the file transfer page for this computer. */
   onFiles: () => void;
-  onRemove: () => void;
+  /** Opens the choice of another company. */
+  onMove?: () => void;
+  onRemove?: () => void;
 }
 
-export function ComputerCard({ computer, connected, connecting, onConnect, onPrivateConnect, onSelect, selected, latestAgent, onUpdate, onFiles, onRemove }: ComputerCardProps) {
+export function ComputerCard({ computer, connected, connecting, onConnect, onPrivateConnect, onSelect, selected, latestAgent, company, onUpdate, onFiles, onMove, onRemove }: ComputerCardProps) {
   const [showMenu, setShowMenu] = useState(false);
   const [stats, setStats] = useState<Computer['stats']>();
   // The whole menu with its button: a second press on the button closes it.
@@ -88,11 +93,13 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
         `${computer.name} bilgisayarını kaldırmak istiyor musunuz?\n\nAjanı artık sunucuya bağlanamaz. Geri almak için: Cihaz Kaydı > Engeli kaldır.`,
       )
     ) {
-      onRemove();
+      onRemove?.();
     }
   };
 
   const update = agentUpdate(computer, latestAgent);
+  // Who may not update it is only told that it is being updated now.
+  const note = onUpdate || update.note?.tone === 'busy' ? update.note : undefined;
 
   return (
     <div
@@ -112,44 +119,65 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
               {connected && <span className="text-primary font-medium">Bağlı · </span>}
               {computer.hostname}
             </p>
+            {company && (
+              <p className="flex items-center gap-1 text-sm text-muted-foreground">
+                <Building2 className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+                <span className="truncate" title={company}>
+                  {company}
+                </span>
+              </p>
+            )}
           </div>
         </div>
 
         {/* Menu. Always visible: a phone has no pointer to hover with. */}
-        <div className="relative flex-shrink-0" ref={menuRef} onClick={(e) => e.stopPropagation()}>
-          <button
-            onClick={(e) => { e.stopPropagation(); setShowMenu(!showMenu); }}
-            className="p-1.5 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-            aria-label={`${computer.name}: seçenekler`}
-            aria-expanded={showMenu}
-          >
-            <MoreVertical className="w-4 h-4" />
-          </button>
+        {(computer.online || onMove || onRemove) && (
+          <div className="relative flex-shrink-0" ref={menuRef} onClick={(e) => e.stopPropagation()}>
+            <button
+              onClick={(e) => { e.stopPropagation(); setShowMenu(!showMenu); }}
+              className="p-1.5 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              aria-label={`${computer.name}: seçenekler`}
+              aria-expanded={showMenu}
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
 
-          {showMenu && (
-            <div className="absolute right-0 top-full mt-1 w-44 bg-card border border-border rounded-lg shadow-lg py-1 z-10 animate-slide-down">
-              {computer.online && (
-                <>
+            {showMenu && (
+              <div className="absolute right-0 top-full mt-1 w-44 bg-card border border-border rounded-lg shadow-lg py-1 z-10 animate-slide-down">
+                {computer.online && (
+                  <>
+                    <button
+                      onClick={(e) => handleMenuClick(e, onFiles)}
+                      className="w-full px-3 py-2 text-left text-sm flex items-center gap-2 hover:bg-accent"
+                    >
+                      <FolderOpen className="w-4 h-4" />
+                      Dosya aktarımı
+                    </button>
+                    {(onMove || onRemove) && <hr className="my-1 border-border" />}
+                  </>
+                )}
+                {onMove && (
                   <button
-                    onClick={(e) => handleMenuClick(e, onFiles)}
+                    onClick={(e) => handleMenuClick(e, onMove)}
                     className="w-full px-3 py-2 text-left text-sm flex items-center gap-2 hover:bg-accent"
                   >
-                    <FolderOpen className="w-4 h-4" />
-                    Dosya aktarımı
+                    <Building2 className="w-4 h-4" />
+                    Firmaya taşı
                   </button>
-                  <hr className="my-1 border-border" />
-                </>
-              )}
-              <button
-                onClick={(e) => handleMenuClick(e, remove)}
-                className="w-full px-3 py-2 text-left text-sm flex items-center gap-2 hover:bg-accent text-red-600 dark:text-red-400"
-              >
-                <Trash2 className="w-4 h-4" />
-                Kaldır
-              </button>
-            </div>
-          )}
-        </div>
+                )}
+                {onRemove && (
+                  <button
+                    onClick={(e) => handleMenuClick(e, remove)}
+                    className="w-full px-3 py-2 text-left text-sm flex items-center gap-2 hover:bg-accent text-red-600 dark:text-red-400"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Kaldır
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Stats */}
@@ -255,10 +283,10 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
       )}
 
       {/* Agent version and updating */}
-      {(update.version || update.note) && (
+      {(update.version || note) && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground mb-4">
           {update.version && <span>Ajan {update.version}</span>}
-          {update.offer && (
+          {update.offer && onUpdate && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -272,11 +300,11 @@ export function ComputerCard({ computer, connected, connecting, onConnect, onPri
               Güncelle ({update.offer})
             </button>
           )}
-          {update.note && (
-            <p className={`w-full flex items-start gap-1 ${update.note.tone === 'error' ? 'text-red-600 dark:text-red-400' : ''}`} role="status">
-              {update.note.tone === 'busy' && <Loader2 className="w-3 h-3 mt-0.5 flex-shrink-0 animate-spin" />}
-              {update.note.tone === 'error' && <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />}
-              <span>{update.note.text}</span>
+          {note && (
+            <p className={`w-full flex items-start gap-1 ${note.tone === 'error' ? 'text-red-600 dark:text-red-400' : ''}`} role="status">
+              {note.tone === 'busy' && <Loader2 className="w-3 h-3 mt-0.5 flex-shrink-0 animate-spin" />}
+              {note.tone === 'error' && <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />}
+              <span>{note.text}</span>
             </p>
           )}
         </div>

@@ -95,6 +95,18 @@ func (r *Registry) BlockedNodes() []BlockedNode {
 	return out
 }
 
+// blockedCompany returns the company of a blocked computer (BlockedNode.ID).
+func (r *Registry) blockedCompany(id string) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for key, b := range r.blocked {
+		if b.ID == id {
+			return r.companies.OfNode(key), true
+		}
+	}
+	return "", false
+}
+
 // Unblock lets a blocked computer (BlockedNode.ID) back in: it is registered
 // again under its old node ID and key, so its agent returns with its
 // signature alone, whatever enrollment key it still has. Tags and the mesh

@@ -132,6 +132,48 @@ public class SignalingReconnectTests
     }
 
     /// <summary>
+    /// The picture does not run through the server: when an account loses this computer, the
+    /// agent has to end the session that is up.
+    /// </summary>
+    [Fact]
+    public async Task AnAccountThatLosesTheComputer_LosesItsSession()
+    {
+        using var server = new SignalingServer();
+        var log = new RecordingLogger();
+        var client = CreateClient(log);
+        try
+        {
+            var accepted = server.AcceptAsync();
+            Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+            using var connection = await accepted;
+            await connection.ReceiveAsync("join");
+            using var panel = CreatePanel();
+            await ConnectAsync(connection, panel); // as user:a:1
+            var closed = log.ConnectionsClosed;
+
+            // Another peer's word does not count, and somebody else losing it changes nothing.
+            await connection.SendAsync("""{"type":"allowed-users","peerId":"other-node","payload":{"users":[]}}""");
+            await connection.SendAsync("""{"type":"allowed-users","payload":{"users":["b","a"]}}""");
+            await connection.SendAsync("""{"type":"ping","peerId":"server"}""");
+            await connection.ReceiveAsync("pong");
+            Assert.Equal(closed, log.ConnectionsClosed);
+
+            await connection.SendAsync("""{"type":"allowed-users","payload":{"users":["b"]}}""");
+            await connection.SendAsync("""{"type":"ping","peerId":"server"}""");
+            await connection.ReceiveAsync("pong");
+            Assert.Equal(closed + 1, log.ConnectionsClosed);
+
+            // Whoever may use it is let in as before.
+            using var other = CreatePanel();
+            await OfferAsync(connection, "user:b:1", other);
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    /// <summary>
     /// A panel's candidate can reach the agent before its offer. It belongs to that offer's
     /// session, not to the one still running.
     /// </summary>

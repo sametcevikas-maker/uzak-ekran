@@ -4,6 +4,7 @@ import { PrivateDesktop } from '@/components/PrivateDesktop';
 import { ComputerGrid } from '@/components/ComputerGrid';
 import { useWebRTC } from '@/components/WebRTCProvider';
 import { useAppStore } from '@/store';
+import { signedIn } from '../chat/rows';
 import { WRONG_LOGIN } from '@/lib/privateDesktop';
 import type { Computer } from '@/types';
 
@@ -38,6 +39,7 @@ let answers: Record<string, { status: number; body: unknown }>;
 
 const setComputer = (online: boolean) =>
   useAppStore.setState({
+    auth: signedIn(),
     computers: [{ id: COMPUTER, name: 'Ofis', hostname: 'ofis', os: 'windows', online } as Computer],
     privateComputerId: COMPUTER,
     selectedComputerId: null,
@@ -138,6 +140,14 @@ it('asks for the address when the computer never told it', async () => {
   await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Kaydet' })));
   expect(requests.find((r) => r.method === 'PUT')?.body).toEqual({ address: '10.0.0.5' });
   expect(requests.filter((r) => r.method === 'GET')).toHaveLength(2);
+});
+
+it('lets nobody but who runs the server set the address', async () => {
+  answers['GET desktop'].body = { enabled: true, state: '', manual: '', addresses: [], reachable: '' };
+  useAppStore.setState({ auth: signedIn('company_admin') });
+  render(<PrivateDesktop />);
+  await screen.findByText(/adresi bilinmiyor/);
+  expect(screen.queryByLabelText('Bilgisayarın adresi')).not.toBeInTheDocument();
 });
 
 describe('going back to the normal mode', () => {

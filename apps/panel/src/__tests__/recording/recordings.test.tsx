@@ -15,6 +15,7 @@ import {
   type RecordingStatus,
 } from '@/lib/recordings';
 import { useAppStore } from '@/store';
+import { signedIn } from '../chat/rows';
 import type { Computer } from '@/types';
 
 jest.mock('@/components/WebRTCProvider', () => ({ useWebRTC: jest.fn() }));
@@ -116,8 +117,8 @@ describe('recording in the connection window', () => {
 describe('the recordings page', () => {
   let requests: string[];
   let answers: Record<string, { status: number; body: unknown }>;
-  const show = async (computers: Computer[]) => {
-    useAppStore.setState((s) => ({ computers, notifications: [], auth: { ...s.auth, authenticated: true } }));
+  const show = async (computers: Computer[], role = 'admin') => {
+    useAppStore.setState({ computers, notifications: [], auth: signedIn(role) });
     await act(async () => void render(<RecordingsPanel />));
   };
   const press = (name: string | RegExp) => act(async () => void fireEvent.click(screen.getAllByRole('button', { name })[0]));
@@ -203,6 +204,12 @@ describe('the recordings page', () => {
     expect(requests).toContain('DELETE /nodes/ofis/recordings/20261226-100000');
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
     expect(useAppStore.getState().notifications).toEqual([]);
+  });
+
+  it('does not offer deleting to who only uses the computers', async () => {
+    await show(two, 'member');
+    expect(screen.getAllByRole('button', { name: 'İndir' })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Sil' })).not.toBeInTheDocument();
   });
 
   it('tells how to make the first one', async () => {

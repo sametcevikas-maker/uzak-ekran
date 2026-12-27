@@ -9,7 +9,9 @@ makine anahtarıyla imzalanır. Sunucu kaydı şu durumlarda kabul eder:
 - **Yeni bilgisayar, tek kullanımlık anahtarla:** panelde üretilen `UZK-...` anahtarı bir
   bilgisayarı kaydeder, sonra geçersiz olur.
 - **Yeni bilgisayar, ortak anahtarla:** ajanın gönderdiği anahtar control plane'deki
-  `UZEK_ENROLLMENT_KEY` ile aynıdır. Süresi dolmaz ve her bilgisayarda aynıdır.
+  `UZEK_ENROLLMENT_KEY` ile aynıdır. Süresi dolmaz ve her bilgisayarda aynıdır. Onunla kaydolan
+  bilgisayar ana firmanındır: ortak anahtarı başka bir firmaya vermeyin
+  ([ADR-016](adr/016-firma-ayrimi.md)).
 
 Panelden silinen bilgisayar **engellenir** ve ortak anahtarla da dönemez. Tasarım:
 [ADR-006](adr/006-tek-kullanimlik-kayit-anahtari.md).
@@ -18,7 +20,7 @@ Panelden silinen bilgisayar **engellenir** ve ortak anahtarla da dönemez. Tasar
 
 1. Panelde **Cihaz Kaydı** sayfasında **Yeni anahtar**'a basın (ana sayfadaki "Yeni bilgisayar
    ekle" de aynı pencereyi açar). İsterseniz hangi bilgisayar için olduğunu yazın, süreyi seçin
-   (1 saat, 24 saat, 7 gün).
+   (1 saat, 24 saat, 7 gün). Birden çok firma varsa bilgisayarın hangi firmaya gireceğini seçin.
 2. Anahtar yalnız o an görünür; sunucu yalnız SHA-256 özetini saklar. Penceredeki hazır komutu
    yeni bilgisayarda çalıştırın:
    ```powershell
@@ -34,11 +36,11 @@ büyük/küçük harf, tire ve boşluk fark etmez.
 Tek kullanımlık anahtar kalıcı depolama ister (`storage.path`,
 [KALICI_DEPOLAMA.md](KALICI_DEPOLAMA.md)); Docker kurulumunda açıktır.
 
-API (panel kullanıcısının token'ıyla):
+API (firma ya da sunucu yöneticisinin token'ıyla):
 
 | İstek | İş |
 |-------|----|
-| `POST /api/v1/enrollment-keys` `{"label":"...","expires_in":86400}` | Anahtar üretir (saniye; 5 dakika - 30 gün, varsayılan 24 saat). Anahtar yalnız bu cevapta döner |
+| `POST /api/v1/enrollment-keys` `{"label":"...","expires_in":86400,"company":"..."}` | Anahtar üretir (saniye; 5 dakika - 30 gün, varsayılan 24 saat; firma verilmezse üretenin firması). Anahtar yalnız bu cevapta döner |
 | `GET /api/v1/enrollment-keys` | Anahtarları durumlarıyla listeler; kullanılmış ve geçersizler 90 gün kalır |
 | `DELETE /api/v1/enrollment-keys/:id` | Kullanılmamış anahtarı iptal eder |
 | `DELETE /api/v1/nodes/:id` | Bilgisayarı siler ve engeller |
@@ -47,8 +49,8 @@ API (panel kullanıcısının token'ıyla):
 ## Bilgisayarı silmek ve geri almak
 
 **Cihaz Kaydı** sayfasında **Sil** bilgisayarın kaydını siler, sunucuyla bağlantısını kapatır ve
-makine anahtarını engeller: ajan çalışmaya devam etse de 403 `node_blocked` alır. O an tarayıcıyla
-arasında açık olan görüntü oturumu kapatılana kadar sürer.
+makine anahtarını engeller: ajan çalışmaya devam etse de 403 `node_blocked` alır. O an
+açık olan görüntü oturumunu ajan kapatır (27 Aralık 2026'dan eski ajanda kapatılana kadar sürer).
 
 Geri almak için aynı sayfada **Engeli kaldır**'a basın ya da bilgisayara yeni bir tek kullanımlık
 anahtar girin. Engeli kalkan ajan anahtar istemeden, imzasıyla döner (etiketleri ve mesh onayını

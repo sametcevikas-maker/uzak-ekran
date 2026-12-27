@@ -5,6 +5,7 @@ import { EnrollmentPanel } from '@/components/EnrollmentPanel';
 import { FileTransferPanel } from '@/components/FileTransferPanel';
 import { useWebRTC } from '@/components/WebRTCProvider';
 import { useAppStore } from '@/store';
+import { signedIn } from '../chat/rows';
 import type { Computer } from '@/types';
 
 jest.mock('@/components/WebRTCProvider', () => ({ useWebRTC: jest.fn() }));
@@ -36,7 +37,7 @@ const flush = () =>
 const openMenu = (name: string) => fireEvent.click(screen.getByRole('button', { name: `${name}: seçenekler` }));
 
 beforeEach(() => {
-  useAppStore.setState({ computers: [computer('pc')], activeView: 'computers', transferTargetId: '', selectedComputerId: null });
+  useAppStore.setState({ auth: signedIn(), companies: null, computers: [computer('pc')], activeView: 'computers', transferTargetId: '', selectedComputerId: null });
   fetchMock = jest.fn(async (_url: string, init?: RequestInit) => ({
     ok: true,
     status: 200,
@@ -106,6 +107,82 @@ describe('computer card menu', () => {
     expect(deletes()).toEqual(['/api/control-plane/nodes/pc']);
     expect(disconnect).toHaveBeenCalledWith('pc');
     expect(useAppStore.getState().computers).toEqual([]);
+  });
+});
+
+describe('an account that only uses computers', () => {
+  beforeEach(() => useAppStore.setState({ auth: signedIn('member') }));
+
+  it('is not offered what the control plane would refuse', () => {
+    useAppStore.setState({ computers: [computer('pc'), computer('kapali', false)] });
+    webrtc();
+    render(<ComputerGrid />);
+    expect(screen.queryByText(/Ekle/)).not.toBeInTheDocument();
+    openMenu('pc');
+    expect(screen.getByText('Dosya aktarımı')).toBeInTheDocument();
+    expect(screen.queryByText('Kaldır')).not.toBeInTheDocument();
+    // Nothing would be in it.
+    expect(screen.queryByRole('button', { name: 'kapali: seçenekler' })).not.toBeInTheDocument();
+  });
+
+  it('learns why it sees no computer', () => {
+    useAppStore.setState({ computers: [] });
+    webrtc();
+    render(<ComputerGrid />);
+    expect(screen.getByText('Size henüz bilgisayar verilmedi')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+});
+
+describe('several companies', () => {
+  const companies = [
+    { id: 'main', name: 'Ana firma', accounts: 1, computers: 1 },
+    { id: 'c_1', name: 'Kuzey Ltd', accounts: 0, computers: 1 },
+  ];
+
+  it('tells whose a computer is, shows those of one, and moves one', async () => {
+    let nodes = [
+      { id: 'pc', name: 'pc', online: true, company: 'main' },
+      { id: 'kuzey-pc', name: 'kuzey-pc', online: true, company: 'c_1' },
+    ];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') nodes = nodes.map((n) => ({ ...n, company: JSON.parse(String(init.body)).company }));
+      return { ok: true, status: 200, json: async () => (url.endsWith('/companies') ? { companies } : { nodes }) };
+    });
+    useAppStore.setState({ computers: nodes.map((n) => ({ ...computer(n.id), company: n.company })) });
+    webrtc();
+    render(<ComputerGrid />);
+    await flush();
+    expect(screen.getByTitle('Ana firma')).toBeInTheDocument();
+    expect(screen.getByTitle('Kuzey Ltd')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Firma'), { target: { value: 'main' } });
+    expect(screen.queryByRole('button', { name: 'kuzey-pc: seçenekler' })).not.toBeInTheDocument();
+
+    openMenu('pc');
+    fireEvent.click(screen.getByText('Firmaya taşı'));
+    const dialog = screen.getByRole('dialog', { name: 'pc: firmaya taşı' });
+    expect(within(dialog).getAllByRole('option').map((o) => o.textContent)).toEqual(['Kuzey Ltd']);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Taşı' }));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/control-plane/nodes/pc/company',
+      expect.objectContaining({ method: 'PUT', body: '{"company":"c_1"}' }),
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('Bu firmada bilgisayar yok.')).toBeInTheDocument();
+  });
+
+  it('shows no company where there is only one', async () => {
+    fetchMock.mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({ companies: companies.slice(0, 1) }) }));
+    useAppStore.setState({ computers: [{ ...computer('pc'), company: 'main' }] });
+    webrtc();
+    render(<ComputerGrid />);
+    await flush();
+    expect(screen.queryByText('Ana firma')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Firma')).not.toBeInTheDocument();
+    openMenu('pc');
+    expect(screen.queryByText('Firmaya taşı')).not.toBeInTheDocument();
   });
 });
 

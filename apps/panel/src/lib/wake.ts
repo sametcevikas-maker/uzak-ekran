@@ -45,7 +45,7 @@ const ERRORS: Record<string, string> = {
 
 /**
  * Has a computer that is awake on the same network send the waking packet, and returns that
- * computer's id. Throws with a message for the user.
+ * computer's id, "" when it is one this account does not see. Throws with a message for the user.
  */
 export async function wakeComputer(nodeId: string): Promise<string> {
   const token = await getValidAccessToken();

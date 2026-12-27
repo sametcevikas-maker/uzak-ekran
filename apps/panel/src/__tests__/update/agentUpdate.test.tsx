@@ -3,6 +3,7 @@ import '@testing-library/jest-dom';
 import { ComputerGrid } from '@/components/ComputerGrid';
 import { useWebRTC } from '@/components/WebRTCProvider';
 import { useAppStore } from '@/store';
+import { signedIn } from '../chat/rows';
 import { agentUpdate } from '@/lib/agentUpdate';
 import type { Computer } from '@/types';
 
@@ -85,7 +86,7 @@ describe('the computer card', () => {
       return { ok: reply.status < 400, status: reply.status, json: async () => reply.body };
     }) as unknown as typeof fetch;
     useAppStore.setState({
-      auth: { ...useAppStore.getState().auth, authenticated: true },
+      auth: signedIn(),
       computers: [{ id: 'node-1', name: 'Ofis', hostname: 'ofis', os: 'windows', online: true, metadata: ready } as unknown as Computer],
       notifications: [],
     });

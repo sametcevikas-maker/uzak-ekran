@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -82,6 +83,7 @@ type settings map[string]string
 
 func (s settings) GetSetting(key string) (string, bool, error) { v, ok := s[key]; return v, ok, nil }
 func (s settings) SetSetting(key, value string) error          { s[key] = value; return nil }
+func (s settings) SetSettings(all map[string]string) error     { maps.Copy(s, all); return nil }
 
 type obj = map[string]any
 
@@ -165,7 +167,21 @@ func (a *api) pass(d time.Duration) {
 
 func (a *api) add(email, name string, guest bool) *auth.User {
 	a.t.Helper()
-	u, err := a.users.Add(auth.NewAccount{Email: email, Name: name, Password: "some-password", Guest: guest})
+	role := auth.RoleMember
+	if guest {
+		role = auth.RoleMeeting
+	}
+	u, err := a.users.Add(auth.NewAccount{Email: email, Name: name, Password: "some-password", Access: auth.Access{Role: role}})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	return u
+}
+
+// stranger adds a full account of another company.
+func (a *api) stranger(email string) *auth.User {
+	a.t.Helper()
+	u, err := a.users.Add(auth.NewAccount{Email: email, Password: "some-password", Company: "c_other"})
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -761,5 +777,38 @@ func TestLiveUpdates(t *testing.T) {
 	// All the guest ever got: nothing about conversations they are not in.
 	if m, err := guest.next(); err == nil {
 		t.Fatalf("a deleted account still gets %v", m)
+	}
+}
+
+func TestCompaniesDoNotSeeEachOther(t *testing.T) {
+	a := newAPI(t)
+	other := a.stranger("other@beta.test")
+	mate := a.stranger("mate@beta.test")
+	names := func(u *auth.User) []string {
+		var out []string
+		for _, p := range a.want(200, "", u, "GET", "", "")["people"].([]any) {
+			out = append(out, p.(obj)["email"].(string))
+		}
+		return out
+	}
+	if got := names(a.samet); slices.Contains(got, other.Email) || !slices.Contains(got, a.ayse.Email) {
+		t.Fatalf("samet can write to %v", got)
+	}
+	if got := names(other); !slices.Equal(got, []string{mate.Email}) {
+		t.Fatalf("the other company can write to %v", got)
+	}
+	a.want(400, "bad_request", a.samet, "POST", "/chats", `{"person":"`+other.ID+`"}`)
+	a.want(400, "bad_request", other, "POST", "/chats", `{"title":"Grup","people":["`+mate.ID+`","`+a.ayse.ID+`"]}`)
+	group := a.group(a.ayse, "Grup", a.samet)
+	a.want(400, "bad_request", a.samet, "POST", "/chats/"+group+"/people", `{"people":["`+other.ID+`"]}`)
+
+	watch := a.panel(a.token(a.samet))
+	watch.want("ready")
+	hidden := a.panel(a.token(other))
+	hidden.want("ready")
+	seen := a.panel(a.token(a.ayse))
+	seen.want("ready")
+	if p := watch.want("presence"); p["user_id"] != a.ayse.ID {
+		t.Fatalf("told of %v", p)
 	}
 }

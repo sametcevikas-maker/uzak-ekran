@@ -133,7 +133,7 @@ func (s *Service) change(m Meeting, u *auth.User, req planRequest) (Meeting, err
 		return m, ErrNotFound
 	}
 	title, ok := clean(req.Title, maxTitle)
-	if !ok || title == "" || !s.invitable(req.Invited) {
+	if !ok || title == "" || !s.invitable(u, req.Invited) {
 		return m, errBadRequest
 	}
 	p, err := req.plan()
@@ -154,11 +154,12 @@ func (s *Service) change(m Meeting, u *auth.User, req planRequest) (Meeting, err
 	return m, s.setPlan(m.ID, p)
 }
 
-// invitable tells whether these can all be invited.
-func (s *Service) invitable(users []string) bool {
+// invitable tells whether u can invite all of these. Somebody of another
+// company comes in with the meeting's address.
+func (s *Service) invitable(u *auth.User, users []string) bool {
 	return len(users) <= maxInvited && !slices.ContainsFunc(users, func(id string) bool {
-		_, ok := s.users.Get(id)
-		return !ok
+		p, ok := s.users.Get(id)
+		return !ok || p.Company != u.Company
 	})
 }
 

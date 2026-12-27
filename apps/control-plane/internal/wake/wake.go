@@ -44,7 +44,11 @@ type Options struct {
 	SendToAgent func(nodeID string, message []byte) bool
 	// AnswerTimeout is how long to wait for the agents to say they sent it.
 	AnswerTimeout time.Duration
-	Log           *zap.SugaredLogger
+	// SameCompany says whether two computers may help each other; nil: always.
+	SameCompany func(nodeID, other string) bool
+	// Visible says whether whoever asks may know of a computer; nil: always.
+	Visible func(c *gin.Context, nodeID string) bool
+	Log     *zap.SugaredLogger
 }
 
 // network is a local network a computer is on.
@@ -86,18 +90,21 @@ func New(nodes Nodes, opts Options) *Service {
 	if opts.AnswerTimeout == 0 {
 		opts.AnswerTimeout = 8 * time.Second
 	}
+	if opts.SameCompany == nil {
+		opts.SameCompany = func(string, string) bool { return true }
+	}
 	if opts.Log == nil {
 		opts.Log = zap.NewNop().Sugar()
 	}
 	return &Service{opts: opts, nodes: nodes, senders: map[string]bool{}, waiting: map[string]chan answer{}}
 }
 
-// RegisterRoutes mounts the API on admin, a group that only lets panel users
-// in.
+// RegisterRoutes mounts the API on use, a group that lets in panel users who may
+// use the computer :id.
 //
-//	POST /nodes/:id/wake   {via}: the computer that sent the packet
-func (s *Service) RegisterRoutes(admin gin.IRoutes) {
-	admin.POST("/nodes/:id/wake", s.wake)
+//	POST /nodes/:id/wake   {via}: the computer that sent the packet, "" for one the caller may not see
+func (s *Service) RegisterRoutes(use gin.IRoutes) {
+	use.POST("/nodes/:id/wake", s.wake)
 }
 
 func fail(c *gin.Context, status int, code, msg string) {
@@ -123,7 +130,7 @@ func (s *Service) wake(c *gin.Context) {
 	s.waiting[id] = answers
 	candidates := make([]string, 0, len(s.senders))
 	for sender := range s.senders {
-		if sender != nodeID {
+		if sender != nodeID && s.opts.SameCompany(nodeID, sender) {
 			candidates = append(candidates, sender)
 		}
 	}
@@ -160,6 +167,9 @@ func (s *Service) wake(c *gin.Context) {
 		case a := <-answers:
 			if a.err == "" {
 				s.opts.Log.Infow("Wake-on-LAN packet sent", "nodeID", nodeID, "via", a.from)
+				if s.opts.Visible != nil && !s.opts.Visible(c, a.from) {
+					a.from = ""
+				}
 				c.JSON(http.StatusOK, gin.H{"via": a.from})
 				return
 			}

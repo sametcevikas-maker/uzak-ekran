@@ -17,6 +17,8 @@ export interface Computer {
   registeredAt: string;
   online: boolean;
   metadata: Record<string, string>;
+  /** ID of the company it belongs to (ADR-016). */
+  company?: string;
   // Runtime state
   connected?: boolean;
   connectionQuality?: 'excellent' | 'good' | 'fair' | 'poor';
@@ -127,12 +129,22 @@ export interface InviteCode {
   used: boolean;
 }
 
+/** Accounts and computers of one company do not see those of another (ADR-016). */
+export interface Company {
+  id: string;
+  name: string;
+  accounts: number;
+  computers: number;
+}
+
 export interface User {
   id: string;
   email: string;
   name: string;
-  /** 'admin', 'member' or 'meeting' (meetings only); missing in sessions saved by older panels. */
+  /** See ROLES in lib/accounts.ts; missing in sessions saved by older panels. */
   role?: string;
+  /** ID of the account's company. */
+  company?: string;
   twoFactorEnabled: boolean;
   createdAt: string;
 }

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { LogOut, UserMinus, UserPlus } from 'lucide-react';
 import { Dialog, INPUT, PeoplePicker, PersonAvatar, PLAIN, PRIMARY } from '@/components/chat/parts';
 import { addPeople, removePerson, renameGroup, startGroup, type Chat, type ChatPerson } from '@/lib/chat';
-import { useAppStore } from '@/store';
+import { mayManage, useAppStore } from '@/store';
 import { problemOf, useChatStore } from '@/store/chat';
 
 /** The longest name of a group the server takes. */
@@ -85,7 +85,7 @@ export function GroupInfo({ chat, onClose }: { chat: Chat; onClose: () => void }
   const [adding, setAdding] = useState<string[] | null>(null);
   const { busy, problem, run } = useAction();
 
-  const mayRemove = chat.createdBy === user?.id || user?.role === 'admin';
+  const mayRemove = useAppStore(mayManage) || chat.createdBy === user?.id;
   const outside: ChatPerson[] = everybody.filter((p) => !chat.members.some((m) => m.id === p.id));
 
   return (

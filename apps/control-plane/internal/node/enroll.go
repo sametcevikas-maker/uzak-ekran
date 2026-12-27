@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -198,6 +199,11 @@ func EnrollHandler(registry *Registry, authMgr *auth.Manager, opts EnrollOptions
 		}
 		if len(req.NodeID) > 128 || len(req.PublicKey) > 1024 || len(req.Hostname) > 255 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "field too long"})
+			return
+		}
+		if strings.HasPrefix(req.NodeID, "user:") {
+			// The signaling addresses of panel users start like this.
+			c.JSON(http.StatusBadRequest, gin.H{"error": "a node ID may not start with user:"})
 			return
 		}
 

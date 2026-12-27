@@ -1,13 +1,15 @@
 'use client';
 
-import { useAppStore } from '@/store';
+import { isOperator, mayManage, useAppStore } from '@/store';
 import { useWebRTC } from './WebRTCProvider';
 import { ComputerCard } from './ComputerCard';
-import { Plus, Loader2, WifiOff, Search, Filter } from 'lucide-react';
+import { MoveComputerDialog } from './MoveComputerDialog';
+import { MonitorOff, Plus, WifiOff, Search } from 'lucide-react';
 import { useState } from 'react';
 import type { Computer } from '@/types';
 import { useConnectComputer, useOpenComputer } from '@/hooks/useOpenComputer';
 import { useAgentRelease } from '@/hooks/useAgentRelease';
+import { useCompanies } from '@/hooks/useCompanies';
 import { refreshComputers } from '@/hooks/useComputerList';
 import { isPhone } from '@/lib/computers';
 import { requestAgentUpdate } from '@/lib/agentUpdate';
@@ -21,13 +23,19 @@ export function ComputerGrid() {
   const latestAgent = useAgentRelease();
   const [searchQuery, setSearchQuery] = useState('');
   const [showOffline, setShowOffline] = useState(true);
+  const manager = useAppStore(mayManage);
+  const operator = useAppStore(isOperator);
+  const { companies, labelOf } = useCompanies();
+  const mayMove = operator && companies.length > 1;
+  const [company, setCompany] = useState('');
+  const [moving, setMoving] = useState<Computer | null>(null);
 
   const computers = registered.filter((computer) => !isPhone(computer));
   const filteredComputers = computers.filter((computer) => {
     const matchesSearch = computer.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       computer.hostname.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesStatus = showOffline || computer.online;
-    return matchesSearch && matchesStatus;
+    return matchesSearch && matchesStatus && (!company || computer.company === company);
   });
 
   const onlineCount = computers.filter((c) => c.online).length;
@@ -101,6 +109,20 @@ export function ComputerGrid() {
     window.dispatchEvent(event);
   };
 
+  if (computers.length === 0 && !manager) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <div className="max-w-md p-8 text-center">
+          <div className="w-16 h-16 mx-auto mb-4 bg-muted rounded-xl flex items-center justify-center">
+            <MonitorOff className="w-8 h-8 text-muted-foreground" />
+          </div>
+          <h2 className="text-xl font-semibold mb-2">Size henüz bilgisayar verilmedi</h2>
+          <p className="text-muted-foreground">Yöneticiniz hesabınıza bilgisayar ekleyince burada görünür.</p>
+        </div>
+      </div>
+    );
+  }
+
   if (computers.length === 0) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -148,6 +170,22 @@ export function ComputerGrid() {
             />
           </div>
 
+          {companies.length > 1 && (
+            <select
+              value={company}
+              onChange={(e) => setCompany(e.target.value)}
+              aria-label="Firma"
+              className="w-full sm:w-auto max-w-full px-3 py-2 border border-input rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">Bütün firmalar</option>
+              {companies.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
+
           <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
             <input
               type="checkbox"
@@ -158,13 +196,15 @@ export function ComputerGrid() {
             Çevrimdışılarını göster
           </label>
 
-          <button
-            onClick={handleAddComputer}
-            className="px-4 py-2 bg-primary text-primary-foreground rounded-lg font-medium hover:bg-primary/90 transition-colors flex items-center gap-2"
-          >
-            <Plus className="w-4 h-4" />
-            Ekle
-          </button>
+          {manager && (
+            <button
+              onClick={handleAddComputer}
+              className="px-4 py-2 bg-primary text-primary-foreground rounded-lg font-medium hover:bg-primary/90 transition-colors flex items-center gap-2"
+            >
+              <Plus className="w-4 h-4" />
+              Ekle
+            </button>
+          )}
         </div>
       </div>
 
@@ -186,25 +226,29 @@ export function ComputerGrid() {
               onSelect={() => handleOpen(computer)}
               selected={selectedComputerId === computer.id}
               latestAgent={latestAgent}
-              onUpdate={(version) => handleUpdate(computer, version)}
+              company={labelOf(computer.company)}
+              onUpdate={manager ? (version) => handleUpdate(computer, version) : undefined}
               onFiles={() => handleFiles(computer)}
-              onRemove={() => handleRemove(computer)}
+              onMove={mayMove ? () => setMoving(computer) : undefined}
+              onRemove={manager ? () => handleRemove(computer) : undefined}
             />
           ))}
 
           {/* Add Computer Card */}
-          <button
-            onClick={handleAddComputer}
-            className="group relative border-2 border-dashed border-border rounded-xl p-6 flex flex-col items-center justify-center gap-4 hover:border-primary/50 hover:bg-accent/50 transition-all min-h-[200px]"
-          >
-            <div className="w-16 h-16 rounded-xl bg-muted flex items-center justify-center group-hover:bg-primary/10 transition-colors">
-              <Plus className="w-8 h-8 text-muted-foreground group-hover:text-primary transition-colors" />
-            </div>
-            <span className="text-muted-foreground group-hover:text-foreground transition-colors font-medium">
-              Yeni Bilgisayar Ekle
-            </span>
-            <span className="text-xs text-muted-foreground">Tek kullanımlık anahtar oluştur</span>
-          </button>
+          {manager && (
+            <button
+              onClick={handleAddComputer}
+              className="group relative border-2 border-dashed border-border rounded-xl p-6 flex flex-col items-center justify-center gap-4 hover:border-primary/50 hover:bg-accent/50 transition-all min-h-[200px]"
+            >
+              <div className="w-16 h-16 rounded-xl bg-muted flex items-center justify-center group-hover:bg-primary/10 transition-colors">
+                <Plus className="w-8 h-8 text-muted-foreground group-hover:text-primary transition-colors" />
+              </div>
+              <span className="text-muted-foreground group-hover:text-foreground transition-colors font-medium">
+                Yeni Bilgisayar Ekle
+              </span>
+              <span className="text-xs text-muted-foreground">Tek kullanımlık anahtar oluştur</span>
+            </button>
+          )}
         </div>
 
         {filteredComputers.length === 0 && computers.length > 0 && (
@@ -212,11 +256,13 @@ export function ComputerGrid() {
             <WifiOff className="w-12 h-12 mx-auto text-muted-foreground/50 mb-4" />
             <h3 className="text-lg font-medium">Sonuç bulunamadı</h3>
             <p className="text-muted-foreground mt-1">
-              {searchQuery ? 'Aramanızla eşleşen bilgisayar yok.' : 'Çevrimiçi bilgisayar bulunamadı.'}
+              {searchQuery ? 'Aramanızla eşleşen bilgisayar yok.' : company && showOffline ? 'Bu firmada bilgisayar yok.' : 'Çevrimiçi bilgisayar bulunamadı.'}
             </p>
           </div>
         )}
       </div>
+
+      {moving && <MoveComputerDialog computer={moving} onClose={() => setMoving(null)} />}
     </div>
   );
 }
