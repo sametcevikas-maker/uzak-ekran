@@ -332,12 +332,13 @@ jobs:
           # Paketteki tek dosyalık exe'den tarayıcı (WebView2) başlamalı; sunucu yoksa bekler
           $pencereKlasoru = Join-Path $env:LOCALAPPDATA "UzakEkran"
           New-Item -ItemType Directory -Force $pencereKlasoru | Out-Null
-          Set-Content (Join-Path $pencereKlasoru "pencere.json") '{"PanelUrl":"http://127.0.0.1:9/"}' -Encoding Ascii
+          Set-Content (Join-Path $pencereKlasoru "pencere.json") '{"PanelUrl":"http://127.0.0.1:59999/"}' -Encoding Ascii
           $s = Start-Process $ajanExe "panel --arka-planda" -PassThru; $null = $s.Handle
           $pencereLogu = Join-Path $pencereKlasoru "pencere.log"
           for ($i = 0; $i -lt 60 -and -not ((Test-Path $pencereLogu) -and (Select-String -Path $pencereLogu -Pattern "yeniden denenecek" -Quiet)); $i++) { Start-Sleep -Seconds 1 }
           Get-Content $pencereLogu -Encoding UTF8
           if (-not (Select-String -Path $pencereLogu -Pattern "WebView2 \d" -Quiet)) { throw "paketten WebView2 başlamadı" }
+          if (Select-String -Path $pencereLogu -Pattern "reci durdu" -Quiet) { throw "tarayıcı açılır açılmaz kapandı" }
           if ($s.HasExited) { throw "pencere kapandı: $($s.ExitCode)" }
           # Ajanı durdurmak pencereyi kapatmaz; güncelleme dosyayı değiştirebilmek için kapatır
           & (Join-Path $hedef "kur.ps1") -Durdur

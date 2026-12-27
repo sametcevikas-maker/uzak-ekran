@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace UzakEkran.Agent.Desktop.Tests;
 
@@ -51,13 +52,19 @@ public sealed class WebPanelViewTests : IDisposable
         </script>
         """;
 
+    private readonly ITestOutputHelper _output;
     private readonly string _folder = Directory.CreateTempSubdirectory("uzek-webview-").FullName;
     private readonly HttpListener _server = new();
     private readonly ConcurrentDictionary<string, string> _posted = new();
     private readonly string _address;
+    private readonly DesktopLog _log;
 
-    public WebPanelViewTests()
+    private string LogFile => Path.Combine(_folder, "pencere.log");
+
+    public WebPanelViewTests(ITestOutputHelper output)
     {
+        _output = output;
+        _log = new DesktopLog(LogFile);
         var free = new TcpListener(IPAddress.Loopback, 0);
         free.Start();
         _address = $"http://localhost:{((IPEndPoint)free.LocalEndpoint).Port}/";
@@ -104,6 +111,7 @@ public sealed class WebPanelViewTests : IDisposable
     public void Dispose()
     {
         _server.Close();
+        if (File.Exists(LogFile)) _output.WriteLine(File.ReadAllText(LogFile)); // shown when the test fails
         // The browser lets go of its files a moment after its window.
         for (var i = 0; i < 50; i++)
         {
@@ -124,7 +132,7 @@ public sealed class WebPanelViewTests : IDisposable
     {
         var settings = DesktopSettings.Load(Path.Combine(_folder, "pencere.json"));
         settings.PanelUrl = _address;
-        using var app = new DesktopContext(settings, new DesktopLog(null), new PanelFinder(), back => new WebPanelView(Path.Combine(_folder, "WebView2"), back, new DesktopLog(null)), background: true);
+        using var app = new DesktopContext(settings, _log, new PanelFinder(), back => new WebPanelView(Path.Combine(_folder, "WebView2"), back, _log), background: true);
 
         await Ui.Until(() => _posted.ContainsKey("/facts"), "the page runs", 60);
         using var facts = JsonDocument.Parse(_posted["/facts"]);
@@ -149,7 +157,7 @@ public sealed class WebPanelViewTests : IDisposable
     public Task ADownloadLeavesThePageAndADeadServerIsReported() => Ui.Run(async () =>
     {
         using var window = new Form();
-        using var view = new WebPanelView(Path.Combine(_folder, "WebView2"), Color.Black, new DesktopLog(null));
+        using var view = new WebPanelView(Path.Combine(_folder, "WebView2"), Color.Black, _log);
         window.Controls.Add(view.Control);
         _ = window.Handle;
         _ = view.Control.Handle;

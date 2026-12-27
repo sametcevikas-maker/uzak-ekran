@@ -16,9 +16,14 @@ internal sealed class WebPanelView : IPanelView
         CoreWebView2PermissionKind.ClipboardRead,
         CoreWebView2PermissionKind.Autoplay,
         CoreWebView2PermissionKind.MultipleAutomaticDownloads,
-        CoreWebView2PermissionKind.LocalNetwork,
-        CoreWebView2PermissionKind.LoopbackNetwork,
     ];
+
+    /// <summary>
+    /// The panel's server is in the local network. Browsers before version 159 do not know these
+    /// kinds and stop when they are stored, so they are granted only when a browser asks.
+    /// </summary>
+    private static readonly CoreWebView2PermissionKind[] GrantedWhenAsked =
+        [.. Granted, CoreWebView2PermissionKind.LocalNetwork, CoreWebView2PermissionKind.LoopbackNetwork];
 
     private readonly WebView2 _web;
     private readonly DesktopLog _log;
@@ -102,7 +107,7 @@ internal sealed class WebPanelView : IPanelView
         core.PermissionRequested += (_, e) =>
         {
             if (!PanelAddress.IsAt(_panel, e.Uri)) e.State = CoreWebView2PermissionState.Deny;
-            else if (Granted.Contains(e.PermissionKind)) e.State = CoreWebView2PermissionState.Allow;
+            else if (GrantedWhenAsked.Contains(e.PermissionKind)) e.State = CoreWebView2PermissionState.Allow;
         };
         core.WebMessageReceived += (_, e) =>
         {

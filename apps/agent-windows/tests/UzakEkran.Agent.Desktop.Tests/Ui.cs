@@ -3,7 +3,9 @@ namespace UzakEkran.Agent.Desktop.Tests;
 /// <summary>Runs a test on a thread that may have windows.</summary>
 internal static class Ui
 {
-    public static Task Run(Func<Task> test)
+    public static Task Run(Func<Task> test) => RunHere(test).WaitAsync(TimeSpan.FromMinutes(2));
+
+    private static Task RunHere(Func<Task> test)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
