@@ -108,7 +108,7 @@ export function MeetingRoom({
   // A phone's keyboard leaves room for little more than the computer's picture.
   const [typing, setTyping] = useState(false);
   const computers = useAppStore((s) => s.computers);
-  const online = useAppStore(mayUseComputers) ? computers.filter((c) => c.online && !isPhone(c)) : [];
+  const online = useAppStore(mayUseComputers) ? computers.filter((c) => c.online && !isPhone(c) && !c.shared) : [];
   const sharingScreen = me.isScreenShareEnabled && !share.computer;
 
   const shares = [...others, ...(share.live && preview ? [me] : [])].filter((p) => pictureOf(p, Track.Source.ScreenShare));

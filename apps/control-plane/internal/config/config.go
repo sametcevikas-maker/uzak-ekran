@@ -15,6 +15,7 @@ import (
 type Config struct {
 	Server    ServerConfig    `yaml:"server"`
 	Auth      AuthConfig      `yaml:"auth"`
+	Mail      MailConfig      `yaml:"mail"`
 	DERP      DERPConfig      `yaml:"derp"`
 	Policy    PolicyConfig    `yaml:"policy"`
 	Mesh      MeshConfig      `yaml:"mesh"`
@@ -79,6 +80,19 @@ func (m MeetingsConfig) check() error {
 	return nil
 }
 
+// MailConfig is the SMTP server mail goes out through (ADR-017): the code that
+// shows somebody signing up owns the email. Overridden by UZEK_SMTP_ADDR,
+// UZEK_SMTP_USER, UZEK_SMTP_PASSWORD and UZEK_SMTP_FROM.
+type MailConfig struct {
+	// Addr is host:port. Empty: no mail is sent, and the emails of those who
+	// sign up are not checked.
+	Addr     string `yaml:"smtp_addr"`
+	User     string `yaml:"smtp_user"`
+	Password string `yaml:"smtp_password"`
+	// From is the sender, User when empty.
+	From string `yaml:"from"`
+}
+
 // ChatConfig configures the panel's conversations (ADR-011). They are on
 // whenever storage.path is set.
 type ChatConfig struct {
@@ -123,6 +137,9 @@ type AuthConfig struct {
 	// signed with the node's private key. Overridden by
 	// UZEK_REQUIRE_NODE_SIGNATURE=true|false.
 	RequireNodeSignature bool `yaml:"require_node_signature"`
+	// SignUp lets anybody who reaches the panel make an account of their own
+	// (ADR-017). Needs storage.path. Overridden by UZEK_SIGNUP=true|false.
+	SignUp bool `yaml:"signup"`
 	// Users who can sign in to the panel. Generate a hash with
 	// `control-plane -hash-password`.
 	Users []UserConfig `yaml:"users"`
@@ -305,6 +322,19 @@ func (c *Config) applyEnv() error {
 	}
 	if v := os.Getenv("UZEK_ALLOW_OPEN_ENROLLMENT"); v != "" {
 		c.Auth.AllowOpenEnrollment = v == "1" || strings.EqualFold(v, "true")
+	}
+	if v := os.Getenv("UZEK_SIGNUP"); v != "" {
+		c.Auth.SignUp = v == "1" || strings.EqualFold(v, "true")
+	}
+	for name, field := range map[string]*string{
+		"UZEK_SMTP_ADDR":     &c.Mail.Addr,
+		"UZEK_SMTP_USER":     &c.Mail.User,
+		"UZEK_SMTP_PASSWORD": &c.Mail.Password,
+		"UZEK_SMTP_FROM":     &c.Mail.From,
+	} {
+		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+			*field = v
+		}
 	}
 	if v := os.Getenv("UZEK_DERP_VERIFY_KEY"); v != "" {
 		c.Mesh.DERPVerifyKey = v

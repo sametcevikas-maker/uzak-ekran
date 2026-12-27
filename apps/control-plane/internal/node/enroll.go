@@ -105,7 +105,10 @@ type EnrollOptions struct {
 	AllowOpen        bool
 	RequireSignature bool
 	TokenTTL         time.Duration
-	Now              func() time.Time // for tests; defaults to time.Now
+	// Number returns the number people know a node by, empty for none. The
+	// agent shows it. May be nil.
+	Number func(nodeID string) string
+	Now    func() time.Time // for tests; defaults to time.Now
 }
 
 // Enrollment key errors. A missing and a refused key answer 401 with code
@@ -287,12 +290,18 @@ func EnrollHandler(registry *Registry, authMgr *auth.Manager, opts EnrollOptions
 			return
 		}
 
-		c.JSON(http.StatusOK, gin.H{
+		answer := gin.H{
 			"node_id":       node.ID,
 			"access_token":  accessToken,
 			"refresh_token": refreshToken,
 			"token_type":    "Bearer",
 			"expires_in":    int64(opts.TokenTTL.Seconds()),
-		})
+		}
+		if opts.Number != nil {
+			if number := opts.Number(node.ID); number != "" {
+				answer["number"] = number
+			}
+		}
+		c.JSON(http.StatusOK, answer)
 	}
 }

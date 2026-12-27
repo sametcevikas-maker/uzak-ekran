@@ -5,6 +5,7 @@ import { io, type Socket } from 'socket.io-client';
 import { mayUseComputers, useAppStore } from '@/store';
 import { closeSocket } from '@/lib/signaling';
 import { controlPlaneUrl } from '@/lib/controlPlane';
+import { SHARING_CHANGED } from '@/lib/sharing';
 import type { Computer } from '@/types';
 
 interface SocketContextValue {
@@ -115,6 +116,11 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     socket.on('computer:status', (update: { id: string; online: boolean; stats?: any }) => {
       useAppStore.getState().updateComputer(update.id, { online: update.online, stats: update.stats });
     });
+
+    // Permissions between accounts: it only says that something is new.
+    const sharingChanged = () => window.dispatchEvent(new Event(SHARING_CHANGED));
+    socket.on('sharing-changed', sharingChanged);
+    socket.on('connect', sharingChanged);
 
     // Error events
     socket.on('error', (error: { code: string; message: string }) => {

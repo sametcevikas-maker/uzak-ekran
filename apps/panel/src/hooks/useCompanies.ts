@@ -1,16 +1,21 @@
 'use client';
 
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { mayUseComputers, useAppStore } from '@/store';
 import { loadCompanies } from '@/lib/accounts';
 import type { Company } from '@/types';
 
 const NONE: Company[] = [];
 
-/** The companies this account sees, and how to call one by its ID. */
+/** Without the companies of those who signed up by themselves: they are not for who runs the server to fill. */
+export const withoutSignUps = (companies: Company[], own: string | undefined) => companies.filter((c) => !c.signed_up || c.id === own);
+
+/** The companies this account sees (`all` with those of who signed up), and how to call one by its ID. */
 export function useCompanies() {
   const allowed = useAppStore(mayUseComputers);
-  const companies = useAppStore((s) => s.companies) ?? NONE;
+  const all = useAppStore((s) => s.companies) ?? NONE;
+  const own = useAppStore((s) => s.auth.user?.company);
+  const companies = useMemo(() => withoutSignUps(all, own), [all, own]);
 
   useEffect(() => {
     if (allowed) void loadCompanies();
@@ -22,11 +27,11 @@ export function useCompanies() {
    */
   const labelOf = useCallback(
     (id: string | undefined) => {
-      const known = companies.find((c) => c.id === id);
-      if (known) return companies.length > 1 ? known.name : '';
-      return id && companies.length > 0 ? 'Silinmiş firma' : '';
+      const known = all.find((c) => c.id === id);
+      if (known) return all.length > 1 ? known.name : '';
+      return id && all.length > 0 ? 'Silinmiş firma' : '';
     },
-    [companies],
+    [all],
   );
-  return { companies, labelOf };
+  return { companies, all, labelOf };
 }

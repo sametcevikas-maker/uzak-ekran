@@ -22,6 +22,8 @@ interface ApiNode {
   metadata?: Record<string, string> | null;
   online?: boolean;
   company?: string;
+  number?: string;
+  shared?: { owner?: string; expires_at?: string };
 }
 
 export function toComputer(n: ApiNode): Computer {
@@ -42,6 +44,8 @@ export function toComputer(n: ApiNode): Computer {
     online: !!n.online,
     metadata: n.metadata ?? {},
     company: n.company,
+    number: n.number,
+    shared: n.shared && { owner: n.shared.owner ?? '', expiresAt: n.shared.expires_at },
   };
 }
 

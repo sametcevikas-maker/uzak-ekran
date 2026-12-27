@@ -216,13 +216,16 @@ type blockedJSON struct {
 // company or for all of them.
 type Caller struct {
 	Email string
-	// Company is the caller's own; All callers manage every company.
+	// Company is the caller's own.
 	Company string
-	All     bool
+	// Others says which other companies the caller manages; nil means none.
+	Others func(company string) bool
 }
 
 // Manages reports whether the caller manages a company's computers.
-func (c Caller) Manages(company string) bool { return c.All || c.Company == company }
+func (c Caller) Manages(company string) bool {
+	return c.Company == company || c.Others != nil && c.Others(company)
+}
 
 func userEmail(c *gin.Context) string {
 	v, _ := c.Get(auth.CtxClaims)

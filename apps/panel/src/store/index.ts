@@ -5,6 +5,7 @@ import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synerg
 import type { MeshAccess } from '@/lib/meshAccess';
 import type { TouchMode } from '@/hooks/useTouchControl';
 import type { MeetingList, MeetingPrefs } from '@/lib/meetings';
+import type { Sharing } from '@/lib/sharing';
 
 // Polyfill for crypto.randomUUID (Node.js < 14.17 / older browsers)
 if (typeof globalThis.crypto === 'undefined') {
@@ -31,6 +32,10 @@ interface AppState {
   /** From GET /companies: all of them for who runs the server, else the account's own. */
   companies: Company[] | null;
   setCompanies: (companies: Company[]) => void;
+
+  /** Permissions between accounts (ADR-017), from GET /sharing. */
+  sharing: Sharing | null;
+  setSharing: (sharing: Sharing | null) => void;
 
   // Connections
   connections: Map<string, ConnectionState>;
@@ -85,7 +90,7 @@ interface AppState {
   // UI State
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
-  activeView: 'computers' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy' | 'mesh' | 'enrollment' | 'recordings' | 'meetings' | 'chat';
+  activeView: 'computers' | 'sharing' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy' | 'mesh' | 'enrollment' | 'recordings' | 'meetings' | 'chat';
   setActiveView: (view: AppState['activeView']) => void;
   selectedComputerId: string | null;
   setSelectedComputerId: (id: string | null) => void;
@@ -200,7 +205,7 @@ export const useAppStore = create<AppState>()(
         auth: defaultAuth,
         setAuth: (auth) => set((state) => ({ auth: { ...state.auth, ...auth } })),
         // Whoever signs in next may not see what this account saw.
-        logout: () => set({ auth: defaultAuth, computers: [], companies: null, meshAccess: null, meshAccessError: null, meetingList: null, meetingListError: null }),
+        logout: () => set({ auth: defaultAuth, computers: [], companies: null, sharing: null, meshAccess: null, meshAccessError: null, meetingList: null, meetingListError: null }),
 
         // Computers
         computers: [],
@@ -216,6 +221,9 @@ export const useAppStore = create<AppState>()(
 
         companies: null,
         setCompanies: (companies) => set({ companies }),
+
+        sharing: null,
+        setSharing: (sharing) => set({ sharing }),
 
         // Connections
         connections: new Map(),

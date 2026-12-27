@@ -19,6 +19,12 @@ services:
       # Yalnız geliştirme: anahtar yokken anahtarsız kayda izin ver (true)
       - UZEK_ALLOW_OPEN_ENROLLMENT=${UZEK_ALLOW_OPEN_ENROLLMENT:-}
       - UZEK_REQUIRE_NODE_SIGNATURE=${UZEK_REQUIRE_NODE_SIGNATURE:-}
+      # Mail ile üyelik ve doğrulama kodunu gönderen posta sunucusu (docs/adr/017)
+      - UZEK_SIGNUP=${UZEK_SIGNUP:-}
+      - UZEK_SMTP_ADDR=${UZEK_SMTP_ADDR:-}
+      - UZEK_SMTP_USER=${UZEK_SMTP_USER:-}
+      - UZEK_SMTP_PASSWORD=${UZEK_SMTP_PASSWORD:-}
+      - UZEK_SMTP_FROM=${UZEK_SMTP_FROM:-}
       # Mesh VPN: DERP doğrulama anahtarı (derp servisiyle aynı) ve
       # meshd'nin DERP'e ulaştığı adres
       - UZEK_DERP_VERIFY_KEY=${UZEK_DERP_VERIFY_KEY:-}

@@ -29,6 +29,10 @@ auth:
   # be signed with the node's private key. The Windows agent always signs;
   # false still lets unsigned legacy clients register a NEW node ID.
   require_node_signature: false
+  # When true (or UZEK_SIGNUP=true), anybody who reaches the panel can make an
+  # account of their own (docs/adr/017). Needs storage.path. Set mail too:
+  # without it nobody checks that an email is the person's own.
+  signup: false
   # Panel users. Create a hash with: go run . -hash-password
   # For a quick start you can instead set UZEK_ADMIN_EMAIL and
   # UZEK_ADMIN_PASSWORD in the environment.
@@ -37,6 +41,15 @@ auth:
   #    name: "Admin"
   #    role: "admin"
   #    password_hash: "$2a$12$..."
+
+# SMTP server the codes for signing up go out through. Use the environment for
+# the password: UZEK_SMTP_ADDR, UZEK_SMTP_USER, UZEK_SMTP_PASSWORD and
+# UZEK_SMTP_FROM. TLS is required: port 465, or STARTTLS on any other.
+mail:
+  smtp_addr: ""   # host:port, e.g. smtp.example.com:587
+  smtp_user: ""
+  smtp_password: ""
+  from: ""        # "Uzak Ekran <panel@example.com>"; empty: smtp_user
 
 derp:
   default_region: "fra"

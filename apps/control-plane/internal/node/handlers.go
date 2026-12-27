@@ -3,6 +3,7 @@ package node
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -13,19 +14,49 @@ import (
 type nodeJSON struct {
 	*Node
 	Company string `json:"company"`
+	Listed
 }
 
-// ListNodesHandler serves GET /api/v1/nodes: the nodes the caller may use.
-func ListNodesHandler(registry *Registry, visible func(c *gin.Context, nodeID string) bool) gin.HandlerFunc {
+// Listed is what the list of nodes says about one besides the node itself.
+type Listed struct {
+	// Number is what others ask for permission with (internal/sharing).
+	Number string `json:"number,omitempty"`
+	// Shared is set for a node of another company.
+	Shared *Shared `json:"shared,omitempty"`
+}
+
+// Shared says by whose permission somebody sees a node of another company.
+type Shared struct {
+	Owner     string     `json:"owner"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// outline is what somebody from another company sees of a node: enough to
+// recognize it and connect.
+func (n *Node) outline() *Node {
+	return &Node{
+		ID: n.ID, Name: n.Name, Hostname: n.Hostname, OS: n.OS, Version: n.Version, Online: n.Online, LastSeen: n.LastSeen,
+		Endpoints: []string{}, Tags: []string{}, Capabilities: []string{}, Metadata: map[string]string{},
+	}
+}
+
+// ListNodesHandler serves GET /api/v1/nodes: the nodes listed returns for the
+// caller, by ID.
+func ListNodesHandler(registry *Registry, listed func(c *gin.Context, nodes []*Node) map[string]Listed) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		nodes := registry.List()
 		if c.Query("online_only") == "true" {
 			nodes = registry.ListOnline()
 		}
-		out := []nodeJSON{}
+		out, seen := []nodeJSON{}, listed(c, nodes)
 		for _, n := range nodes {
-			if visible(c, n.ID) {
-				out = append(out, nodeJSON{n, registry.companies.OfNode(n.PublicKey)})
+			l, ok := seen[n.ID]
+			switch {
+			case !ok:
+			case l.Shared != nil:
+				out = append(out, nodeJSON{Node: n.outline(), Listed: l})
+			default:
+				out = append(out, nodeJSON{n, registry.companies.OfNode(n.PublicKey), l})
 			}
 		}
 		c.JSON(http.StatusOK, gin.H{"nodes": out})
@@ -48,7 +79,7 @@ func GetNodeHandler(registry *Registry) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
 			return
 		}
-		c.JSON(http.StatusOK, nodeJSON{node, registry.companies.OfNode(node.PublicKey)})
+		c.JSON(http.StatusOK, nodeJSON{Node: node, Company: registry.companies.OfNode(node.PublicKey)})
 	}
 }
 

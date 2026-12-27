@@ -46,7 +46,7 @@ type server struct {
 }
 
 func newServer(t *testing.T, shared string) *server {
-	s := &server{t: t, path: filepath.Join(t.TempDir(), "uzek.db"), now: time.Now(), key: shared, by: node.Caller{Email: "admin@x", Company: companies.Main, All: true}}
+	s := &server{t: t, path: filepath.Join(t.TempDir(), "uzek.db"), now: time.Now(), key: shared, by: node.Caller{Email: "admin@x", Company: companies.Main, Others: func(string) bool { return true }}}
 	s.restart()
 	t.Cleanup(func() { s.db.Close() })
 	return s

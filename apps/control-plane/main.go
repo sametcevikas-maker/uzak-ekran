@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -36,11 +37,13 @@ import (
 	"uzek.local/control-plane/internal/config"
 	"uzek.local/control-plane/internal/derp"
 	"uzek.local/control-plane/internal/desktop"
+	"uzek.local/control-plane/internal/mailer"
 	"uzek.local/control-plane/internal/meetings"
 	"uzek.local/control-plane/internal/mesh"
 	"uzek.local/control-plane/internal/node"
 	"uzek.local/control-plane/internal/policy"
 	"uzek.local/control-plane/internal/recordings"
+	"uzek.local/control-plane/internal/sharing"
 	"uzek.local/control-plane/internal/store"
 	"uzek.local/control-plane/internal/telemetry"
 	"uzek.local/control-plane/internal/wake"
@@ -896,6 +899,9 @@ func main() {
 	// there is only the main one.
 	companyStore := companies.New()
 
+	// Who of one company may connect to computers of another (ADR-017).
+	sharedStore := sharing.New()
+
 	// Initialize DERP map manager
 	derpMap := derp.NewMapManager(cfg.DERP, log)
 
@@ -924,6 +930,11 @@ func main() {
 		if companyStore, err = companies.Load(db); err != nil {
 			// Going on would show every company's computers to the main one.
 			log.Fatalw("Cannot load the companies from the database", "path", cfg.Storage.Path, "error", err)
+		}
+		if sharedStore, err = sharing.Load(db); err != nil {
+			// Nobody but its own people reaches a company's computers then.
+			log.Errorw("Cannot load the permissions from the database: sharing is off", "path", cfg.Storage.Path, "error", err)
+			sharedStore = sharing.New()
 		}
 		registry.UseCompanies(companyStore)
 		registry.SetPersister(db)
@@ -1102,6 +1113,11 @@ func main() {
 	// HTTP server for REST API and WebSocket
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
+	// Only a proxy next to the server (the panel's) may say whose request it
+	// passes on: sign-ins and sign-ups are counted by address.
+	if err := router.SetTrustedProxies([]string{"127.0.0.0/8", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}); err != nil {
+		log.Fatalw("Invalid trusted proxies", "error", err)
+	}
 	router.Use(gin.Recovery())
 	router.Use(telemetry.GinMiddleware(tel))
 
@@ -1152,10 +1168,10 @@ func main() {
 
 	// Who may use which computer (internal/access).
 	guard := &access.Guard{
-		Users: userStore, Nodes: registry, Companies: companyStore,
+		Users: userStore, Nodes: registry, Companies: companyStore, Sharing: sharedStore,
 		NodesSignal: enrollment == config.EnrollmentOpen, Log: log,
 	}
-	// tellAllowed lets a computer's agent know who may use it now. It ends the
+	// tellAllowed lets a computer's agent know who may connect to it now. It ends the
 	// session of anybody else: that does not run through this server.
 	tellAllowed := func(nodeID string) {
 		message, err := json.Marshal(gin.H{"type": "allowed-users", "payload": gin.H{"users": guard.UsersOf(nodeID)}})
@@ -1243,6 +1259,39 @@ func main() {
 		}
 		return true
 	}
+
+	// tellPanels sends an event to every open panel of these accounts.
+	tellPanels := func(accounts []string, event string) {
+		var open []*socket.Socket
+		bridge.mu.RLock()
+		for address, cli := range bridge.socketIOConns {
+			if id, ok := access.UserOf(address); ok && slices.Contains(accounts, id) {
+				open = append(open, cli)
+			}
+		}
+		bridge.mu.RUnlock()
+		for _, cli := range open {
+			cli.Emit(event)
+		}
+	}
+	guard.Shared = func(nodes, accounts []string) {
+		for _, id := range nodes {
+			tellAllowed(id)
+		}
+		tellPanels(accounts, "sharing-changed")
+	}
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-persistCtx.Done():
+				return
+			case <-ticker.C:
+				guard.ExpireShared()
+			}
+		}
+	}()
 
 	// Set up connection handler
 	signalingNsp.On("connection", func(args ...any) {
@@ -1561,6 +1610,7 @@ func main() {
 		AllowOpen:        cfg.Auth.AllowOpenEnrollment,
 		RequireSignature: cfg.Auth.RequireNodeSignature,
 		TokenTTL:         cfg.Auth.TokenExpiry,
+		Number:           guard.Number,
 	}, log))
 
 	// A deleted node must not keep minting tokens with its refresh token.
@@ -1597,6 +1647,7 @@ func main() {
 				}
 			}
 			desktops.Recheck()
+			guard.AccountChanged(before, after)
 			if after == nil {
 				go meetingRooms.AccountRemoved(before.ID)
 				go chats.AccountRemoved(before.ID)
@@ -1619,6 +1670,30 @@ func main() {
 		},
 		Log: log,
 	})
+
+	// Signing up (ADR-017)
+	signUp := auth.SignUpOptions{
+		Open:      cfg.Auth.SignUp,
+		Companies: companyStore,
+		Added:     func(u *auth.User) { chats.PeopleChanged(u.Company) },
+		Log:       log,
+	}
+	if cfg.Mail.Addr != "" {
+		sender, err := mailer.New(mailer.Options{Addr: cfg.Mail.Addr, User: cfg.Mail.User, Password: cfg.Mail.Password, From: cfg.Mail.From})
+		if err != nil {
+			log.Fatalw("Invalid mail settings (UZEK_SMTP_ADDR, UZEK_SMTP_USER, UZEK_SMTP_PASSWORD, UZEK_SMTP_FROM)", "error", err)
+		}
+		signUp.Mail = sender.Send
+	}
+	switch {
+	case signUp.Open && accountSettings == nil:
+		log.Warnw("Signing up is off: it needs storage.path / UZEK_DB_PATH")
+	case signUp.Open && signUp.Mail == nil:
+		log.Warnw("Anybody who reaches the panel can sign up, and their emails are NOT checked: set UZEK_SMTP_ADDR")
+	case signUp.Open:
+		log.Infow("Anybody who reaches the panel can sign up", "mail", cfg.Mail.Addr)
+	}
+	auth.RegisterSignUpRoutes(router.Group("/api/v1"), authMgr, userStore, signUp)
 
 	// REST API: computers and panel users
 	api := router.Group("/api/v1")
@@ -1651,13 +1726,14 @@ func main() {
 		managers := users.Group("", guard.Managers)
 		operators := users.Group("", guard.Operators)
 
-		users.GET("/nodes", node.ListNodesHandler(registry, guard.Visible))
+		users.GET("/nodes", node.ListNodesHandler(registry, guard.Listed))
 		use.GET("/nodes/:id", node.GetNodeHandler(registry))
 		manage.DELETE("/nodes/:id", node.DeleteNodeHandler(registry, authMgr))
 		manage.PUT("/nodes/:id/tags", node.SetTagsHandler(registry))
 		managers.POST("/nodes", node.RegisterNodeHandler(registry, authMgr))
 		node.RegisterEnrollmentRoutes(managers, registry, enrollment, guard.Caller)
 		guard.RegisterCompanyRoutes(users)
+		guard.RegisterSharingRoutes(users)
 
 		operators.GET("/policy", policy.GetPolicyHandler(policyEngine))
 		operators.POST("/policy", policy.UpdatePolicyHandler(policyEngine, authMgr))

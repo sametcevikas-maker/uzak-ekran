@@ -122,7 +122,7 @@ export function AccountsSection() {
                 <div className="min-w-0">
                   <p className="font-medium break-all">{u.email}</p>
                   <p className="text-sm text-muted-foreground break-words">
-                    {[u.name !== u.email && u.name, labelOf(u.company), ROLES[u.role].label, computersOf(u), u.builtin && 'sunucu ayarında tanımlı']
+                    {[u.name !== u.email && u.name, labelOf(u.company), ROLES[u.role].label, computersOf(u), u.phone, u.unverified && 'e-postası doğrulanmadı', u.builtin && 'sunucu ayarında tanımlı']
                       .filter(Boolean)
                       .join(' · ')}
                   </p>

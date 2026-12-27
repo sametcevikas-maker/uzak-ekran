@@ -17,6 +17,7 @@ import (
 
 	"uzek.local/control-plane/internal/companies"
 	"uzek.local/control-plane/internal/config"
+	"uzek.local/control-plane/internal/limit"
 )
 
 var ErrBadCredentials = errors.New("invalid email or password")
@@ -35,9 +36,12 @@ type User struct {
 	Computers    []string `json:"computers,omitempty"`
 	// Builtin accounts come from config or the environment; the others were
 	// added from the panel.
-	Builtin      bool       `json:"builtin"`
-	CreatedBy    string     `json:"created_by,omitempty"`
-	CreatedAt    *time.Time `json:"created_at,omitempty"`
+	Builtin   bool       `json:"builtin"`
+	CreatedBy string     `json:"created_by,omitempty"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+	Phone     string     `json:"phone,omitempty"`
+	// Unverified: the account was made without showing that the email is theirs.
+	Unverified   bool `json:"unverified,omitempty"`
 	passwordHash []byte
 }
 
@@ -189,54 +193,6 @@ func (s *UserStore) Authenticate(email, password string) (*User, error) {
 	return u, nil
 }
 
-// ---- login rate limiting ----
-
-// loginLimiter blocks a client IP + email after too many failed attempts.
-type loginLimiter struct {
-	mu       sync.Mutex
-	failures map[string][]time.Time
-	max      int
-	window   time.Duration
-}
-
-func newLoginLimiter(max int, window time.Duration) *loginLimiter {
-	return &loginLimiter{failures: map[string][]time.Time{}, max: max, window: window}
-}
-
-func (l *loginLimiter) recent(key string, now time.Time) []time.Time {
-	kept := l.failures[key][:0]
-	for _, t := range l.failures[key] {
-		if now.Sub(t) < l.window {
-			kept = append(kept, t)
-		}
-	}
-	if len(kept) == 0 {
-		delete(l.failures, key)
-		return nil
-	}
-	l.failures[key] = kept
-	return kept
-}
-
-func (l *loginLimiter) blocked(key string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.recent(key, time.Now())) >= l.max
-}
-
-func (l *loginLimiter) fail(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	l.failures[key] = append(l.recent(key, now), now)
-}
-
-func (l *loginLimiter) reset(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.failures, key)
-}
-
 // ---- HTTP handlers ----
 
 func tokenResponse(pair *TokenPair, u *User) gin.H {
@@ -252,7 +208,7 @@ func tokenResponse(pair *TokenPair, u *User) gin.H {
 // RegisterUserRoutes mounts /auth/login, /auth/refresh (public) and
 // /auth/me (needs a user access token) on the given group.
 func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, log *zap.SugaredLogger) {
-	limiter := newLoginLimiter(5, 15*time.Minute)
+	limiter := limit.New(5, 15*time.Minute)
 
 	g.POST("/auth/login", func(c *gin.Context) {
 		var req struct {
@@ -264,18 +220,18 @@ func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, log *z
 			return
 		}
 		key := c.ClientIP() + "|" + normalizeEmail(req.Email)
-		if limiter.blocked(key) {
+		if limiter.Blocked(key) {
 			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try again later"})
 			return
 		}
 		u, err := users.Authenticate(req.Email, req.Password)
 		if err != nil {
-			limiter.fail(key)
+			limiter.Add(key)
 			log.Warnw("Login failed", "email", normalizeEmail(req.Email), "ip", c.ClientIP())
 			c.JSON(http.StatusUnauthorized, gin.H{"error": ErrBadCredentials.Error()})
 			return
 		}
-		limiter.reset(key)
+		limiter.Reset(key)
 		pair, err := m.GenerateUserToken(u)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})

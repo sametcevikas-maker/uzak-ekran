@@ -14,7 +14,7 @@ export class AuthError extends Error {
   }
 }
 
-interface TokenResponse {
+export interface TokenResponse {
   access_token: string;
   refresh_token: string;
   expires_in: number;
@@ -54,7 +54,7 @@ async function post(path: string, body: unknown): Promise<TokenResponse> {
   return res.json();
 }
 
-function applyTokens(data: TokenResponse) {
+export function applyTokens(data: TokenResponse) {
   useAppStore.getState().setAuth({
     authenticated: true,
     user: toUser(data.user),

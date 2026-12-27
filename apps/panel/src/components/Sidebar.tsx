@@ -3,10 +3,11 @@
 import { hasView, shownView, useAppStore } from '@/store';
 import { unreadCount, useChatStore } from '@/store/chat';
 import { pendingMeshNodes } from '@/lib/meshAccess';
-import { LayoutDashboard, Settings, Download, Clipboard, Camera, Film, Monitor, Network, KeyRound, MessageSquare, Video, ChevronLeft, ChevronRight } from 'lucide-react';
+import { LayoutDashboard, Settings, Download, Clipboard, Camera, Film, Monitor, Network, KeyRound, MessageSquare, Share2, Video, ChevronLeft, ChevronRight } from 'lucide-react';
 
 const NAV_ITEMS = [
   { id: 'computers', label: 'Bilgisayarlar', icon: LayoutDashboard },
+  { id: 'sharing', label: 'Paylaşım', icon: Share2 },
   { id: 'chat', label: 'Sohbet', icon: MessageSquare },
   { id: 'meetings', label: 'Toplantılar', icon: Video },
   { id: 'transfers', label: 'Dosya Transferleri', icon: Download },
@@ -34,7 +35,9 @@ export function Sidebar({ drawer }: SidebarProps) {
   const meshPending = pendingMeshNodes(useAppStore((s) => s.meshAccess)).length;
   const meetingsLive = useAppStore((s) => s.meetingList?.meetings.filter((m) => m.people > 0 && !m.endedAt).length ?? 0);
   const unread = useChatStore(unreadCount);
+  const requests = useAppStore((s) => s.sharing?.incoming.length ?? 0);
   const badges: Partial<Record<(typeof NAV_ITEMS)[number]['id'], [count: number, what: string]>> = {
+    sharing: [requests, 'bağlanma isteği'],
     chat: [unread, 'okunmamış mesaj'],
     mesh: [meshPending, 'bilgisayar onay bekliyor'],
     meetings: [meetingsLive, 'toplantı sürüyor'],
