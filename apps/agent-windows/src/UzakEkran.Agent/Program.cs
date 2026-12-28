@@ -14,8 +14,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.EventLog;
 using Microsoft.Extensions.Options;
 using Microsoft.Win32;
+using UzakEkran.Agent.Core;
 using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Configuration;
 using UzakEkran.Agent.Core.Models;
@@ -277,6 +279,16 @@ internal sealed class Program
                     options.ServiceName = "UzakEkran Agent";
                 });
             }
+
+            // Also what the host adds itself, so only now that everything is registered.
+            foreach (var eventLog in builder.Services.Where(s => s.ServiceType == typeof(ILoggerProvider) && s.ImplementationType == typeof(EventLogLoggerProvider)).ToList())
+            {
+                builder.Services.Remove(eventLog);
+            }
+            builder.Services.AddSingleton<ILoggerProvider>(sp => new SafeLoggerProvider(
+                new EventLogLoggerProvider(sp.GetRequiredService<IOptions<EventLogSettings>>()),
+                ex => Console.Error.WriteLine($"The Windows event log does not take entries: {ex.Message}")));
+            builder.Logging.AddFilter<SafeLoggerProvider>(null, LogLevel.Warning); // the host's own filter names the other type
 
             var host = builder.Build();
 
