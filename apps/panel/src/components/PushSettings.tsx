@@ -10,6 +10,11 @@ import { usePushStore } from '@/store/push';
 /** How long the server waits before it sends the trial. */
 const TRIAL_SECONDS = 5;
 
+async function trial(): Promise<string> {
+  if (await tryPush()) return 'Bildirim bu cihaza ulaştı. Görmediyseniz cihazın bildirim ayarlarına ve Odak ya da Rahatsız Etme kipine bakın.';
+  throw new PushError('Bildirim gönderildi ama bu cihaza ulaşmadı. Bildirimleri bu cihazda kapatıp yeniden açın, sonra bir daha deneyin.');
+}
+
 /** Where this browser stands; null until the page is there. */
 export function usePushPlace(): PushPlace | null {
   const [place, setPlace] = useState<PushPlace | null>(null);
@@ -27,13 +32,13 @@ export function PushSettings() {
   const [problem, setProblem] = useState('');
   const [note, setNote] = useState('');
 
-  const run = async (action: () => Promise<unknown>, during = '', after = '') => {
+  /** Does it; what `action` returns, if it is text, is said afterwards. */
+  const run = async (action: () => Promise<string | void>, during = '') => {
     setBusy(true);
     setProblem('');
     setNote(during);
     try {
-      await action();
-      setNote(after);
+      setNote((await action()) ?? '');
     } catch (error) {
       setNote('');
       setProblem(error instanceof PushError ? error.message : 'Olmadı. Lütfen tekrar deneyin.');
@@ -110,7 +115,7 @@ export function PushSettings() {
           <button
             type="button"
             disabled={busy}
-            onClick={() => void run(tryPush, `Bildirim ${TRIAL_SECONDS} saniye sonra gelecek. Telefonu şimdi kilitleyebilirsiniz.`, 'Bildirim gönderildi. Gelmediyse cihazın bildirim ayarlarına bakın.')}
+            onClick={() => void run(trial, `Bildirim ${TRIAL_SECONDS} saniye sonra gelecek. Telefonu şimdi kilitleyebilirsiniz.`)}
             className={PLAIN}
           >
             Deneme gönder
