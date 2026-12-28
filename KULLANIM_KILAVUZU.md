@@ -827,7 +827,8 @@ Telefonun ekranı ya da panel kapalıyken gelen arama ve mesaj, bildirim olarak 
    Sonra ana ekrandaki UzakEkran simgesinden açıp giriş yapın; Apple bildirimi yalnız oraya verir.
 2. **Sohbet** sayfasının üstündeki zil düğmesine (ya da **Ayarlar → Bildirimler**), sonra **Bu cihazda aç**'a
    dokunun ve sorulunca izin verin.
-3. **Deneme gönder**'e dokunup telefonu kilitleyin; 5 saniye sonra bildirim gelmeli.
+3. **Deneme gönder**'e dokunup telefonu kilitleyin; 5 saniye sonra bildirim gelmeli. Telefonu açınca panel, bildirimin
+   bu cihaza ulaşıp ulaşmadığını da yazar.
 
 - Bildirimde yalnız kimin yazdığı görünür. **Mesajın metni de görünsün** ile o cihazda metin de gösterilir.
 - Arama, telefon araması gibi sürekli çalmaz: 45 saniye boyunca 15 saniyede bir bildirim sesi çıkar. Yanıtlamak
@@ -1032,7 +1033,7 @@ telefonu da** silin: telefonların mesh anahtarları o bilgisayarda durur.
 | Uzak Ekran penceresi: `Panele ulaşılamıyor` | Sunucu kapalı ya da ağ (Tailscale) bağlı değil | Bağlantı gelince kendiliğinden açılır; adres değiştiyse **Panel adresi** |
 | Uzak Ekran penceresi: `Bir Windows bileşeni eksik` | WebView2 kurulu değil | **İndir**, kurun, **Yeniden dene** |
 | Uzak Ekran penceresi kapalıyken arama çalmıyor | Programdan çıkılmış ya da giriş yapılmamış | Saatin yanında simge var mı bakın; üzerine gelince `giriş yapılmadı` yazıyorsa açıp giriş yapın |
-| Telefona bildirim gelmiyor | İzin kapalı, panel ana ekrandan açılmamış ya da sunucu bildirim hizmetine ulaşamıyor | Zil düğmesinden **Deneme gönder**: hata varsa nedenini yazar. Yazmıyorsa iPhone'da Ayarlar → Bildirimler → UzakEkran ve Odak modunu denetleyin; olmazsa **Bu cihazda kapat** deyip yeniden açın |
+| Telefona bildirim gelmiyor | İzin kapalı, panel ana ekrandan açılmamış ya da sunucu bildirim hizmetine ulaşamıyor | Zil düğmesinden **Deneme gönder**: hata varsa nedenini yazar. "Ulaştı" yazıyorsa iPhone'da Ayarlar → Bildirimler → UzakEkran ve Odak modunu denetleyin; "ulaşmadı" yazıyorsa **Bu cihazda kapat** deyip yeniden açın |
 | Bildirime dokununca panel açılmıyor | Telefon panel adresine ulaşamıyor | Panel yalnız Tailscale ağındaysa Tailscale'i açın |
 | Arama düğmeleri yok | Sunucuda toplantılar kapalı | [Toplantılar](#2d-toplantılar) "Sunucuda açmak" |
 | Normal bağlantıda `Bilgisayarın ekranı kilitli` | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |

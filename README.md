@@ -290,7 +290,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [x] Kalıcı sohbet, kişiler, birebir ve grup araması, dosya gönderme ([ADR-011](docs/adr/011-sohbet.md), 26 Ara; gerçek cihazda denenmedi)
 - [x] Windows'ta kendi penceresi: tarayıcı gerekmez, pencere kapalıyken de arama çalar ve mesaj haber verilir ([ADR-015](docs/adr/015-masaustu-penceresi.md), 27 Ara; gerçek bilgisayarda denenmedi)
 - [x] Hesabı olmayan misafir linkle, tarayıcıdan katılır; yöneten içeri alır ([ADR-018](docs/adr/018-misafir-linki.md), 28 Ara; gerçek cihazda denenmedi)
-- [x] Panel kapalıyken telefonda ve tarayıcıda arama ve mesaj bildirimi ([ADR-020](docs/adr/020-bildirimler.md), 28 Ara; gerçek telefonda denenmedi)
+- [x] Panel kapalıyken telefonda ve tarayıcıda arama ve mesaj bildirimi ([ADR-020](docs/adr/020-bildirimler.md), 28 Ara; iPhone'da ilk sürüm görünmedi, düzeltmesi henüz gerçek telefonda denenmedi)
 
 ### 🟡 Faz 6: Otomatik Güncelleme (plan: Hafta 23-25)
 - [ ] Code Signing Infrastructure (cosign/sigstore)

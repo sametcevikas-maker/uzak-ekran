@@ -12,6 +12,9 @@ const API_BASE = '/api/control-plane';
 /** The query parameter that opens a conversation: <panel>/?sohbet=<id> */
 export const CHAT_PARAM = 'sohbet';
 
+/** How many seconds a trial may take from the server to this device. */
+const TRIAL_WAIT = 15;
+
 /** What somebody wants on this device, kept in the browser. */
 const WISH = 'uzek-push';
 interface Wish {
@@ -44,6 +47,7 @@ export const pageTells = () =>
   !document.hidden || inDesktopWindow() || (!isPhone() && typeof Notification !== 'undefined' && Notification.permission === 'granted');
 
 export class PushError extends Error {}
+class Unreachable extends PushError {}
 
 const MESSAGES: Record<string, string> = {
   unknown_service: 'Bu tarayıcının bildirim hizmeti desteklenmiyor. Chrome, Edge, Firefox ya da Safari kullanın.',
@@ -63,7 +67,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new PushError('Sunucuya ulaşılamadı.');
+    throw new Unreachable('Sunucuya ulaşılamadı.');
   }
   const answer = res.status === 204 ? null : await res.json().catch(() => null);
   if (res.ok) return answer as T;
@@ -137,8 +141,29 @@ export async function turnOffPush(): Promise<void> {
 export const leavePush = () =>
   wish() ? Promise.race([turnOffPush(), new Promise((resolve) => setTimeout(resolve, 2_000))]) : Promise.resolve();
 
-/** Sends a notification to this device in some seconds. */
-export const tryPush = () => request<null>('POST', `/devices/${encodeURIComponent(usePushStore.getState().device)}/try`);
+/** When a trial last got to this device, as public/sw.js noted it. */
+async function trialCame(): Promise<number> {
+  const note = await (await window.caches?.open('uzek-push'))?.match('/trial');
+  return note ? Number(await note.text()) : 0;
+}
+
+/** Sends a notification to this device in some seconds, and tells whether it got here. */
+export async function tryPush(): Promise<boolean> {
+  const since = Date.now();
+  let lost: Unreachable | null = null;
+  try {
+    await request<null>('POST', `/devices/${encodeURIComponent(usePushStore.getState().device)}/try`);
+  } catch (error) {
+    if (!(error instanceof Unreachable)) throw error;
+    lost = error; // a phone that is locked meanwhile drops the request; the server sends all the same
+  }
+  for (let second = 0; second < TRIAL_WAIT; second++) {
+    if ((await trialCame()) >= since) return true;
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  if (lost) throw lost;
+  return false;
+}
 
 /**
  * Keeps up what somebody turned on: phones let subscriptions lapse, and the

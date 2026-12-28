@@ -9,7 +9,7 @@ import { useAppStore } from '@/store';
 import { useChatStore } from '@/store/chat';
 import { usePushStore } from '@/store/push';
 import { answer, chatRow, ME, messageRow, overviewRow, signedIn } from '../chat/rows';
-import { browser, CHROME, IPHONE, permission, shown, subscription, worker } from './fakes';
+import { browser, CHROME, IPHONE, permission, shown, subscription, trialCame, worker } from './fakes';
 import { toChat } from '@/lib/chat';
 
 const KEY = 'BPub'; // three bytes
@@ -44,10 +44,13 @@ test('an iPhone turns notifications on, tries them, shows the text, and turns th
   expect(asked).toEqual([SUBSCRIBED(1, false)]);
   expect(usePushStore.getState()).toEqual({ device: 'd1', text: false });
 
-  reply = () => answer(null, 204);
+  reply = () => {
+    trialCame(Date.now());
+    return answer(null, 204);
+  };
   await tap('Deneme gönder');
   expect(asked[1]).toBe('POST /push/devices/d1/try');
-  expect(screen.getByRole('status')).toHaveTextContent('Bildirim gönderildi');
+  expect(screen.getByRole('status')).toHaveTextContent('Bildirim bu cihaza ulaştı');
   reply = () => answer({ code: 'push_refused', error: 'web.push.apple.com answered 403 BadJwtToken' }, 502);
   await tap('Deneme gönder');
   expect(screen.getByRole('alert')).toHaveTextContent('403 BadJwtToken');
@@ -62,6 +65,35 @@ test('an iPhone turns notifications on, tries them, shows the text, and turns th
   expect(subscription).toBeNull();
   expect(kept.size).toBe(0);
   expect(screen.getByRole('button', { name: 'Bu cihazda aç' })).toBeInTheDocument();
+});
+
+test('a trial tells whether it got here', async () => {
+  browser(IPHONE, { standalone: true });
+  usePushStore.setState({ device: 'd1' });
+  render(<PushSettings />);
+  jest.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
+
+  trialCame(Date.now() - 60_000); // an earlier one
+  reply = () => answer(null, 204);
+  await tap('Deneme gönder');
+  await wait(14_000);
+  expect(screen.getByRole('status')).toHaveTextContent('5 saniye sonra gelecek');
+  await wait(1_000);
+  expect(screen.getByRole('alert')).toHaveTextContent('bu cihaza ulaşmadı');
+
+  reply = () => Promise.reject(new Error('the phone was locked'));
+  await tap('Deneme gönder');
+  await wait(3_000);
+  trialCame(Date.now());
+  await wait(1_000);
+  expect(screen.getByRole('status')).toHaveTextContent('Bildirim bu cihaza ulaştı');
+
+  await wait(1);
+  await tap('Deneme gönder');
+  await wait(15_000);
+  expect(screen.getByRole('alert')).toHaveTextContent('Sunucuya ulaşılamadı');
+  jest.useRealTimers();
 });
 
 test('it says why there are none', async () => {

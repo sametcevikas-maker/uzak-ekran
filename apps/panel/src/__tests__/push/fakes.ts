@@ -27,6 +27,10 @@ const registration = {
   getNotifications: async () => shown,
 };
 
+let trial = '';
+/** Notes that a trial came, as public/sw.js does. */
+export const trialCame = (at: number) => void (trial = String(at));
+
 export const permission = { now: 'default', answer: 'granted' };
 
 /** Makes the page one in a browser with this name; `standalone`: opened from an iPhone's home screen. */
@@ -34,11 +38,13 @@ export function browser(userAgent: string, { standalone = false, push = true, se
   subscription = null;
   worker.subscribed = 0;
   shown.length = 0;
+  trial = '';
   Object.assign(permission, { now: 'default', answer: 'granted' });
   const define = (on: object, name: string, value: unknown) => Object.defineProperty(on, name, { value, configurable: true, writable: true });
   define(navigator, 'userAgent', userAgent);
   define(navigator, 'standalone', standalone);
   define(window, 'isSecureContext', secure);
+  define(window, 'caches', { open: async () => ({ match: async () => (trial ? { text: async () => trial } : undefined) }) });
   define(navigator, 'serviceWorker', {
     register: async () => registration,
     getRegistration: async () => registration,

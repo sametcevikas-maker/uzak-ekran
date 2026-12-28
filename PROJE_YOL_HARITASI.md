@@ -52,7 +52,8 @@
   gerçek cihazda denenmedi.
 - **Kapalı panelde bildirim (28 Aralık, [ADR-020](docs/adr/020-bildirimler.md)):** telefonun ekranı ya da panel
   kapalıyken arama ve mesaj, Web Push ile bildirim olarak geliyor. İçerik şifreli gidiyor, mesajın metni istenmedikçe
-  görünmüyor. Konteynerde Apple'ın hizmetinin bir taklidiyle uçtan uca denendi, gerçek telefonda denenmedi.
+  görünmüyor. Konteynerde Apple'ın hizmetinin bir taklidiyle uçtan uca denendi. Gerçek iPhone'da ilk sürüm
+  görünmedi (`sw.js` Safari'nin hiç yanıtlamadığı `setAppBadge`'i bekliyordu); düzeltmesi henüz orada denenmedi.
 - **Toplantıda bilgisayar kontrolü, kayıt, takvim (27 Aralık):** toplantıda bir bilgisayar paylaşılıyor ve
   izin verilen kişi onu kullanıyor ([ADR-010](docs/adr/010-toplanti.md)). Toplantı ve aramalar control
   plane'in içindeki kaydediciyle WebM olarak kaydediliyor, Kayıtlar sayfasında izleniyor
