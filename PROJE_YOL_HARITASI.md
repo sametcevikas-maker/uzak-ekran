@@ -274,13 +274,17 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    kaydolamaz (yalnız geliştirmede `UZEK_ALLOW_OPEN_ENROLLMENT=true`). Anahtarsız çalışan bir kurulum bu sürüme
    yükseltilmeden önce [docs/KAYIT_ANAHTARI.md](docs/KAYIT_ANAHTARI.md)'deki geçiş adımları
    uygulanmalı.
+8. **Bilgisayardan dosya indirme yavaş.** Konteynerde 3 MB 17 sn sürdü (~180 KB/s); aradaki yol
+   uzadıkça daha da yavaşlar. Neden SIPSorcery 10.0.17'nin SCTP göndericisi (tıkanıklık penceresi
+   büyümüyor). 10.0.24 aynı denemede ~20 MB/s verdi, ama SDP ve ICE davranışını da değiştiriyor
+   (ajan testlerinden 4'ü kalıyor): ayrı bir iş olarak, gerçek PC'de denenerek yükseltilmeli.
 
 ### 🎯 Sıradaki adımlar (öncelik sırasıyla)
 
 1. **Video** (Faz 2.5): H.264 donanım yolu sahada çalışıyor. Sırada PR #36'daki ABR
    bağlantısını zayıf ağda sahada izlemek ve VP8'in bit hızı düşüşüne yavaş uymasının
    nedeni.
-2. **Saha testi:** görüntü, ses ve girdi 2-3 PC'de denendi; sırada pano, dosya transferi, PC'ler arası fare geçişi,
+2. **Saha testi:** görüntü, ses ve girdi 2-3 PC'de denendi; sırada pano ve dosya transferi (28 Ara'da konteynerde denendi, gerçek PC'de değil), PC'ler arası fare geçişi,
    "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi) ve üçüncü PC'nin kurulumu.
 3. **Faz 5 parçalarını bağla:** panelden ekran seçimini (PR 65) iki ekranlı bir PC'de deneme,
    panelden uyandırmayı uyuyan gerçek bir PC'de deneme.
@@ -455,7 +459,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **2.3** | Linux: **PipeWire ScreenCast** + DMA-BUF zero-copy | Linux | `capture-pipewire` crate, portal permission flow | ⬜ |
 | **2.4** | macOS: **ScreenCaptureKit** + IOSurface zero-copy | macOS | `capture-sck` crate, permission helper app | 🧱 `apps/agent-macos` Swift iskeleti |
 | **2.5** | **Encoder Pipeline**: VP9/AV1 (hw) + H.264 fallback | All | `video-encode` crate, adaptive bitrate (ABR) | 🟡 VP8 (libvpx) ve H.264 (MediaFoundation MFT, donanım önce; sahada 28-30 fps), VP8'e geri dönüşlü; `BitrateController` alıcının RTCP kayıp raporunu alıp kodlayıcıya bit hızı veriyor (PR #36, sahada denenmedi) |
-| **2.6** | **WebRTC Integration**: `webrtc-rs` / `gstreamer-webrtc` | All | DataChannel (input, file, clipboard), MediaStream (video) | ✅ SIPSorcery + tarayıcı WebRTC; girdi, dosya, pano, KVM kanalları |
+| **2.6** | **WebRTC Integration**: `webrtc-rs` / `gstreamer-webrtc` | All | DataChannel (input, file, clipboard), MediaStream (video) | ✅ SIPSorcery + tarayıcı WebRTC; girdi, dosya, pano kanalları; KVM ajanlar arasında ayrı bağlantıda (ADR-021) |
 | **2.7** | **Input Injection Abstraction** | All | `InputInject` trait + platform impl | ✅ `IInputInjection` |
 | **2.8** | Windows: `SendInput` + Virtual Keyboard (Türkçe char support) | Windows | High-DPI aware, IME composition | ✅ `SendInput` + Unicode karakter girişi |
 | **2.9** | Linux: `uinput` + `libei` (Wayland) | Linux | Relative/absolute motion, scroll, touch | ⬜ |

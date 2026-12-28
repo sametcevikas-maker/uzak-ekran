@@ -38,7 +38,7 @@
 | 📁 **Dosya Aktarımı** | Kaldığı yerden devam eden, BLAKE3 doğrulamalı transfer; uzak dosya gezgini, Explorer "Gönder" menüsü |
 | 📋 **Ortak Pano** | Metin, HTML, RTF ve görsel; ajandan kopyalanan dosyalar panelde liste olarak |
 | 🔒 **Özel Mod** | Karşı ekran kilitliyken yalnız sizin gördüğünüz Windows oturumu; giriş ekranındaki bilgisayara da bağlanır (Windows Pro) |
-| 🖱️ **Çoklu Ekran (KVM)** | Tek klavye/fare ile ekran kenarından diğer bilgisayara geçiş, sürükle-bırak düzen |
+| 🖱️ **Çoklu Ekran (KVM)** | Tek fare ve klavyeyle ekran kenarından öbür bilgisayara geçiş |
 | 🔐 **Güvenli Bağlantı** | Panelde kullanıcı girişi; ajan kaydı **ECDSA P-256** imzalı; JWT erişim/yenileme token'ları |
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
 | ⏻ **Uyandırma** | Uyuyan bilgisayarı kartındaki "Uyandır" düğmesiyle açar; aynı ağda açık bir bilgisayar gerekir |
@@ -598,7 +598,8 @@ yerlerini doldurun ve hukukçuya okutun; doldurulunca giriş ekranında kendili�
 4. Ajan dosyaları varsayılan olarak `İndirilenler\Uzak Ekran` klasörüne yazar (`Agent:FileTransfer:IncomingDirectory`)
 
 **Uzak bilgisayardan alma:**
-- Panelde uzak dosya gezginiyle klasörlerde gezinip dosya indirebilirsiniz.
+- Panelde uzak dosya gezginiyle klasörlerde gezinip dosya indirebilirsiniz: bilgisayarda çift
+  tıklayın, telefonda bir kez dokunun. İndirme şimdilik yavaştır (büyük dosyalar dakikalar sürer).
 - Ajan tarafında Explorer'da dosyaya sağ tıklayıp **Gönder → Uzak Ekran paneline gönder** deyin;
   panelde "Gelen Dosyalar" altında **Kabul / Reddet** çıkar. Klasörler dosya listesine açılır.
 
@@ -618,6 +619,9 @@ yerlerini doldurun ve hukukçuya okutun; doldurulunca giriş ekranında kendili�
 - **Döngü önleme**: kaynak kimliği + sıra numarası ile aynı içerik geri yansımaz
 - **Gizli içerik**: parola yöneticilerinin "gizli" işaretlediği kopyalar varsayılan olarak gönderilmez (`Agent:Clipboard:SyncSecrets`)
 - **Dosyalar**: ajanda kopyalanan dosyalar panelde liste olarak görünür ve dosya transferiyle indirilir
+- **Uzak ekrandayken**: `Ctrl+V` karşı bilgisayarın kendi panosunu yapıştırır. Bu cihazda
+  kopyaladığınızı göndermek için üstteki pano düğmesine (telefonda dokunma biçimi menüsünde
+  **Panomu bu bilgisayara gönder**) basın, sonra karşıda yapıştırın
 - Ajan Windows servisi (session 0) olarak çalışırken kullanıcı panosuna erişemez; pano için ajanı kullanıcı oturumunda çalıştırın
 
 ### 2a. Çoklu Ekran (KVM)

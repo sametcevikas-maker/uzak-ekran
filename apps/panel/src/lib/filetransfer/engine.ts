@@ -105,7 +105,7 @@ export class FileTransferEngine {
   private readonly opts: Required<EngineOptions>;
   private readonly uploads = new Map<string, Upload>();
   private readonly downloads = new Map<string, Download>();
-  private readonly lists = new Map<string, { resolve: (l: DirectoryListing) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private readonly lists = new Map<string, { path: string; resolve: (l: DirectoryListing) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
 
   constructor(private readonly events: EngineEvents, options: EngineOptions = {}) {
     this.opts = { ...DEFAULTS, now: () => Date.now(), ...options };
@@ -153,7 +153,7 @@ export class FileTransferEngine {
         this.lists.delete(id);
         reject(new Error('Ajan klasör listesine yanıt vermedi'));
       }, this.opts.listTimeoutMs);
-      this.lists.set(id, { resolve, reject, timer });
+      this.lists.set(id, { path, resolve, reject, timer });
       this.send({ type: FileMsg.List, id, path });
     });
   }
@@ -203,10 +203,15 @@ export class FileTransferEngine {
   }
 
   /**
-   * After the data channel reopens: offer unfinished uploads again and ask
-   * again for unfinished downloads. Both continue from where they stopped.
+   * After the data channel opens or reopens: offer unfinished uploads again, ask
+   * again for unfinished downloads (both continue from where they stopped) and
+   * for folders not listed yet. What is asked while the channel is still closed
+   * is dropped, so the page's first listing depends on this.
    */
   resumeAfterReconnect() {
+    for (const [id, l] of Array.from(this.lists)) {
+      this.send({ type: FileMsg.List, id, path: l.path });
+    }
     for (const up of Array.from(this.uploads.values())) {
       if (isFinal(up.info.status)) continue;
       up.generation++;

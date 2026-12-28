@@ -42,7 +42,7 @@ kalan iş yaklaşık **10-14 hafta** olarak tahmin ediliyor.
 
 - **Mesh VPN**: WireGuard tabanlı P2P, DERP relay fallback (Tailscale benzeri)
 - **Remote Desktop**: GPU-accelerated capture, düşük gecikme, çoklu platform (Windows/macOS/Linux/Web)
-- **KVM**: Tek klavye/fare ile çoklu bilgisayar kontrolü, clipboard sync (Synergy benzeri)
+- **KVM**: Tek klavye/fare ile çoklu bilgisayar kontrolü (Synergy benzeri; gerçek PC'lerde henüz denenmedi), clipboard sync
 - **Dosya Transferi**: Sürükle-bırak, resume, progress
 - **Otomatik Güncelleme**: Panelden güncelleme, doğrulanan paketler, geri alma; ileride delta güncelleme
 

@@ -311,6 +311,25 @@ test('list resolves with the listing or rejects with its error', async () => {
   await assert.rejects(engine.list('X:'), /Erişim yok/);
 });
 
+test('a folder asked for before the channel opened is asked again when it opens', async () => {
+  let open = false;
+  const sent = [];
+  const engine = new FileTransferEngine({ send: (b) => open && sent.push(decodeFileMessage(b)) });
+  const listing = engine.list('D:\\in'); // dropped: the channel is still closed
+  assert.equal(sent.length, 0);
+
+  open = true;
+  engine.resumeAfterReconnect();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, FileMsg.List);
+  assert.equal(sent[0].path, 'D:\\in');
+  engine.handle(encodeFileMessage({ type: FileMsg.Listing, id: sent[0].id, listing: { path: 'D:\\in', parent: '', entries: [], error: null } }));
+  assert.equal((await listing).path, 'D:\\in');
+
+  engine.resumeAfterReconnect(); // answered: not asked a third time
+  assert.equal(sent.length, 1);
+});
+
 test('uri-list from the agent turns into Windows paths', async () => {
   const { parseUriList } = await import('../src/lib/filetransfer/uriList.ts');
   // Same string as the agent's DropFilesTests.Uri_list_round_trips.
