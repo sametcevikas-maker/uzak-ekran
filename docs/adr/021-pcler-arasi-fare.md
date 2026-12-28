@@ -62,6 +62,17 @@ Düzen sunucuda, `settings` tablosunun `kvm_desks` satırında bilgisayar başı
 
 Masa kapatılınca ya da bilgisayar masadan çıkınca ajanlar bağlantıyı kendileri kapatır; olaylar sunucudan geçmediği için sinyali kesmek yetmez.
 
+### Kopyalanan şey masadaki bütün bilgisayarlara gider
+
+28 Aralık'ta iki gerçek bilgisayarla ilk denemede eksikliği hissedildi: `Ctrl+C` bir bilgisayarda, `Ctrl+V` öbüründe yapılıyor.
+
+- Panelin ortak panosunu taşıyan `ClipboardSyncService` ve iletileri olduğu gibi kullanılır; `KvmLinks` onları bağlantının **veri kanalından** yollar. Yukarıdaki 25 ms burada önemsizdir ve büyük bir resim fareyi bekletmez: 1 MB resim giderken farenin gecikmesi değişmedi (ortanca 1,4 ms).
+- Kopyalar kopyalamadan hemen sonra gider, geçişi beklemez: geçince yapıştırılan şey hazır olmalıdır. Yazı ~0,2 saniyede, 1 MB resim ~4 saniyede varır (SIPSorcery 10.0.17'nin SCTP göndericisi saniyede ~250 KB'ı aşmıyor).
+- En yeni kopya kazanır. Resim yoldayken yeni bir şey kopyalanırsa kalanı gönderilmez; öbür bilgisayarda bir şey kopyalanırsa yarım gelen resim atılır.
+- Alan bilgisayar aldığını kimseye aktarmaz, kopyalayan herkese kendisi yollar. Panelden gelen kopya da masaya geçmez.
+- Parola yöneticilerinin gizli işaretlediği kopyalar gönderilmez. `Ctrl+Alt+Shift+M` ile geçişi durduran bilgisayar pano da almaz ve vermez. `Agent:Clipboard:Enabled` kapalıysa hiçbiri çalışmaz.
+- Eski sürümle uyumludur: kanal açmayan ya da onu tanımayan ajanla fare çalışır, pano geçmez.
+
 ## Sınırlar
 
 - Bir bilgisayarın başındaki kişi, masadaki öbür bilgisayarları da kullanır. Panelde bunun için ayrı onay yoktur: iki bilgisayarı da kullanabilen biri onları yan yana koymuştur.
@@ -71,4 +82,4 @@ Masa kapatılınca ya da bilgisayar masadan çıkınca ajanlar bağlantıyı ken
 - Windows Uzak Masaüstü ile açılmış oturumda geçiş çalışmaz; o oturumun faresi zaten başka bir bilgisayardan gelir.
 - Bir ekranın her kenarında tek komşu olur. Aynı kenara iki bilgisayar konursa kenarı uzun olan kazanır, öbürüne onun üzerinden geçilir; hiçbir yerden ulaşılamayan bilgisayarı sayfa yazar.
 - Ham fare hareketi okuyan oyunlar mutlak konumu beklemez; onlarda öbür bilgisayardan oynamak düzgün çalışmayabilir.
-- Pano geçişle taşınmaz (sıradaki adım).
+- Kopyalanan dosyalar öbür bilgisayara geçmez, yalnız yazı (HTML ve RTF ile) ve resim. Bağlantı yokken kopyalanan şey bağlanınca gönderilmez, yeniden kopyalamak yeter.

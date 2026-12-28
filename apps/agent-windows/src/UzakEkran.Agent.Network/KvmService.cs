@@ -1,16 +1,19 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
+using UzakEkran.Agent.Input.Clipboard;
 using UzakEkran.Agent.Synergy;
 
 namespace UzakEkran.Agent.Network;
 
 /// <summary>
 /// One mouse and keyboard for the computers that stand beside each other (docs/adr/021):
-/// ties the control plane's desk, the connections and this computer's devices together.
+/// ties the control plane's desk, the connections and this computer's devices together. What
+/// is copied on one of them can be pasted on the others.
 /// </summary>
 public sealed class KvmService : IHostedService, IDisposable
 {
@@ -20,6 +23,9 @@ public sealed class KvmService : IHostedService, IDisposable
     private readonly bool _canInject;
     private readonly ILogger<KvmService> _logger;
     private readonly Func<bool> _inRemoteDesktop;
+    private readonly ClipboardSyncService? _clipboard;
+    /// <summary>What has arrived so far of each computer's large copy.</summary>
+    private readonly ConcurrentDictionary<string, ClipboardChunkAssembler> _arriving = new();
     private readonly object _infoLock = new();
     private Timer? _timer;
     private ScreenMap _screens = ScreenMap.Empty;
@@ -28,7 +34,7 @@ public sealed class KvmService : IHostedService, IDisposable
 
     /// <summary>Does nothing until it is started and told of a desk.</summary>
     public KvmService(IKvmComputer computer, IInputInjection input, IOptions<NetworkConfig> network, IOptions<InputConfig> inputConfig,
-        ILoggerFactory loggers, Func<bool>? inRemoteDesktop = null)
+        ILoggerFactory loggers, Func<bool>? inRemoteDesktop = null, ClipboardSyncService? clipboard = null)
     {
         _computer = computer;
         _canInject = inputConfig.Value.EnableInjection;
@@ -41,6 +47,13 @@ public sealed class KvmService : IHostedService, IDisposable
         _links.Opened += _ => ThreadPool.QueueUserWorkItem(_ => TellIfChanged());
         _links.Closed += _ => ThreadPool.QueueUserWorkItem(_ => TellIfChanged());
         _links.SignalReady += (to, payload) => SignalReady?.Invoke(to, payload);
+        _clipboard = clipboard;
+        if (clipboard == null) return;
+        clipboard.Copied += OnCopied;
+        _links.Shared += OnShared;
+        _links.Opened += _ => clipboard.PeerJoined();
+        _controller.PausedChanged += clipboard.PeerJoined;
+        _links.Closed += id => _arriving.TryRemove(id, out _);
     }
 
     /// <summary>Raised when the control plane must be told <see cref="Info"/> again.</summary>
@@ -89,8 +102,29 @@ public sealed class KvmService : IHostedService, IDisposable
     public void Dispose()
     {
         _timer?.Dispose();
+        if (_clipboard != null) _clipboard.Copied -= OnCopied;
         _computer.Listen(null);
         _links.Dispose();
+    }
+
+    private void OnCopied(IReadOnlyList<byte[]> messages)
+    {
+        // What is still arriving is older than this and must not replace it.
+        _arriving.Clear();
+        if (!_controller.Paused) _links.Share(messages);
+    }
+
+    private void OnShared(string from, byte[] message)
+    {
+        if (_controller.Paused || message[0] is not (ClipboardSyncProtocol.SyncMessageType or ClipboardSyncProtocol.ChunkMessageType)) return;
+        try
+        {
+            _clipboard!.HandleMessage(message[0], message.AsSpan(1), _arriving.GetOrAdd(from, _ => _clipboard.NewAssembler()));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not take what was copied on {Computer}", from);
+        }
     }
 
     private object Message()

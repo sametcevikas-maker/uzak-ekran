@@ -13,7 +13,8 @@ namespace UzakEkran.Agent.Network;
 /// A WebRTC connection to every other computer on the desk (docs/adr/021). The control plane
 /// passes on only how they find each other ("kvm-signal"). Of two computers the one with the
 /// lower ID calls. Events go as the packets of a sound track that carries no sound: they are
-/// encrypted like sound, and leave at once.
+/// encrypted like sound, and leave at once. What was copied is no hurry and may be large: it
+/// takes the connection's data channel.
 /// </summary>
 public sealed class KvmLinks : IKvmLinks, IDisposable
 {
@@ -22,6 +23,8 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
 
     private const int ConnectMs = 15_000;
     private const int MaxRetryMs = 30_000;
+    /// <summary>So much of a copy is handed to the data channel ahead; the rest can still be called off.</summary>
+    private const int MaxBuffered = 32 * 1024;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -52,6 +55,8 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
     public event Action<string, KvmEvent>? Received;
     /// <inheritdoc />
     public event Action<string, int, int>? Pointed;
+    /// <summary>Raised with each message that another computer gave to its <see cref="Share"/>.</summary>
+    public event Action<string, byte[]>? Shared;
     /// <summary>Raised with a "kvm-signal" payload that must go to a computer.</summary>
     public event Action<string, JsonElement>? SignalReady;
 
@@ -84,6 +89,61 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
         if (!_links.TryGetValue(id, out var link)) return;
         link.Stream.Point(x, y);
         _wake.Set();
+    }
+
+    /// <summary>
+    /// Sends these to every connected computer, in the background and in order. What is left
+    /// of an earlier call is not sent any more.
+    /// </summary>
+    public void Share(IReadOnlyList<byte[]> messages)
+    {
+        // An agent that is too old for this called without a channel.
+        foreach (var link in _links.Values)
+        {
+            if (!link.Open || link.Channel is not { } channel) continue;
+            lock (link.ToShare)
+            {
+                link.ToShare.Clear();
+                foreach (var message in messages) link.ToShare.Enqueue(message);
+                if (link.Sharing) continue;
+                link.Sharing = true;
+            }
+            _ = Task.Run(() => ShareAsync(link, channel));
+        }
+    }
+
+    private async Task ShareAsync(Link link, RTCDataChannel channel)
+    {
+        try
+        {
+            while (true)
+            {
+                while (!link.Gone && (channel.readyState == RTCDataChannelState.connecting || channel.bufferedAmount > MaxBuffered)) await Task.Delay(10);
+                lock (link.ToShare)
+                {
+                    if (link.Gone || !link.ToShare.TryDequeue(out var message))
+                    {
+                        link.Sharing = false;
+                        return;
+                    }
+                    channel.send(message);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not send what was copied to {Computer}", link.Id);
+            lock (link.ToShare) link.Sharing = false;
+        }
+    }
+
+    private void Use(Link link, RTCDataChannel channel)
+    {
+        channel.onmessage += (_, _, message) =>
+        {
+            if (!link.Gone && message.Length > 0) Shared?.Invoke(link.Id, message);
+        };
+        link.Channel = channel;
     }
 
     /// <summary>Takes a "kvm-signal" payload that another computer sent.</summary>
@@ -119,6 +179,8 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
     private void Call(string id)
     {
         var link = Create(id, Guid.NewGuid().ToString("N"));
+        // Before there is a connection this does not wait.
+        Use(link, link.Connection.createDataChannel("clipboard", new RTCDataChannelInit { ordered = true }).GetAwaiter().GetResult());
         var offer = link.Connection.createOffer();
         link.Connection.setLocalDescription(offer);
         Tell(link, new SignalPayload("offer", link.Session, offer.sdp));
@@ -129,6 +191,7 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
     {
         if (_links.TryGetValue(from, out var old)) Close(old, "it calls again");
         var link = Create(from, offer.Session);
+        link.Connection.ondatachannel += channel => Use(link, channel);
         Describe(link, RTCSdpType.offer, offer.Sdp!);
         var answer = link.Connection.createAnswer();
         link.Connection.setLocalDescription(answer);
@@ -292,6 +355,11 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
         /// <summary>Candidates that came before the description; null once it is set.</summary>
         public List<RTCIceCandidateInit>? Early { get; set; } = [];
         public uint Timestamp { get; set; }
+        /// <summary>For what is shared; null while the other side has not opened one.</summary>
+        public volatile RTCDataChannel? Channel;
+        /// <summary>Messages that <see cref="Channel"/> did not get yet. Its lock also guards <see cref="Sharing"/>.</summary>
+        public Queue<byte[]> ToShare { get; } = new();
+        public bool Sharing;
         /// <summary>When it last sent something; before that, when it was called.</summary>
         public long HeardAt { get => Volatile.Read(ref _heardAt); set => Volatile.Write(ref _heardAt, value); }
         public volatile bool Open;

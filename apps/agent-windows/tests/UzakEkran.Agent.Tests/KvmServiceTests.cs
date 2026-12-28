@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
+using UzakEkran.Agent.Input.Clipboard;
 using UzakEkran.Agent.Network;
 using UzakEkran.Agent.Synergy;
 using Xunit;
@@ -87,6 +89,102 @@ public class KvmServiceTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task What_is_copied_on_one_computer_can_be_pasted_on_the_other()
+    {
+        using var a = new Pc("pc-a", 1920, 1080);
+        using var b = new Pc("pc-b", 1920, 1080);
+        // Too early; the person copies it again below.
+        a.Clipboard.Copy(ClipboardMime.Text, Encoding.UTF8.GetBytes("çay, şeker"));
+        await Task.Delay(100);
+        Join(a, b);
+        await Until(() => a.Linked("pc-b") && b.Linked("pc-a"), "the computers find each other");
+
+        var clock = Stopwatch.StartNew();
+        a.Clipboard.Copy(ClipboardMime.Text, Encoding.UTF8.GetBytes("çay, şeker"));
+        await Until(() => b.Clipboard.Text == "çay, şeker", "the text is there");
+        output.WriteLine($"a text takes {clock.ElapsedMilliseconds} ms");
+        b.Clipboard.Copy(ClipboardMime.Text, "geri"u8.ToArray());
+        await Until(() => a.Clipboard.Text == "geri", "the other way works too");
+
+        var image = new byte[300_000];
+        Random.Shared.NextBytes(image);
+        clock.Restart();
+        a.Clipboard.Copy(ClipboardMime.Png, image);
+        await Until(() => b.Clipboard.Get(ClipboardMime.Png)?.AsSpan().SequenceEqual(image) == true, "the image is there");
+        output.WriteLine($"an image of 300 KB takes {clock.ElapsedMilliseconds} ms");
+
+        // A password manager's copy stays, and so does everything once somebody here stopped the crossing.
+        a.Clipboard.Copy(ClipboardMime.Text, "parola"u8.ToArray(), secret: true);
+        await Task.Delay(300);
+        a.Keys.UnionWith([0xA0, 0xA2, 0xA4]);
+        a.Controller!.Key(0x4D, 0x32, false, true);
+        a.Controller.Key(0x4D, 0x32, false, false);
+        a.Clipboard.Copy(ClipboardMime.Text, "burada"u8.ToArray());
+        b.Clipboard.Copy(ClipboardMime.Text, "orada"u8.ToArray());
+        await Task.Delay(300);
+        Assert.Equal("burada", a.Clipboard.Text);
+        Assert.Equal("orada", b.Clipboard.Text);
+
+        // Each copy was written once, on the other computer only.
+        Assert.Equal(1, a.Clipboard.Writes);
+        Assert.Equal(2, b.Clipboard.Writes);
+
+        // Once it is started again, copying the same again is enough.
+        a.Controller.Key(0x4D, 0x32, false, true);
+        a.Clipboard.Copy(ClipboardMime.Text, "burada"u8.ToArray());
+        await Until(() => b.Clipboard.Text == "burada", "it is there after the pause");
+    }
+
+    [SkippableFact]
+    public async Task Windows_own_clipboard_goes_to_the_other_computer_and_takes_its_copies()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows only");
+        using var windows = new WindowsClipboard(NullLogger<WindowsClipboard>.Instance);
+        using var a = new Pc("pc-a", 1920, 1080, windows);
+        using var b = new Pc("pc-b", 1920, 1080);
+        Join(a, b);
+        await Until(() => a.Linked("pc-b") && b.Linked("pc-a"), "the computers find each other");
+
+        // Another program copies here.
+        using (var clip = Process.Start(new ProcessStartInfo("clip.exe") { RedirectStandardInput = true, UseShellExecute = false })!)
+        {
+            clip.StandardInput.Write("from Windows");
+            clip.StandardInput.Close();
+        }
+        await Until(() => b.Clipboard.Text == "from Windows", "it is there");
+
+        b.Clipboard.Copy(ClipboardMime.Text, "İğne"u8.ToArray());
+        string? Here() => windows.Read(false, false) is { } here ? ClipboardSyncProtocol.GetText(here, ClipboardMime.Text) : null;
+        await Until(() => Here() == "İğne", "Windows has the other computer's copy");
+        await Task.Delay(500);
+        Assert.Equal(1, b.Clipboard.Writes); // it was not sent back
+    }
+
+    [Fact]
+    public async Task The_newest_copy_wins_over_a_large_one_that_is_still_on_its_way()
+    {
+        using var a = new Pc("pc-a", 1920, 1080);
+        using var b = new Pc("pc-b", 1920, 1080);
+        Join(a, b);
+        await Until(() => a.Linked("pc-b") && b.Linked("pc-a"), "the computers find each other");
+
+        a.Clipboard.Copy(ClipboardMime.Png, new byte[4_000_000]);
+        await Task.Delay(300);
+        var clock = Stopwatch.StartNew();
+        a.Clipboard.Copy(ClipboardMime.Text, "a"u8.ToArray());
+        await Until(() => b.Clipboard.Text == "a", "the text does not wait for the image");
+        output.WriteLine($"a text takes {clock.ElapsedMilliseconds} ms behind an image");
+        Assert.True(clock.ElapsedMilliseconds < 5000, $"{clock.ElapsedMilliseconds} ms");
+
+        // Copied over there while something is still arriving.
+        a.Clipboard.Copy(ClipboardMime.Png, new byte[300_000]);
+        await Task.Delay(300);
+        b.Clipboard.Copy(ClipboardMime.Text, "b"u8.ToArray());
+        await Task.Delay(3000);
+        Assert.Equal("b", b.Clipboard.Text);
+    }
+
+    [Fact]
     public void Tells_the_control_plane_its_monitors()
     {
         using var a = new Pc("pc-a", 1920, 1080);
@@ -140,12 +238,14 @@ public class KvmServiceTests(ITestOutputHelper output)
         private readonly ScreenMap _screens;
         private int _x, _y;
 
-        public Pc(string id, int width, int height)
+        public Pc(string id, int width, int height, IClipboardAccess? clipboard = null)
         {
             _id = id;
             _screens = new ScreenMap([new(0, 0, width, height, true)]);
+            var sync = new ClipboardSyncService(NullLogger<ClipboardSyncService>.Instance, Options.Create(new ClipboardSyncConfig { DebounceMs = 1 }), clipboard ?? Clipboard);
+            sync.Start();
             Service = new KvmService(this, this, Options.Create(new NetworkConfig { StunServers = "", IceIncludeAllInterfaces = true }),
-                Options.Create(new InputConfig()), NullLoggerFactory.Instance, inRemoteDesktop: () => false);
+                Options.Create(new InputConfig()), NullLoggerFactory.Instance, inRemoteDesktop: () => false, sync);
             Service.SignalReady += (to, payload) => ThreadPool.QueueUserWorkItem(_ =>
             {
                 if (Peer?._id == to) Peer.Service.Signal(_id, payload);
@@ -154,6 +254,7 @@ public class KvmServiceTests(ITestOutputHelper output)
         }
 
         public KvmService Service { get; }
+        public FakeClipboard Clipboard { get; } = new();
         public Pc? Peer { get; set; }
         public KvmController? Controller { get; private set; }
         public bool Hidden { get; private set; }
@@ -198,5 +299,38 @@ public class KvmServiceTests(ITestOutputHelper output)
         public Task<byte[]?> GetClipboardImageAsync() => Task.FromResult<byte[]?>(null);
         public InputStatistics GetStatistics() => new();
         public void Dispose() => Service.Dispose();
+    }
+
+    private sealed class FakeClipboard : IClipboardAccess
+    {
+        private volatile ClipboardSnapshot _current = new();
+        public volatile int Writes;
+
+        public event Action? Changed;
+
+        public string? Text => ClipboardSyncProtocol.GetText(_current, ClipboardMime.Text);
+        public byte[]? Get(string mime) => _current.Get(mime)?.Data;
+
+        /// <summary>A person copies this.</summary>
+        public void Copy(string mime, byte[] data, bool secret = false)
+        {
+            var snapshot = new ClipboardSnapshot { IsSecret = secret };
+            snapshot.Formats.Add(new ClipboardFormatData(mime, data));
+            _current = snapshot;
+            Changed?.Invoke();
+        }
+
+        public bool Start() => true;
+        public void Stop() { }
+        public ClipboardSnapshot? Read(bool includeImages, bool includeRichText) => _current;
+
+        public bool Write(ClipboardSnapshot snapshot)
+        {
+            _current = snapshot;
+            Writes++;
+            return true;
+        }
+
+        public void Dispose() { }
     }
 }
