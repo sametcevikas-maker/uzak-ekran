@@ -1,0 +1,72 @@
+# ADR-021: Fare ve klavye ekran kenarından öbür bilgisayara geçer (KVM)
+
+**Durum**: Kabul edildi — 28 Aralık 2026
+**Kod**: `apps/control-plane/internal/kvm`, `UzakEkran.Agent.Synergy`, `UzakEkran.Agent.Network/KvmLinks.cs`, `apps/panel/src/components/SynergyView.tsx`
+
+---
+
+## Bağlam
+
+Yan yana duran bilgisayarları tek fare ve klavyeyle kullanmak: imleç bir ekranın kenarını geçince öbür bilgisayarda devam eder, klavye de onu izler. Faz 3'te yazılan parça (`SynergyManager`) bunu yapmıyordu:
+
+- Ajan geçişi kendi panel bağlantısına yazıyordu, panel öbür ajana aktarmıyordu. Fare aynı bilgisayarın öbür kenarına zıplıyordu.
+- İmlecin yeri 16 ms'de bir soruluyordu; yerel fare ve klavye tutulmadığı için aynı tuş iki bilgisayarda birden çalışırdı.
+- Düzen ancak panelden iki bilgisayara da bağlıyken gönderilebiliyordu ve o tarayıcıda duruyordu.
+
+O kod kaldırıldı, yerine aşağıdaki yazıldı.
+
+## Kararlar
+
+### Fareyi tutan bilgisayar her şeye karar verir
+
+```
+fare/klavye ─► kanca (WH_MOUSE_LL, WH_KEYBOARD_LL) ─► KvmController ─► bağlantı ─► öbür ajan ─► SendInput
+```
+
+- Kanca yalnız bilgisayarın masada komşusu varsa kurulur. İmleç komşunun ekranındayken fare ve klavye olayları Windows'a hiç verilmez, öbür bilgisayara gider.
+- İmlecin öbür ekrandaki yerini fareyi tutan bilgisayar hesaplar: öbür ajan ekranlarının boyutunu bildirir, konum mutlak gider. Kaybolan bir hareket paketini sonraki düzeltir.
+- Geçmek için kenara 12 piksel daha itmek gerekir; köşelerin 24 pikselinde geçilmez. Yoksa kapat düğmesine ya da kaydırma çubuğuna giden fare öbür bilgisayara kaçar.
+- Fare düğmesi basılıyken (sürüklerken) geçilmez.
+- Yalnız gerçek fare ve klavye sayılır. Uzak ekrandan gelen girdi komşu bilgisayara geçmez.
+- Konum kenar boyunca oranla taşınır: 1080 satırlık ekranın ortası 1440 satırlığın ortasına gelir, kenarda geçilmeyen yer kalmaz.
+- Tuşlar tarama koduyla gider, harfe karşıdaki klavye düzeni çevirir. Ses ve medya tuşları yerelde kalır.
+- `Ctrl+Alt+Shift+M` geçişi o bilgisayarda durdurur, imleç öbür taraftaysa geri getirir; yeniden basınca açar.
+
+Ekranı kilitli ya da yönetici sorusu (UAC) açık bilgisayara geçilmez: Windows oraya girdi yollatmaz. Geçildikten sonra kilitlenirse, bağlantı koparsa ya da 1,5 saniye ses gelmezse imleç kendi bilgisayarına döner ve öbür tarafta basılı kalan tuşlar bırakılır.
+
+### Bilgisayarlar doğrudan konuşur, sunucu yalnız buluşturur
+
+İki ajan arasında kendi WebRTC bağlantısı kurulur (panel oturumundan ayrı). Olaylar **veri kanalından değil, SRTP ile şifrelenen bir RTP izinden** gider.
+
+| Yol (aynı makinede, SIPSorcery 10.0.17) | Ortanca | %95 | En çok |
+|---|---|---|---|
+| WebRTC veri kanalı (SCTP) | 12,8 ms | 24 ms | 25 ms |
+| RTP izi (SRTP) | 0,2 ms | 0,4 ms | 18 ms |
+
+SIPSorcery'nin SCTP göndericisi paketleri 25 ms'de bir yolluyor ve kaybolan paketi en erken 1 saniye sonra yineliyor: fare saniyede 40 kez kıpırdar, Wi-Fi'de bir kayıpta donardı. RTP'nin eksiği güvencedir, onu `EventStream` ekler: tuş, düğme ve geçiş olayları sıra numarası taşır, onaylanana kadar her pakette yinelenir ve sırayla uygulanır. Hareketin yalnız sonuncusu önemlidir, yinelenmez.
+
+Değerlendirilen ve seçilmeyen yollar:
+
+- **Sunucu üzerinden aktarma**: her zaman çalışır ama her hareket iki kez ağdan geçer; kiralık sunucuyla 40-100 ms olur. Doğrudan yol bulunamazsa özellik çalışmaz, yavaş çalışmaz.
+- **Kendi UDP protokolümüz**: şifreleme, anahtar değişimi ve NAT delmeyi yeniden yazmak gerekirdi.
+- **Mesh ağı üzerinden**: mesh her bilgisayarda kurulu değil. Kuruluysa ICE onun adresini de dener.
+
+### Kimin yanında kimin durduğu bilgisayarların bilgisidir
+
+Düzen sunucuda, `settings` tablosunun `kvm_desks` satırında bilgisayar başına durur; hesaba ait değildir. Aynı bilgisayarları kullanan iki hesap aynı masayı görür ve değiştirir. Tablo eklenmedi: önceki sürüme dönülürse satır yok sayılır.
+
+- `PUT /api/v1/kvm` yalnız çağıranın kullanabildiği (`MayUse`) bilgisayarları değiştirir; göremediği bilgisayarlar olduğu gibi kalır, yalnız onunkilere bakan komşulukları kalkar. Kimlikle (ID) verilen izin yetmez.
+- Komşular aynı firmadan olmalıdır. Başka firmaya taşınan ya da silinen bilgisayar masadan kalkar.
+- Ajan bağlanınca `kvm-info` ile ekranlarını bildirir, sunucu ona `kvm-desk` ile kendi masasını yollar: komşu zinciriyle ulaşılan bilgisayarlar ve hangilerinin bağlı olduğu. `kvm-info` yollamayan (eski) ajana hiçbir şey gitmez, panel güncellenmesi gerektiğini yazar.
+- Bilgisayardan bilgisayara sinyal ADR-016'da kapatılmıştı. Yalnız `kvm-signal` için, yalnız aynı masadaki açık bilgisayarlar arasında açılır; her iletide yeniden denetlenir. Bu ileti ekran oturumu başlatamaz: ajan onu ayrı bir bağlantıya verir.
+
+Masa kapatılınca ya da bilgisayar masadan çıkınca ajanlar bağlantıyı kendileri kapatır; olaylar sunucudan geçmediği için sinyali kesmek yetmez.
+
+## Sınırlar
+
+- Bir bilgisayarın başındaki kişi, masadaki öbür bilgisayarları da kullanır. Panelde bunun için ayrı onay yoktur: iki bilgisayarı da kullanabilen biri onları yan yana koymuştur.
+- Doğrudan yol gerekir (aynı ağ, Tailscale ya da mesh). Panel oturumlarının TURN sunucusu ajanlar arasında kullanılmaz.
+- Ajan yönetici olarak çalışmıyorsa, yönetici olarak açılmış bir pencere öndeyken Windows kancaya haber vermez. `kur.ps1` ile kurulan ajan yönetici olarak çalışır.
+- `Ctrl+Alt+Del` ve `Win+L` hep fareyi tutan bilgisayarda çalışır.
+- Ham fare hareketi okuyan oyunlar mutlak konumu beklemez; onlarda öbür bilgisayardan oynamak düzgün çalışmayabilir.
+- Pano geçişle taşınmaz (sıradaki adım).

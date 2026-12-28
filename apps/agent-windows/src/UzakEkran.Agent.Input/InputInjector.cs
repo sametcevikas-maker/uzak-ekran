@@ -108,7 +108,7 @@ public sealed class InputInjector : IDisposable, IInputInjection
                 {
                     X = 0,
                     Y = 0,
-                    MouseData = 0,
+                    MouseData = InputMapping.XButtonData(button),
                     Flags = flags | MOUSEEVENTF_ABSOLUTE,
                     Time = 0,
                     ExtraInfo = IntPtr.Zero
@@ -140,7 +140,7 @@ public sealed class InputInjector : IDisposable, IInputInjection
                 {
                     X = 0,
                     Y = 0,
-                    MouseData = 0,
+                    MouseData = InputMapping.XButtonData(button),
                     Flags = flags | MOUSEEVENTF_ABSOLUTE,
                     Time = 0,
                     ExtraInfo = IntPtr.Zero
@@ -155,7 +155,8 @@ public sealed class InputInjector : IDisposable, IInputInjection
     /// Injects a mouse wheel event.
     /// </summary>
     /// <param name="delta">Wheel delta.</param>
-    public void InjectMouseWheel(int delta)
+    /// <param name="horizontal">Whether it is the horizontal wheel (positive = right).</param>
+    public void InjectMouseWheel(int delta, bool horizontal = false)
     {
         if (!_config.EnableInjection) return;
 
@@ -169,7 +170,7 @@ public sealed class InputInjector : IDisposable, IInputInjection
                     X = 0,
                     Y = 0,
                     MouseData = (uint)delta,
-                    Flags = MOUSEEVENTF_WHEEL | MOUSEEVENTF_ABSOLUTE,
+                    Flags = (horizontal ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL) | MOUSEEVENTF_ABSOLUTE,
                     Time = 0,
                     ExtraInfo = IntPtr.Zero
                 }
@@ -189,7 +190,7 @@ public sealed class InputInjector : IDisposable, IInputInjection
     {
         if (!_config.EnableInjection) return;
 
-        var flags = KEYEVENTF_SCANCODE;
+        var flags = InputMapping.IsKeyOnly(virtualKey) ? 0 : KEYEVENTF_SCANCODE;
         if (extended || InputMapping.IsExtendedKey(virtualKey)) flags |= KEYEVENTF_EXTENDEDKEY;
 
         var input = new INPUT
@@ -221,7 +222,7 @@ public sealed class InputInjector : IDisposable, IInputInjection
     {
         if (!_config.EnableInjection) return;
 
-        var flags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP;
+        var flags = KEYEVENTF_KEYUP | (InputMapping.IsKeyOnly(virtualKey) ? 0 : KEYEVENTF_SCANCODE);
         if (extended || InputMapping.IsExtendedKey(virtualKey)) flags |= KEYEVENTF_EXTENDEDKEY;
 
         var input = new INPUT
@@ -557,8 +558,7 @@ public sealed class InputInjector : IDisposable, IInputInjection
             MouseButton.Left => MOUSEEVENTF_LEFTDOWN,
             MouseButton.Right => MOUSEEVENTF_RIGHTDOWN,
             MouseButton.Middle => MOUSEEVENTF_MIDDLEDOWN,
-            MouseButton.XButton1 => MOUSEEVENTF_XDOWN | (0x0001 << 16),
-            MouseButton.XButton2 => MOUSEEVENTF_XDOWN | (0x0002 << 16),
+            MouseButton.XButton1 or MouseButton.XButton2 => MOUSEEVENTF_XDOWN,
             _ => 0
         };
     }
@@ -570,8 +570,7 @@ public sealed class InputInjector : IDisposable, IInputInjection
             MouseButton.Left => MOUSEEVENTF_LEFTUP,
             MouseButton.Right => MOUSEEVENTF_RIGHTUP,
             MouseButton.Middle => MOUSEEVENTF_MIDDLEUP,
-            MouseButton.XButton1 => MOUSEEVENTF_XUP | (0x0001 << 16),
-            MouseButton.XButton2 => MOUSEEVENTF_XUP | (0x0002 << 16),
+            MouseButton.XButton1 or MouseButton.XButton2 => MOUSEEVENTF_XUP,
             _ => 0
         };
     }
@@ -645,6 +644,7 @@ public sealed class InputInjector : IDisposable, IInputInjection
     private const uint MOUSEEVENTF_XDOWN = 0x0080;
     private const uint MOUSEEVENTF_XUP = 0x0100;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
+    private const uint MOUSEEVENTF_HWHEEL = 0x1000;
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
     private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
 

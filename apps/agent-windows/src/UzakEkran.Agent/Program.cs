@@ -34,8 +34,6 @@ using UzakEkran.Agent.WakeOnLan;
 using UzakEkran.Agent.Print;
 using CoreIVideoEncoder = UzakEkran.Agent.Core.Abstractions.IVideoEncoder;
 using CoreIInputInjection = UzakEkran.Agent.Core.Abstractions.IInputInjection;
-using UzakEkran.Agent.Synergy.Models;
-using UzakEkran.Agent.Synergy.Protocol;
 
 namespace UzakEkran.Agent;
 
@@ -168,7 +166,6 @@ internal sealed class Program
             builder.Services.Configure<InputConfig>(builder.Configuration.GetSection("Agent:Input"));
             builder.Services.Configure<NetworkConfig>(builder.Configuration.GetSection("Agent:Network"));
             builder.Services.Configure<LoggingConfig>(builder.Configuration.GetSection("Agent:Logging"));
-            builder.Services.Configure<SynergyConfig>(builder.Configuration.GetSection("Agent:Synergy"));
             builder.Services.Configure<ClipboardSyncConfig>(builder.Configuration.GetSection("Agent:Clipboard"));
             builder.Services.Configure<FileTransferConfig>(builder.Configuration.GetSection("Agent:FileTransfer"));
             builder.Services.Configure<MeshConfig>(builder.Configuration.GetSection("Agent:Mesh"));
@@ -206,8 +203,15 @@ internal sealed class Program
                 });
             });
 
-            // Synergy services
-            builder.Services.AddSynergy();
+            // One mouse and keyboard for the computers beside each other (docs/adr/021)
+            builder.Services.AddSingleton<IKvmComputer>(sp => new WindowsKvmComputer(sp.GetRequiredService<ILogger<WindowsKvmComputer>>()));
+            builder.Services.AddSingleton(sp => new KvmService(
+                sp.GetRequiredService<IKvmComputer>(),
+                sp.GetRequiredService<CoreIInputInjection>(),
+                sp.GetRequiredService<IOptions<NetworkConfig>>(),
+                sp.GetRequiredService<IOptions<InputConfig>>(),
+                sp.GetRequiredService<ILoggerFactory>()));
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<KvmService>());
 
             // Audio services
             builder.Services.AddSingleton<WasapiAudioCapturer>();
@@ -267,8 +271,6 @@ internal sealed class Program
                 audioCapture: sp.GetRequiredService<IAudioCapture>(),
                 audioEncoder: sp.GetRequiredService<IAudioEncoder>(),
                 audioConfig: sp.GetRequiredService<IOptions<AudioConfig>>().Value));
-            // Register WebRtcClient as ISynergyTransport for SynergyManager
-            builder.Services.AddSingleton<ISynergyTransport>(sp => sp.GetRequiredService<WebRtcClient>());
             builder.Services.AddHostedService<AgentHostedService>();
 
             // Windows Service support
@@ -292,11 +294,7 @@ internal sealed class Program
 
             var host = builder.Build();
 
-            // SynergyManager sends through WebRtcClient (ISynergyTransport), so WebRtcClient
-            // cannot take it in its constructor. Attach it once both exist so that incoming
-            // "synergy" data-channel messages reach the manager.
-            host.Services.GetRequiredService<WebRtcClient>()
-                .AttachSynergyManager(host.Services.GetRequiredService<SynergyManager>());
+            host.Services.GetRequiredService<WebRtcClient>().AttachKvm(host.Services.GetRequiredService<KvmService>());
             host.Services.GetRequiredService<WebRtcClient>().AttachSelfUpdate(new SelfUpdate());
             host.Services.GetRequiredService<WebRtcClient>().AttachWakeOnLan(host.Services.GetRequiredService<IWakeOnLanService>());
             if (host.Services.GetService<IRecordingLibrary>() is { } recordings)
