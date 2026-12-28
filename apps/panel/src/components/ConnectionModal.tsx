@@ -25,7 +25,7 @@ import { DisplayPicker } from './DisplayPicker';
 import { SoftKeyboard, type SoftKeyboardHandle } from './SoftKeyboard';
 import { TouchBar } from './TouchBar';
 import { RecordingIndicator } from './RecordingIndicator';
-import { ChevronDown, X, Maximize2, Minimize2, Camera, Monitor, Volume2, VolumeX, Activity, Lock, Circle, Square } from 'lucide-react';
+import { ChevronDown, X, Maximize2, Minimize2, Camera, Monitor, Volume2, VolumeX, Activity, Lock, Circle, Square, ClipboardPaste } from 'lucide-react';
 
 interface ConnectionModalProps {
   // Controlled by store
@@ -44,7 +44,7 @@ export function ConnectionModal() {
     setTouchHintSeen,
     setPrivateComputerId,
   } = useAppStore();
-  const { peerConnections, dataChannels, connections, closeWindow, setRecording } = useWebRTC();
+  const { peerConnections, dataChannels, connections, closeWindow, setRecording, sendLocalClipboard } = useWebRTC();
   const [audioEnabled, setAudioEnabled] = useState(true);
   // The browser may refuse to start sound before the user clicks or types on the page.
   const [audioBlocked, setAudioBlocked] = useState(false);
@@ -199,6 +199,16 @@ export function ConnectionModal() {
     if (selectedComputerId) setRecording(selectedComputerId, !recording?.on);
   };
 
+  // Ctrl+V on this screen pastes the remote computer's own clipboard, so this
+  // device's has to be sent there first; leaving the screen would end the session.
+  const sendClipboard = async () => {
+    if (!selectedComputerId) return;
+    // Nothing is awaited before the clipboard is read: iPhone allows that only within the tap.
+    if (await sendLocalClipboard(selectedComputerId)) {
+      addNotification({ type: 'success', title: 'Pano gönderildi', message: 'Karşı bilgisayarda yapıştırabilirsiniz.', key: 'clipboard-sent' });
+    }
+  };
+
   const handleClose = () => {
     if (selectedComputerId) {
       closeWindow(selectedComputerId);
@@ -323,10 +333,15 @@ export function ConnectionModal() {
           fullscreen={browserFullscreen}
           showStats={showStats}
           onStats={() => setShowStats(!showStats)}
-          actions={recording && [
-            recording.on
-              ? { label: 'Kaydı durdur', icon: Square, onSelect: toggleRecording }
-              : { label: 'Kaydı başlat (sessiz video)', icon: Circle, onSelect: toggleRecording },
+          actions={[
+            { label: 'Panomu bu bilgisayara gönder', icon: ClipboardPaste, onSelect: () => void sendClipboard() },
+            ...(recording
+              ? [
+                  recording.on
+                    ? { label: 'Kaydı durdur', icon: Square, onSelect: toggleRecording }
+                    : { label: 'Kaydı başlat (sessiz video)', icon: Circle, onSelect: toggleRecording },
+                ]
+              : []),
           ]}
           onHide={() => setBarHidden(true)}
           onClose={handleClose}
@@ -392,6 +407,17 @@ export function ConnectionModal() {
               {browserFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
             </button>
           )}
+
+          <button
+            onClick={() => void sendClipboard()}
+            // Keeps the keyboard on the remote screen, so Ctrl+V works right after.
+            onMouseDown={(e) => e.preventDefault()}
+            className="p-2 rounded-lg hover:bg-accent transition-colors"
+            aria-label="Panomu bu bilgisayara gönder"
+            title="Panomu bu bilgisayara gönder (sonra orada Ctrl+V)"
+          >
+            <ClipboardPaste className="w-5 h-5" />
+          </button>
 
           {/* Recording, on the remote computer */}
           {recording && (

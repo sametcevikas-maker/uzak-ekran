@@ -81,6 +81,33 @@ describe('remote screen controls', () => {
     expect(screen.getAllByRole('img')).toHaveLength(1);
   });
 
+  it('sends this device clipboard without leaving the screen', async () => {
+    const sendLocalClipboard = jest.fn(async () => true);
+    const disconnect = jest.fn();
+    (useWebRTC as jest.Mock).mockReturnValue({
+      ...(useWebRTC as jest.Mock)(),
+      sendLocalClipboard,
+      disconnect,
+    });
+    render(<ConnectionModal />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Panomu bu bilgisayara gönder' }));
+    });
+    expect(sendLocalClipboard).toHaveBeenCalledWith(COMPUTER);
+    expect(useAppStore.getState().notifications[0].title).toBe('Pano gönderildi');
+    expect(useAppStore.getState().selectedComputerId).toBe(COMPUTER);
+    expect(disconnect).not.toHaveBeenCalled();
+  });
+
+  it('does not say the clipboard went when it did not', async () => {
+    (useWebRTC as jest.Mock).mockReturnValue({ ...(useWebRTC as jest.Mock)(), sendLocalClipboard: jest.fn(async () => false) });
+    render(<ConnectionModal />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Panomu bu bilgisayara gönder' }));
+    });
+    expect(useAppStore.getState().notifications).toEqual([]);
+  });
+
   it('keeps screenshots out of the browser storage, which they would fill', () => {
     useAppStore.getState().addScreenshot({
       id: 's', computerId: COMPUTER, dataUrl: 'data:image/png;base64,SECRET', timestamp: '', width: 1, height: 1,

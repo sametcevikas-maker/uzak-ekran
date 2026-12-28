@@ -5,6 +5,7 @@ import { useAppStore } from '@/store';
 import type { FileTransfer } from '@/types';
 import type { DirectoryEntry, DirectoryListing } from '@/lib/filetransfer/protocol';
 import { useWebRTC } from './WebRTCProvider';
+import { TOUCH_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import {
   Upload,
   Download,
@@ -213,25 +214,34 @@ function DropZone({ onFiles, targetName }: { onFiles: (files: File[]) => void; t
   );
 }
 
+/** Two taps closer than this are one double tap. */
+const DOUBLE_TAP_MS = 600;
+
 function RemoteBrowser({ computerId }: { computerId: string }) {
   const { listRemoteDirectory, downloadRemoteFile } = useWebRTC();
   const [listing, setListing] = useState<DirectoryListing | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [path, setPath] = useState('');
+  const touch = useMediaQuery(TOUCH_QUERY);
+  // Only the latest request is shown: an earlier one may be answered after it.
+  const request = useRef(0);
+  const lastTap = useRef(0);
 
   const open = async (p: string) => {
+    const mine = ++request.current;
     setLoading(true);
     setError(null);
     try {
       const l = await listRemoteDirectory(computerId, p);
+      if (mine !== request.current) return;
       setListing(l);
       setPath(l.path);
     } catch (e) {
+      if (mine !== request.current) return;
       setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   };
 
   useEffect(() => {
@@ -242,6 +252,15 @@ function RemoteBrowser({ computerId }: { computerId: string }) {
   }, [computerId]);
 
   const onEntry = (e: DirectoryEntry) => (e.dir ? void open(e.path) : downloadRemoteFile(computerId, e.path, e.name));
+
+  // A finger taps once. The second tap of a double tap is dropped: by then the
+  // folder may have opened, with something else under the finger.
+  const onTap = (e: DirectoryEntry) => {
+    const now = Date.now();
+    if (now - lastTap.current < DOUBLE_TAP_MS) return;
+    lastTap.current = now;
+    onEntry(e);
+  };
 
   return (
     <div className="bg-card border border-border rounded-lg flex flex-col min-h-[16rem] max-h-[28rem]">
@@ -282,10 +301,12 @@ function RemoteBrowser({ computerId }: { computerId: string }) {
           listing?.entries.map((e) => (
             <button
               key={e.path}
-              onDoubleClick={() => onEntry(e)}
-              onKeyDown={(k) => k.key === 'Enter' && onEntry(e)}
-              className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-accent text-left group"
-              title={e.dir ? 'Açmak için çift tıklayın' : 'İndirmek için çift tıklayın'}
+              // Enter on a button is a click too, so touch screens need no key handler.
+              onClick={touch ? () => onTap(e) : undefined}
+              onDoubleClick={touch ? undefined : () => onEntry(e)}
+              onKeyDown={touch ? undefined : (k) => k.key === 'Enter' && onEntry(e)}
+              className={`w-full flex items-center gap-2 px-3 hover:bg-accent text-left group ${touch ? 'py-3' : 'py-1.5'}`}
+              title={`${e.dir ? 'Açmak' : 'İndirmek'} için ${touch ? 'dokunun' : 'çift tıklayın'}`}
             >
               {listing.path === '' ? (
                 <HardDrive className="w-4 h-4 text-muted-foreground flex-shrink-0" />
@@ -298,7 +319,7 @@ function RemoteBrowser({ computerId }: { computerId: string }) {
               {!e.dir && <span className="text-xs text-muted-foreground font-mono">{formatBytes(e.size)}</span>}
               {!e.dir && (
                 <Download
-                  className="w-4 h-4 opacity-0 group-hover:opacity-100 text-primary flex-shrink-0"
+                  className={`w-4 h-4 text-primary flex-shrink-0 ${touch ? '' : 'opacity-0 group-hover:opacity-100'}`}
                   onClick={(ev) => {
                     ev.stopPropagation();
                     downloadRemoteFile(computerId, e.path, e.name);

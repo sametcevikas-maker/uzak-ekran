@@ -979,6 +979,9 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       });
       return false;
     }
+    if (formats.length === 0) {
+      addNotification({ type: 'info', title: 'Panoda gönderilecek bir şey yok', message: 'Metin ya da görsel kopyalayıp yeniden deneyin.', key: 'clipboard-empty' });
+    }
     return sendClipboardFormats(computerId, formats);
   };
 
