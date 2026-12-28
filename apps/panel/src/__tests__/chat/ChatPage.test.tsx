@@ -18,7 +18,7 @@ let refuse: string | null;
 
 const people = overviewRow().people;
 const show = (chats: ChatRow[], more = {}) =>
-  act(() => useChatStore.getState().setOverview({ available: true, calls: true, canStart: true, maxFile: 1000, secureUrl: 'https://pc.example', people, chats: chats.map(toChat), ...more }));
+  act(() => useChatStore.getState().setOverview({ available: true, calls: true, canStart: true, maxFile: 1000, secureUrl: 'https://pc.example', pushKey: '', people, chats: chats.map(toChat), ...more }));
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 
 beforeEach(() => {

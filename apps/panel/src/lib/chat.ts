@@ -102,6 +102,8 @@ export interface ChatOverview {
   maxFile: number;
   /** The panel's https address, '' if there is none. */
   secureUrl: string;
+  /** What a browser subscribes to for notifications (lib/push.ts); '' on a server that sends none. */
+  pushKey: string;
   people: ChatPerson[];
   chats: Chat[];
 }
@@ -219,6 +221,7 @@ export async function fetchChats(): Promise<ChatOverview> {
     can_start?: boolean;
     max_file?: number;
     secure_url?: string;
+    push_key?: string;
     people: ChatPerson[] | null;
     chats: ChatRow[] | null;
   }>('GET', '');
@@ -228,6 +231,7 @@ export async function fetchChats(): Promise<ChatOverview> {
     canStart: !!body.can_start,
     maxFile: body.max_file ?? 0,
     secureUrl: body.secure_url ?? '',
+    pushKey: body.push_key ?? '',
     people: body.people ?? [],
     chats: (body.chats ?? []).map(toChat),
   };

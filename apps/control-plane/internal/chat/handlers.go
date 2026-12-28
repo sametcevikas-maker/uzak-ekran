@@ -36,7 +36,7 @@ var statuses = []struct {
 // KindMeeting tokens only, and on public, for what cannot send a token in a
 // header. s may be nil: the panel then learns that there is no chat here.
 //
-//	GET    /chat                            {available, calls, can_start, max_file, secure_url, people, chats}
+//	GET    /chat                            {available, push_key, calls, can_start, max_file, secure_url, people, chats}
 //	POST   /chat/chats                      {person} or {title, people} -> {chat}
 //	PUT    /chat/chats/:id                  {title}
 //	POST   /chat/chats/:id/people           {people}
@@ -127,8 +127,12 @@ func (s *Service) overview(c *gin.Context, u *auth.User) error {
 	if err != nil {
 		return err
 	}
+	pushKey := "" // what a browser that wants notifications subscribes to
+	if s.opts.Push != nil {
+		pushKey = s.opts.Push.Key()
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"available": true, "calls": s.opts.Meetings != nil, "can_start": u.Role != auth.RoleMeeting,
+		"available": true, "push_key": pushKey, "calls": s.opts.Meetings != nil, "can_start": u.Role != auth.RoleMeeting,
 		"max_file": s.opts.MaxFile, "secure_url": s.opts.SecureURL, "people": s.people(u), "chats": chats,
 	})
 	return nil

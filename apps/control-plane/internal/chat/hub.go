@@ -37,6 +37,15 @@ type panel struct {
 	send chan []byte
 	once sync.Once
 	gone chan struct{} // closed to end the connection
+
+	// hub.mu guards the rest.
+
+	// here is whether the page itself tells its user what comes: somebody looks
+	// at it, or the browser lets it speak up from behind. It says so.
+	here bool
+	// device is the browser it is in, for one that gets notifications (internal/push).
+	device string
+	heard  time.Time
 }
 
 func (p *panel) close() { p.once.Do(func() { close(p.gone) }) }
@@ -127,6 +136,55 @@ func (h *hub) remove(user string, p *panel) {
 	h.away[user] = t
 }
 
+// ping is not a WebSocket ping: the page does not see those, and it too wants
+// to know whether the connection is alive. It answers.
+var ping = []byte(`{"type":"ping"}`)
+
+// heard takes in what a page says: that it is there and, as {"here", "device"},
+// whether it tells its user what comes. A page that says it gets an answer,
+// because one that comes back wants to know at once whether it is still connected.
+func (h *hub) heard(p *panel, data []byte) {
+	var said struct {
+		Here   *bool  `json:"here"`
+		Device string `json:"device"`
+	}
+	news := json.Unmarshal(data, &said) == nil && said.Here != nil
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p.heard = time.Now()
+	if news {
+		p.here, p.device = *said.Here, said.Device
+		p.ask()
+	}
+}
+
+// ask makes a page show that it is alive; for whoever holds hub.mu.
+func (p *panel) ask() {
+	select {
+	case p.send <- ping:
+	default:
+	}
+}
+
+// here tells whether one of an account's pages tells its user what comes, and
+// on which devices. A phone that went to sleep may not have said so: only pages
+// heard since a time count, and all of them are asked for the next time.
+func (h *hub) here(user string, since time.Time) (any bool, devices map[string]bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	devices = map[string]bool{}
+	for p := range h.panel[user] {
+		if !p.here {
+			continue
+		}
+		p.ask()
+		if !p.heard.Before(since) {
+			any, devices[p.device] = true, true
+		}
+	}
+	return any, devices
+}
+
 // close ends all of an account's connections.
 func (h *hub) close(user string) {
 	h.mu.Lock()
@@ -172,13 +230,14 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request) {
 	p := s.hub.add(user)
 	defer s.hub.remove(user, p)
 	go func() {
-		// Whatever the panel says, usually "pong", means that it is there.
 		defer p.close()
 		for {
 			_ = ws.SetReadDeadline(time.Now().Add(silence))
-			if _, _, err := ws.ReadMessage(); err != nil {
+			_, data, err := ws.ReadMessage()
+			if err != nil {
 				return
 			}
+			s.hub.heard(p, data)
 		}
 	}()
 
@@ -189,8 +248,8 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request) {
 	if !write([]byte(`{"type":"ready"}`)) {
 		return
 	}
-	ping := time.NewTicker(pingEvery)
-	defer ping.Stop()
+	pings := time.NewTicker(pingEvery)
+	defer pings.Stop()
 	for {
 		select {
 		case <-p.gone:
@@ -199,10 +258,8 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request) {
 			if !write(data) {
 				return
 			}
-		case <-ping.C:
-			// Not a WebSocket ping: the page does not see those, and it too wants
-			// to know whether the connection is alive.
-			if !write([]byte(`{"type":"ping"}`)) {
+		case <-pings.C:
+			if !write(ping) {
 				return
 			}
 		}

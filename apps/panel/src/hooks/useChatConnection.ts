@@ -1,18 +1,22 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { getValidAccessToken } from '@/lib/auth';
 import { ChatError, chatName, fetchChats, forgetFileUrls, messagePreview, toChat, toMessage, type Chat, type ChatPerson, type ChatRow, type Message, type MessageRow } from '@/lib/chat';
 import { controlPlaneSocketUrl } from '@/lib/controlPlane';
 import { inDesktopWindow } from '@/lib/desktop';
 import { notifyOutside } from '@/lib/outside';
+import { CHAT_PARAM, clearShown, keepUpPush, onPushOpened, pageTells, showBadge } from '@/lib/push';
 import { useAppStore } from '@/store';
-import { problemOf, unreadCount, useChatStore } from '@/store/chat';
+import { chatOf, problemOf, unreadCount, useChatStore } from '@/store/chat';
+import { usePushStore } from '@/store/push';
 
 /** The server says something at least every 25 s; after this much silence the connection is dead. */
 const SILENCE_MS = 60_000;
 /** A page that comes back after this much silence does not wait to find out. */
 const DOUBT_MS = 30_000;
+/** How long the server may take to say that it hears a page that came back. */
+const ANSWER_MS = 3_000;
 const RETRY_MS = 1_000;
 const RETRY_MAX_MS = 15_000;
 /** How often to look whether the server has learned about conversations. */
@@ -100,7 +104,7 @@ async function load(): Promise<boolean> {
 
 /** Keeps the chat store in step with the server until it is told to stop. */
 function connect(): () => void {
-  let current: { heard: number; lost: () => void } | null = null;
+  let current: { heard: number; lost: () => void; send: (message: unknown) => void } | null = null;
   let failures = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
@@ -111,6 +115,9 @@ function connect(): () => void {
     const available = await load();
     if (!stopped) timer = setTimeout(() => void open(), available ? Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** failures++) : RETRY_UNAVAILABLE_MS);
   };
+
+  // Where the page itself tells what comes, the server sends no notification. It answers, if it knows of them.
+  const sayWhere = () => current?.send({ here: pageTells(), device: usePushStore.getState().device });
 
   const open = async () => {
     clearTimeout(timer);
@@ -123,6 +130,9 @@ function connect(): () => void {
     let waiting: Update[] | null = [];
     const me = {
       heard: Date.now(),
+      send: (message: unknown) => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+      },
       lost: () => {
         if (current !== me) return;
         current = null;
@@ -138,9 +148,11 @@ function connect(): () => void {
     current = me;
 
     const ready = async () => {
+      sayWhere();
       forgetFileUrls();
       await load();
       if (current !== me) return;
+      void keepUpPush(useChatStore.getState().overview?.pushKey ?? '');
       failures = 0;
       useChatStore.setState({ live: true });
       waiting?.forEach(apply);
@@ -161,11 +173,19 @@ function connect(): () => void {
 
   // A phone that wakes up finds a connection that only looks alive.
   const back = () => {
+    sayWhere();
     if (document.visibilityState !== 'visible') return;
     if (current) {
-      if (Date.now() - current.heard < DOUBT_MS) return;
-      failures = 0;
-      current.lost();
+      const asked = Date.now();
+      const doubted = current;
+      const renew = () => {
+        if (current !== doubted) return;
+        failures = 0;
+        doubted.lost();
+      };
+      if (asked - doubted.heard >= DOUBT_MS) renew();
+      // Whoever comes back because it rings should not have to wait.
+      else if (useChatStore.getState().overview?.pushKey) setTimeout(() => doubted.heard < asked && renew(), ANSWER_MS);
     } else if (failures > 1) {
       failures = 0;
       void open();
@@ -173,10 +193,12 @@ function connect(): () => void {
   };
   document.addEventListener('visibilitychange', back);
   window.addEventListener('online', back);
+  const forgetDevice = usePushStore.subscribe(sayWhere);
   void open();
 
   return () => {
     stopped = true;
+    forgetDevice();
     clearTimeout(timer);
     document.removeEventListener('visibilitychange', back);
     window.removeEventListener('online', back);
@@ -197,10 +219,52 @@ export function useChatConnection() {
     };
   }, [user]);
 
-  // The browser's tab says how much is unread.
+  // The browser's tab says how much is unread, and so does the icon on a home screen.
   const unread = useChatStore(unreadCount);
+  const known = useChatStore((s) => !!s.overview);
   useEffect(() => {
     const title = document.title.replace(/^\(\d+\) /, '');
     document.title = unread > 0 ? `(${unread}) ${title}` : title;
-  }, [unread]);
+    if (known) showBadge(unread);
+  }, [unread, known]);
+
+  // Notifications about what has been read, or stands on the page, go away.
+  const chats = useChatStore((s) => s.overview?.chats);
+  useEffect(() => {
+    const clear = () => {
+      if (!chats || document.hidden) return;
+      const news = new Set(chats.filter((c) => c.unread > 0).flatMap((c) => [`chat-${c.id}`, `call-${c.id}`]));
+      void clearShown((tag) => /^(chat|call)-/.test(tag) && !news.has(tag));
+    };
+    clear();
+    document.addEventListener('visibilitychange', clear);
+    return () => document.removeEventListener('visibilitychange', clear);
+  }, [chats]);
+
+  // A tap on one opens its conversation, in this page or with its address.
+  const wanted = useRef('');
+  useEffect(() => {
+    const show = () => {
+      const id = wanted.current;
+      if (!chatOf(useChatStore.getState(), id)) return;
+      wanted.current = ''; // first: opening it changes the store, which asks again
+      openChat(id);
+    };
+    const url = new URL(window.location.href);
+    const asked = url.searchParams.get(CHAT_PARAM);
+    if (asked) {
+      wanted.current = asked;
+      url.searchParams.delete(CHAT_PARAM);
+      window.history.replaceState(window.history.state, '', url);
+    }
+    const stopStore = useChatStore.subscribe(show);
+    const stopTaps = onPushOpened((chat) => {
+      wanted.current = chat;
+      show();
+    });
+    return () => {
+      stopStore();
+      stopTaps();
+    };
+  }, []);
 }

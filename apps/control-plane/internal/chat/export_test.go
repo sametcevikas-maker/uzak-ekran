@@ -12,3 +12,8 @@ func (s *Service) CheckCalls()                 { s.checkCalls(context.Background
 func (s *Service) DropUnsent()                 { s.dropUnsent() }
 
 func SetAwayAfter(d time.Duration) { awayAfter = d }
+
+// SetPushTimes makes notifications go by these instead of seconds.
+func SetPushTimes(reading, check, every time.Duration) {
+	readingTime, ringCheck, ringEvery = reading, check, every
+}

@@ -53,7 +53,7 @@ let requests: string[];
 let meetings: unknown[];
 const ringing = (more: Partial<ChatRow> = {}) => chatRow({ call: { meeting: 'abc-defg-hij', by: 'u2', by_name: 'Ayşe', video: true, state: 'ringing', rings: true }, ...more });
 const show = (...chats: ChatRow[]) =>
-  act(() => useChatStore.setState({ overview: { available: true, calls: true, canStart: true, maxFile: 1, secureUrl: '', people: [], chats: chats.map(toChat) } }));
+  act(() => useChatStore.setState({ overview: { available: true, calls: true, canStart: true, maxFile: 1, secureUrl: '', pushKey: '', people: [], chats: chats.map(toChat) } }));
 
 const Page = () => {
   useDesktop();
