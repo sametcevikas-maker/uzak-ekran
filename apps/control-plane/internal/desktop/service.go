@@ -63,6 +63,7 @@ const (
 	handshakeTimeout = 15 * time.Second
 	releaseTimeout   = 8 * time.Second
 	maxTickets       = 64
+	maxTicketsOf     = 8 // one user's: they must not use up everybody's
 )
 
 var (
@@ -154,7 +155,13 @@ func (s *Service) addTicket(t ticket) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dropExpiredLocked()
-	if len(s.tickets) >= maxTickets {
+	of := 0
+	for _, other := range s.tickets {
+		if other.user == t.user {
+			of++
+		}
+	}
+	if len(s.tickets) >= maxTickets || of >= maxTicketsOf {
 		return "", errTooManyTickets
 	}
 	s.tickets[id] = t

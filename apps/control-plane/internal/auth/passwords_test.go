@@ -120,7 +120,7 @@ func TestForgottenPassword(t *testing.T) {
 	}
 	mail := a.mail()
 	code := sixDigits.FindString(mail)
-	if !strings.HasPrefix(mail, u.Email+"\n") || code == "" || !strings.Contains(mail, "Ayşe Yılmaz") {
+	if !strings.HasPrefix(mail, u.Email+"\n") || code == "" || strings.Contains(mail, "Ayşe") {
 		t.Fatalf("mail: %s", mail)
 	}
 	// Asking changes nothing.
@@ -317,5 +317,19 @@ func TestPasswordThatCannotBeSaved(t *testing.T) {
 	}
 	if status, _, _ := a.login(u.Email, newPass); status != http.StatusOK {
 		t.Errorf("old password: %d", status)
+	}
+}
+
+// Whose account it is has to be known before a new password makes it one's own.
+func TestTheMailSaysWhoAddedAnAccount(t *testing.T) {
+	a := newPasswordAPI(t, true)
+	if _, err := a.users.Add(NewAccount{
+		Email: "ayse@example.com", Password: newPass, Name: "https://kotu.example", CreatedBy: "patron@example.com", Unverified: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.forgot("ayse@example.com")
+	if m := a.mail(); !strings.Contains(m, "patron@example.com") || strings.Contains(m, "kotu.example") {
+		t.Errorf("mail: %s", m)
 	}
 }

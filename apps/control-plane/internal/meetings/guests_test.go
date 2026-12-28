@@ -40,6 +40,9 @@ func (a *api) letIn(host *auth.User, id string, waits bool) string {
 func (a *api) knock(link, name string) (pass, id string) {
 	a.t.Helper()
 	out := a.outside(http.StatusCreated, "", "", "POST", "/knock", fmt.Sprintf(`{"link":%q,"name":%q}`, link, name))
+	if len(out) != 2 { // not the meeting's address: an account could go in with it
+		a.t.Fatalf("somebody who waits learns %v", out)
+	}
 	return out["pass"].(string), out["id"].(string)
 }
 
@@ -96,7 +99,7 @@ func TestAGuestComesInWhenTheHostSaysSo(t *testing.T) {
 		t.Fatalf("the host sees %v", v)
 	}
 
-	if got := a.outside(http.StatusOK, "", pass, "GET", "/me", ""); got["waiting"] != true {
+	if got := a.outside(http.StatusOK, "", pass, "GET", "/me", ""); got["waiting"] != true || strings.Contains(fmt.Sprint(got), id) {
 		t.Fatalf("waits: %v", got)
 	}
 	a.outside(http.StatusUnauthorized, "no_guest", pass, "POST", "/meetings/"+id+"/join", `{"device":"`+device+`"}`)
@@ -106,7 +109,7 @@ func TestAGuestComesInWhenTheHostSaysSo(t *testing.T) {
 	a.want(http.StatusForbidden, "not_host", colleague, "POST", "/"+id+"/guests/"+guest, `{"admit":true}`)
 	a.want(http.StatusForbidden, "not_host", colleague, "GET", "/"+id+"/guests", "")
 	a.want(http.StatusOK, "", host, "POST", "/"+id+"/guests/"+guest, `{"admit":true}`)
-	if got := a.outside(http.StatusOK, "", pass, "GET", "/me", ""); got["waiting"] != false {
+	if got := a.outside(http.StatusOK, "", pass, "GET", "/me", ""); got["waiting"] != false || got["meeting_id"] != id {
 		t.Fatalf("let in: %v", got)
 	}
 	c := a.guestJoins(pass, id)

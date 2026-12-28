@@ -27,8 +27,9 @@ type Quota struct {
 	Limits    Limits
 	Companies *companies.Store
 	Users     *auth.UserStore
-	// Stored returns what each of the users' things take, in bytes.
-	Stored []func(users []string) (int64, error)
+	// Stored return what a company's things take, in bytes. users are its
+	// accounts.
+	Stored []func(company string, users []string) (int64, error)
 
 	mu sync.Mutex
 	// coming is what is being saved right now, by company.
@@ -62,7 +63,7 @@ func (q *Quota) Used(company string) (int64, error) {
 	}
 	var used int64
 	for _, stored := range q.Stored {
-		n, err := stored(users)
+		n, err := stored(company, users)
 		if err != nil {
 			return 0, err
 		}

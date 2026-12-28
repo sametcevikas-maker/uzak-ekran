@@ -279,6 +279,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] SSH/K8s Integration
 - [x] E-postayla üyelik (kişisel, kurumsal) ve hesaplar arasında ID ile bağlanma izni ([ADR-017](docs/adr/017-uyelik-ve-id-ile-izin.md), 27 Ara; varsayılan kapalı, gerçek bilgisayarda denenmedi)
 - [x] Üyelik eksikleri: şifremi unuttum, şifre değiştirme, üye başına sınır, KVKK aydınlatma metni taslağı (ADR-017, 28 Ara; üyenin kendi hesabını silmesi yok)
+- [x] Üyelik, firma, ID ile izin ve misafir linkinin yetki sınaması, bulunan eksiklerin düzeltilmesi (28 Ara; konteynerde)
 - [x] Kiralık sunucu paketi: tek komutla https, panel, DERP, TURN, toplantı ve telefon geçidi; eski sunucudan veri taşıma ([ADR-019](docs/adr/019-kiralik-sunucu.md), [kurulum](docs/SUNUCU_KURULUMU.md), 27 Ara; gerçek sunucuda denenmedi)
 - [x] Firmalar ve hesap başına bilgisayar izni: sunucu yöneticisi, firma yöneticisi, kullanıcı, yalnız toplantı ([ADR-016](docs/adr/016-firma-ayrimi.md), 27 Ara; gerçek bilgisayarda denenmedi)
 - [ ] Device Posture / Audit Log (yalnızca modeller)

@@ -49,6 +49,8 @@ Kaydedici LiveKit'e `recorder` izniyle girer. LiveKit bunu odadaki herkese kendi
 
 Çıkarılan kişi süren kaydı izleyemez. Kayıt toplantıdan ayrı durur: toplantı silinince kaydı kalır.
 
+Kayıt, yapıldığı andaki firmanındır: "yönetici" o firmanın yöneticisidir, açan kişi sonradan başka firmaya geçse de. Kendi üye olan birinin firması silinince kayıtları da silinir.
+
 ### Dosyalar ve sınırlar
 
 - `meeting-recordings/` klasöründe (`uzek.db`'nin yanında) kayıt başına iki dosya: `<kimlik>.webm` ve `<kimlik>.json` (başlık, izleyebilecekler, süre, bölümler). Veritabanı şeması değişmez, önceki sürüme dönülebilir; o sürüm klasörü görmez.

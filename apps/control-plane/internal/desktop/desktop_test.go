@@ -611,3 +611,18 @@ func TestAnotherCompanysAgentDoesNotChooseTheAddress(t *testing.T) {
 		t.Fatalf("the address set in the panel: %d %v", status, body)
 	}
 }
+
+func TestOneUserDoesNotTakeEveryTicket(t *testing.T) {
+	s := New(nil, Options{})
+	for n := range maxTicketsOf {
+		if _, err := s.addTicket(ticket{user: "greedy"}); err != nil {
+			t.Fatalf("ticket %d: %v", n, err)
+		}
+	}
+	if _, err := s.addTicket(ticket{user: "greedy"}); !errors.Is(err, errTooManyTickets) {
+		t.Errorf("one too many: %v", err)
+	}
+	if _, err := s.addTicket(ticket{user: "other"}); err != nil {
+		t.Errorf("somebody else: %v", err)
+	}
+}

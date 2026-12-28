@@ -166,6 +166,12 @@ func (m *Meetings) SetJoined(id, user string, at time.Time) error {
 	return err
 }
 
+// Uninvite implements meetings.Store.
+func (m *Meetings) Uninvite(id, user string) error {
+	_, err := m.db.Exec(`DELETE FROM people WHERE meeting_id = ? AND user_id = ?`, id, user)
+	return err
+}
+
 // HasJoined implements meetings.Store.
 func (m *Meetings) HasJoined(id, user string) (bool, error) {
 	var joined int64

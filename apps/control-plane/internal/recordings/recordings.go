@@ -51,8 +51,9 @@ const (
 	maxBlock   = 2 << 20
 	// linkTTL is how long a link outlives its last use. A player that comes
 	// back later gets a new one from the panel.
-	linkTTL  = 2 * time.Hour
-	maxLinks = 1000
+	linkTTL    = 2 * time.Hour
+	maxLinks   = 1000
+	maxLinksOf = 100 // one user's: they must not use up everybody's
 )
 
 var (
@@ -220,13 +221,15 @@ func (s *Service) addLink(user, nodeID string, r Recording) (string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.opts.Now()
+	now, of := s.opts.Now(), 0
 	for id, l := range s.links {
 		if !now.Before(l.expires) {
 			delete(s.links, id)
+		} else if l.user == user {
+			of++
 		}
 	}
-	if len(s.links) >= maxLinks {
+	if len(s.links) >= maxLinks || of >= maxLinksOf {
 		return "", errTooManyLinks
 	}
 	s.links[id] = &link{user: user, nodeID: nodeID, recording: r, expires: now.Add(linkTTL)}

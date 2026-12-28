@@ -18,7 +18,7 @@ Yeni bir kiracı türü eklenmedi. Üyelik bir firma ve onun ilk `company_admin`
 - "Aynı hesabın bilgisayarları" aynı firmadadır: ek izin gerekmez. Kurumsal üye çalışanlarına hesap açabilir.
 - Alınan bilgiler: ad soyad, e-posta, şifre; telefon isteğe bağlı; kurumsalda firma adı. Kullanılmayacak bilgi (adres, vergi no) istenmez.
 - Sunucuyu işleten üyelerin hesabını görür ve silebilir, bilgisayarlarını görmez, onlara bağlanamaz. Üyelerin firmasına hesap koyamaz, onları oradan alamaz: ikisi de izinsiz erişim yolu olurdu.
-- Üyenin son hesabı silinince bilgisayarları ve firması da silinir; yoksa kimsenin göremediği, silemediği bilgisayarlar kalırdı.
+- Üyenin son hesabı silinince bilgisayarları ve firması da silinir; yoksa kimsenin göremediği, silemediği bilgisayarlar kalırdı. Silinmiş bir üyeliğe ait hiçbir şey sunucuyu işletene geçmez.
 - Aynı adda iki üye olabilir. Firma adı doğrulanmaz, bu yüzden izin isterken adın yanında e-posta da görünür.
 
 ### Üyelik varsayılan olarak kapalıdır
@@ -30,6 +30,8 @@ Yeni bir kiracı türü eklenmedi. Üyelik bir firma ve onun ilk `company_admin`
 `UZEK_SMTP_*` ayarlıysa hesap ancak postadaki kod girilince açılır. Kod 15 dakika ve 5 deneme yaşar, yalnız bellekte durur. Bir e-postaya saatte 3, bir IP'den 10, toplam 100 posta gider. E-posta zaten kayıtlıysa ekran aynı cevabı verir, sahibine haber postası gider: kimin üye olduğu dışarıdan öğrenilemez.
 
 SMTP ayarlı değilse hesap hemen açılır ve "e-postası doğrulanmadı" diye işaretlenir; bu işaret izin isterken karşı tarafa da görünür. Yalnız kapalı ağda denemek içindir.
+
+Yöneticinin çalışanı için açtığı hesap, sahibi e-postasını kanıtlayana kadar "e-postası doğrulanmadı" sayılır. E-postanın sahibi kendisi üye olmak isterse, kodu girince o hesap kalkar ve yerine kendi hesabı açılır; postada hesabı kimin açtığı yazar. Postalarda yabancıların yazdığı ad bulunmaz.
 
 Posta TLS'siz gönderilmez (465'te doğrudan, öbür portlarda STARTTLS zorunlu; yalnız aynı makinedeki sunucuya düz bağlanılır).
 
@@ -47,6 +49,7 @@ Posta TLS'siz gönderilmez (465'te doğrudan, öbür portlarda STARTTLS zorunlu;
 Kendi üye olan her hesap (ve firması) en çok 10 bilgisayar, 10 giriş hesabı ve 1 GB sohbet dosyası + toplantı kaydı tutabilir (`UZEK_MEMBER_MAX_COMPUTERS`, `UZEK_MEMBER_MAX_ACCOUNTS`, `UZEK_MEMBER_MAX_STORAGE_MB`). Sunucuyu işletenin açtığı firmalarda sınır yoktur. Üye ne kadar kullandığını **Ayarlar → Üyelik kullanımı**'nda görür.
 
 - Dosya gönderenin, kayıt toplantıyı açanın hesabından düşer. Yer dolunca yeni dosya alınmaz, süren kayıt durur; eskiler silinmez.
+- Bilgisayar sınırı engeli kaldırılan bilgisayar için de geçerlidir. Bir üyelik günde en çok 30 kayıt anahtarı üretir.
 - Sınır sonradan düşürülürse var olan bilgisayar ve hesaplar kalır, yenisi eklenmez.
 - Toplam sınırlar (`UZEK_CHAT_MAX_TOTAL_MB`, kayıtta 2 GB boş disk) ayrıca geçerlidir.
 
@@ -73,7 +76,7 @@ Her hesabın ve her bilgisayarın rastgele bir ID'si vardır. ID'yi bilen yalnı
 
 ### İzin bağlanmak içindir, yönetmek için değil
 
-`Guard.MayUse` (kendi firmasının bilgisayarı) ve `Guard.MayConnect` (o ya da izin) ayrıdır. İzin yalnız sinyali ve listeyi açar: görüntü, girdi, pano, dosya. Kayıtlar, özel mod, uyandırma, güncelleme, silme, mesh kapalı kalır (404). Listede paylaşılan bilgisayarın adı, sürümü ve çevrimiçi olması görünür; adresleri, açık anahtarı ve orada kimin oturum açtığı gitmez.
+`Guard.MayUse` (kendi firmasının bilgisayarı) ve `Guard.MayConnect` (o ya da izin) ayrıdır. İzin yalnız sinyali ve listeyi açar: görüntü, girdi, pano, dosya. Kayıtlar, özel mod, uyandırma, güncelleme, silme, mesh kapalı kalır (404). Listede paylaşılan bilgisayarın adı, sürümü ve çevrimiçi olması görünür; adresleri, açık anahtarı ve orada kimin oturum açtığı gitmez. Verilmiş izinlerin listesinde de başka firmanın hesabının e-postası gizlenerek yazar.
 
 Süre dolunca (10 saniyede bir bakılır) ya da izin kaldırılınca ajana `allowed-users` gider ve açık oturum kapanır (ADR-016).
 

@@ -78,6 +78,7 @@ const MESSAGES: Record<string, string> = {
   key_used: 'Anahtar bu arada kullanılmış. O bilgisayarı istemiyorsanız aşağıdan silin.',
   key_not_found: 'Anahtar bulunamadı.',
   too_many_computers: 'Üyeliğinize en çok bu kadar bilgisayar eklenebilir; önce kullanmadığınız birini silin.',
+  too_many_keys: 'Bugün çok fazla kayıt anahtarı üretildi; yarın yeniden deneyin.',
   company_not_found: 'Firma bulunamadı (silinmiş olabilir).',
   storage: 'Sunucu veritabanına yazamadı; değişiklik yapılmadı.',
 };

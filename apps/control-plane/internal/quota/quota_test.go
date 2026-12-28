@@ -51,7 +51,7 @@ func newQuota(t *testing.T, stored map[string]int64) (*Quota, map[string]string)
 	}
 	return &Quota{
 		Limits: Limits{Computers: 2, Accounts: 3, Storage: 100}, Companies: firms, Users: users,
-		Stored: []func([]string) (int64, error){func(of []string) (n int64, err error) {
+		Stored: []func(string, []string) (int64, error){func(_ string, of []string) (n int64, err error) {
 			for _, id := range of {
 				for name := range ids {
 					if ids[name] == id {

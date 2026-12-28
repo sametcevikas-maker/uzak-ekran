@@ -883,3 +883,28 @@ func TestCompaniesDoNotSeeEachOther(t *testing.T) {
 		t.Fatalf("told of %v", p)
 	}
 }
+
+// That an account was there, and is gone, is its company's business.
+func TestADeletedAccountLeavesQuietly(t *testing.T) {
+	a := newAPI(t)
+	mate := a.stranger("mate@beta.test")
+	gone := a.panel(a.token(mate))
+	gone.want("ready")
+	watch := a.panel(a.token(a.samet))
+	watch.want("ready")
+	if err := a.users.Remove(mate.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.chats.AccountRemoved(mate.ID)
+	seen := a.panel(a.token(a.ayse))
+	seen.want("ready")
+	a.pass(0)
+	if p := watch.want("presence"); p["user_id"] != a.ayse.ID {
+		t.Fatalf("samet is told of %v", p)
+	}
+	_ = watch.ws.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	var m obj
+	if err := watch.ws.ReadJSON(&m); err == nil {
+		t.Fatalf("samet is told %v", m)
+	}
+}

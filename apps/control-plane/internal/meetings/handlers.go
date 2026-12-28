@@ -28,6 +28,7 @@ var statuses = []struct {
 	{ErrNotFound, http.StatusNotFound, "meeting_not_found"},
 	{errEnded, http.StatusGone, "ended"},
 	{errRemoved, http.StatusForbidden, "removed"},
+	{errDoor, http.StatusForbidden, "door"},
 	{errNotHost, http.StatusForbidden, "not_host"},
 	{errNotJoined, http.StatusForbidden, "not_joined"},
 	{errGuest, http.StatusForbidden, "guest"},
@@ -272,7 +273,8 @@ func (s *Service) joinMeeting(c *gin.Context, u *auth.User) error {
 }
 
 // showEmails tells people with an account who the others with one are: the name
-// that shows is whatever they typed. Guests do not learn it.
+// that shows is whatever they typed. Guests do not learn it, and people from
+// other companies than the host's only learn that of their own colleagues.
 func (s *Service) showEmails(c *gin.Context, u *auth.User) error {
 	m, err := s.joined(c.Param("id"), u)
 	if err == nil {
@@ -285,9 +287,9 @@ func (s *Service) showEmails(c *gin.Context, u *auth.User) error {
 	if err != nil {
 		return errMedia
 	}
-	emails := map[string]string{}
+	emails, all := map[string]string{}, s.hosts(m, u) || s.colleague(m, u)
 	for id := range here {
-		if p, ok := s.users.Get(id); ok {
+		if p, ok := s.users.Get(id); ok && (all || p.Company == u.Company) {
 			emails[id] = p.Email
 		}
 	}

@@ -103,6 +103,7 @@ const MESSAGES: Record<string, string> = {
   meeting_not_found: 'Böyle bir toplantı yok. Kodu kontrol edin; toplantı silinmiş de olabilir.',
   ended: 'Bu toplantı bitti.',
   removed: 'Toplantıyı yöneten kişi sizi çıkardı; bu toplantıya yeniden katılamazsınız.',
+  door: 'Dışarıdan gelenleri bu toplantıya yöneten kişi tek tek alıyor. Ondan misafir linkini isteyip o linkle katılın.',
   not_host: 'Bunu yalnız toplantıyı yöneten kişi yapabilir.',
   not_joined: 'Önce toplantıya katılın.',
   guest: 'Bu hesap toplantılara katılabilir ama toplantı açamaz.',

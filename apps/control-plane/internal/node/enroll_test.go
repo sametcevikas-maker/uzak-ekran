@@ -68,7 +68,7 @@ func setup(t *testing.T, opts EnrollOptions) (*gin.Engine, *Registry, *auth.Mana
 		TokenExpiry:   time.Minute,
 		RefreshExpiry: time.Hour,
 	}, log)
-	m.SetNodeExists(func(id string) bool { _, ok := reg.Get(id); return ok })
+	m.SetNodeKey(reg.KeyID)
 	opts.Now = func() time.Time { return testNow }
 	opts.TokenTTL = time.Minute
 	r := gin.New()
@@ -334,5 +334,31 @@ func TestDeletedNodeIsBlocked(t *testing.T) {
 	}
 	if w, out := post(r, k.body(t, "pc-1", ts), nil); w.Code != http.StatusOK {
 		t.Fatalf("after unblocking: %d %v", w.Code, out)
+	}
+}
+
+// A reinstalled computer may take the old one's name. What the old one still
+// has must not pass for it.
+func TestATokenIsForOneKeyPair(t *testing.T) {
+	r, reg, m := setup(t, EnrollOptions{AllowOpen: true})
+	_, old := post(r, newKey(t).body(t, "pc-1", testNow.Unix()), nil)
+	if _, err := m.ValidateToken(old["access_token"].(string)); err != nil {
+		t.Fatalf("the token of a registered computer: %v", err)
+	}
+	if err := reg.Delete("pc-1", "admin@x"); err != nil {
+		t.Fatal(err)
+	}
+	_, now := post(r, newKey(t).body(t, "pc-1", testNow.Unix()), nil)
+	if _, err := m.ValidateToken(now["access_token"].(string)); err != nil {
+		t.Fatalf("the token of the new computer: %v", err)
+	}
+	if _, _, err := m.RefreshToken(now["refresh_token"].(string)); err != nil {
+		t.Fatalf("refreshing the new computer's: %v", err)
+	}
+	if _, err := m.ValidateToken(old["access_token"].(string)); err == nil {
+		t.Error("the old computer's token opens the new one")
+	}
+	if _, _, err := m.RefreshToken(old["refresh_token"].(string)); err == nil {
+		t.Error("the old computer refreshes a token for the new one")
 	}
 }

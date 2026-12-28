@@ -58,7 +58,7 @@ func TestRouteIsForPanelUsers(t *testing.T) {
 	if w := ask(""); w.Code != http.StatusUnauthorized {
 		t.Errorf("without a token: %d", w.Code)
 	}
-	node, _, err := manager.GenerateToken("node-1")
+	node, _, err := manager.GenerateToken("node-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -73,7 +73,7 @@ func (s *server) restart() {
 		s.t.Fatal(err)
 	}
 	s.token = pair.AccessToken
-	if s.node, _, err = m.GenerateToken("pc-1"); err != nil {
+	if s.node, _, err = m.GenerateToken("pc-1", ""); err != nil {
 		s.t.Fatal(err)
 	}
 	gin.SetMode(gin.TestMode)
@@ -495,4 +495,30 @@ func TestAKeysCompanyGetsTheComputer(t *testing.T) {
 		t.Fatal("the computer is registered")
 	}
 	s.wantRegister("an address like a panel user's", newAgent(t, "user:u_1:x"), sharedKey, 400, "", "")
+}
+
+// Every key is written to the database, also one that nobody uses.
+func TestKeysOfWhoSignedUpAreLimited(t *testing.T) {
+	s := newServer(t, "")
+	firm, err := s.firms.SignUp("Can", companies.KindPersonal, "can@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := func(company string) int {
+		for n := range 40 {
+			if code, out := s.panel(http.MethodPost, "/enrollment-keys", map[string]any{"company": company}); code != 201 {
+				if code != 429 || out["code"] != "too_many_keys" {
+					t.Fatalf("key %d: %d %v", n, code, out)
+				}
+				return n
+			}
+		}
+		return 40
+	}
+	if n := made(firm.ID); n != 30 {
+		t.Errorf("%d keys in a day", n)
+	}
+	if n := made(companies.Main); n != 40 {
+		t.Errorf("who runs the server got %d keys", n)
+	}
 }
