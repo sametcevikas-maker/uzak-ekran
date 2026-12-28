@@ -5,7 +5,7 @@ import { Download, Film, Loader2, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { MeetingRecordings } from '@/components/meeting/MeetingRecordings';
 import { RecordingPlayer } from '@/components/RecordingPlayer';
 import { mayManage, mayUseComputers, useAppStore } from '@/store';
-import { isPhone } from '@/lib/computers';
+import { isMeshOnly } from '@/lib/computers';
 import { canRecord, deleteRecording, fetchRecordings, formatLength, recordingUrl, type Recording } from '@/lib/recordings';
 import { formatBytes, formatDate } from '@/lib/utils';
 import type { Computer } from '@/types';
@@ -73,7 +73,7 @@ function ComputerRecordings() {
     return error === undefined ? [] : [{ computer, error }];
   });
   const offline = recorders.filter((c) => !c.online);
-  const outdated = computers.filter((c) => c.online && !canRecord(c) && !isPhone(c));
+  const outdated = computers.filter((c) => c.online && !canRecord(c) && !isMeshOnly(c));
   const names = (list: Computer[]) => list.map((c) => c.name).join(', ');
 
   const download = async (computer: Computer, recording: Recording) => {

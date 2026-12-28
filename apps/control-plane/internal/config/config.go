@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -23,6 +24,7 @@ type Config struct {
 	Desktop   DesktopConfig   `yaml:"desktop"`
 	Meetings  MeetingsConfig  `yaml:"meetings"`
 	Chat      ChatConfig      `yaml:"chat"`
+	ICE       ICEConfig       `yaml:"ice"`
 	Members   MembersConfig   `yaml:"members"`
 	Telemetry TelemetryConfig `yaml:"telemetry"`
 }
@@ -102,6 +104,42 @@ type ChatConfig struct {
 	// (default 1024) and UZEK_CHAT_MAX_TOTAL_MB (default 20480).
 	MaxFileMB  int64 `yaml:"max_file_mb"`
 	MaxTotalMB int64 `yaml:"max_total_mb"`
+}
+
+// ICEConfig names the servers that help a panel and a computer find a way to
+// each other (ADR-019). The panel gets them from internal/ice.
+type ICEConfig struct {
+	// STUNURLs tell a browser its public address. Overridden by UZEK_STUN_URLS
+	// (comma separated). Default: Google's.
+	STUNURLs []string `yaml:"stun_urls"`
+	// TURNURLs are the addresses of a coturn that passes the picture on when no
+	// direct way opens, for example "turn:panel.example.com:3478?transport=udp".
+	// Overridden by UZEK_TURN_URLS (comma separated). Empty: no relay.
+	TURNURLs []string `yaml:"turn_urls"`
+	// TURNSecret is coturn's static-auth-secret. Overridden by UZEK_TURN_SECRET.
+	TURNSecret string `yaml:"turn_secret"`
+}
+
+func (c ICEConfig) check() error {
+	for _, list := range []struct {
+		setting, scheme string
+		urls            []string
+	}{
+		{"ice.stun_urls / UZEK_STUN_URLS", "stun", c.STUNURLs},
+		{"ice.turn_urls / UZEK_TURN_URLS", "turn", c.TURNURLs},
+	} {
+		for _, u := range list.urls {
+			// A browser refuses the whole list for one bad address.
+			scheme, host, _ := strings.Cut(u, ":")
+			if strings.TrimSuffix(scheme, "s") != list.scheme || host == "" {
+				return fmt.Errorf("%s: %q is not a %s: address", list.setting, u, list.scheme)
+			}
+		}
+	}
+	if len(c.TURNURLs) > 0 && len(c.TURNSecret) < 32 {
+		return errors.New("ice.turn_secret / UZEK_TURN_SECRET must be at least 32 characters (openssl rand -hex 32)")
+	}
+	return nil
 }
 
 // MembersConfig is how much each of those who sign up on their own may have
@@ -430,6 +468,26 @@ func (c *Config) applyEnv() error {
 		if *limit.field <= 0 {
 			*limit.field = limit.standard
 		}
+	}
+	for name, field := range map[string]*[]string{
+		"UZEK_STUN_URLS": &c.ICE.STUNURLs,
+		"UZEK_TURN_URLS": &c.ICE.TURNURLs,
+	} {
+		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+			*field = nil
+			for _, u := range strings.Split(v, ",") {
+				*field = append(*field, strings.TrimSpace(u))
+			}
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("UZEK_TURN_SECRET")); v != "" {
+		c.ICE.TURNSecret = v
+	}
+	if len(c.ICE.STUNURLs) == 0 {
+		c.ICE.STUNURLs = []string{"stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"}
+	}
+	if err := c.ICE.check(); err != nil {
+		return err
 	}
 	if v := os.Getenv("UZEK_MESH_AUTO_APPROVE"); v != "" {
 		c.Mesh.AutoApprove = v == "1" || strings.EqualFold(v, "true")

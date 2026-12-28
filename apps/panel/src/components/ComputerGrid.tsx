@@ -12,7 +12,7 @@ import { useConnectComputer, useOpenComputer } from '@/hooks/useOpenComputer';
 import { useAgentRelease } from '@/hooks/useAgentRelease';
 import { useCompanies } from '@/hooks/useCompanies';
 import { refreshComputers } from '@/hooks/useComputerList';
-import { isPhone } from '@/lib/computers';
+import { isMeshOnly } from '@/lib/computers';
 import { requestAgentUpdate } from '@/lib/agentUpdate';
 import { deleteComputer } from '@/lib/enrollment';
 import { CONNECT_BY_ID } from '@/lib/sharing';
@@ -33,7 +33,7 @@ export function ComputerGrid() {
   const [company, setCompany] = useState('');
   const [moving, setMoving] = useState<Computer | null>(null);
 
-  const computers = registered.filter((computer) => !isPhone(computer));
+  const computers = registered.filter((computer) => !isMeshOnly(computer));
   const filteredComputers = computers.filter((computer) => {
     const matchesSearch = [computer.name, computer.hostname, computer.signedIn?.name, computer.signedIn?.email].some((text) =>
       text?.toLowerCase().includes(searchQuery.toLowerCase()),

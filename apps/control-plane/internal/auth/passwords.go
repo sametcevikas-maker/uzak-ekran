@@ -175,7 +175,7 @@ func RegisterPasswordRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o 
 			c.JSON(http.StatusBadRequest, gin.H{"error": "email is required", "code": "bad_request"})
 			return
 		}
-		email, address := normalizeEmail(req.Email), c.ClientIP()
+		email, address := normalizeEmail(req.Email), limit.Address(c.ClientIP())
 		if !goodEmail(email) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": ErrInvalidEmail.Error(), "code": "invalid_email"})
 			return

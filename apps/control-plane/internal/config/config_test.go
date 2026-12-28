@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -436,5 +437,43 @@ func TestSignUpEnv(t *testing.T) {
 	want := MailConfig{Addr: "smtp.example.com:587", User: "u", Password: "p", From: "no-reply@example.com"}
 	if !cfg.Auth.SignUp || cfg.Mail != want || cfg.Auth.NoticeFile != "/app/metinler/aydinlatma.md" {
 		t.Errorf("from env: %+v, mail %+v", cfg.Auth, cfg.Mail)
+	}
+}
+
+func TestICEEnv(t *testing.T) {
+	const secret = "0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		name               string
+		stun, turn, secret string
+		wantSTUN, wantTURN []string
+		wantErr            bool
+	}{
+		{name: "nothing set: Google's STUN, no relay", wantSTUN: []string{"stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"}},
+		{
+			name: "own server", stun: "stun:a.example:3478", secret: secret,
+			turn:     "turn:a.example:3478?transport=udp, turn:a.example:3478?transport=tcp",
+			wantSTUN: []string{"stun:a.example:3478"},
+			wantTURN: []string{"turn:a.example:3478?transport=udp", "turn:a.example:3478?transport=tcp"},
+		},
+		{name: "relay without a secret", turn: "turn:a.example:3478", wantErr: true},
+		{name: "address without turn:", turn: "a.example:3478", secret: secret, wantErr: true},
+		{name: "a comma at the end", turn: "turn:a.example:3478,", secret: secret, wantErr: true},
+		{name: "TURN address as STUN", stun: "turn:a.example:3478", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("UZEK_STUN_URLS", tc.stun)
+			t.Setenv("UZEK_TURN_URLS", tc.turn)
+			t.Setenv("UZEK_TURN_SECRET", tc.secret)
+			cfg, err := Load(filepath.Join(t.TempDir(), "missing.yaml"))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error %v, want one: %v", err, tc.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if !slices.Equal(cfg.ICE.STUNURLs, tc.wantSTUN) || !slices.Equal(cfg.ICE.TURNURLs, tc.wantTURN) {
+				t.Errorf("got %+v", cfg.ICE)
+			}
+		})
 	}
 }

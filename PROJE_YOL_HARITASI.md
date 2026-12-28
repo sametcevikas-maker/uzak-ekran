@@ -9,7 +9,7 @@
 
 ---
 
-## 📍 Güncel Durum (26 Aralık 2026)
+## 📍 Güncel Durum (27 Aralık 2026)
 
 ### Özet
 
@@ -67,6 +67,10 @@
   28 Aralık'ta şifremi unuttum, şifre değiştirme, üye başına sınır ve KVKK aydınlatma metni taslağı eklendi.
   Herkese açmadan önce kalanlar (sunucu ve alan adı, posta, metnin doldurulup hukukçuya okutulması, üyenin kendi
   hesabını silmesi, günlük saklama süresi) ADR'de.
+- **Kiralık sunucu paketi (27 Aralık, [ADR-019](docs/adr/019-kiralik-sunucu.md)):** boş bir Ubuntu sunucuya tek
+  komutla https'li panel, control plane, DERP, TURN, toplantı medyası ve telefon geçidi kuruluyor; eski sunucunun
+  verisi tek dosyayla taşınıyor. Doğrudan yol açılmayınca görüntü artık sunucudan geçiyor. Konteynerde baştan sona
+  denendi; sunucu ve alan adı henüz alınmadı ([kurulum](docs/SUNUCU_KURULUMU.md)).
 - **Firma ve kullanıcı ayrımı (27 Aralık, [ADR-016](docs/adr/016-firma-ayrimi.md)):** panelden eklenen hesap
   artık yalnız ona verilen bilgisayarları görüyor ve onlara bağlanıyor; aynı sunucudaki firmalar birbirinin
   bilgisayarını, hesabını ve sohbetini görmüyor. İzin kalkınca açık oturum da kapanıyor. Hesabın adı ve firması

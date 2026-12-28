@@ -94,12 +94,12 @@ Firmalara `kind` ve `signed_up`, hesaplara `phone` ve `unverified` alanları ekl
 
 Üyelik bugün panele ulaşabilen ağda (ev, Tailscale) çalışır. Herkese açılması için eksikler:
 
-1. İnternetten ulaşılan sunucu, alan adı ve https; TURN (coturn) de internete açık olmalı.
+1. İnternetten ulaşılan sunucu ve alan adı. Kurulumu hazır ([ADR-019](019-kiralik-sunucu.md)): https ve TURN dahil tek komut; sunucu henüz alınmadı.
 2. SMTP ayarı. Kendi alan adından gönderim için SPF ve DKIM kaydı.
 3. Aydınlatma metninin doldurulup hukukçuya okutulması; kullanım koşulları.
 4. Üyenin kendi hesabını silmesi. Bugün sunucuyu işleten siler (**Ayarlar → Giriş hesapları**).
 5. Günlüklerin ve yedeklerin saklama süresi: Docker ve Loki günlükleri bugün kendiliğinden silinmiyor, metin ise süre ister.
-6. Bağlantı adresi bulmak için Google'ın STUN sunucusu kullanılıyor; kendi sunucumuza geçince metindeki yurt dışı alıcılardan biri kalkar.
+6. Bağlantı adresi bulmak için Google'ın STUN sunucusu kullanılıyor. Kiralık sunucuda panel kendi sunucumuza soruyor; ajan (`StunServers`) ve mesh (`derp.stun_servers`) da geçince metindeki yurt dışı alıcılardan biri kalkar.
 7. DERP ve TURN trafiğinde üye başına sınır yok.
 8. Ajan kurulum paketini panelden indirme.
 

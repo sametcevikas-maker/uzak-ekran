@@ -1,11 +1,12 @@
 //go:build !windows
 
-package meetings
+// Package disk tells how much room a disk has.
+package disk
 
 import "golang.org/x/sys/unix"
 
-// freeSpace returns how many bytes the disk that dir is on has left.
-func freeSpace(dir string) (uint64, error) {
+// Free returns how many bytes the disk that dir is on has left.
+func Free(dir string) (uint64, error) {
 	var s unix.Statfs_t
 	if err := unix.Statfs(dir, &s); err != nil {
 		return 0, err

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/disk"
 	"uzek.local/control-plane/internal/quota"
 )
 
@@ -67,6 +68,9 @@ func fileName(name string) (string, bool) {
 	return name, ok && name != ""
 }
 
+// keepFree is how much of the disk files leave alone.
+const keepFree = 2 << 30
+
 // room says whether size more bytes fit.
 func (s *Service) room(size int64) error {
 	if size > s.opts.MaxFile {
@@ -77,6 +81,10 @@ func (s *Service) room(size int64) error {
 		return err
 	}
 	if used+size > s.opts.MaxTotal {
+		return errFull
+	}
+	// The databases are on the same disk: they stop working when it is full.
+	if left, err := disk.Free(s.opts.FilesDir); err == nil && left < uint64(size)+keepFree {
 		return errFull
 	}
 	return nil

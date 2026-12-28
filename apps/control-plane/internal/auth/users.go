@@ -99,7 +99,7 @@ type UserStore struct {
 
 // dummyHash is compared against when the email is unknown, so a missing
 // account takes as long to reject as a wrong password.
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("uzek-dummy-password"), bcrypt.DefaultCost)
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("uzek-dummy-password"), passwordCost)
 
 func normalizeEmail(e string) string { return strings.ToLower(strings.TrimSpace(e)) }
 
@@ -108,12 +108,16 @@ func userID(email string) string {
 	return "u_" + hex.EncodeToString(sum[:8])
 }
 
+// passwordCost is bcrypt's; the same for everybody, so that the time a refusal
+// takes does not tell which emails have an account.
+const passwordCost = 12
+
 // HashPassword returns a bcrypt hash suitable for auth.users[].password_hash.
 func HashPassword(password string) (string, error) {
 	if len(password) < 8 {
 		return "", errors.New("password must be at least 8 characters")
 	}
-	h, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+	h, err := bcrypt.GenerateFromPassword([]byte(password), passwordCost)
 	return string(h), err
 }
 
@@ -208,10 +212,18 @@ func tokenResponse(pair *TokenPair, u *User) gin.H {
 	}
 }
 
+const (
+	maxEmail             = 254 // RFC 5321
+	maxSignInsPerAddress = 60  // in 15 minutes; an office shares one address
+)
+
 // RegisterUserRoutes mounts /auth/login, /auth/refresh (public) and
 // /auth/me (needs a user access token) on the given group.
 func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, log *zap.SugaredLogger) {
 	limiter := limit.New(5, 15*time.Minute)
+	// All sign-ins of one address, whatever the email: each costs a password
+	// hash, and one address could otherwise try a common password on everybody.
+	perAddress := limit.New(maxSignInsPerAddress, 15*time.Minute)
 
 	g.POST("/auth/login", func(c *gin.Context) {
 		var req struct {
@@ -222,8 +234,13 @@ func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, log *z
 			c.JSON(http.StatusBadRequest, gin.H{"error": "email and password are required"})
 			return
 		}
-		key := c.ClientIP() + "|" + normalizeEmail(req.Email)
-		if limiter.Blocked(key) {
+		if len(req.Email) > maxEmail {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": ErrBadCredentials.Error()})
+			return
+		}
+		address := limit.Address(c.ClientIP())
+		key := address + "|" + normalizeEmail(req.Email)
+		if limiter.Blocked(key) || !perAddress.Take(address) {
 			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try again later"})
 			return
 		}

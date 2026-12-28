@@ -38,7 +38,7 @@ import { useGuests, type GuestList } from '@/hooks/useGuests';
 import { useMeetingRecording } from '@/hooks/useMeetingRecording';
 import { useComputerControl, useComputerShare, type ComputerShare } from '@/hooks/useSharedComputer';
 import { chatName, endCall, type Chat } from '@/lib/chat';
-import { isPhone } from '@/lib/computers';
+import { isMeshOnly } from '@/lib/computers';
 import { copyText } from '@/lib/enrollment';
 import { deviceProblem, devicesAllowed, endMeeting, gridColumns, meetingLink, raiseHand, screenShareAllowed, visiblePeople } from '@/lib/meetings';
 import { ring } from '@/lib/ringtone';
@@ -114,7 +114,7 @@ export function MeetingRoom({
   // A phone's keyboard leaves room for little more than the computer's picture.
   const [typing, setTyping] = useState(false);
   const computers = useAppStore((s) => s.computers);
-  const online = useAppStore(mayUseComputers) && !guest ? computers.filter((c) => c.online && !isPhone(c) && !c.shared) : [];
+  const online = useAppStore(mayUseComputers) && !guest ? computers.filter((c) => c.online && !isMeshOnly(c) && !c.shared) : [];
   const sharingScreen = me.isScreenShareEnabled && !share.computer;
 
   const shares = [...others, ...(share.live && preview ? [me] : [])].filter((p) => pictureOf(p, Track.Source.ScreenShare));

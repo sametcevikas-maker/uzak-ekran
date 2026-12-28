@@ -1,0 +1,225 @@
+# Kiralık sunucu: Uzak Ekran'ın sunucu tarafı, internete açık tek makinede ve
+# tek https adresinde (docs/adr/019-kiralik-sunucu.md, docs/SUNUCU_KURULUMU.md).
+#
+# Elle değil sunucu.sh ile çalıştırın: .env'i, telefon geçidini ve yedeği o kurar.
+# Servislerin aslı ../docker/docker-compose.yml'dedir; burada yalnız internete
+# açık sunucuda farklı olan yazılır.
+#
+# DIŞARIYA AÇIK olanlar bunlardır: 80 ve 443 (caddy), 3478 ve 49160-49359/udp
+# (coturn), 7881 ve 7882/udp (livekit), 41641/udp ve 51820/udp (meshd). Başka her
+# port 127.0.0.1'de yayınlanır: Docker'ın yayınladığı port güvenlik duvarını
+# (ufw) aşar, "8080:8080" yazmak control plane'i https'siz internete açar.
+name: uzak-ekran
+
+# Ayar dosyası ya da aşağıdaki "configs" değişince compose bunu fark etmez ve servis
+# eskisiyle çalışmayı sürdürür. sunucu.sh ayarların özetini buraya yazar, değişince
+# servis yenilenir.
+x-ayar: &ayar
+  uzak-ekran.ayar: ${UZEK_CONFIG_HASH:-}
+
+x-log: &log
+  driver: json-file
+  options: {max-size: 20m, max-file: "5"}
+
+services:
+  # https, sertifika (Let's Encrypt) ve yolların dağıtımı. Makinenin kendi ağında
+  # durur: kapsayıcı ağında IPv6 ziyaretçilerin hepsi Docker'ın adresiyle
+  # görünür, adres başına deneme sınırı da herkesi birden kilitlerdi.
+  caddy:
+    image: caddy:2.11.9-alpine
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    environment:
+      UZEK_DOMAIN: ${UZEK_DOMAIN:?sunucu.sh kur calistirin}
+      # Yalnız denemede: "local_certs" sertifikayı Caddy'nin kendisine imzalatır.
+      UZEK_CADDY_GLOBAL: ${UZEK_CADDY_GLOBAL:-}
+    labels: *ayar
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+    logging: *log
+
+  control-plane:
+    extends:
+      file: ../docker/docker-compose.yml
+      service: control-plane
+    ports: !override
+      - "127.0.0.1:8080:8080"
+    environment:
+      - UZEK_PUBLIC_PANEL_URL=https://${UZEK_DOMAIN}
+      - UZEK_DERP_URL=wss://${UZEK_DOMAIN}/derp
+      - UZEK_DERP_STUN=${UZEK_DOMAIN}:3478
+      - UZEK_STUN_URLS=stun:${UZEK_DOMAIN}:3478
+      - UZEK_TURN_URLS=turn:${UZEK_DOMAIN}:3478?transport=udp,turn:${UZEK_DOMAIN}:3478?transport=tcp
+      - UZEK_REQUIRE_NODE_SIGNATURE=true
+      # Yalnız geliştirme içindir; burada açılamaz.
+      - UZEK_ALLOW_OPEN_ENROLLMENT=
+    labels: *ayar
+    volumes:
+      - ./control-plane.yaml:/app/config.yaml:ro
+    logging: *log
+
+  guacd:
+    extends:
+      file: ../docker/docker-compose.yml
+      service: guacd
+    # İmajınki 5 dakikada bir bakıyor; kurulum o kadar beklemesin.
+    healthcheck:
+      interval: 30s
+      start_period: 30s
+      start_interval: 2s
+    logging: *log
+
+  livekit:
+    extends:
+      file: ../docker/docker-compose.yml
+      service: livekit
+    profiles: !reset []
+    logging: *log
+
+  # Şifreyi caddy açar; STUN'a coturn yanıt verir.
+  derp:
+    extends:
+      file: ../docker/docker-compose.yml
+      service: derp
+    ports: !override
+      - "127.0.0.1:8081:8081"
+    labels: *ayar
+    volumes:
+      - ./derp.yaml:/app/config.yaml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8081/healthz"]
+    logging: *log
+
+  panel:
+    extends:
+      file: ../docker/docker-compose.yml
+      service: panel
+    build:
+      args:
+        # Panel https'te control plane'i kendi adresinde arar (lib/controlPlane.ts):
+        # imaj alan adına bağlı değildir.
+        NEXT_PUBLIC_SOCKET_URL: http://localhost:8080
+        NEXT_PUBLIC_SIGNALING_URL: http://localhost:8080
+    ports: !override
+      - "127.0.0.1:3000:3000"
+    logging: *log
+
+  # Uzak bilgisayarla tarayıcı birbirine doğrudan ulaşamayınca görüntüyü geçiren
+  # röle (TURN) ve dış adresi söyleyen STUN. Yalnız panelin verdiği, süreli
+  # kimlikle çalışır. Her oturum ayrı port ister: Docker'ın her port için ayrı
+  # süreç başlatmaması için makinenin kendi ağındadır.
+  coturn:
+    image: coturn/coturn:4.19.2-alpine
+    network_mode: host
+    cap_drop: [ALL]
+    # Kullanılmıyor ama dosyada tanımlı: verilmezse çekirdek turnserver'ı başlatmaz.
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    command: ["-c", "/etc/coturn/uzak-ekran.conf"]
+    labels: *ayar
+    configs:
+      - source: coturn
+        target: /etc/coturn/uzak-ekran.conf
+    restart: unless-stopped
+    logging: *log
+
+  # Sunucunun kendi mesh düğümü: telefonlar evin dışından buraya bağlanır
+  # (docs/adr/012), özel mod da bilgisayarlara buradan ulaşır. sunucu.sh kaydettirip
+  # onayladıktan sonra başlar.
+  meshd:
+    build:
+      context: ../../apps/meshd
+      additional_contexts:
+        derp: ../../apps/derp
+    profiles: [mesh]
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: [no-new-privileges:true]
+    devices: [/dev/net/tun]
+    environment:
+      # Tek kullanımlık; kayıttan sonra işe yaramaz.
+      UZEK_ENROLLMENT_KEY: ${UZEK_MESH_ENROLLMENT_KEY:-}
+    labels: *ayar
+    configs:
+      - source: meshd
+        target: /etc/uzakmesh/meshd.json
+    volumes:
+      - mesh-data:/var/lib/uzakmesh
+    healthcheck:
+      start_period: 60s
+      start_interval: 2s
+    restart: unless-stopped
+    logging: *log
+
+configs:
+  coturn:
+    content: |
+      listening-ip=${UZEK_LOCAL_IP:-}
+      relay-ip=${UZEK_LOCAL_IP:-}
+      external-ip=${UZEK_PUBLIC_IP:-}/${UZEK_LOCAL_IP:-}
+      listening-port=3478
+      min-port=49160
+      max-port=49359
+      no-tls
+      no-dtls
+      realm=${UZEK_DOMAIN}
+      fingerprint
+      use-auth-secret
+      static-auth-secret=${UZEK_TURN_SECRET:?sunucu.sh kur calistirin}
+      stale-nonce=600
+      # Bir hesabın ve herkesin aynı anda açabileceği yol sayısı (oturum başına 1-2)
+      user-quota=20
+      total-quota=200
+      # Yol başına en çok 20 Mbit/s (bayt/s): röle bedava trafik yolu olarak kullanılmasın
+      max-bps=2500000
+      no-cli
+      no-tcp-relay
+      no-multicast-peers
+      # Röle yalnız internetteki adreslere: bu makineye, kapsayıcılara, mesh'e ve
+      # sağlayıcının iç ağına kimse buradan ulaşamasın. "::" yazmayın: coturn onu
+      # "her adres" sayıp IPv4'lerin tümünü de reddediyor.
+      denied-peer-ip=0.0.0.0-0.255.255.255
+      denied-peer-ip=10.0.0.0-10.255.255.255
+      denied-peer-ip=100.64.0.0-100.127.255.255
+      denied-peer-ip=127.0.0.0-127.255.255.255
+      denied-peer-ip=169.254.0.0-169.254.255.255
+      denied-peer-ip=172.16.0.0-172.31.255.255
+      denied-peer-ip=192.0.0.0-192.0.0.255
+      denied-peer-ip=192.168.0.0-192.168.255.255
+      denied-peer-ip=198.18.0.0-198.19.255.255
+      denied-peer-ip=224.0.0.0-255.255.255.255
+      denied-peer-ip=::1
+      denied-peer-ip=::ffff:0:0-::ffff:ffff:ffff
+      denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff
+      denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      log-file=stdout
+      simple-log
+  meshd:
+    content: |
+      {
+        "control_url": "https://${UZEK_DOMAIN}",
+        "state_dir": "/var/lib/uzakmesh",
+        "tun": "uzakmesh0",
+        "hostname": "${UZEK_MESH_HOSTNAME:-sunucu}",
+        "listen_port": 41641,
+        "phone_port": 51820,
+        "status_addr": "127.0.0.1:41112"
+      }
+
+volumes:
+  control-plane-data:
+  derp-certs:
+  caddy-data:
+  caddy-config:
+  mesh-data:
+
+networks:
+  uzek-network:
+  guacd-network:

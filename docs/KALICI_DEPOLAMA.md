@@ -71,6 +71,9 @@ yazar. Kaydedilemeyen bir politika uygulanmaz, panele hata döner.
 
 ## Yedek ve geri yükleme
 
+Kiralık sunucuda `sudo ./sunucu.sh yedekle` ve `geri-yukle` kullanılır ([SUNUCU_KURULUMU.md](SUNUCU_KURULUMU.md)).
+Control plane çalışırken tutarlı kopya: `/app/control-plane -config /app/config.yaml -backup <klasör>`.
+
 SQLite WAL kipinde çalışır ve imajda `sqlite3` yok; en basit yol control plane'i kısa süre
 durdurup birimdeki dosyaları kopyalamaktır (`uzek.db`, `meetings.db`, `calendar.db`,
 `guests.db`, `chat.db`; varsa yanlarındaki `-wal` ve `-shm` dosyalarıyla birlikte). Sohbet dosyaları ve toplantı

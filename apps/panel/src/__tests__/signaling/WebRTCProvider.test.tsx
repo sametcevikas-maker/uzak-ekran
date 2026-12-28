@@ -8,6 +8,7 @@ import { useAppStore } from '@/store';
 import { FakeSocket } from './fakeSocket';
 
 jest.mock('socket.io-client', () => ({ io: jest.fn() }));
+jest.mock('@/lib/auth', () => ({ getValidAccessToken: async () => 'token' }));
 
 const ioMock = io as unknown as jest.Mock;
 let sockets: FakeSocket[] = [];
@@ -41,9 +42,19 @@ class FakePeerConnection {
   ondatachannel: ((e: any) => void) | null = null;
   ontrack: ((e: any) => void) | null = null;
 
-  constructor() {
+  configuration: RTCConfiguration;
+
+  constructor(configuration: RTCConfiguration) {
+    this.configuration = configuration;
     FakePeerConnection.instances.push(this);
   }
+
+  getConfiguration = () => this.configuration;
+  setConfiguration = jest.fn((configuration: RTCConfiguration) => {
+    // Like Chrome: gathering with other servers needs an ICE restart.
+    if (this.localDescription) throw new Error('set too late');
+    this.configuration = configuration;
+  });
 
   createOffer = jest.fn(async () => ({ type: 'offer' as const, sdp: `offer-${++offerCount}` }));
   createAnswer = jest.fn(async () => ({ type: 'answer' as const, sdp: 'panel-answer' }));
@@ -118,7 +129,7 @@ const renderProvider = () =>
 
 /** Lets the offer/answer promises settle. */
 const flush = () => act(async () => {
-  for (let i = 0; i < 5; i++) await Promise.resolve();
+  for (let i = 0; i < 20; i++) await Promise.resolve();
 });
 
 const COMPUTER = 'node-1';
@@ -189,6 +200,36 @@ describe('WebRTCProvider signaling', () => {
       { event: 'offer', data: { target: COMPUTER, payload: { type: 'offer', sdp: 'offer-1' } } },
     ]);
     expect(status()).toBe('connecting');
+  });
+
+  it("looks for ways with the control plane's STUN and TURN servers", async () => {
+    const iceServers = [{ urls: ['turn:panel.example:3478'], username: 'u', credential: 'c' }];
+    let answer: (response: unknown) => void = () => {};
+    g.fetch = jest.fn(() => new Promise((resolve) => { answer = resolve; }));
+    try {
+      renderProvider();
+      const { socket, pc } = await connect();
+      act(() => socket.serverUp());
+      await flush();
+      expect(g.fetch).toHaveBeenCalledWith('/api/control-plane/ice-servers', expect.anything());
+      expect(pc.createOffer).not.toHaveBeenCalled();
+
+      answer({ ok: true, json: async () => ({ iceServers, expiresIn: 0 }) });
+      await flush();
+      expect(pc.configuration).toEqual({ iceServers, bundlePolicy: 'max-bundle' });
+      expect(offersSent(socket)).toHaveLength(1);
+
+      // Closed while the list was on its way: nothing is offered.
+      await act(() => ctx.connect('node-2', 'ws://cp:8080', 'token-1'));
+      const second = pcs()[pcs().length - 1];
+      act(() => sockets[sockets.length - 1].serverUp());
+      act(() => ctx.disconnect('node-2'));
+      answer({ ok: true, json: async () => ({ iceServers, expiresIn: 0 }) });
+      await flush();
+      expect(second.createOffer).not.toHaveBeenCalled();
+    } finally {
+      delete g.fetch;
+    }
   });
 
   it('stops and says so when the account may not use the computer', async () => {

@@ -37,6 +37,11 @@ services:
       - UZEK_DERP_URL=${UZEK_PUBLIC_DERP_URL:-wss://localhost:8081/derp}
       # Boşsa STUN, UZEK_DERP_URL'deki sunucunun 3478 portu
       - UZEK_DERP_STUN=${UZEK_PUBLIC_DERP_STUN:-}
+      # Panelin uzak bilgisayara yol bulmak için kullandığı STUN ve TURN
+      # sunucuları (docs/adr/019). TURN adresleri boşken röle yoktur.
+      - UZEK_STUN_URLS=${UZEK_STUN_URLS:-}
+      - UZEK_TURN_URLS=${UZEK_TURN_URLS:-}
+      - UZEK_TURN_SECRET=${UZEK_TURN_SECRET:-}
       # Panelin özel modu (docs/adr/007). .env'de boş tanımlanırsa mod kapanır.
       - UZEK_GUACD_ADDR=${UZEK_GUACD_ADDR-guacd:4822}
       - UZEK_DESKTOP_KEYBOARD=${UZEK_DESKTOP_KEYBOARD:-}

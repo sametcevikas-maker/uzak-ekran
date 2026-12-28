@@ -2,7 +2,7 @@
 
 import { useId } from 'react';
 import { isOperator, useAppStore } from '@/store';
-import { isPhone } from '@/lib/computers';
+import { isMeshOnly } from '@/lib/computers';
 import { MAIN_COMPANY, ROLES, type Access, type Role } from '@/lib/accounts';
 
 /** What an account of a company may do: its role and, for a member, its computers. */
@@ -10,7 +10,7 @@ export function AccessFields({ company, value, onChange }: { company: string; va
   const operator = useAppStore(isOperator);
   const group = useId();
   const all = useAppStore((s) => s.computers);
-  const computers = all.filter((c) => !isPhone(c) && (c.company ?? MAIN_COMPANY) === company);
+  const computers = all.filter((c) => !isMeshOnly(c) && (c.company ?? MAIN_COMPANY) === company);
   // Who runs the server is in the main company, and only they name another.
   const roles = (Object.keys(ROLES) as Role[]).filter((role) => role !== 'admin' || (operator && company === MAIN_COMPANY));
 

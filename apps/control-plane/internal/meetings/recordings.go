@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/disk"
 	"uzek.local/control-plane/internal/links"
 	"uzek.local/control-plane/internal/recorder"
 )
@@ -92,7 +93,7 @@ func (s *Service) openArchive(dir string) error {
 		return err
 	}
 	a := &archive{
-		dir: dir, links: signer, free: freeSpace,
+		dir: dir, links: signer, free: disk.Free,
 		record: func(ctx context.Context, o recorder.Options) (running, error) { return recorder.Start(ctx, o) },
 		all:    map[string]*Recording{}, running: map[string]running{}, current: map[string]string{},
 	}

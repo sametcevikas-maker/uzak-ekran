@@ -187,7 +187,7 @@ func RegisterSignUpRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o Si
 			return
 		}
 
-		address := c.ClientIP()
+		address := limit.Address(c.ClientIP())
 		if perAddress.Blocked(address) || inAll.Blocked("") {
 			o.Log.Warnw("Too many sign-ups", "ip", address)
 			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many sign-ups, try again later", "code": "too_many_signups"})

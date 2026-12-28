@@ -1,0 +1,21 @@
+# DERP rölesi, Caddy'nin arkasında: https'i o açar, STUN'a coturn yanıt verir.
+# Doğrulama anahtarı .env'den gelir (UZEK_DERP_VERIFY_KEY).
+server:
+  http_addr: ":8081"
+
+region:
+  id: 1
+  code: "sunucu"
+  name: "Sunucu"
+
+tls:
+  mode: "off"
+
+private_key_file: "/app/certs/derp-server.key"  # ilk açılışta üretilir
+
+verify_clients: true
+control_url: "http://control-plane:8080"
+
+metrics:
+  enabled: true
+  port: 9091

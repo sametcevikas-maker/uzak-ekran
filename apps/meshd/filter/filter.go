@@ -11,6 +11,7 @@ package filter
 import (
 	"encoding/binary"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -67,6 +68,7 @@ type flowKey struct {
 // Filter is safe for concurrent use.
 type Filter struct {
 	rules atomic.Pointer[[]compiledRule]
+	local atomic.Pointer[[]netip.Prefix] // nil: any
 
 	mu        sync.Mutex
 	flows     map[flowKey]time.Time // flows this node started -> expiry
@@ -107,6 +109,14 @@ func (f *Filter) SetRules(rules []Rule) {
 		out = append(out, c)
 	}
 	f.rules.Store(&out)
+}
+
+// SetLocal says which addresses are this node's. A packet from a peer to any
+// other one is dropped: a machine that forwards (Docker turns that on) would
+// pass it on, for example to its containers.
+func (f *Filter) SetLocal(addrs []netip.Prefix) {
+	addrs = slices.Clone(addrs)
+	f.local.Store(&addrs)
 }
 
 // packet is the part of an IP packet the filter looks at.
@@ -359,6 +369,10 @@ func (f *Filter) knownFlow(k flowKey) bool {
 func (f *Filter) Inbound(b []byte) bool {
 	p := parse(b)
 	if !p.ok {
+		f.Dropped.Add(1)
+		return false
+	}
+	if local := f.local.Load(); local != nil && !containsAddr(*local, p.dst) {
 		f.Dropped.Add(1)
 		return false
 	}
