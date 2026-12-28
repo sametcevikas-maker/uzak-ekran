@@ -44,11 +44,11 @@ it('puts the secret where browsers keep it from servers', () => {
 });
 
 it('waits until the host lets them in, and is that guest from then on', async () => {
-  answers['POST /guests/knock'] = [[201, { pass: 'guest_1.s', id: 'guest_1', meeting_id: row.id }]];
+  answers['POST /guests/knock'] = [[201, { pass: 'guest_1.s', id: 'guest_1' }]];
   answers['GET /guests/me'] = [
     [200, { waiting: true, started: false }],
     [200, { waiting: true, started: true }],
-    [200, { waiting: false, started: true }],
+    [200, { waiting: false, started: true, meeting_id: row.id }],
   ];
   answers[`GET /guests/meetings/${row.id}/messages`] = [[200, { messages: [] }]];
   const heard: boolean[] = [];
@@ -70,13 +70,13 @@ it('waits until the host lets them in, and is that guest from then on', async ()
 
 it('knocks again when the server has forgotten them, and rides out a server that does not answer', async () => {
   answers['POST /guests/knock'] = [
-    [201, { pass: 'guest_1.s', id: 'guest_1', meeting_id: row.id }],
-    [201, { pass: 'guest_2.s', id: 'guest_2', meeting_id: row.id }],
+    [201, { pass: 'guest_1.s', id: 'guest_1' }],
+    [201, { pass: 'guest_2.s', id: 'guest_2' }],
   ];
   answers['GET /guests/me'] = [
     [502, null],
     [401, { code: 'no_guest' }],
-    [200, { waiting: false, started: true }],
+    [200, { waiting: false, started: true, meeting_id: row.id }],
   ];
   const pass = waitAtDoor('link', 'Ayşe', new AbortController().signal, () => undefined);
   await next();
@@ -85,13 +85,13 @@ it('knocks again when the server has forgotten them, and rides out a server that
 });
 
 it('hears that the host said no', async () => {
-  answers['POST /guests/knock'] = [[201, { pass: 'guest_1.s', id: 'guest_1', meeting_id: row.id }]];
+  answers['POST /guests/knock'] = [[201, { pass: 'guest_1.s', id: 'guest_1' }]];
   answers['GET /guests/me'] = [[403, { code: 'refused' }]];
   await expect(waitAtDoor('link', 'Ayşe', new AbortController().signal, () => undefined)).rejects.toThrow('sizi içeri almadı');
 });
 
 it('tells the server when they give up', async () => {
-  answers['POST /guests/knock'] = [[201, { pass: 'guest_1.s', id: 'guest_1', meeting_id: row.id }]];
+  answers['POST /guests/knock'] = [[201, { pass: 'guest_1.s', id: 'guest_1' }]];
   answers['GET /guests/me'] = [[200, { waiting: true, started: true }]];
   const giveUp = new AbortController();
   const pass = waitAtDoor('link', 'Ayşe', giveUp.signal, () => undefined);

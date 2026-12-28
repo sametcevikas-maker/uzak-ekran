@@ -330,7 +330,7 @@ func (s *UserStore) Add(a NewAccount) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	return u, s.insert(u)
+	return u, s.insert(u, nil)
 }
 
 // prepare checks an account to add and hashes its password. Its ID is random,
@@ -374,14 +374,15 @@ func prepare(a NewAccount) (*User, error) {
 	return u, nil
 }
 
-// insert saves an account from prepare.
-func (s *UserStore) insert(u *User) error {
+// insert saves an account from prepare. An account with the same email is in
+// the way unless it is over, which is deleted then.
+func (s *UserStore) insert(u, over *User) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.settings == nil {
 		return ErrNoStorage
 	}
-	if _, taken := s.byEmail[u.Email]; taken {
+	if has, taken := s.byEmail[u.Email]; taken && has != over {
 		return ErrEmailTaken
 	}
 	added := 0
@@ -395,10 +396,16 @@ func (s *UserStore) insert(u *User) error {
 	}
 	now := time.Now().UTC()
 	u.CreatedAt = &now
+	if over != nil {
+		delete(s.byID, over.ID)
+	}
 	s.add(u)
 	if err := s.save(); err != nil {
 		delete(s.byEmail, u.Email)
 		delete(s.byID, u.ID)
+		if over != nil {
+			s.add(over)
+		}
 		return err
 	}
 	return nil
@@ -406,11 +413,13 @@ func (s *UserStore) insert(u *User) error {
 
 // Taken reports whether there is an account with this email.
 func (s *UserStore) Taken(email string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	_, taken := s.byEmail[normalizeEmail(email)]
+	_, taken := s.byAddress(email)
 	return taken
 }
+
+// addedByOthers reports whether somebody else made the account, and its email
+// was never shown to be theirs who uses it.
+func (u *User) addedByOthers() bool { return u.Unverified && u.CreatedBy != "" }
 
 // Change is what to change about an account. What is nil stays as it is.
 type Change struct {
@@ -677,6 +686,9 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		}
 		u, err := users.Add(NewAccount{
 			Email: req.Email, Password: req.Password, Name: req.Name, Company: company, Access: a, CreatedBy: by.Email,
+			// Who runs the server may vouch for an email. To others it is theirs
+			// to give only once its owner has shown it.
+			Unverified: !by.Operator(),
 		})
 		if err != nil {
 			fail(c, err)
@@ -705,6 +717,8 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body", "code": "bad_request"})
 			return
 		}
+		o.Companies.Edit.Lock()
+		defer o.Companies.Edit.Unlock()
 		u, ok := managed(c, by, req.Company == nil && !given(req.accessJSON))
 		if !ok {
 			return
@@ -712,8 +726,6 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		change := Change{Name: req.Name, Company: req.Company}
 		company := u.Company
 		if req.Company != nil {
-			o.Companies.Edit.Lock()
-			defer o.Companies.Edit.Unlock()
 			company = *req.Company
 			if _, ok := o.Companies.Get(company); !ok || !by.Manages(company) {
 				fail(c, companies.ErrNotFound)

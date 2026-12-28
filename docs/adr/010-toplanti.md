@@ -37,8 +37,8 @@ tarayıcı ◄══ UDP 7882 / TCP 7881 ══► LiveKit                    (g
 ```
 
 - LiveKit'in 7880 portu yönetim komutlarını da alır, bu yüzden **yayınlanmaz**. Control plane yalnız sinyalin dört yolunu geçirir ve her bağlantıda izni, toplantının sürüp sürmediğini ve hesabın hâlâ var olduğunu denetler.
-- Toplantı kodu (`abc-defg-hij`) rastgeledir ve hesabı olan herkesi içeri alır. Davet, toplantıyı kişinin listesine ekler; kilit değildir.
-- Toplantıyı açan ve yönetici hesabı yönetir: susturur, çıkarır, bitirir, siler. Çıkarılan kişi toplantı bitene kadar giremez (bellekte tutulur; control plane yeniden başlarsa unutulur).
+- Toplantı kodu (`abc-defg-hij`) rastgeledir ve hesabı olan herkesi içeri alır; yöneten dışarıdan gelenleri kapıda karşılıyorsa başka firmanın hesabı da kapıdan geçer ([ADR-018](018-misafir-linki.md)). Davet, toplantıyı kişinin listesine ekler; kilit değildir.
+- Toplantıyı açan ve yönetici hesabı yönetir: susturur, çıkarır, bitirir, siler. Çıkarılan kişi toplantı bitene kadar giremez (bellekte tutulur; control plane yeniden başlarsa unutulur) ve o andan sonra yazılanları okuyamaz.
 - Tarayıcı kendi adını, e-postasını ve yönetici olup olmadığını değiştiremez; bunlar izindedir. El kaldırma da bu yüzden sunucudan geçer.
 
 ### Yazışma sunucudan geçer

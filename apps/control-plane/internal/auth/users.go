@@ -289,11 +289,11 @@ func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, log *z
 			}
 			c.JSON(http.StatusOK, tokenResponse(pair, u))
 		case KindNode:
-			if m.nodeExists != nil && !m.nodeExists(claims.NodeID) {
+			access, refresh, err := m.RefreshToken(req.RefreshToken)
+			if errors.Is(err, ErrInvalidToken) {
 				c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
 				return
 			}
-			access, refresh, err := m.GenerateToken(claims.NodeID)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
 				return

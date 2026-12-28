@@ -44,15 +44,24 @@ type SignUpOptions struct {
 	Notice Notice
 	// Added is called with every new account.
 	Added func(*User)
-	Log   *zap.SugaredLogger
+	// Removed is called with an account somebody else had made for the email of
+	// a new one.
+	Removed func(*User)
+	Log     *zap.SugaredLogger
 }
 
 const signature = "\n\nUzak Ekran"
 
-func codeMail(name, code string) (subject, text string) {
+// Mails repeat nothing that a stranger typed: whoever asks for one chooses who
+// gets it. over, when not nil, is the account that signing up replaces.
+func codeMail(over *User, code string) (subject, text string) {
+	note := ""
+	if over != nil {
+		note = "\n\nBu e-posta adresine " + over.CreatedBy + " bir hesap açmış. Kodu girerseniz o hesap silinir ve yerine yalnız size ait yeni bir hesap açılır. O hesabı kullanmak istiyorsanız kodu girmeyin, panelin giriş ekranında \"Şifremi unuttum\"u seçin."
+	}
 	return "Uzak Ekran doğrulama kodunuz: " + code,
-		"Merhaba " + name + ",\n\nUzak Ekran üyeliğinizi tamamlamak için bu kodu girin:\n\n    " + code +
-			"\n\nKod " + codeMinutes + " dakika geçerlidir. Üye olmak isteyen siz değilseniz bu iletiyi silin; kod girilmeden hesap açılmaz." + signature
+		"Merhaba,\n\nUzak Ekran üyeliğinizi tamamlamak için bu kodu girin:\n\n    " + code +
+			"\n\nKod " + codeMinutes + " dakika geçerlidir. Üye olmak isteyen siz değilseniz bu iletiyi silin; kod girilmeden hesap açılmaz." + note + signature
 }
 
 func takenMail() (subject, text string) {
@@ -106,18 +115,22 @@ func RegisterSignUpRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o Si
 
 	// create makes the company and its admin, and signs them in.
 	create := func(c *gin.Context, p *pending) {
+		var over *User
 		err := func() error {
 			o.Companies.Edit.Lock()
 			defer o.Companies.Edit.Unlock()
-			if users.Taken(p.user.Email) {
-				return ErrEmailTaken
+			if u, taken := users.byAddress(p.user.Email); taken {
+				if p.user.Unverified || !u.addedByOthers() {
+					return ErrEmailTaken
+				}
+				over = u
 			}
 			company, err := o.Companies.SignUp(p.company, p.kind, p.user.Email)
 			if err != nil {
 				return err
 			}
 			p.user.Company = company.ID
-			if err := users.insert(p.user); err != nil {
+			if err := users.insert(p.user, over); err != nil {
 				return errors.Join(err, o.Companies.Remove(company.ID))
 			}
 			return nil
@@ -125,6 +138,12 @@ func RegisterSignUpRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o Si
 		if err != nil {
 			fail(c, err)
 			return
+		}
+		if over != nil {
+			o.Log.Infow("An account made for somebody's email gave way to their own", "account", over.ID, "company", over.Company)
+			if o.Removed != nil {
+				o.Removed(over)
+			}
 		}
 		if o.Added != nil {
 			o.Added(p.user)
@@ -218,7 +237,8 @@ func RegisterSignUpRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o Si
 		}
 		perEmail.Add(u.Email)
 		var subject, text string
-		if users.Taken(u.Email) {
+		has, taken := users.byAddress(u.Email)
+		if taken && !has.addedByOthers() {
 			p.user = nil
 			subject, text = takenMail()
 		} else {
@@ -226,7 +246,7 @@ func RegisterSignUpRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o Si
 				fail(c, err)
 				return
 			}
-			subject, text = codeMail(u.Name, p.code)
+			subject, text = codeMail(has, p.code)
 		}
 		id, err := waiting.keep(p)
 		if err != nil {

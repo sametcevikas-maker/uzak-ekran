@@ -15,6 +15,7 @@ import (
 
 	"uzek.local/control-plane/internal/auth"
 	"uzek.local/control-plane/internal/companies"
+	"uzek.local/control-plane/internal/limit"
 )
 
 // One-time enrollment keys (ADR-006). A panel user creates one for one new
@@ -65,6 +66,8 @@ const (
 	maxKeyLabelLen = 100
 	// KeyHistory is how long after its expiry a key stays in the list.
 	KeyHistory = 90 * 24 * time.Hour
+	// keysPerDay is how many keys a company of somebody who signed up makes.
+	keysPerDay = 30
 )
 
 var (
@@ -252,6 +255,7 @@ func userEmail(c *gin.Context) string {
 //
 // mode is config.EnrollmentMode, shown in the panel.
 func RegisterEnrollmentRoutes(g gin.IRoutes, registry *Registry, mode string, caller func(*gin.Context) Caller) {
+	made := limit.New(keysPerDay, 24*time.Hour)
 	storageError := func(c *gin.Context, what string, err error) {
 		registry.log.Errorw(what, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "database error", "code": "storage"})
@@ -295,6 +299,10 @@ func RegisterEnrollmentRoutes(g gin.IRoutes, registry *Registry, mode string, ca
 		}
 		if _, ok := registry.companies.Get(req.Company); !ok || !by.Manages(req.Company) {
 			c.JSON(http.StatusNotFound, gin.H{"error": companies.ErrNotFound.Error(), "code": "company_not_found"})
+			return
+		}
+		if registry.companies.SignedUp(req.Company) && !made.Take(req.Company) {
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many enrollment keys today", "code": "too_many_keys"})
 			return
 		}
 		key, k, err := registry.CreateKey(req.Label, by.Email, req.Company, time.Duration(req.ExpiresIn)*time.Second)
@@ -354,6 +362,8 @@ func RegisterEnrollmentRoutes(g gin.IRoutes, registry *Registry, mode string, ca
 		switch {
 		case errors.Is(err, ErrNodeNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "blocked computer not found", "code": "node_unknown"})
+		case errors.Is(err, ErrTooManyNodes):
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "too_many_computers"})
 		case err != nil:
 			storageError(c, "Unblocking a node failed", err)
 		default:

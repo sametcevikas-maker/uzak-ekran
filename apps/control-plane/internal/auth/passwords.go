@@ -69,9 +69,13 @@ func (s *UserStore) byAddress(email string) (*User, bool) {
 }
 
 func resetMail(u *User, code string) (subject, text string) {
+	note := ""
+	if u.addedByOthers() {
+		note = "\n\nBu hesabı size " + u.CreatedBy + " açtı; hesabı ve bilgisayarlarını onun firması yönetir. Onu tanımıyorsanız kodu girmeyin."
+	}
 	return "Uzak Ekran şifre kodunuz: " + code,
-		"Merhaba " + u.DisplayName() + ",\n\nUzak Ekran hesabınıza yeni şifre vermek için bu kodu girin:\n\n    " + code +
-			"\n\nKod " + codeMinutes + " dakika geçerlidir. Bunu isteyen siz değilseniz bu iletiyi silin, kodu da kimseye vermeyin; şifreniz değişmedi." + signature
+		"Merhaba,\n\nUzak Ekran hesabınıza yeni şifre vermek için bu kodu girin:\n\n    " + code +
+			"\n\nKod " + codeMinutes + " dakika geçerlidir. Bunu isteyen siz değilseniz bu iletiyi silin, kodu da kimseye vermeyin; şifreniz değişmedi." + note + signature
 }
 
 func builtinMail() (subject, text string) {
@@ -79,9 +83,9 @@ func builtinMail() (subject, text string) {
 		"Uzak Ekran hesabınız için yeni şifre istendi. Bu hesap sunucunun ayar dosyasında tanımlı; şifresi yalnız orada değiştirilir.\n\nBunu isteyen siz değilseniz bir şey yapmanız gerekmez." + signature
 }
 
-func changedMail(u *User) (subject, text string) {
+func changedMail() (subject, text string) {
 	return "Uzak Ekran şifreniz değişti",
-		"Merhaba " + u.DisplayName() + ",\n\nUzak Ekran hesabınızın şifresi az önce değişti ve açık oturumlar kapatıldı.\n\nBunu siz yapmadıysanız panelin giriş ekranında \"Şifremi unuttum\"u seçip hemen yeni şifre verin." + signature
+		"Merhaba,\n\nUzak Ekran hesabınızın şifresi az önce değişti ve açık oturumlar kapatıldı.\n\nBunu siz yapmadıysanız panelin giriş ekranında \"Şifremi unuttum\"u seçip hemen yeni şifre verin." + signature
 }
 
 // PasswordOptions configure RegisterPasswordRoutes.
@@ -153,7 +157,7 @@ func RegisterPasswordRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o 
 			o.Changed(u.ID)
 		}
 		o.Log.Infow("Password changed", "account", u.ID, "by mail", verified, "ip", c.ClientIP())
-		subject, text := changedMail(u)
+		subject, text := changedMail()
 		send(u.Email, subject, text)
 		pair, err := m.GenerateUserToken(u)
 		if err != nil {

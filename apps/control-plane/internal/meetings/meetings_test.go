@@ -212,6 +212,7 @@ func (a *api) restart() *api {
 	var err error
 	a.rooms, err = meetings.New(a.db, a.users, meetings.Options{
 		LiveKitURL: a.server, Key: key, Secret: secret, SecureURL: "https://panel.test", RecordingsDir: a.recorded, Calendar: a.plans, Guests: a.guests, Log: zap.NewNop().Sugar(),
+		Operated: func(company string) bool { return company != "c_other" },
 	})
 	if err != nil {
 		a.t.Fatal(err)
@@ -604,5 +605,58 @@ func TestCompaniesMeetByAddressOnly(t *testing.T) {
 	mine := a.create(a.add("ayse@test.local", false), `{"title":"Acme"}`)
 	if !strings.Contains(a.join(a.admin(), mine).Metadata, `"host":true`) {
 		t.Fatal("the admin does not host the company's own meeting")
+	}
+}
+
+func TestSomebodyPutOutReadsNoFurther(t *testing.T) {
+	a := newAPI(t)
+	ayse, burak := a.add("ayse@test.local", false), a.add("burak@test.local", false)
+	id := a.create(ayse, `{"title":"","invited":["`+burak.ID+`"]}`)
+	a.join(ayse, id)
+	a.join(burak, id)
+	a.want(http.StatusOK, "", burak, "GET", "/"+id+"/messages", "")
+	a.want(http.StatusNoContent, "", ayse, "DELETE", "/"+id+"/participants/"+burak.ID+":"+device, "")
+	a.want(http.StatusCreated, "", ayse, "POST", "/"+id+"/messages", `{"text":"o gitti"}`)
+	a.want(http.StatusForbidden, "not_joined", burak, "GET", "/"+id+"/messages", "")
+	a.want(http.StatusNoContent, "", ayse, "POST", "/"+id+"/end", "")
+	a.want(http.StatusForbidden, "not_joined", burak, "GET", "/"+id+"/messages", "") // nor afterwards
+	a.want(http.StatusOK, "", ayse, "GET", "/"+id+"/messages", "")
+}
+
+// With a door that the host opens, an account of one's own is no way around it.
+func TestStrangersComeThroughTheDoor(t *testing.T) {
+	a := newAPI(t)
+	host, mate := a.add("ayse@test.local", false), a.add("burak@test.local", false)
+	early, late := a.stranger("early@beta.test"), a.stranger("late@beta.test")
+	id := a.create(host, `{"title":"","invited":[]}`)
+	a.join(host, id)
+	a.join(early, id) // the address is enough while there is no door
+	link := a.letIn(host, id, true)
+	in := `{"name":"","device":"` + device + `"}`
+	a.want(http.StatusForbidden, "door", late, "POST", "/"+id+"/join", in)
+	a.join(early, id) // was let in before
+	a.join(mate, id)  // a colleague needs no one to open
+
+	// Nor once the link is gone, for a guest who was put out knows the address.
+	pass, guest := a.knock(link, "Can")
+	a.want(http.StatusOK, "", host, "POST", "/"+id+"/guests/"+guest, `{"admit":true}`)
+	a.guestJoins(pass, id)
+	a.want(http.StatusOK, "", host, "PUT", "/"+id+"/guests", `{"on":false}`)
+	a.want(http.StatusNoContent, "", host, "DELETE", "/"+id+"/participants/"+guest+":"+device, "")
+	a.want(http.StatusForbidden, "door", late, "POST", "/"+id+"/join", in)
+}
+
+// The host's company sees who everybody is; people from outside see their own.
+func TestEmailsStayInTheCompany(t *testing.T) {
+	a := newAPI(t)
+	host, mate, other := a.add("ayse@test.local", false), a.add("burak@test.local", false), a.stranger("other@beta.test")
+	id := a.create(host, `{"title":"","invited":[]}`)
+	for _, u := range []*auth.User{host, mate, other} {
+		a.join(u, id)
+	}
+	for u, want := range map[*auth.User]int{host: 3, mate: 3, other: 1} {
+		if got := a.want(http.StatusOK, "", u, "GET", "/"+id+"/emails", "")["emails"].(map[string]any); len(got) != want || got[u.ID] != u.Email {
+			t.Errorf("%s sees %v", u.Email, got)
+		}
 	}
 }

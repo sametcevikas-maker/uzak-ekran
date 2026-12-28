@@ -264,3 +264,26 @@ func TestDelete(t *testing.T) {
 		t.Fatalf("unblocked node: %v", err)
 	}
 }
+
+func TestUnblockingNeedsRoom(t *testing.T) {
+	r, _ := newClockedRegistry()
+	r.SetRoom(func(_ string, has int) bool { return has < 1 })
+	if _, err := r.RegisterSimple("pc-1", "key-1", "pc-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Delete("pc-1", "admin@x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RegisterSimple("pc-2", "key-2", "pc-2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Unblock(BlockID("key-1"), "admin@x"); !errors.Is(err, ErrTooManyNodes) || !r.Blocked("key-1") {
+		t.Fatalf("one computer too many: %v", err)
+	}
+	if err := r.Delete("pc-2", "admin@x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Unblock(BlockID("key-1"), "admin@x"); err != nil {
+		t.Fatalf("with room: %v", err)
+	}
+}

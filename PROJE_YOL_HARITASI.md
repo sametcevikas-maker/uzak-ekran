@@ -60,6 +60,9 @@
   linkle, program kurmadan tarayıcıdan katılıyor; toplantıyı yöneten onu kapıda içeri alıyor ya da geri
   çeviriyor. Misafir kayıtları, kişileri, bilgisayarları ve gelmeden önce yazılanları göremiyor, paylaşılan
   bilgisayarı kontrol edemiyor. Konteynerde gerçek LiveKit'le uçtan uca denendi; gerçek cihazda denenmedi.
+- **Yetki sınaması (28 Aralık):** firma ayrımı, üyelik, ID ile izin ve misafir linki internete açılmadan önce
+  birlikte sınandı; bütün yollar sekiz ayrı yetkiyle denendi, bulunan eksikler düzeltilip teste bağlandı
+  ([ADR-019](docs/adr/019-kiralik-sunucu.md)).
 - **E-postayla üyelik ve ID ile izin (27 Aralık, [ADR-017](docs/adr/017-uyelik-ve-id-ile-izin.md)):** isteyen
   kişisel ya da kurumsal hesabını kendisi açıyor, aynı hesabın bilgisayarları doğrudan, ayrı hesaplarınki ID ile
   izin alınarak bağlanıyor. Bilgisayar `kur.cmd -Eposta` ile, kayıt anahtarı üretmeden ekleniyor. Üyelik

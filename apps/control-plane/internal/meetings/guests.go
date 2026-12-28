@@ -105,6 +105,8 @@ type guests struct {
 	links   map[string]GuestLink // by meeting
 	inside  map[string]Guest     // by id
 	waiting map[string]*knock    // by id
+	// putOut are the meetings a guest was put out of, until they end.
+	putOut map[string]bool
 }
 
 func openGuests(store GuestStore) (*guests, error) {
@@ -121,7 +123,7 @@ func openGuests(store GuestStore) (*guests, error) {
 	}
 	g := &guests{
 		store: store, knocks: limit.New(knocksPerHour, time.Hour), lines: limit.New(linesPerMinute, time.Minute),
-		links: map[string]GuestLink{}, inside: map[string]Guest{}, waiting: map[string]*knock{},
+		links: map[string]GuestLink{}, inside: map[string]Guest{}, waiting: map[string]*knock{}, putOut: map[string]bool{},
 	}
 	for _, l := range links {
 		g.links[l.Meeting] = l
@@ -197,7 +199,15 @@ func (g *guests) empty(meeting string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sendAway(meeting)
+	delete(g.putOut, meeting)
 	return g.forget(func(who Guest) bool { return who.Meeting == meeting })
+}
+
+// guarded tells whether nobody from outside comes into a meeting unasked.
+func (g *guests) guarded(meeting string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.links[meeting].Waits || g.putOut[meeting]
 }
 
 // sendAway drops who waits in front of a meeting; g.mu is held.
@@ -431,6 +441,9 @@ func (s *Service) inside(pass string) (Guest, Meeting, error) {
 func (s *Service) putOutGuest(ctx context.Context, meeting, id string) error {
 	g := s.guests
 	g.mu.Lock()
+	if g.inside[id].Meeting == meeting {
+		g.putOut[meeting] = true
+	}
 	err := g.forget(func(who Guest) bool { return who.ID == id && who.Meeting == meeting })
 	if l, ok := g.links[meeting]; ok && !l.Waits {
 		l.Waits = true
@@ -473,8 +486,9 @@ func (s *Service) joinAsGuest(who Guest, m Meeting, device string) (string, stri
 // as "Authorization: Bearer": neither is in an address that gets logged.
 //
 //	POST   /guests/look                  {link} -> what the meeting is
-//	POST   /guests/knock                 {link, name} -> {pass, id, meeting_id}
-//	GET    /guests/me                    {waiting, started, recording}: also says "I am still here"
+//	POST   /guests/knock                 {link, name} -> {pass, id}
+//	GET    /guests/me                    {waiting, started, recording, and once they are in
+//	                                     meeting_id}: also says "I am still here"
 //	DELETE /guests/me                    stops waiting
 //	POST   /guests/meetings/:id/join     like /meetings/:id/join
 //	GET    /guests/meetings/:id/messages what was written since they were let in
@@ -718,7 +732,7 @@ func (s *Service) knockAsGuest(c *gin.Context) error {
 	if err != nil {
 		return err
 	}
-	c.JSON(http.StatusCreated, gin.H{"pass": pass, "id": who.ID, "meeting_id": who.Meeting})
+	c.JSON(http.StatusCreated, gin.H{"pass": pass, "id": who.ID})
 	return nil
 }
 
@@ -728,7 +742,11 @@ func (s *Service) waitAsGuest(c *gin.Context) error {
 		return err
 	}
 	rooms, _ := s.live(c.Request.Context())
-	c.JSON(http.StatusOK, gin.H{"waiting": waiting, "started": rooms[m.ID] > 0, "recording": s.recording(m.ID)})
+	answer := gin.H{"waiting": waiting, "started": rooms[m.ID] > 0, "recording": s.recording(m.ID)}
+	if !waiting { // the address alone would open the meeting to an account
+		answer["meeting_id"] = m.ID
+	}
+	c.JSON(http.StatusOK, answer)
 	return nil
 }
 

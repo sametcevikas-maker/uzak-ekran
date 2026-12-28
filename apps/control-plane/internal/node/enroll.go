@@ -315,7 +315,7 @@ func EnrollHandler(registry *Registry, authMgr *auth.Manager, opts EnrollOptions
 			return
 		}
 
-		accessToken, refreshToken, err := authMgr.GenerateToken(node.ID)
+		accessToken, refreshToken, err := authMgr.GenerateToken(node.ID, BlockID(node.PublicKey))
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
 			return

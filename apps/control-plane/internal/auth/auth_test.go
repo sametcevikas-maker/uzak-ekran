@@ -35,7 +35,7 @@ func newTestManager(t *testing.T) *Manager {
 
 func TestNodeTokenRoundTrip(t *testing.T) {
 	m := newTestManager(t)
-	access, refresh, err := m.GenerateToken("node-1")
+	access, refresh, err := m.GenerateToken("node-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestLoginFlow(t *testing.T) {
 	if w := do(r, "GET", "/api/v1/nodes", resp.RefreshToken, nil); w.Code != http.StatusUnauthorized {
 		t.Fatalf("refresh token on admin route: %d", w.Code)
 	}
-	nodeAccess, _, _ := m.GenerateToken("node-1")
+	nodeAccess, _, _ := m.GenerateToken("node-1", "")
 	if w := do(r, "GET", "/api/v1/nodes", nodeAccess, nil); w.Code != http.StatusForbidden {
 		t.Fatalf("node token on admin route: %d", w.Code)
 	}
@@ -260,7 +260,7 @@ func TestGRPCInterceptor(t *testing.T) {
 	if err := call("/uzek.Control/Register", "demo-token"); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("bad token: %v", err)
 	}
-	tok, _, _ := m.GenerateToken("node-1")
+	tok, _, _ := m.GenerateToken("node-1", "")
 	if err := call("/uzek.Control/Register", tok); err != nil {
 		t.Fatalf("valid token: %v", err)
 	}

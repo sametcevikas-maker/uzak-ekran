@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"uzek.local/control-plane/internal/auth"
+	"uzek.local/control-plane/internal/companies"
 	"uzek.local/control-plane/internal/meetings"
 	"uzek.local/control-plane/internal/recorder"
 )
@@ -262,10 +263,10 @@ func TestRecordingsOfAFullCompany(t *testing.T) {
 	a.rooms.SetQuotaFull(func(user string) bool { return full && user == host.ID })
 	a.switched(host, id, true)
 	// What is being recorded counts already.
-	if size, err := a.rooms.Stored([]string{host.ID, "nobody"}); err != nil || size != 10 {
+	if size, err := a.rooms.Stored(companies.Main, []string{host.ID, "nobody"}); err != nil || size != 10 {
 		t.Errorf("stored: %d %v", size, err)
 	}
-	if size, _ := a.rooms.Stored([]string{"nobody"}); size != 0 {
+	if size, _ := a.rooms.Stored("c_other", []string{host.ID}); size != 0 {
 		t.Errorf("stored by nobody: %d", size)
 	}
 	if f.runs[0].options.Full() {
@@ -277,7 +278,7 @@ func TestRecordingsOfAFullCompany(t *testing.T) {
 	}
 	a.switched(host, id, false)
 	a.want(http.StatusInsufficientStorage, "quota", host, "POST", "/"+id+"/recording", `{"on":true}`)
-	if size, _ := a.rooms.Stored([]string{host.ID}); size != 10 {
+	if size, _ := a.rooms.Stored(companies.Main, nil); size != 10 {
 		t.Errorf("stored afterwards: %d", size)
 	}
 }
@@ -355,5 +356,68 @@ func TestACrashCostsNoRecording(t *testing.T) {
 	}
 	if want := []string{rec + ".json", rec + ".webm", "notlar.json"}; !slices.Equal(names, want) {
 		t.Fatalf("files: %v, want %v", names, want)
+	}
+}
+
+func TestARecordingStaysWithTheCompany(t *testing.T) {
+	a, _ := newRecorded(t)
+	add := func(company, name, role string) *auth.User {
+		u, err := a.users.Add(auth.NewAccount{Email: name + "@" + company + ".test", Password: "some-password", Company: company, Access: auth.Access{Role: role}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	seen := 0 // by who runs the server
+	for _, company := range []string{"c_other", "c_operated"} {
+		boss, host := add(company, "boss", auth.RoleCompanyAdmin), add(company, "host", auth.RoleMember)
+		id := a.create(host, `{"title":"Gizli","invited":[]}`)
+		a.join(host, id)
+		a.switched(host, id, true)
+		a.switched(host, id, false)
+		a.ended(host)
+		if all := a.recordings(a.admin()); len(all) != seen {
+			t.Errorf("who runs the server sees %v while the host is there", all)
+		}
+		if err := a.users.Remove(host.ID); err != nil {
+			t.Fatal(err)
+		}
+		if all := a.recordings(boss); len(all) != 1 || all[0]["can_delete"] != true {
+			t.Errorf("the company's admin sees %v", all)
+		}
+		if company == "c_operated" {
+			seen++
+		}
+		if all := a.recordings(a.admin()); len(all) != seen {
+			t.Errorf("%s: who runs the server sees %v", company, all)
+		}
+	}
+}
+
+// The recordings of somebody who signed up go when their company does, also
+// one that is still being made.
+func TestAClosedCompanysRecordingsAreDeleted(t *testing.T) {
+	a, _ := newRecorded(t)
+	host, other := a.stranger("host@beta.test"), a.admin()
+	for _, u := range []*auth.User{host, other} {
+		id := a.create(u, `{"title":"","invited":[]}`)
+		a.join(u, id)
+		a.switched(u, id, true)
+		a.switched(u, id, false)
+		a.ended(u)
+	}
+	id := a.create(host, `{"title":"","invited":[]}`)
+	a.join(host, id)
+	a.switched(host, id, true)
+	a.rooms.CompanyClosed("c_other")
+	a.rooms.Close()
+	if left := a.recordings(host); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
+	if left := a.recordings(other); len(left) != 1 {
+		t.Errorf("the other company's: %v", left)
+	}
+	if files, err := os.ReadDir(a.recorded); err != nil || len(files) != 2 {
+		t.Errorf("files: %v %v", files, err)
 	}
 }

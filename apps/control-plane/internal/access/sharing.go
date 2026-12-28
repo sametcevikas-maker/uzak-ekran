@@ -148,10 +148,10 @@ func (g *Guard) forgetShared(ref sharing.Ref, keepNumber bool) {
 // AccountChanged has to be called after an account got other rights, or was
 // deleted (after is nil).
 func (g *Guard) AccountChanged(before, after *auth.User) {
-	// What the account could reach through its company's computers.
+	// What was given to the account, or to a computer of its company.
 	var nodes []string
 	for _, grant := range g.Sharing.Grants() {
-		if company, ok := g.companyOf(grant.To); ok && company == before.Company {
+		if company, ok := g.companyOf(grant.To); ok && company == before.Company || grant.To == sharing.User(before.ID) {
 			nodes = append(nodes, g.nodesOf(grant)...)
 		}
 	}
@@ -304,8 +304,12 @@ func (g *Guard) party(ref sharing.Ref) partyJSON {
 }
 
 func (g *Guard) viewGrant(u *auth.User, grant sharing.Grant) grantJSON {
+	to := g.party(grant.To)
+	if company, _ := g.companyOf(grant.To); company != u.Company && !u.Manages(company) {
+		to.Email = maskEmail(to.Email) // a number is all it took to give this
+	}
 	v := grantJSON{
-		ID: grant.ID, To: g.party(grant.To), Owner: g.companyName(grant.Company), All: grant.Computer == "",
+		ID: grant.ID, To: to, Owner: g.companyName(grant.Company), All: grant.Computer == "",
 		Computers: []computerJSON{}, ExpiresAt: grant.ExpiresAt, CreatedAt: grant.CreatedAt, MayEnd: g.mayEnd(u, grant),
 	}
 	for _, id := range g.nodesOf(grant) {
@@ -325,7 +329,10 @@ func (g *Guard) mayEnd(u *auth.User, grant sharing.Grant) bool {
 
 // maskEmail shows enough of an email for somebody who knows it.
 func maskEmail(email string) string {
-	name, domain, _ := strings.Cut(email, "@")
+	name, domain, ok := strings.Cut(email, "@")
+	if !ok {
+		return ""
+	}
 	r := []rune(name)
 	if len(r) > 2 {
 		r = r[:2]

@@ -65,9 +65,11 @@ type Claims struct {
 	Type   string `json:"typ"`
 	Kind   string `json:"kind"`
 	NodeID string `json:"node_id,omitempty"`
-	Email  string `json:"email,omitempty"`
-	Name   string `json:"name,omitempty"`
-	Role   string `json:"role,omitempty"`
+	// NodeKey names the key pair of the computer the token was made for.
+	NodeKey string `json:"node_key,omitempty"`
+	Email   string `json:"email,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Role    string `json:"role,omitempty"`
 	// Password is User.passwordVersion when the token was made.
 	Password int `json:"pwv,omitempty"`
 }
@@ -85,9 +87,9 @@ type Manager struct {
 	tokenTTL   time.Duration
 	refreshTTL time.Duration
 	log        *zap.SugaredLogger
-	// nodeExists, when set, is checked before a node refresh token is
-	// exchanged, so a node deleted from the registry cannot renew its tokens.
-	nodeExists func(nodeID string) bool
+	// nodeKey, when set, is asked about every token of a computer. It names the
+	// key pair that a node ID belongs to now, false for an unknown one.
+	nodeKey func(nodeID string) (string, bool)
 
 	// users, when set, is asked about every token of a person.
 	users *UserStore
@@ -98,8 +100,18 @@ type Manager struct {
 // role changed to or from meetings only.
 func (m *Manager) SetUsers(users *UserStore) { m.users = users }
 
-// SetNodeExists installs the check used when refreshing node tokens.
-func (m *Manager) SetNodeExists(fn func(nodeID string) bool) { m.nodeExists = fn }
+// SetNodeKey lets the manager reject the tokens of deleted computers, also
+// after another one has taken the node ID.
+func (m *Manager) SetNodeKey(fn func(nodeID string) (string, bool)) { m.nodeKey = fn }
+
+// currentNode reports whether the computer of a token is still there.
+func (m *Manager) currentNode(c *Claims) bool {
+	if m.nodeKey == nil {
+		return true
+	}
+	key, ok := m.nodeKey(c.NodeID)
+	return ok && key == c.NodeKey
+}
 
 // NewManager builds the token manager. If the configured secret is a known
 // placeholder or too short, a random secret is generated for this process so
@@ -158,12 +170,14 @@ func (m *Manager) issue(base Claims) (*TokenPair, error) {
 	return &TokenPair{AccessToken: access, RefreshToken: refresh, ExpiresIn: int64(m.tokenTTL.Seconds())}, nil
 }
 
-// GenerateToken issues a token pair for an agent node.
-func (m *Manager) GenerateToken(nodeID string) (string, string, error) {
+// GenerateToken issues a token pair for an agent node. key names its key pair,
+// as SetNodeKey's function does.
+func (m *Manager) GenerateToken(nodeID, key string) (string, string, error) {
 	pair, err := m.issue(Claims{
 		RegisteredClaims: jwt.RegisteredClaims{Subject: nodeID},
 		Kind:             KindNode,
 		NodeID:           nodeID,
+		NodeKey:          key,
 	})
 	if err != nil {
 		return "", "", err
@@ -221,7 +235,11 @@ func (m *Manager) ValidateToken(tokenString string) (*Claims, error) {
 	if claims.Type != TypeAccess {
 		return nil, ErrInvalidToken
 	}
-	if claims.Kind != KindNode && m.users != nil {
+	if claims.Kind == KindNode {
+		if !m.currentNode(claims) {
+			return nil, ErrInvalidToken
+		}
+	} else if m.users != nil {
 		if u, ok := m.users.current(claims); !ok || u.kind() != claims.Kind {
 			return nil, ErrInvalidToken
 		}
@@ -250,10 +268,10 @@ func (m *Manager) RefreshToken(refreshTokenString string) (string, string, error
 	if claims.Kind != KindNode {
 		return "", "", ErrWrongKind
 	}
-	if m.nodeExists != nil && !m.nodeExists(claims.NodeID) {
+	if !m.currentNode(claims) {
 		return "", "", ErrInvalidToken
 	}
-	return m.GenerateToken(claims.NodeID)
+	return m.GenerateToken(claims.NodeID, claims.NodeKey)
 }
 
 // ---- gRPC ----

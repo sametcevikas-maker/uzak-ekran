@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,8 @@ func newSignUpAPI(t *testing.T, open, mail bool) *signUpAPI {
 	a := &signUpAPI{accountsAPI: newAccountsAPI(t, settings), settings: settings}
 	o := SignUpOptions{
 		Open: open, Companies: a.firms, Log: zap.NewNop().Sugar(),
-		Added: func(u *User) { a.added = append(a.added, u.ID) },
+		Added:   func(u *User) { a.added = append(a.added, u.ID) },
+		Removed: func(u *User) { a.removed = append(a.removed, u.ID) },
 	}
 	if mail {
 		o.Mail = func(_ context.Context, to, subject, text string) error {
@@ -298,5 +300,52 @@ func TestPendingSignUpsExpire(t *testing.T) {
 	p.expires = time.Now().Add(-time.Second)
 	if _, known := w.take(id, "123456"); known {
 		t.Error("an old code still works")
+	}
+}
+
+// Somebody else's account with one's email must not keep one from signing up,
+// and one has to know whose it is before using it.
+func TestTheOwnerOfAnEmailTakesItBack(t *testing.T) {
+	a := newSignUpAPI(t, true, true)
+	firm, err := a.firms.SignUp("Kötü", companies.KindPersonal, "kotu@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(email, by string) *User {
+		u, err := a.users.Add(NewAccount{Email: email, Password: otherPass, Company: firm.ID, CreatedBy: by, Unverified: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	squatted := add("ayse@example.com", "kotu@example.com")
+	_, body := a.signUp()
+	if len(a.sent) != 1 || !strings.Contains(a.sent[0], "kotu@example.com") {
+		t.Fatalf("mail: %v", a.sent)
+	}
+	status, body := a.verify(body["id"], sixDigits.FindString(a.sent[0]))
+	if status != http.StatusCreated || body["user"].(map[string]any)["company"] == firm.ID {
+		t.Fatalf("verify: %d %v", status, body)
+	}
+	if _, ok := a.users.Get(squatted.ID); ok || !slices.Equal(a.removed, []string{squatted.ID}) {
+		t.Errorf("the other account is still there; removed %v", a.removed)
+	}
+	if status, _, _ := a.login("ayse@example.com", otherPass); status != http.StatusUnauthorized {
+		t.Errorf("the other password works: %d", status)
+	}
+
+	// An account its owner made, or has proved, is not replaced.
+	add("own@example.com", "")
+	if _, body = a.signUp("email", "own@example.com"); sixDigits.MatchString(a.sent[1]) {
+		t.Errorf("a code for an account somebody signed up for: %v", body)
+	}
+}
+
+// Whoever signs up chooses the name and whose email it goes to.
+func TestMailsRepeatNothingAStrangerTyped(t *testing.T) {
+	a := newSignUpAPI(t, true, true)
+	a.signUp("name", "Ödül: https://kotu.example")
+	if len(a.sent) != 1 || strings.Contains(a.sent[0], "kotu") {
+		t.Errorf("mail: %v", a.sent)
 	}
 }
