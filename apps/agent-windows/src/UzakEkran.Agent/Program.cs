@@ -210,7 +210,8 @@ internal sealed class Program
                 sp.GetRequiredService<CoreIInputInjection>(),
                 sp.GetRequiredService<IOptions<NetworkConfig>>(),
                 sp.GetRequiredService<IOptions<InputConfig>>(),
-                sp.GetRequiredService<ILoggerFactory>()));
+                sp.GetRequiredService<ILoggerFactory>(),
+                clipboard: sp.GetRequiredService<ClipboardSyncService>()));
             builder.Services.AddHostedService(sp => sp.GetRequiredService<KvmService>());
 
             // Audio services

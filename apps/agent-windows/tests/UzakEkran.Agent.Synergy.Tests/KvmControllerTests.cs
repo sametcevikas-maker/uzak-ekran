@@ -268,6 +268,42 @@ public class KvmControllerTests
     }
 
     [Fact]
+    public void A_silent_computer_gives_the_mouse_back_until_it_is_heard_again()
+    {
+        GoToB();
+        _a.Key(0x44, 0x20, true);
+        Settle();
+        _a.Links.RaiseSilent("b");
+        Assert.Null(_a.Controller.Remote);
+        Assert.False(_a.Hidden);
+        _a.PutCursor(1914, 540);
+        Assert.False(_a.Move(30, 0));
+
+        // B may well hear A all the time.
+        Settle();
+        Assert.Contains("key- 44/20", _b.Injected);
+        _a.Links.RaiseHeard("b");
+        GoToB();
+        _a.Move(10, 0);
+        Settle();
+        Assert.Equal(10, _b.At.X);
+    }
+
+    [Fact]
+    public void A_computer_that_hears_nothing_of_the_mouse_on_it_sends_it_back()
+    {
+        GoToB();
+        _a.Key(0x44, 0x20, true);
+        Settle();
+        _b.Links.RaiseSilent("a");
+        Assert.Contains("key- 44/20", _b.Injected);
+        Settle();
+        Assert.Null(_a.Controller.Remote);
+        _b.Links.RaiseHeard("a");
+        GoToB();
+    }
+
+    [Fact]
     public void The_person_at_the_other_computer_can_move_its_mouse_too()
     {
         GoToB();
@@ -424,6 +460,8 @@ public class KvmControllerTests
 
         public event Action<string>? Opened;
         public event Action<string>? Closed;
+        public event Action<string>? Silent;
+        public event Action<string>? Heard;
         public event Action<string, KvmEvent>? Received;
         public event Action<string, int, int>? Pointed;
 
@@ -431,6 +469,8 @@ public class KvmControllerTests
         public void Point(string id, int x, int y) => _sent.Enqueue((id, (x, y)));
 
         public void RaiseOpened(string id) => Opened?.Invoke(id);
+        public void RaiseSilent(string id) => Silent?.Invoke(id);
+        public void RaiseHeard(string id) => Heard?.Invoke(id);
 
         public void Drop(string id)
         {

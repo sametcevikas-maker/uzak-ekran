@@ -635,10 +635,11 @@ Yan yana duran bilgisayarları tek fare ve klavyeyle kullanırsınız. İki bilg
 **Kullanma:**
 - Fareyi ekranın kenarında biraz daha itin, öbür bilgisayarda devam eder. Klavye de imlecin olduğu bilgisayarda çalışır
 - Ekranın köşelerinden ve bir şey sürüklerken geçilmez
-- `Ctrl+Alt+Shift+M` geçişi o bilgisayarda durdurur, imleç öbür taraftaysa geri getirir. Yeniden basınca açılır
+- Bir bilgisayarda kopyaladığınız yazı ve resim (`Ctrl+C`) öbüründe yapıştırılabilir (`Ctrl+V`). Büyük bir resim birkaç saniye sürer. Dosyalar geçmez; onlar için dosya transferini kullanın
+- `Ctrl+Alt+Shift+M` geçişi ve ortak panoyu o bilgisayarda durdurur, imleç öbür taraftaysa geri getirir. Yeniden basınca açılır
 - Öbür bilgisayar kilitlenir, kapanır ya da bağlantısı koparsa fare kendi bilgisayarına döner
 
-**Geçmiyorsa** sayfada bilgisayarın altındaki yazıya bakın. Bilgisayarların birbirine doğrudan ulaşması gerekir (aynı ağ, Tailscale ya da mesh). Kilitli ekrana, yönetici izni (UAC) sorusuna ve Windows Uzak Masaüstü oturumuna geçilmez. Kopyaladığınız şey fareyle birlikte geçmez.
+**Geçmiyorsa** sayfada bilgisayarın altındaki yazıya bakın. Bilgisayarların birbirine doğrudan ulaşması gerekir (aynı ağ, Tailscale ya da mesh). Kilitli ekrana, yönetici izni (UAC) sorusuna ve Windows Uzak Masaüstü oturumuna geçilmez. Fare geçiyor ama kopyaladığınız geçmiyorsa iki bilgisayarda da ajanı güncelleyin.
 
 Bir bilgisayarın ikinci monitörünü görmek ayrı bir şeydir: uzak ekranda üstteki monitör simgesi.
 

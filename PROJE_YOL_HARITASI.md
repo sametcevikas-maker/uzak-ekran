@@ -20,7 +20,8 @@
   (devam ettirilebilir, BLAKE3 doğrulamalı), Explorer "Gönder" menüsü.
 - **PC'ler arası fare ve klavye geçişi (28 Aralık):** ilk sürümünde ajanlar arasında iletim
   yoktu, yeniden yazıldı ([ADR-021](docs/adr/021-pcler-arasi-fare.md)). Konteynerde gerçek sunucu,
-  panel ve üç ajanla denendi; gerçek PC'lerde denenmedi.
+  panel ve üç ajanla, aynı gün iki gerçek PC'de denendi: fare, klavye ve kısayollar çalışıyor.
+  İlk denemede eksik olan, kopyalananın da öbür PC'ye geçmesi eklendi; o henüz gerçek PC'lerde denenmedi.
 - **Ajan tarafında kodu yazılmış ama henüz uçtan uca bağlanmamış:** uzak yazıcı.
 - **Ses (13 Aralık, PR #29):** uzak PC'nin sesi (WASAPI loopback → Opus 48 kHz stereo) WebRTC ses izi
   olarak panele geliyor; panel tarayıcıda çalıyor, otomatik oynatma engellenirse "sesi aç"
@@ -142,7 +143,7 @@
 | **0** Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
 | **1** Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 (12 Ara: meshd, control plane, Wintun, paketleme PR #13-#16; saha testi PR #18) | 🟡 Windows ve Linux'ta uçtan uca ve paketli, iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı ve boş ACL=reddet var; tek kullanımlık kayıt anahtarı var (22 Ara), macOS denenmedi | 1-2 gün (+ Mac'te deneme) |
 | **2** Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12 Ara VP8 ve panelden uçtan uca test düzeltmeleri, PR #12, #17, #19, #20, #21; 13-19 Ara 3 PC'de günlük kullanım düzeltmeleri, PR #26-#35) | 🟡 Windows, H.264 donanım (28-30 fps, sahada) ve VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); ABR sahada denenmedi | 2-3 gün (Windows) |
-| **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 (28 Ara: fare geçişi yeniden yazıldı, ADR-021) | 🟡 Pano ve fare geçişi çalışıyor; geçiş gerçek PC'lerde denenmedi | ~1 hafta |
+| **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 (28 Ara: fare geçişi yeniden yazıldı, ADR-021) | 🟡 Pano ve fare geçişi çalışıyor (geçiş iki gerçek PC'de denendi); panonun geçişi gerçek PC'lerde denenmedi | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod; 13 Ara ses panele bağlandı; 27 Ara firma ve kullanıcı ayrımı, üyelik ve ID ile izin) | 🟡 Kısmi (ses bağlı ve sahada doğrulandı) | 3-5 hafta |
 | **5b** Toplantılar (plana 26 Ara'da eklendi) | — | 28 Ara 2026 (oda, ekran paylaşımı, kalıcı sohbet, arama, dosya; bilgisayar kontrolü, kayıt, takvim; Windows penceresi; hesapsız misafir; kapalı panelde bildirim) | 🟡 Kısmi: misafir linki ve bildirim gerçek cihazda denenmedi | 1 hafta |
@@ -285,7 +286,7 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
 1. **Video** (Faz 2.5): H.264 donanım yolu sahada çalışıyor. Sırada PR #36'daki ABR
    bağlantısını zayıf ağda sahada izlemek ve VP8'in bit hızı düşüşüne yavaş uymasının
    nedeni.
-2. **Saha testi:** görüntü, ses ve girdi 2-3 PC'de denendi; sırada pano ve dosya transferi (28 Ara'da konteynerde denendi, gerçek PC'de değil), PC'ler arası fare geçişi,
+2. **Saha testi:** görüntü, ses ve girdi 2-3 PC'de denendi; sırada pano ve dosya transferi (28 Ara'da konteynerde denendi, gerçek PC'de değil), kopyalananın PC'ler arasında geçmesi,
    "Gönder" menüsü (`shell-install` henüz gerçek makinede denenmedi) ve üçüncü PC'nin kurulumu.
 3. **Faz 5 parçalarını bağla:** panelden ekran seçimini (PR 65) iki ekranlı bir PC'de deneme,
    panelden uyandırmayı uyuyan gerçek bir PC'de deneme.
@@ -481,7 +482,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 
 ---
 
-### FAZ 3: KVM & Clipboard Sync — 🟡 Gerçek PC denemesi bekliyor
+### FAZ 3: KVM & Clipboard Sync — 🟡 Panonun geçişi gerçek PC denemesi bekliyor
 
 **İlk plan:** Hafta 11-13 · **Gerçekleşen:** 10 Aralık 2026 (`a0a31f6`, `7324355`, `f806eb5`, `54f8dbc`), master'a 11 Aralık; fare geçişi 28 Aralık'ta yeniden yazıldı ([ADR-021](docs/adr/021-pcler-arasi-fare.md)) · **Kalan:** ~1 hafta
 
@@ -490,13 +491,13 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **3.1** | **Synergy Protocol v2** implementation (Rust) | `synergy-proto` crate | ✅ `EventStream` ve `KvmLinks`: ajandan ajana, sunucudan geçmeden; sunucuda `internal/kvm` buluşturur |
 | **3.2** | **Edge-based switching**: Ekran kenarına gelince geçiş | Configurable edges, corners, modifiers | ✅ `KvmController`: kenara 12 piksel daha itince geçer; köşelerden ve sürüklerken geçmez |
 | **3.3** | **Relative mouse warp** (Seamless transition) | Smooth cursor handoff between screens | ✅ İmleç öbür ekranda aynı yükseklikten girer; fare ve klavye kendi bilgisayarında tutulur (`WindowsKvmComputer`) |
-| **3.4** | **Unified Clipboard**: Text, RTF, HTML, Images, Files | Cross-platform format negotiation | ✅ Metin, HTML, RTF, PNG; ajandan kopyalanan dosyalar panelde liste olarak (Faz 4) |
+| **3.4** | **Unified Clipboard**: Text, RTF, HTML, Images, Files | Cross-platform format negotiation | ✅ Metin, HTML, RTF, PNG; panelle ve masadaki öbür bilgisayarlarla; ajandan kopyalanan dosyalar panelde liste olarak (Faz 4) |
 | **3.5** | **Clipboard Loop Prevention**: Sequence numbers, origin tracking | No infinite copy-paste loops | ✅ Kaynak + sıra numarası + yankı bastırma |
 | **3.6** | **Secret Detection**: Password manager "concealed" formats | 1Password, Bitwarden, KeePass integration | ✅ Windows "gizli içerik" işaretleri; varsayılan olarak gönderilmez |
 | **3.7** | **Panel KVM Dashboard**: Visual layout editor, grid setup | Drag-drop monitor arrangement | ✅ "Çoklu Ekran" sayfası; düzen sunucuda durur, sayfa açık kalmasa da çalışır |
 | **3.8** | **Hotkey Global Toggle**: Enable/disable KVM mode | `Ctrl+Alt+Shift+M` default | ✅ `Ctrl+Alt+Shift+M` durdurur, yeniden basınca açar |
 
-**Kalan:** fare geçişinin gerçek PC'lerde denenmesi, panonun fareyle birlikte öbür bilgisayara geçmesi, ajan servis (session 0) olarak çalışırken pano erişimi için kullanıcı oturumu yardımcısı, panelden ajana dosya panosu. macOS/Linux, o platformların ajanlarına bağlı.
+**Kalan:** panonun öbür bilgisayara geçişinin gerçek PC'lerde denenmesi, kopyalanan dosyaların geçmesi, ajan servis (session 0) olarak çalışırken pano erişimi için kullanıcı oturumu yardımcısı, panelden ajana dosya panosu. macOS/Linux, o platformların ajanlarına bağlı.
 
 ---
 

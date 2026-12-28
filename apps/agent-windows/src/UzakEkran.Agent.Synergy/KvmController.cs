@@ -39,6 +39,7 @@ public sealed class KvmController
     private bool _paused;
     private ScreenMap _screens = ScreenMap.Empty;
     private readonly Dictionary<string, StatusEvent> _peers = [];
+    private readonly HashSet<string> _silent = [];
 
     // This computer's mouse on another one.
     private string? _remote;
@@ -67,6 +68,8 @@ public sealed class KvmController
         _logger = logger;
         links.Opened += OnOpened;
         links.Closed += OnClosed;
+        links.Silent += OnSilent;
+        links.Heard += OnHeard;
         links.Received += OnReceived;
         links.Pointed += OnPointed;
     }
@@ -249,7 +252,7 @@ public sealed class KvmController
         _pushSide = leaves.Side;
         _push = Math.Min(_push + leaves.By, PushPixels);
         if (_push < PushPixels || _desk.Beside(id, leaves.Side) is not { } to) return null;
-        return to.Id == _desk.Self || _peers.TryGetValue(to.Id, out var peer) && peer.Ready && peer.Screens.Any
+        return to.Id == _desk.Self || _peers.TryGetValue(to.Id, out var peer) && peer.Ready && peer.Screens.Any && !_silent.Contains(to.Id)
             ? (to, leaves.Side, leaves.Along)
             : null;
     }
@@ -347,11 +350,28 @@ public sealed class KvmController
         lock (_lock)
         {
             _peers.Remove(id);
+            _silent.Remove(id);
             if (_remote == id) Home(_leftAt, tell: false);
             if (_controlledBy != id) return;
             _controlledBy = null;
             LetGo();
         }
+    }
+
+    private void OnSilent(string id)
+    {
+        lock (_lock)
+        {
+            _silent.Add(id);
+            // Each side tells the other, for when only one of them hears nothing.
+            if (_remote == id) Home(_leftAt, tell: true);
+            if (_controlledBy == id) SendAway();
+        }
+    }
+
+    private void OnHeard(string id)
+    {
+        lock (_lock) _silent.Remove(id);
     }
 
     private void OnPointed(string id, int x, int y)

@@ -84,6 +84,15 @@ public sealed class ClipboardLoopGuard
     }
 
     /// <summary>
+    /// There is a peer that did not get what was sent last: copying the same content again
+    /// sends it again.
+    /// </summary>
+    public void ForgetSent()
+    {
+        lock (_lock) _lastSentHash = null;
+    }
+
+    /// <summary>
     /// Builds an envelope for an explicit request (the peer asked for the
     /// clipboard), bypassing duplicate suppression.
     /// </summary>

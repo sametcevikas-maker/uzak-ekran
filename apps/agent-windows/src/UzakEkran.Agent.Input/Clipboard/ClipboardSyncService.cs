@@ -8,8 +8,9 @@ namespace UzakEkran.Agent.Input.Clipboard;
 /// peer's copies locally, without loops and without leaking password-manager content.
 /// </summary>
 /// <remarks>
-/// Transport-agnostic: the owner of the "clipboard" data channel subscribes to
+/// Transport-agnostic: the owner of the panel's "clipboard" data channel subscribes to
 /// <see cref="MessageReady"/> and passes incoming messages to <see cref="HandleMessage"/>.
+/// The connections to the computers beside this one (docs/adr/021) take <see cref="Copied"/>.
 /// </remarks>
 public sealed class ClipboardSyncService : IDisposable
 {
@@ -30,6 +31,12 @@ public sealed class ClipboardSyncService : IDisposable
 
     /// <summary>Raised with each data-channel message (type byte included) to send to the peer.</summary>
     public event Action<byte[]>? MessageReady;
+
+    /// <summary>
+    /// Raised with all messages of something that was just copied on this computer. What a peer
+    /// asked for, or sent, does not raise it.
+    /// </summary>
+    public event Action<IReadOnlyList<byte[]>>? Copied;
 
     /// <summary>Creates the service. Call <see cref="Start"/> to begin syncing.</summary>
     public ClipboardSyncService(ILogger<ClipboardSyncService> logger, IOptions<ClipboardSyncConfig> config, IClipboardAccess clipboard)
@@ -74,11 +81,18 @@ public sealed class ClipboardSyncService : IDisposable
         _started = false;
     }
 
+    /// <summary>A peer joined: what was copied before is sent when it is copied again.</summary>
+    public void PeerJoined() => _guard.ForgetSent();
+
+    /// <summary>Puts the pieces of one more connection's large copies together.</summary>
+    public ClipboardChunkAssembler NewAssembler() => new(_config.MaxPayloadBytes);
+
     /// <summary>
     /// Handles one message from the "clipboard" data channel. Returns false when
-    /// the message type is not a clipboard-sync message.
+    /// the message type is not a clipboard-sync message. Of several connections all but
+    /// one bring their own <paramref name="assembler"/>.
     /// </summary>
-    public bool HandleMessage(byte messageType, ReadOnlySpan<byte> payload)
+    public bool HandleMessage(byte messageType, ReadOnlySpan<byte> payload, ClipboardChunkAssembler? assembler = null)
     {
         switch (messageType)
         {
@@ -88,7 +102,7 @@ public sealed class ClipboardSyncService : IDisposable
 
             case ClipboardSyncProtocol.ChunkMessageType:
                 if (!_started) return true;
-                var complete = _assembler.Add(payload);
+                var complete = (assembler ?? _assembler).Add(payload);
                 if (complete != null) Apply(complete);
                 return true;
 
@@ -136,10 +150,12 @@ public sealed class ClipboardSyncService : IDisposable
             if (payload == null) return;
 
             var id = (uint)Interlocked.Increment(ref _transferId);
-            foreach (var message in ClipboardSyncProtocol.Frame(payload, _config.ChunkSize, id))
+            var messages = ClipboardSyncProtocol.Frame(payload, _config.ChunkSize, id);
+            foreach (var message in messages)
             {
                 MessageReady?.Invoke(message);
             }
+            if (!explicitRequest) Copied?.Invoke(messages);
             _logger.LogDebug("Clipboard sent: {Formats} ({Bytes} bytes)",
                 string.Join(", ", snapshot.Formats.Select(f => f.Mime)), payload.Length);
         }
