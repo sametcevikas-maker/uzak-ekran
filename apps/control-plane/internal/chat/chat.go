@@ -170,7 +170,9 @@ type Options struct {
 	Meetings Meetings
 	// SecureURL is the panel's https address, where browsers give a microphone. May be empty.
 	SecureURL string
-	Log       *zap.SugaredLogger
+	// Push reaches devices on which the panel is closed. Nil: nothing does.
+	Push Pusher
+	Log  *zap.SugaredLogger
 }
 
 // Service is the panel's conversations. A nil *Service is one that is not set up.
@@ -518,7 +520,11 @@ func (s *Service) say(id string, u *auth.User, text string, files []string) (Mes
 		}
 		m.Files = append(m.Files, file)
 	}
-	return s.post(m)
+	m, err = s.post(m)
+	if err == nil && s.opts.Push != nil {
+		s.tellDevices(m)
+	}
+	return m, err
 }
 
 // written returns a message that u wrote and has not deleted.

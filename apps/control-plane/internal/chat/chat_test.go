@@ -93,6 +93,7 @@ type api struct {
 	t      *testing.T
 	dir    string
 	rooms  *rooms
+	phones *phones // nil: no notifications
 	users  *auth.UserStore
 	tokens *auth.Manager
 	chats  *chat.Service
@@ -141,7 +142,7 @@ func (a *api) start() {
 	}
 	db := a.db
 	a.t.Cleanup(func() { db.Close() })
-	a.chats, err = chat.New(a.db, a.users, chat.Options{
+	options := chat.Options{
 		Authenticate: func(token string) (string, bool) {
 			claims, err := a.tokens.ValidateToken(token)
 			if err != nil {
@@ -150,8 +151,11 @@ func (a *api) start() {
 			return claims.Subject, true
 		},
 		FilesDir: filepath.Join(a.dir, "files"), MaxFile: 1000, MaxTotal: 1500, Hold: a.hold, Meetings: a.rooms, Log: zap.NewNop().Sugar(),
-	})
-	if err != nil {
+	}
+	if a.phones != nil {
+		options.Push = a.phones
+	}
+	if a.chats, err = chat.New(a.db, a.users, options); err != nil {
 		a.t.Fatal(err)
 	}
 	a.chats.SetNow(func() time.Time { a.mu.Lock(); defer a.mu.Unlock(); return a.clock })

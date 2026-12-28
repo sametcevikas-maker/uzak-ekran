@@ -5,9 +5,11 @@ import { AccountsSection } from '@/components/AccountsSection';
 import { CompaniesSection } from '@/components/CompaniesSection';
 import { MemberUsage } from '@/components/MemberUsage';
 import { OwnPassword } from '@/components/OwnPassword';
+import { PushSettings } from '@/components/PushSettings';
 import { useCompanies } from '@/hooks/useCompanies';
 import { ROLES, roleOf } from '@/lib/accounts';
-import { User, Shield, Palette } from 'lucide-react';
+import { useChatStore } from '@/store/chat';
+import { Bell, User, Shield, Palette } from 'lucide-react';
 
 const THEME_LABELS = { light: 'Açık', dark: 'Karanlık', system: 'Sistem' } as const;
 
@@ -15,6 +17,7 @@ export function SettingsPanel() {
   const { settings, updateSettings, auth } = useAppStore();
   const operator = useAppStore(isOperator);
   const { companies } = useCompanies();
+  const chatAvailable = useChatStore((s) => !!s.overview?.available);
   const company = companies.find((c) => c.id === auth.user?.company);
 
   return (
@@ -57,6 +60,16 @@ export function SettingsPanel() {
 
       <AccountsSection />
       {operator && companies.length > 0 && <CompaniesSection />}
+
+      {chatAvailable && (
+        <section className="bg-card border border-border rounded-xl p-6 space-y-4">
+          <h3 className="flex items-center gap-2 text-lg font-semibold">
+            <Bell className="w-5 h-5" />
+            Bildirimler
+          </h3>
+          <PushSettings />
+        </section>
+      )}
 
       {/* Appearance */}
       <section className="bg-card border border-border rounded-xl p-6 space-y-6">

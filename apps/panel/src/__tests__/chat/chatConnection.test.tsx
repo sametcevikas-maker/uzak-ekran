@@ -72,8 +72,9 @@ test('the page signs in, reads everything, and hears what changes', async () => 
   expect(JSON.parse(Socket.last.sent[0])).toHaveProperty('token');
   expect(useChatStore.getState().live).toBe(true);
 
+  expect(JSON.parse(Socket.last.sent[1])).toEqual({ here: true, device: '' }); // this page tells by itself
   act(() => Socket.last.says({ type: 'ping' }));
-  expect(Socket.last.sent[1]).toBe('pong');
+  expect(Socket.last.sent[2]).toBe('pong');
   act(() => Socket.last.says({ type: 'presence', user_id: 'u3', online: true }));
   expect(useChatStore.getState().overview?.people[1].online).toBe(true);
   act(() => Socket.last.says({ type: 'people', people: [{ id: 'u4', name: 'Yeni', email: 'yeni@b.c', guest: false, online: false }] })); // an account was added
@@ -166,6 +167,19 @@ test('a phone that wakes up does not wait for the silence to end', async () => {
   await pass(20_000);
   act(() => void document.dispatchEvent(new Event('visibilitychange')));
   await pass(1000);
+  expect(Socket.all).toHaveLength(2);
+});
+
+test('a phone that comes back while it rings finds out at once that it is not connected', async () => {
+  overview = overviewRow({ push_key: 'BPub' });
+  render(<Page />);
+  await ready();
+  act(() => void document.dispatchEvent(new Event('visibilitychange')));
+  act(() => Socket.last.says({ type: 'ping' })); // the server heard it
+  await pass(4000);
+  expect(Socket.all).toHaveLength(1);
+  act(() => void document.dispatchEvent(new Event('visibilitychange')));
+  await pass(4000);
   expect(Socket.all).toHaveLength(2);
 });
 

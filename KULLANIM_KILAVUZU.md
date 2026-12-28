@@ -44,7 +44,7 @@
 | ⏻ **Uyandırma** | Uyuyan bilgisayarı kartındaki "Uyandır" düğmesiyle açar; aynı ağda açık bir bilgisayar gerekir |
 | ⏺️ **Oturum kaydı** | Uzak ekranı videoya kaydeder; panelde, telefonda da izlenir (sessiz) |
 | 🎥 **Toplantılar** | Panelde görüntülü ve sesli toplantı, ekran paylaşımı, yazışma, kayıt, takvim; bilgisayarınızı toplantıda paylaşıp kontrolünü verebilirsiniz. Telefondan da katılınır, bilgisayarlarla çalışırken köşede sürer |
-| 💬 **Sohbet ve arama** | Kişi listesi, birebir ve grup yazışması, dosya gönderme; sesli ya da görüntülü arama karşı tarafta çalar |
+| 💬 **Sohbet ve arama** | Kişi listesi, birebir ve grup yazışması, dosya gönderme; sesli ya da görüntülü arama karşı tarafta çalar. Panel kapalıyken telefona bildirim gelir |
 | 🪟 **Kendi penceresi** | Windows'ta paneli tarayıcısız açar; pencere kapalıyken de arama çalar, mesaj haber verilir |
 | 🔄 **Panelden güncelleme** | Bilgisayar kartında "Güncelle": paket doğrulanarak kurulur, yeni ajan bağlanamazsa geri alınır |
 | 📊 **Mesh VPN** | WireGuard tabanlı mesh (Go `meshd` + wireguard-go): NAT delme, DERP yedeği, control plane'den ACL. Windows'ta meshd ajanın içinde gelir; Linux için systemd servisli arşiv. İki PC arası saha testinde NAT arkasından doğrudan bağlandı |
@@ -795,14 +795,33 @@ Kenar çubuğundaki **Sohbet** sayfasından açılır; yanındaki sayı okunmam�
 - **Aramak:** sohbetin üstündeki telefon ya da kamera simgesi. Karşı tarafın açık olan her panelinde
   45 saniye çalar; sesli ya da görüntülü yanıtlar. Arama, toplantı odasının aynısıdır: ekran paylaşılır,
   **Küçült** ile köşeye alınır, sohbeti yanında açılır.
-- **Panel arkadayken de haber ver** düğmesi bilgisayarda tarayıcı bildirimlerini açar. Tarayıcıda panel tamamen
-  kapalıyken ya da telefonun ekranı kapalıyken arama çalmaz; panel açılınca cevapsız arama görünür. Windows'ta
-  [Uzak Ekran penceresi](#8-windowsta-kendi-penceresinde) kapalıyken de çalar.
+- **Panel kapalıyken** haber almak için cihazda [bildirimleri açın](#panel-kapalıyken-bildirim). Windows'ta
+  [Uzak Ekran penceresi](#8-windowsta-kendi-penceresinde) kapalıyken de kendisi çalar.
 - **Yalnız toplantı** hesapları kişi listesini görmez ve sohbet açamaz; siz onlara yazınca yanıtlar.
 
 Aramalar için toplantıların [sunucuda açık](#sunucuda-açmak) olması ve panelin https adresinden açılması
 gerekir; http adresinde yalnız dinlenir, panel aramadan önce uyarır. Yazışma ve dosya gönderme orada da
 çalışır. Mesajlar ve dosyalar sunucuda, veritabanının yanında durur. Dosya sınırları `.env`'de `UZEK_CHAT_MAX_FILE_MB` ve `UZEK_CHAT_MAX_TOTAL_MB` ile değişir.
+
+#### Panel kapalıyken bildirim
+
+Telefonun ekranı ya da panel kapalıyken gelen arama ve mesaj, bildirim olarak düşer. Her cihazda bir kez açılır:
+
+1. **Yalnız iPhone ve iPad'de:** paneli Safari'de https adresinden açın, Paylaş düğmesi → **Ana Ekrana Ekle**.
+   Sonra ana ekrandaki UzakEkran simgesinden açıp giriş yapın; Apple bildirimi yalnız oraya verir.
+2. **Sohbet** sayfasının üstündeki zil düğmesine (ya da **Ayarlar → Bildirimler**), sonra **Bu cihazda aç**'a
+   dokunun ve sorulunca izin verin.
+3. **Deneme gönder**'e dokunup telefonu kilitleyin; 5 saniye sonra bildirim gelmeli.
+
+- Bildirimde yalnız kimin yazdığı görünür. **Mesajın metni de görünsün** ile o cihazda metin de gösterilir.
+- Arama, telefon araması gibi sürekli çalmaz: 45 saniye boyunca 15 saniyede bir bildirim sesi çıkar. Yanıtlamak
+  için bildirime dokunup paneli açın. Panel yalnız Tailscale ağındaysa Tailscale açık olmalı.
+- Panel bir cihazda açıkken mesaj önce orada görünür; 5 saniyede okunmazsa öbür cihazlara bildirim gider.
+- Oturumu kapatınca o cihaza bildirim gelmez. Paneli arada bir açın: 7 gün açılmazsa yeniden giriş istenir.
+
+Sunucuda ayrı bir ayar yoktur: `UZEK_PUBLIC_PANEL_URL` yazılıysa açıktır. Sunucunun internete çıkabilmesi gerekir
+(Apple, Google, Mozilla ve Microsoft'un bildirim hizmetleri). İçerik şifreli gider, onlar yalnız bir bildirim
+gittiğini görür. Tasarım: [ADR-020](docs/adr/020-bildirimler.md).
 
 Tasarım: [ADR-011](docs/adr/011-sohbet.md).
 
@@ -997,6 +1016,8 @@ telefonu da** silin: telefonların mesh anahtarları o bilgisayarda durur.
 | Uzak Ekran penceresi: `Panele ulaşılamıyor` | Sunucu kapalı ya da ağ (Tailscale) bağlı değil | Bağlantı gelince kendiliğinden açılır; adres değiştiyse **Panel adresi** |
 | Uzak Ekran penceresi: `Bir Windows bileşeni eksik` | WebView2 kurulu değil | **İndir**, kurun, **Yeniden dene** |
 | Uzak Ekran penceresi kapalıyken arama çalmıyor | Programdan çıkılmış ya da giriş yapılmamış | Saatin yanında simge var mı bakın; üzerine gelince `giriş yapılmadı` yazıyorsa açıp giriş yapın |
+| Telefona bildirim gelmiyor | İzin kapalı, panel ana ekrandan açılmamış ya da sunucu bildirim hizmetine ulaşamıyor | Zil düğmesinden **Deneme gönder**: hata varsa nedenini yazar. Yazmıyorsa iPhone'da Ayarlar → Bildirimler → UzakEkran ve Odak modunu denetleyin; olmazsa **Bu cihazda kapat** deyip yeniden açın |
+| Bildirime dokununca panel açılmıyor | Telefon panel adresine ulaşamıyor | Panel yalnız Tailscale ağındaysa Tailscale'i açın |
 | Arama düğmeleri yok | Sunucuda toplantılar kapalı | [Toplantılar](#2d-toplantılar) "Sunucuda açmak" |
 | Normal bağlantıda `Bilgisayarın ekranı kilitli` | Windows oturumu kilitli ve ekransız | Özel bağlanıp **Normal bağlantıya geç** |
 | `No video frames` | Ekran yakalama hatası | WGC/Duplication API izni, monitor index, yönetici izni |

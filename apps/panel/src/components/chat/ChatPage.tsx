@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, BellRing, Info, Loader2, MessageSquare, Phone, UsersRound, Video } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bell, BellOff, BellRing, Info, Loader2, MessageSquare, Phone, UsersRound, Video } from 'lucide-react';
+import { PushSettings, usePushPlace } from '@/components/PushSettings';
 import { Conversation } from '@/components/chat/Conversation';
 import { GroupInfo, NewGroup } from '@/components/chat/GroupDialogs';
-import { ChatAvatar, ICON, PersonAvatar, PRIMARY, SearchField } from '@/components/chat/parts';
+import { ChatAvatar, Dialog, ICON, PersonAvatar, PRIMARY, SearchField } from '@/components/chat/parts';
 import { dismissToasts } from '@/hooks/useChatConnection';
 import { COMPACT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { useVisibleArea } from '@/hooks/useVisibleArea';
@@ -13,6 +14,7 @@ import { chatName, matches, messagePreview, otherOf, shortTime, startChat, type 
 import { devicesAllowed } from '@/lib/meetings';
 import { useAppStore } from '@/store';
 import { chatOf, problemOf, unreadCount, useChatStore } from '@/store/chat';
+import { usePushStore } from '@/store/push';
 
 type Tab = 'chats' | 'people';
 
@@ -77,6 +79,9 @@ function Browser({ openId }: { openId?: string }) {
   const [tab, setTab] = useState<Tab>(overview.canStart && overview.chats.length === 0 ? 'people' : 'chats');
   const [query, setQuery] = useState('');
   const [newGroup, setNewGroup] = useState(false);
+  const [notifications, setNotifications] = useState(false);
+  const notified = usePushStore((s) => !!s.device);
+  const place = usePushPlace();
   // Somebody who types a name wants the person, written to before or not.
   const chats = overview.chats.filter((c) => matches(query, chatName(c, me), ...c.members.map((m) => m.email)));
   const people = overview.people.filter((p) => matches(query, p.name, p.email));
@@ -96,11 +101,18 @@ function Browser({ openId }: { openId?: string }) {
           ) : (
             <h2 className="text-lg font-semibold">Sohbetler</h2>
           )}
-          {overview.canStart && (
-            <button type="button" onClick={() => setNewGroup(true)} className={ICON} aria-label="Yeni grup" title="Yeni grup kur">
-              <UsersRound className="h-5 w-5" />
-            </button>
-          )}
+          <div className="flex">
+            {overview.pushKey && place && place !== 'program' && (
+              <button type="button" onClick={() => setNotifications(true)} className={ICON} aria-label="Bildirimler" title={`Bildirimler bu cihazda ${notified ? 'açık' : 'kapalı'}`}>
+                {notified ? <Bell className="h-5 w-5" /> : <BellOff className="h-5 w-5" />}
+              </button>
+            )}
+            {overview.canStart && (
+              <button type="button" onClick={() => setNewGroup(true)} className={ICON} aria-label="Yeni grup" title="Yeni grup kur">
+                <UsersRound className="h-5 w-5" />
+              </button>
+            )}
+          </div>
         </div>
         <SearchField value={query} onChange={setQuery} label={tab === 'chats' ? 'Sohbet ara' : 'Kişi ara'} />
         {!live && (
@@ -108,7 +120,7 @@ function Browser({ openId }: { openId?: string }) {
             <Loader2 className="h-3 w-3 animate-spin" /> Sunucuya yeniden bağlanılıyor…
           </p>
         )}
-        <AskForNotifications />
+        <AskForNotifications onSettings={() => setNotifications(true)} />
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {tab === 'chats' ? chats.map((c) => <ChatItem key={c.id} chat={c} me={me} open={c.id === openId} />) : people.map((p) => <PersonItem key={p.id} person={p} calls={overview.calls} />)}
@@ -121,6 +133,11 @@ function Browser({ openId }: { openId?: string }) {
           <li className="px-2 py-4 text-sm text-muted-foreground">{query ? 'Eşleşen kişi yok.' : 'Başka hesap yok. Ayarlar sayfasındaki “Giriş hesapları” bölümünden kişi eklenir.'}</li>
         )}
       </ul>
+      {notifications && (
+        <Dialog title="Bildirimler" onClose={() => setNotifications(false)}>
+          <PushSettings />
+        </Dialog>
+      )}
       {newGroup && <NewGroup onClose={() => setNewGroup(false)} onMade={() => setTab('chats')} />}
     </>
   );
@@ -278,15 +295,19 @@ function Head({ chat, onBack }: { chat: Chat; onBack?: () => void }) {
   );
 }
 
-/** A panel in the background can only say that somebody writes or calls if the browser lets it. */
-function AskForNotifications() {
-  const [ask, setAsk] = useState(false);
-  useEffect(() => setAsk(window.isSecureContext && typeof Notification !== 'undefined' && Notification.permission === 'default'), []);
-  if (!ask) return null;
+/** Offers to tell of calls and messages when nobody looks at the panel, until somebody has decided. */
+function AskForNotifications({ onSettings }: { onSettings: () => void }) {
+  const closed = useChatStore((s) => !!s.overview?.pushKey); // the server reaches this device without the panel
+  const on = usePushStore((s) => !!s.device);
+  const place = usePushPlace();
+  const [undecided, setUndecided] = useState(false);
+  const look = () => setUndecided(window.isSecureContext && typeof Notification !== 'undefined' && Notification.permission === 'default');
+  useEffect(look, [on]);
+  if (closed ? on || !(place === 'install' || (place === 'yes' && undecided)) : !undecided) return null;
   return (
-    <button type="button" onClick={() => void Notification.requestPermission().then(() => setAsk(false))} className="flex w-full items-center gap-2 rounded-lg border border-border px-3 py-2 text-left text-sm hover:bg-accent">
+    <button type="button" onClick={closed ? onSettings : () => void Notification.requestPermission().then(look)} className="flex w-full items-center gap-2 rounded-lg border border-border px-3 py-2 text-left text-sm hover:bg-accent">
       <BellRing className="h-4 w-4 shrink-0" />
-      Panel arkadayken de haber ver
+      {closed ? 'Panel kapalıyken de haber ver' : 'Panel arkadayken de haber ver'}
     </button>
   );
 }

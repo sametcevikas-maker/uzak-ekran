@@ -20,6 +20,7 @@ Ek servis gerekmez.
 | Toplantı ve arama kayıtları ([ADR-013](adr/013-toplanti-kaydi.md)) | aynı yerde `meeting-recordings/` klasörü, kayıt başına bir `.webm` ve bir `.json` |
 | Toplantıların misafir linkleri; içeri alınan misafirlerin adı ve giriş izninin SHA-256 özeti ([ADR-018](adr/018-misafir-linki.md)) | ayrı dosya: `guests.db`; misafirler toplantı bitince, en geç 12 saatte silinir |
 | Sohbetler, mesajlar, aramaların kaydı ([ADR-011](adr/011-sohbet.md)) | ayrı dosya: `chat.db` |
+| Bildirim açılan cihazlar ve sunucunun bildirim anahtarı ([ADR-020](adr/020-bildirimler.md)) | ayrı dosya: `push.db`; kaybolursa cihazlar panel açılınca yeniden kaydolur |
 | Sohbette gönderilen dosyalar | aynı yerde `chat-files/` klasörü; yedeklerken `chat.db` ile birlikte alın |
 
 | Saklanmaz | Neden |
@@ -76,7 +77,7 @@ Control plane çalışırken tutarlı kopya: `/app/control-plane -config /app/co
 
 SQLite WAL kipinde çalışır ve imajda `sqlite3` yok; en basit yol control plane'i kısa süre
 durdurup birimdeki dosyaları kopyalamaktır (`uzek.db`, `meetings.db`, `calendar.db`,
-`guests.db`, `chat.db`; varsa yanlarındaki `-wal` ve `-shm` dosyalarıyla birlikte). Sohbet dosyaları ve toplantı
+`guests.db`, `chat.db`, `push.db`; varsa yanlarındaki `-wal` ve `-shm` dosyalarıyla birlikte). Sohbet dosyaları ve toplantı
 kayıtları klasördedir; onlar büyük olabilir, yer varsa ekleyin:
 
 ```bash

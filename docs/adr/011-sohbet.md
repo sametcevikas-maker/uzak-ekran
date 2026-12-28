@@ -66,7 +66,7 @@ Arama LiveKit odası, izin ve oda ekranı için ADR-010'un tamamını kullanır.
 
 ## Sınırlar
 
-- Panel kapalıyken arama çalmaz, bildirim gelmez. Panel arka plandayken bilgisayarda tarayıcı bildirimi çıkar; telefonda ekran kapanınca tarayıcı bağlantıyı keser. Bunun için Web Push ya da masaüstü uygulaması gerekir.
+- Panel kapalıyken ya da telefonun ekranı kapalıyken sayfa haber veremez; onun yerine bildirim gider ([ADR-020](020-bildirimler.md)), Windows'ta program çalar ([ADR-015](015-masaustu-penceresi.md)).
 - Uçtan uca şifreleme yoktur; mesajlar ve dosyalar sunucuda okunabilir durur.
 - Mesajlarda arama, "yazıyor…" bilgisi, yanıtlama ve tepki yoktur.
 - Mesajlar kendiliğinden silinmez.

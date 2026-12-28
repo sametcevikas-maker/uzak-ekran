@@ -47,7 +47,7 @@ beforeEach(() => {
   global.XMLHttpRequest = Upload as unknown as typeof XMLHttpRequest;
   useAppStore.setState({ auth: signedIn() });
   store().reset();
-  store().setOverview({ available: true, calls: true, canStart: true, maxFile: 1000, secureUrl: '', people: overviewRow().people, chats: [toChat(chatRow())] });
+  store().setOverview({ available: true, calls: true, canStart: true, maxFile: 1000, secureUrl: '', pushKey: '', people: overviewRow().people, chats: [toChat(chatRow())] });
   global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace('/api/control-plane/chat', '');
     requests.push(`${init?.method} ${path} ${init?.body ?? ''}`.trim());

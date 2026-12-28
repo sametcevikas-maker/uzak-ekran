@@ -2,6 +2,8 @@ package chat
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"time"
 
 	"uzek.local/control-plane/internal/auth"
@@ -42,6 +44,8 @@ type liveCall struct {
 	message Message // with the call as it is now
 	group   bool
 	ringing map[string]bool // who it rings for
+	// did is what those it no longer rings for did about it: Active or Declined.
+	did map[string]string
 	// quiet is since when too few people are in it; zero while there are enough.
 	quiet time.Time
 	// met is set once there were enough.
@@ -102,7 +106,7 @@ func (s *Service) call(id string, u *auth.User, video bool) (string, error) {
 	if meeting, err := s.answer(id, u); err == nil {
 		return meeting, nil
 	}
-	l := &liveCall{group: c.Group, ringing: map[string]bool{}}
+	l := &liveCall{group: c.Group, ringing: map[string]bool{}, did: map[string]string{}}
 	for _, user := range c.here() {
 		if user != u.ID {
 			l.ringing[user] = true
@@ -127,7 +131,7 @@ func (s *Service) call(id string, u *auth.User, video bool) (string, error) {
 		s.close(meeting)
 		return "", err
 	}
-	m := l.message
+	m, called := l.message, slices.Collect(maps.Keys(l.ringing))
 	s.mu.Lock()
 	s.calls[id] = l
 	s.mu.Unlock()
@@ -135,6 +139,9 @@ func (s *Service) call(id string, u *auth.User, video bool) (string, error) {
 		s.opts.Log.Warnw("Read position not saved", "chat", id, "error", err)
 	}
 	s.show(id, &m)
+	if s.opts.Push != nil {
+		go s.ringDevices(l, m, called)
+	}
 	return meeting, nil
 }
 
@@ -151,7 +158,10 @@ func (s *Service) answer(id string, u *auth.User) (string, error) {
 	}
 	meeting := l.message.Call.Meeting
 	rang := l.ringing[u.ID]
-	delete(l.ringing, u.ID)
+	if rang {
+		delete(l.ringing, u.ID)
+		l.did[u.ID] = Active
+	}
 	var changed *Message
 	if u.ID != l.message.UserID && l.message.Call.State == Ringing {
 		changed = l.change(func(c *Call) { c.State, c.Answered = Active, s.now().UTC() })
@@ -196,6 +206,7 @@ func (s *Service) stopRinging(id, user, state string) {
 		return
 	}
 	delete(l.ringing, user)
+	l.did[user] = state
 	over := len(l.ringing) == 0 && l.message.Call.State == Ringing
 	s.mu.Unlock()
 	if over {
@@ -293,7 +304,7 @@ func (s *Service) resumeCalls() error {
 		if err != nil {
 			return err
 		}
-		l := &liveCall{message: m, group: c.Group, ringing: map[string]bool{}, met: m.Call.State == Active}
+		l := &liveCall{message: m, group: c.Group, ringing: map[string]bool{}, did: map[string]string{}, met: m.Call.State == Active}
 		s.calls[c.ID] = l
 		if s.opts.Meetings == nil {
 			delete(s.calls, c.ID)

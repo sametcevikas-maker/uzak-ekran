@@ -44,6 +44,7 @@ import (
 	"uzek.local/control-plane/internal/mesh"
 	"uzek.local/control-plane/internal/node"
 	"uzek.local/control-plane/internal/policy"
+	"uzek.local/control-plane/internal/push"
 	"uzek.local/control-plane/internal/quota"
 	"uzek.local/control-plane/internal/recordings"
 	"uzek.local/control-plane/internal/sharing"
@@ -1075,6 +1076,24 @@ func main() {
 		}
 		log.Infow("Meetings are on", "livekit", cfg.Meetings.LiveKitURL, "path", path)
 	}
+	var pushes *push.Service // nil without a database and an https address
+	switch {
+	case cfg.Storage.Path == "":
+		log.Warnw("Notifications to closed panels are off: they need storage.path / UZEK_DB_PATH")
+	case cfg.Meetings.SecureURL == "":
+		log.Infow("Notifications to closed panels are off (set UZEK_PUBLIC_PANEL_URL to the panel's https address to turn them on)")
+	default:
+		path := store.PushPath(cfg.Storage.Path)
+		db, err := store.OpenPushes(path)
+		if err != nil {
+			log.Fatalw("Cannot open the database of devices that get notifications", "path", path, "error", err)
+		}
+		defer db.Close()
+		if pushes, err = push.New(db, cfg.Meetings.SecureURL, log); err != nil {
+			log.Fatalw("Cannot start the notifications", "path", path, "error", err)
+		}
+		log.Infow("Notifications to closed panels are on", "path", path)
+	}
 	var chats *chat.Service // nil without a database
 	if cfg.Storage.Path == "" {
 		log.Warnw("The chat is off: it needs storage.path / UZEK_DB_PATH")
@@ -1102,6 +1121,9 @@ func main() {
 		}
 		if meetingRooms != nil { // a nil *meetings.Service would not be a nil interface
 			options.Meetings = meetingRooms
+		}
+		if pushes != nil {
+			options.Push = pushes
 		}
 		if chats, err = chat.New(db, userStore, options); err != nil {
 			log.Fatalw("Cannot start the chat", "error", err)
@@ -1665,6 +1687,7 @@ func main() {
 	inMeetings.Use(authMgr.GinMiddleware(), auth.RequireKind(auth.KindUser, auth.KindMeeting))
 	meetingRooms.RegisterRoutes(inMeetings, router.Group("/api/v1"))
 	chats.RegisterRoutes(inMeetings, router.Group("/api/v1"))
+	pushes.RegisterRoutes(inMeetings)
 	if meetingRooms != nil {
 		router.Any(meetings.ProxyPath+"/*path", meetingRooms.ProxyHandler())
 	}
@@ -1706,6 +1729,7 @@ func main() {
 		if after == nil {
 			go meetingRooms.AccountRemoved(before.ID)
 			go chats.AccountRemoved(before.ID)
+			pushes.Forget(before.ID)
 		} else if (before.Role == auth.RoleMeeting) == (after.Role == auth.RoleMeeting) {
 			return
 		}
@@ -1745,6 +1769,7 @@ func main() {
 				}
 			}
 			desktops.SignOut(user)
+			pushes.Forget(user) // before the panels that are still signed in connect again
 			chats.SignOut(user)
 			closeSignaling(user)
 		},

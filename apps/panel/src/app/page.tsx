@@ -12,6 +12,7 @@ import { useMeetingLink } from '@/hooks/useMeetingLink';
 import { useChatConnection } from '@/hooks/useChatConnection';
 import { useDesktop } from '@/hooks/useDesktop';
 import { useSharingUpdates } from '@/hooks/useSharing';
+import { leavePush } from '@/lib/push';
 import { AuthScreen } from '@/components/AuthScreen';
 import { Sidebar } from '@/components/Sidebar';
 import { ComputerGrid } from '@/components/ComputerGrid';
@@ -111,7 +112,8 @@ export default function Dashboard() {
               </div>
               <span className="text-sm hidden sm:block">{auth.user?.name}</span>
               <button
-                onClick={() => {
+                onClick={async () => {
+                  await leavePush();
                   // A session that ran out keeps the meeting: signing in goes back to it.
                   setMeetingId(null);
                   logout();
