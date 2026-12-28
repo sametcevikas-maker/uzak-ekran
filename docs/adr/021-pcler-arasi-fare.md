@@ -32,7 +32,9 @@ fare/klavye ─► kanca (WH_MOUSE_LL, WH_KEYBOARD_LL) ─► KvmController ─�
 - Tuşlar tarama koduyla gider, harfe karşıdaki klavye düzeni çevirir. Ses ve medya tuşları yerelde kalır.
 - `Ctrl+Alt+Shift+M` geçişi o bilgisayarda durdurur, imleç öbür taraftaysa geri getirir; yeniden basınca açar.
 
-Ekranı kilitli ya da yönetici sorusu (UAC) açık bilgisayara geçilmez: Windows oraya girdi yollatmaz. Geçildikten sonra kilitlenirse, bağlantı koparsa ya da 1,5 saniye ses gelmezse imleç kendi bilgisayarına döner ve öbür tarafta basılı kalan tuşlar bırakılır.
+Ekranı kilitli ya da yönetici sorusu (UAC) açık bilgisayara geçilmez: Windows oraya girdi yollatmaz. Geçildikten sonra kilitlenirse, bağlantı koparsa ya da 3 saniye ses gelmezse imleç kendi bilgisayarına döner ve öbür tarafta basılı kalan tuşlar bırakılır.
+
+Susan bilgisayarla bağlantı kapatılmaz, 10 saniye beklenir. İlk sürüm 1,5 saniyede kapatıp yeniden kuruyordu; biri Wi-Fi'da olan iki gerçek PC arasında bu 18 dakikada 6 kez oldu ve her biri fareyi 2-3 saniye daha geri getirmedi. Ses gelince ajanın günlüğüne kaç milisaniye sustuğu ve kaç paketin kaybolduğu yazılır: hiç kaybolmadıysa yol ya da bilgisayarlardan biri yalnız duraklamıştır.
 
 ### Bilgisayarlar doğrudan konuşur, sunucu yalnız buluşturur
 

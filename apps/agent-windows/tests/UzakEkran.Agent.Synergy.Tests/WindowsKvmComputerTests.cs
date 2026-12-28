@@ -136,6 +136,8 @@ public class WindowsKvmComputerTests(ITestOutputHelper output)
 
         public event Action<string>? Opened;
         public event Action<string>? Closed { add { } remove { } }
+        public event Action<string>? Silent { add { } remove { } }
+        public event Action<string>? Heard { add { } remove { } }
         public event Action<string, KvmEvent>? Received;
         public event Action<string, int, int>? Pointed { add { } remove { } }
 

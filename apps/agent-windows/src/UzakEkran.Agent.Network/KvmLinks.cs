@@ -18,8 +18,13 @@ namespace UzakEkran.Agent.Network;
 /// </summary>
 public sealed class KvmLinks : IKvmLinks, IDisposable
 {
-    /// <summary>A computer that sent nothing for this long is gone (ms).</summary>
-    public const int SilenceMs = 1500;
+    /// <summary>
+    /// The mouse does not stay on a computer that sent nothing for this long (ms). Over Wi-Fi
+    /// and the internet a path may stall for a second or two and then go on.
+    /// </summary>
+    public const int SilenceMs = 3000;
+    /// <summary>After this long the connection is given up and made anew (ms).</summary>
+    public const int GiveUpMs = 10_000;
 
     private const int ConnectMs = 15_000;
     private const int MaxRetryMs = 30_000;
@@ -52,6 +57,10 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
     /// <inheritdoc />
     public event Action<string>? Closed;
     /// <inheritdoc />
+    public event Action<string>? Silent;
+    /// <inheritdoc />
+    public event Action<string>? Heard;
+    /// <inheritdoc />
     public event Action<string, KvmEvent>? Received;
     /// <inheritdoc />
     public event Action<string, int, int>? Pointed;
@@ -71,6 +80,8 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
             _desk = desk;
             _retries.Clear();
             foreach (var link in _links.Values.Where(l => desk.Find(l.Id) == null)) Close(link, "no longer on the desk");
+            // Its agent may have started again; it knows nothing of this connection then.
+            foreach (var link in _links.Values.Where(l => l.Quiet && desk.Find(l.Id)!.Online)) Close(link, "it is silent, and the control plane sees it");
         }
         _wake.Set();
     }
@@ -220,9 +231,13 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
         connection.OnRtpPacketReceived += (_, _, packet) =>
         {
             if (link.Gone) return;
+            var silence = Now - link.HeardAt;
+            var lost = (ushort)(packet.Header.SequenceNumber - link.LastPacket - 1);
             link.HeardAt = Now;
+            link.LastPacket = packet.Header.SequenceNumber;
             // The other side may be ready, and send, a moment before this one is.
             if (!link.Open) Open(link);
+            else if (link.Quiet) Hear(link, silence, lost);
             if (link.Stream.Received(packet.Payload)) _wake.Set();
         };
         return link;
@@ -260,11 +275,37 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
             if (link.Open || link.Gone) return;
             link.HeardAt = Now;
             _retries.Remove(link.Id);
-            _logger.LogInformation("Connected to {Computer} for the shared mouse", link.Id);
+            // The address shows the way: the local network, Tailscale (100.64.0.0/10) or the internet.
+            var there = link.Connection.GetRtpChannel()?.NominatedEntry?.RemoteCandidate;
+            _logger.LogInformation("Connected to {Computer} for the shared mouse, at {Remote} ({RemoteType})", link.Id, there?.DestinationEndPoint, there?.type);
             Opened?.Invoke(link.Id);
             link.Open = true;
         }
         _wake.Set();
+    }
+
+    /// <summary>Nothing came for <see cref="SilenceMs"/>. The connection stays: mostly the path is back soon.</summary>
+    private void Quiet(Link link)
+    {
+        lock (_gate)
+        {
+            if (link.Quiet || link.Gone || Now - link.HeardAt <= SilenceMs) return;
+            link.Quiet = true;
+            _logger.LogInformation("{Computer} is silent; the mouse waits for it", link.Id);
+            Silent?.Invoke(link.Id);
+        }
+    }
+
+    private void Hear(Link link, long silence, int lost)
+    {
+        lock (_gate)
+        {
+            if (!link.Quiet || link.Gone) return;
+            link.Quiet = false;
+            // None lost: the path, or one of the computers, only stood still.
+            _logger.LogInformation("{Computer} is heard again after {Silence} ms, {Lost} packets were lost", link.Id, silence, lost);
+            Heard?.Invoke(link.Id);
+        }
     }
 
     private void Close(Link link, string why)
@@ -295,11 +336,12 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
             {
                 foreach (var link in _links.Values.Where(l => l.Open))
                 {
-                    if (Now - link.HeardAt > SilenceMs)
+                    if (Now - link.HeardAt > GiveUpMs)
                     {
                         Close(link, "it went silent");
                         continue;
                     }
+                    if (!link.Quiet && Now - link.HeardAt > SilenceMs) Quiet(link);
                     if (link.Stream.Next(Now) is { } packet) link.Connection.SendRtpRaw(SDPMediaTypesEnum.audio, packet, link.Timestamp++, 0, 0);
                     wait = Math.Min(wait, link.Stream.DueIn(Now));
                 }
@@ -362,6 +404,10 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
         public bool Sharing;
         /// <summary>When it last sent something; before that, when it was called.</summary>
         public long HeardAt { get => Volatile.Read(ref _heardAt); set => Volatile.Write(ref _heardAt, value); }
+        /// <summary>The number of the last packet that came.</summary>
+        public ushort LastPacket { get; set; }
+        /// <summary>Open, but nothing came for a while.</summary>
+        public volatile bool Quiet;
         public volatile bool Open;
         public volatile bool Gone;
         private long _heardAt = Now;

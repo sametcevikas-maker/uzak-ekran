@@ -5,8 +5,12 @@ public interface IKvmLinks
 {
     /// <summary>Raised when a computer can be talked to.</summary>
     event Action<string>? Opened;
-    /// <summary>Raised when it no longer can, also when it went silent.</summary>
+    /// <summary>Raised when it no longer can.</summary>
     event Action<string>? Closed;
+    /// <summary>Raised when nothing came from a computer for a while. What is sent to it may still arrive.</summary>
+    event Action<string>? Silent;
+    /// <summary>Raised when a silent one is heard again. Its events come after this, none is missing.</summary>
+    event Action<string>? Heard;
     /// <summary>Raised for an event that a computer sent.</summary>
     event Action<string, KvmEvent>? Received;
     /// <summary>Raised when a computer tells where the mouse is.</summary>
