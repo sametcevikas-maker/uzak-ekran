@@ -11,6 +11,7 @@
 - Hesap: ad soyad, e-posta, yazdıysanız telefon, kurumsal üyelikte firma adı, şifrenizin geri çevrilemeyen özeti, üyelik tarihi. Hesabınızı açmak, sizi tanımak, doğrulama ve şifre yenileme kodu göndermek, sizinle iletişim kurmak için. Hukuki sebep: üyelik sözleşmesinin kurulması ve ifası (KVKK m. 5/2-c).
 - Bilgisayar: adı, işletim sistemi, program sürümü, IP ve ağ kartı (MAC) adresleri, son görülme zamanı ve o bilgisayarda açık olan hesap. Bilgisayarınızı listede göstermek, bağlantı kurmak, uzaktan uyandırmak ve güncellemek için. Hukuki sebep: sözleşmenin ifası (m. 5/2-c).
 - Bağlantı izinleri: kimden izin istediğiniz, kime ne kadar süreyle izin verdiğiniz. Bilgisayarınıza yalnız izin verdiklerinizin ulaşması için. Hukuki sebep: sözleşmenin ifası (m. 5/2-c).
+- Bildirimler (açarsanız): cihazınızın bildirim adresi ve anahtarı. Panel kapalıyken arama ve mesajı haber vermek için. Kapatınca ya da oturumu kapatınca silinir. Hukuki sebep: sözleşmenin ifası (m. 5/2-c).
 - Sohbet, arama, toplantı ve takvim: yazdığınız iletiler, gönderdiğiniz dosyalar, aramaların zamanı ve süresi, toplantı kayıtlarındaki ses ve görüntü, takvim kayıtları. Bu özellikleri size ve yazıştığınız ya da davet ettiğiniz kişilere sunmak için. Hukuki sebep: sözleşmenin ifası (m. 5/2-c).
 - Toplantı misafirleri (hesabı olmadan linkle katılanlar): yazdığınız ad, toplantıda yazdıklarınız, IP adresi, biri kaydı başlatırsa kayıttaki ses ve görüntünüz. Çağrıldığınız toplantıya katılabilmeniz ve kapıda kim olduğunuzun görünmesi için. Hukuki sebep: temel haklarınıza zarar vermemek kaydıyla sizin ve sizi çağıranın meşru menfaati (m. 5/2-f).
 - Güvenlik kayıtları: IP adresi, istek ve giriş zamanları, başarısız girişte yazılan e-posta. Kötüye kullanımı ve arızaları bulmak için. Hukuki sebep: temel haklarınıza zarar vermemek kaydıyla meşru menfaatimiz (m. 5/2-f).
@@ -28,6 +29,7 @@ Bir bilgisayara bağlandığınızda görüntü, ses, tuş vuruşları, pano ve 
 - Sunucunun barındırıldığı firmaya: [DOLDURUN: barındırma firması ve sunucunun bulunduğu ülke].
 - Doğrulama ve şifre postalarını gönderen hizmete: e-posta adresiniz ve adınız. [DOLDURUN: posta hizmetinin adı ve ülkesi].
 - Bağlantı kurulurken ağ adresinizi bulan STUN sunucusuna: IP adresiniz. Google LLC (ABD).
+- Bir cihazda bildirimleri açarsanız tarayıcınızın bildirim hizmetine: cihazınızın bildirim adresi ve bildirimin zamanı. İçerik şifreli gider, hizmet onu okuyamaz. Safari'de Apple, Chrome'da Google, Edge'de Microsoft, Firefox'ta Mozilla (ABD).
 - Kanunen yetkili kurumlara, istenmesi hâlinde (m. 5/2-ç).
 
 Yurt dışına aktarım KVKK'nın 9. maddesine göre yapılır: [DOLDURUN: dayanağı, örneğin imzalanıp Kurum'a bildirilen standart sözleşme; yurt dışına aktarım yoksa bu paragrafı ve yukarıdaki yabancı alıcıları silin].

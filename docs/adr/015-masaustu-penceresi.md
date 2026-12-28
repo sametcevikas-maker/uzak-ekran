@@ -60,7 +60,7 @@ Exe ortak olduğu için ajan güncellenirken pencere kapanır ve sonunda aynı d
 - WebView2 Windows 11'de hazırdır; olmayan bilgisayarda pencere indirme bağlantısını gösterir.
 - Ajan güncellemesi sırasında süren toplantı pencereyle birlikte kapanır.
 - Gizli sayfa da bellek kullanır, bir tarayıcı sekmesi kadar; gerçek bilgisayarda ölçülmedi.
-- Telefonda ve Linux/macOS'ta yoktur; orada panel tarayıcıdan açılır.
+- Telefonda ve Linux/macOS'ta yoktur; orada panel tarayıcıdan açılır, kapalıyken bildirim gelir ([ADR-020](020-bildirimler.md)).
 
 ## Doğrulama
 

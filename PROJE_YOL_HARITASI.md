@@ -47,7 +47,10 @@
 - **Sohbet ve arama (26 Aralık, [ADR-011](docs/adr/011-sohbet.md)):** kişi listesi, birebir ve grup
   yazışması, dosya gönderme ve karşı tarafta çalan sesli/görüntülü arama. Mesajlar ve dosyalar control
   plane'de duruyor, arama LiveKit odasını kullanıyor. Konteynerde üç tarayıcıyla uçtan uca denendi,
-  gerçek cihazda denenmedi. Panel kapalıyken arama çalmaz.
+  gerçek cihazda denenmedi.
+- **Kapalı panelde bildirim (28 Aralık, [ADR-020](docs/adr/020-bildirimler.md)):** telefonun ekranı ya da panel
+  kapalıyken arama ve mesaj, Web Push ile bildirim olarak geliyor. İçerik şifreli gidiyor, mesajın metni istenmedikçe
+  görünmüyor. Konteynerde Apple'ın hizmetinin bir taklidiyle uçtan uca denendi, gerçek telefonda denenmedi.
 - **Toplantıda bilgisayar kontrolü, kayıt, takvim (27 Aralık):** toplantıda bir bilgisayar paylaşılıyor ve
   izin verilen kişi onu kullanıyor ([ADR-010](docs/adr/010-toplanti.md)). Toplantı ve aramalar control
   plane'in içindeki kaydediciyle WebM olarak kaydediliyor, Kayıtlar sayfasında izleniyor
@@ -136,7 +139,7 @@
 | **3** KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
 | **4** Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | **5** Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan tarafı kod; 13 Ara ses panele bağlandı; 27 Ara firma ve kullanıcı ayrımı, üyelik ve ID ile izin) | 🟡 Kısmi (ses bağlı ve sahada doğrulandı) | 3-5 hafta |
-| **5b** Toplantılar (plana 26 Ara'da eklendi) | — | 28 Ara 2026 (oda, ekran paylaşımı, kalıcı sohbet, arama, dosya; bilgisayar kontrolü, kayıt, takvim; Windows penceresi; hesapsız misafir) | 🟡 Kısmi: misafir linki gerçek cihazda denenmedi; telefonda bildirim yok | 1 hafta |
+| **5b** Toplantılar (plana 26 Ara'da eklendi) | — | 28 Ara 2026 (oda, ekran paylaşımı, kalıcı sohbet, arama, dosya; bilgisayar kontrolü, kayıt, takvim; Windows penceresi; hesapsız misafir; kapalı panelde bildirim) | 🟡 Kısmi: misafir linki ve bildirim gerçek cihazda denenmedi | 1 hafta |
 | **6** Otomatik Güncelleme | Hafta 23-25 | 26 Ara 2026 (panelden güncelleme) | 🟡 Kısmi: panelden güncelleme ve geri alma var (sahada denenmedi); imzalama, kanallar, kademeli dağıtım yok | ~1 hafta (+ sahada deneme) |
 | **7** Mobil & Web | Hafta 26-30 | — | ⬜ Başlanmadı | 6+ hafta |
 
@@ -549,7 +552,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 |----------|----------|--------|
 | **iOS/iPadOS** | Swift + NetworkExtension + ScreenCaptureKit (iOS 17+) | App Store guidelines: "Remote Desktop" category |
 | **Android** | Kotlin + MediaProjection + VirtualDisplay API | Foreground service, notification |
-| **Web (PWA)** | WebRTC + WebCodecs + WebGPU (encode/decode) | Service worker offline, installable. 22 Ara 2026: panel telefon tarayıcısında kullanılabiliyor (dokunma hareketleri, ekran klavyesi, ana ekrana ekleme); çevrim dışı çalışma ve bildirim yok, gerçek telefonda denenmedi |
+| **Web (PWA)** | WebRTC + WebCodecs + WebGPU (encode/decode) | Service worker offline, installable. 22 Ara 2026: panel telefon tarayıcısında kullanılabiliyor (dokunma hareketleri, ekran klavyesi, ana ekrana ekleme); çevrim dışı çalışma yok. 28 Ara 2026: kapalıyken bildirim eklendi, gerçek telefonda denenmedi |
 | **Vision Pro** | visionOS + Persona + Virtual Display | Future exploration |
 
 ---

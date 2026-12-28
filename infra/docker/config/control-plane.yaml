@@ -126,7 +126,8 @@ meetings:
   key: "uzek"
   secret: ""
   # The panel's https address (or UZEK_PUBLIC_PANEL_URL): invitations use it,
-  # since browsers open cameras and microphones over https only.
+  # since browsers open cameras and microphones over https only. Notifications to
+  # closed panels (docs/adr/020) need it too.
   secure_url: ""
 
 # The panel's conversations (docs/adr/011). On whenever storage.path is set;

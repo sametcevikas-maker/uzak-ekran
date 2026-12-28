@@ -8,7 +8,7 @@ import (
 )
 
 // Backup copies the database at path and every other one next to it (*.db:
-// meetings, calendar, chat, guests) into the directory dir, each as it is at one
+// meetings, calendar, chat, guests, push) into the directory dir, each as it is at one
 // moment, also while a control plane is using them. A file that is already in
 // dir is not replaced. It returns the names it wrote.
 func Backup(path, dir string) ([]string, error) {
