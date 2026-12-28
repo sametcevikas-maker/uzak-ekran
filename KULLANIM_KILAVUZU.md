@@ -697,7 +697,8 @@ Kenar çubuğundaki **Toplantılar** sayfasından açılır.
   kontrol edemez.
 - Adının sonunda hep **(misafir)** yazar. Adını kendisi yazdığı için kim olduğunu bilmeden içeri almayın.
 - **Misafirleri ben içeri alayım** işaretini kaldırırsanız, hesabı olan biri içerideyken linki bilen herkes
-  sorulmadan girer. Bir misafiri çıkarınca işaret kendiliğinden geri gelir.
+  sorulmadan girer. Bir misafiri çıkarınca işaret kendiliğinden geri gelir. İşaret açıkken başka firmadan hesabı
+  olanlar da toplantı koduyla giremez, misafir linkiyle gelir.
 - **Linki kapat** linki kalıcı olarak geçersiz yapar; içeridekiler kalır. Yeniden açınca link değişir.
 - Link kendiliğinden kapanmaz: tekrarlayan toplantıda her tarihte aynı link geçer. Toplantı bitince içeri alınan
   misafirlerin izni silinir, sonraki tarihte yeniden sorulur.

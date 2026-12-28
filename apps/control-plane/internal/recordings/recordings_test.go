@@ -3,6 +3,7 @@ package recordings
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -317,4 +318,19 @@ func TestALinkEndsWithTheRightToTheComputer(t *testing.T) {
 	path := f.link()
 	f.s.opts.May = func(string, string) bool { return false }
 	f.want(http.MethodGet, path, http.StatusNotFound, "link_expired")
+}
+
+func TestOneUserDoesNotTakeEveryLink(t *testing.T) {
+	s := newFixture(t).s
+	for n := range maxLinksOf {
+		if _, err := s.addLink("greedy", "pc-1", Recording{}); err != nil {
+			t.Fatalf("link %d: %v", n, err)
+		}
+	}
+	if _, err := s.addLink("greedy", "pc-1", Recording{}); !errors.Is(err, errTooManyLinks) {
+		t.Errorf("one too many: %v", err)
+	}
+	if _, err := s.addLink("other", "pc-1", Recording{}); err != nil {
+		t.Errorf("somebody else: %v", err)
+	}
 }

@@ -188,14 +188,17 @@ func (s *Service) PeopleChanged(company string) {
 // presenceChanged tells those who can see an account that it came or left:
 // full accounts of its company, and guests who share a conversation with it.
 func (s *Service) presenceChanged(user string, online bool) {
-	changed, known := s.users.Get(user)
+	changed, ok := s.users.Get(user)
+	if !ok {
+		return // deleted: its company gets a new list (PeopleChanged)
+	}
 	var shares map[string]bool // looked up only if a guest is there
 	for _, watcher := range s.hub.users() {
 		if watcher == user {
 			continue
 		}
 		u, ok := s.users.Get(watcher)
-		if !ok || known && u.Company != changed.Company {
+		if !ok || u.Company != changed.Company {
 			continue
 		}
 		if u.Role == auth.RoleMeeting {

@@ -825,7 +825,8 @@ const testPageHTML = `<!DOCTYPE html>
 // only, so that no peer may have it relayed to them.
 func serverOnly(msgType string) bool {
 	switch msgType {
-	case "update", "desktop-release", "wake", "recording-request", "allowed-users", "signal-refused":
+	case "update", "desktop-release", "wake", "recording-request", "allowed-users", "signal-refused",
+		"peer-connected", "peer-disconnected":
 		return true
 	}
 	return false
@@ -1064,6 +1065,7 @@ func main() {
 
 			RecordingsDir: store.MeetingRecordingsDir(cfg.Storage.Path),
 			QuotaFull:     limits.Full,
+			Operated:      func(company string) bool { return !companyStore.SignedUp(company) },
 			Calendar:      plans,
 			Guests:        guests,
 			Log:           log,
@@ -1110,7 +1112,10 @@ func main() {
 		go chats.Run(persistCtx)
 		log.Infow("The chat is on", "path", path, "files", options.FilesDir, "calls", meetingRooms != nil)
 	}
-	limits.Stored = []func([]string) (int64, error){chats.Stored, meetingRooms.Stored}
+	limits.Stored = []func(string, []string) (int64, error){
+		func(_ string, users []string) (int64, error) { return chats.Stored(users) },
+		meetingRooms.Stored,
+	}
 	if err := cfg.Auth.CheckEnrollmentKey(); err != nil {
 		log.Fatalw("Invalid enrollment key", "error", err)
 	}
@@ -1203,6 +1208,7 @@ func main() {
 	guard := &access.Guard{
 		Users: userStore, Nodes: registry, Companies: companyStore, Sharing: sharedStore, Quota: limits,
 		NodesSignal: enrollment == config.EnrollmentOpen, Log: log,
+		Closed: func(company string) { go meetingRooms.CompanyClosed(company) },
 	}
 	signedIn, err := access.NewSignedIn(guard, accountSettings)
 	if err != nil {
@@ -1418,11 +1424,6 @@ func main() {
 		cli.On("offer", func(args ...any) { forwardSocketSignal("offer", args...) })
 		cli.On("answer", func(args ...any) { forwardSocketSignal("answer", args...) })
 		cli.On("ice-candidate", func(args ...any) { forwardSocketSignal("ice-candidate", args...) })
-
-		// Through the same function, so that a peer cannot choose the type: an
-		// agent takes "update" without a peerId for the server's own word.
-		cli.On("peer-connected", func(args ...any) { forwardSocketSignal("peer-connected", args...) })
-		cli.On("peer-disconnected", func(args ...any) { forwardSocketSignal("peer-disconnected", args...) })
 
 		cli.On("disconnect", func(reason ...any) {
 			log.Infof("Socket.IO signaling disconnected for node: %s, reason: %v", nodeID, reason)
@@ -1654,11 +1655,9 @@ func main() {
 		Number:           guard.Number,
 	}, log))
 
-	// A deleted node must not keep minting tokens with its refresh token.
-	authMgr.SetNodeExists(func(id string) bool {
-		_, ok := registry.Get(id)
-		return ok
-	})
+	// The tokens of a deleted computer end with it, also when another one takes
+	// its ID.
+	authMgr.SetNodeKey(registry.KeyID)
 
 	// Meetings (internal/meetings) and the chat (internal/chat): panel users, and
 	// guests who see nothing else.
@@ -1685,39 +1684,43 @@ func main() {
 		}
 	}
 
+	// accountChanged closes what an account may no longer use, and tells the
+	// others.
+	accountChanged := func(before, after *auth.User) {
+		if before == nil {
+			chats.PeopleChanged(after.Company)
+			return
+		}
+		chats.PeopleChanged(before.Company)
+		if after != nil && after.Company != before.Company {
+			chats.PeopleChanged(after.Company)
+		}
+		for _, n := range registry.List() {
+			company, _ := registry.Company(n.ID)
+			if before.MayUse(n.ID, company) && (after == nil || !after.MayUse(n.ID, company)) {
+				tellAllowed(n.ID)
+			}
+		}
+		desktops.Recheck()
+		guard.AccountChanged(before, after)
+		if after == nil {
+			go meetingRooms.AccountRemoved(before.ID)
+			go chats.AccountRemoved(before.ID)
+		} else if (before.Role == auth.RoleMeeting) == (after.Role == auth.RoleMeeting) {
+			return
+		}
+		// The account is gone, or its token is of the wrong kind now.
+		closeSignaling(before.ID)
+	}
+
 	// Panel login/refresh (public) and /auth/me
 	auth.RegisterUserRoutes(router.Group("/api/v1"), authMgr, userStore, log)
 	auth.RegisterAccountRoutes(router.Group("/api/v1"), authMgr, userStore, auth.AccountOptions{
 		Companies:   companyStore,
 		NodeCompany: registry.Company,
 		Room:        limits.MoreAccounts,
-		Changed: func(before, after *auth.User) {
-			if before == nil {
-				chats.PeopleChanged(after.Company)
-				return
-			}
-			chats.PeopleChanged(before.Company)
-			if after != nil && after.Company != before.Company {
-				chats.PeopleChanged(after.Company)
-			}
-			for _, n := range registry.List() {
-				company, _ := registry.Company(n.ID)
-				if before.MayUse(n.ID, company) && (after == nil || !after.MayUse(n.ID, company)) {
-					tellAllowed(n.ID)
-				}
-			}
-			desktops.Recheck()
-			guard.AccountChanged(before, after)
-			if after == nil {
-				go meetingRooms.AccountRemoved(before.ID)
-				go chats.AccountRemoved(before.ID)
-			} else if (before.Role == auth.RoleMeeting) == (after.Role == auth.RoleMeeting) {
-				return
-			}
-			// The account is gone, or its token is of the wrong kind now.
-			closeSignaling(before.ID)
-		},
-		Log: log,
+		Changed:     accountChanged,
+		Log:         log,
 	})
 
 	// Mail: codes for signing up and for new passwords (ADR-017)
@@ -1753,6 +1756,7 @@ func main() {
 		Open:      cfg.Auth.SignUp,
 		Companies: companyStore,
 		Added:     func(u *auth.User) { chats.PeopleChanged(u.Company) },
+		Removed:   func(u *auth.User) { accountChanged(u, nil) },
 		Mail:      mail,
 		Notice:    auth.Notice(cfg.Auth.NoticeFile),
 		Log:       log,
@@ -1814,7 +1818,8 @@ func main() {
 		operators.GET("/policy", policy.GetPolicyHandler(policyEngine))
 		operators.POST("/policy", policy.UpdatePolicyHandler(policyEngine, authMgr))
 
-		desktops.RegisterRoutes(use, operators, router.Group("/api/v1"))
+		// Also who runs the server has no say in a member's computer.
+		desktops.RegisterRoutes(use, use.Group("", guard.Operators), router.Group("/api/v1"))
 		updates.RegisterRoutes(users, manage)
 		wakes.RegisterRoutes(use)
 		ice.RegisterRoutes(users, cfg.ICE)

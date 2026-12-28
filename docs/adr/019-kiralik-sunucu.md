@@ -60,6 +60,8 @@ Güvenlik gözden geçirmesinde (27 Aralık) bulundu, hepsi iki kurulum için de
 | Mesh'teki bir bilgisayar sunucunun kapsayıcı ağına paket yollayabilirdi | meshd kendi adresine gelmeyen paketi düşürür |
 | Ajanın ve toplantının oturum anahtarı vekilin hata kayıtlarına düşebilirdi | Kayıtta gizlenir |
 
+28 Aralık'ta firma ayrımı, üyelik, ID ile izin ve misafir linki birlikte sınandı: gerçek control plane ve LiveKit'e karşı, sekiz ayrı yetkiyle (girişsiz, misafir, yalnız toplantı, başka firmanın üyesi ve yöneticisi, sunucu yöneticisi, bilgisayar token'ı…) bütün REST yolları ve sinyal bağlantıları denendi. Bulunan eksikler düzeltildi ve kalıcı teste bağlandı; değişen kurallar ilgili ADR'lerdedir (010, 013, 016, 017, 018).
+
 ### Kurmak, güncellemek ve dönmek tek betik
 
 `sunucu.sh kur` yeniden çalıştırılabilir: ayarları uygular, veriye dokunmaz. Sırları kendisi üretir. Her gece ve her güncellemeden önce veritabanlarının yedeğini alır. Çalışan SQLite dosyası kopyalanınca bozuk çıkabildiği için control plane'e `-backup` eklendi (`VACUUM INTO`).

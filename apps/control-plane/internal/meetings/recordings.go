@@ -43,6 +43,9 @@ type Recording struct {
 	Title    string `json:"title"`
 	HostID   string `json:"host_id"`
 	HostName string `json:"host_name"`
+	// Company is the host's at the time. Missing in recordings from before it
+	// was kept: those go with the host.
+	Company string `json:"company,omitempty"`
 	// Call is true for a call of the chat. It belongs to both sides, and is
 	// nobody else's business, not even an admin's.
 	Call bool `json:"call,omitempty"`
@@ -75,6 +78,7 @@ type archive struct {
 	all      map[string]*Recording // by id; replaced, never changed
 	running  map[string]running    // by meeting
 	current  map[string]string     // meeting -> id of its running recording
+	closed   map[string]bool       // companies whose recordings are deleted
 	watching sync.WaitGroup
 }
 
@@ -95,7 +99,7 @@ func (s *Service) openArchive(dir string) error {
 	a := &archive{
 		dir: dir, links: signer, free: disk.Free,
 		record: func(ctx context.Context, o recorder.Options) (running, error) { return recorder.Start(ctx, o) },
-		all:    map[string]*Recording{}, running: map[string]running{}, current: map[string]string{},
+		all:    map[string]*Recording{}, running: map[string]running{}, current: map[string]string{}, closed: map[string]bool{},
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -164,8 +168,9 @@ func (a *archive) full() bool {
 	return err == nil && left < keepFree
 }
 
-// Stored returns what the recordings of some hosts take, in bytes.
-func (s *Service) Stored(hosts []string) (int64, error) {
+// Stored returns what the recordings of a company take, in bytes. hosts are its
+// accounts.
+func (s *Service) Stored(company string, hosts []string) (int64, error) {
 	if s == nil || s.archive == nil {
 		return 0, nil
 	}
@@ -174,7 +179,7 @@ func (s *Service) Stored(hosts []string) (int64, error) {
 	defer a.mu.Unlock()
 	var size int64
 	for id, r := range a.all {
-		if !slices.Contains(hosts, r.HostID) {
+		if r.Company != company && (r.Company != "" || !slices.Contains(hosts, r.HostID)) {
 			continue
 		}
 		size += r.Size
@@ -244,10 +249,14 @@ func (s *Service) startRecording(ctx context.Context, m Meeting, u *auth.User) e
 	}
 	id := hex.EncodeToString(random)
 	_, isCall, _ := s.callOf(m.ID, u.ID)
+	company := u.Company
+	if host, ok := s.users.Get(m.HostID); ok {
+		company = host.Company
+	}
 	// From here on, whoever comes in or is put out is taken into account.
 	a.mu.Lock()
 	a.all[id] = &Recording{
-		ID: id, Meeting: m.ID, Title: m.Title, HostID: m.HostID, HostName: m.HostName, Call: isCall,
+		ID: id, Meeting: m.ID, Title: m.Title, HostID: m.HostID, HostName: m.HostName, Company: company, Call: isCall,
 		People: []string{u.ID}, StartedAt: s.now().UTC().Truncate(time.Second),
 	}
 	a.current[m.ID] = id
@@ -319,7 +328,7 @@ func (s *Service) keep(meeting, id string, run running) {
 	if result.Err != nil {
 		s.opts.Log.Errorw("Recording failed", "recording", id, "length", result.Length, "error", result.Err)
 	}
-	if result.Length == 0 { // nothing to watch
+	if result.Length == 0 || a.closed[r.Company] { // nothing to watch, or nobody left to
 		delete(a.all, id)
 		if err := a.forget(id); err != nil {
 			s.opts.Log.Warnw("Could not delete an empty recording", "recording", id, "error", err)
@@ -380,6 +389,33 @@ func (s *Service) watchable(meeting, user string, may bool) {
 	a.all[r.ID] = &r
 }
 
+// CompanyClosed deletes the recordings of a company that is gone.
+func (s *Service) CompanyClosed(company string) {
+	if s == nil || s.archive == nil {
+		return
+	}
+	a := s.archive
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.closed[company] = true
+	for id, r := range a.all {
+		if r.Company != company {
+			continue
+		}
+		if a.current[r.Meeting] == id { // keep deletes it
+			if run := a.running[r.Meeting]; run != nil {
+				run.Stop()
+			}
+			continue
+		}
+		if err := a.forget(id); err != nil {
+			s.opts.Log.Errorw("Could not delete a recording of a closed company", "recording", id, "company", company, "error", err)
+			continue
+		}
+		delete(a.all, id)
+	}
+}
+
 // Close ends the recordings under way and waits until they are saved.
 func (s *Service) Close() {
 	if s == nil || s.archive == nil {
@@ -393,12 +429,21 @@ func (s *Service) Close() {
 	s.archive.watching.Wait()
 }
 
-// belongsTo tells whether u may delete a recording.
+// belongsTo tells whether u may delete a recording: the host, or an admin of the
+// company it was made in, wherever the host is by now. What a deleted account
+// leaves in a company that the server's own admin made is for that admin too.
 func (s *Service) belongsTo(r *Recording, u *auth.User) bool {
 	if r.Call {
 		return slices.Contains(r.People, u.ID)
 	}
-	return s.leads(r.HostID, u)
+	if r.Company == "" {
+		return s.leads(r.HostID, u)
+	}
+	if u.ID == r.HostID || u.Company == r.Company && u.Manages(r.Company) {
+		return true
+	}
+	_, there := s.users.Get(r.HostID)
+	return !there && u.Operator() && s.opts.Operated != nil && s.opts.Operated(r.Company)
 }
 
 // watched returns a recording that u may watch.

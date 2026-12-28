@@ -41,6 +41,7 @@ var (
 	ErrNotFound   = errors.New("no such meeting")
 	errEnded      = errors.New("the meeting has ended")
 	errRemoved    = errors.New("the host removed you from this meeting")
+	errDoor       = errors.New("the host lets in who comes from outside: use the link for guests")
 	errNotHost    = errors.New("only the host may do this")
 	errNotJoined  = errors.New("join the meeting first")
 	errGuest      = errors.New("this account can join meetings but not create them")
@@ -90,7 +91,10 @@ type Store interface {
 	// ChangeMeeting sets title, start and end, and who sees the meeting.
 	ChangeMeeting(m Meeting, people []string) error
 	DeleteMeeting(id string) error
+	// SetJoined with the zero time: they are not in it any more.
 	SetJoined(id, user string, at time.Time) error
+	// Uninvite takes a user off the people of a meeting.
+	Uninvite(id, user string) error
 	HasJoined(id, user string) (bool, error)
 	AddMessage(id string, msg Message) (int64, error)
 	// People returns who is invited or was in the meeting.
@@ -120,9 +124,12 @@ type Options struct {
 	// QuotaFull tells whether a user's company may record nothing more. Nil:
 	// there is no such limit.
 	QuotaFull func(user string) bool
-	Calendar  Calendar
-	Guests    GuestStore
-	Log       *zap.SugaredLogger
+	// Operated tells whether a company is one that who runs the server answers
+	// for, and not one of somebody who signed up. Nil: there are none.
+	Operated func(company string) bool
+	Calendar Calendar
+	Guests   GuestStore
+	Log      *zap.SugaredLogger
 }
 
 // Service is the panel's meetings. A nil *Service is one that is not set up.
@@ -380,6 +387,9 @@ func (s *Service) join(ctx context.Context, id string, u *auth.User, name, devic
 	if err := s.mayEnter(m, u.ID); err != nil {
 		return "", "", err
 	}
+	if err := s.passDoor(m, u); err != nil {
+		return "", "", err
+	}
 	if _, err := s.live(ctx); err != nil {
 		return "", "", err
 	}
@@ -394,6 +404,26 @@ func (s *Service) join(ctx context.Context, id string, u *auth.User, name, devic
 	}
 	s.watchable(m.ID, u.ID, true)
 	return token, who, s.store.SetJoined(m.ID, u.ID, s.now())
+}
+
+// colleague tells whether u is of the company of a meeting's host.
+func (s *Service) colleague(m Meeting, u *auth.User) bool {
+	h, ok := s.users.Get(m.HostID)
+	return ok && h.Company == u.Company
+}
+
+// passDoor keeps out an account of another company while the host lets in each
+// guest: anybody can sign up, so it would be a way around that. Who was in the
+// meeting before may come back.
+func (s *Service) passDoor(m Meeting, u *auth.User) error {
+	if s.hosts(m, u) || s.colleague(m, u) || !s.guests.guarded(m.ID) {
+		return nil
+	}
+	in, err := s.store.HasJoined(m.ID, u.ID)
+	if err == nil && !in {
+		err = errDoor
+	}
+	return err
 }
 
 // live returns how many people are in each room that is open.
@@ -477,7 +507,8 @@ func (s *Service) remove(ctx context.Context, m Meeting, user string) error {
 	if isGuest(user) {
 		return s.putOutGuest(ctx, m.ID, user)
 	}
-	if u, ok := s.users.Get(user); user == m.HostID || ok && s.hosts(m, u) {
+	u, known := s.users.Get(user)
+	if user == m.HostID || known && s.hosts(m, u) {
 		return errNotHost
 	}
 	var until time.Time
@@ -495,7 +526,15 @@ func (s *Service) remove(ctx context.Context, m Meeting, user string) error {
 	s.removed[m.ID][user] = until
 	s.mu.Unlock()
 	s.watchable(m.ID, user, false)
-	return s.putOut(ctx, m.ID, user)
+	// What is written from now on is not theirs to read. A colleague still sees
+	// the meeting: they may be invited to its next time.
+	var err error
+	if known && s.colleague(m, u) {
+		err = s.store.SetJoined(m.ID, user, time.Time{})
+	} else {
+		err = s.store.Uninvite(m.ID, user)
+	}
+	return errors.Join(err, s.putOut(ctx, m.ID, user))
 }
 
 // putOut disconnects a user's devices from a room.

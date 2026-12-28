@@ -59,6 +59,7 @@ export interface Pass {
   pass: string;
   /** This guest's user id. */
   id: string;
+  /** '' until they are let in. */
   meeting: string;
   link: string;
   name: string;
@@ -76,11 +77,14 @@ function savedPass(link: string, name: string): Pass | null {
   }
 }
 
-async function knock(link: string, name: string): Promise<Pass> {
-  const got = await ask<{ pass: string; id: string; meeting_id: string }>('POST', '/guests/knock', { link, name }, null);
-  const pass = { pass: got.pass, id: got.id, meeting: got.meeting_id, link, name };
+function keepPass(pass: Pass): Pass {
   sessionStorage.setItem(PASS_KEY, JSON.stringify(pass));
   return pass;
+}
+
+async function knock(link: string, name: string): Promise<Pass> {
+  const got = await ask<{ pass: string; id: string }>('POST', '/guests/knock', { link, name }, null);
+  return keepPass({ pass: got.pass, id: got.id, meeting: '', link, name });
 }
 
 const POLL_MS = 2500;
@@ -118,10 +122,10 @@ export async function waitAtDoor(link: string, name: string, signal: AbortSignal
       }
       mine ??= await knock(link, name);
       try {
-        const state = await ask<{ waiting: boolean; started: boolean }>('GET', '/guests/me', undefined, mine.pass);
+        const state = await ask<{ waiting: boolean; started: boolean; meeting_id?: string }>('GET', '/guests/me', undefined, mine.pass);
         if (!state.waiting) {
           enterAsGuest(mine.pass);
-          return mine;
+          return keepPass({ ...mine, meeting: state.meeting_id ?? mine.meeting });
         }
         onWaiting(state.started);
       } catch (error) {

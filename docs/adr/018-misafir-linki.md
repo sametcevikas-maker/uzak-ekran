@@ -23,6 +23,8 @@ Toplantıya katılmak için panelde hesap gerekiyordu ([ADR-010](010-toplanti.md
 
 Varsayılan olarak yöneten her misafiri tek tek içeri alır. Gelen, odadaki yönetene hemen, panelin geri kalanında en geç bir liste yenilemesinde haber verilir. Yöneten bunu kapatırsa misafir, içeride **hesabı olan** biri varken doğrudan girer; boş odada misafirler buluşamaz. Bir misafir çıkarılınca bekleme kendiliğinden geri açılır: link hâlâ o kişinin elindedir.
 
+Kapı hesabı olan yabancılar için de geçerlidir: bekleme açıkken ya da o toplantıdan bir misafir çıkarılmışken başka firmanın hesabı toplantı koduyla giremez, misafir linkini kullanır. Daha önce girmiş olan döner. Toplantının kodunu misafir ancak içeri alınınca öğrenir.
+
 Bekleyenler yalnız bellekte durur; 90 saniye ses vermeyen unutulur. Control plane yeniden başlarsa sayfa kendiliğinden yeniden kapıyı çalar.
 
 ### Misafir hesap değildir

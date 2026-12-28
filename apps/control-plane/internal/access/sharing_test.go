@@ -2,13 +2,17 @@ package access
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"uzek.local/control-plane/internal/auth"
 	"uzek.local/control-plane/internal/companies"
+	"uzek.local/control-plane/internal/node"
 	"uzek.local/control-plane/internal/quota"
 	"uzek.local/control-plane/internal/sharing"
 )
@@ -87,6 +91,7 @@ func TestWhoSignedUpIsOnTheirOwn(t *testing.T) {
 	s.want("admin", "GET", "/nodes/can-1", "", 404, "node_not_found")
 	s.want("admin", "DELETE", "/nodes/can-1", "", 404, "node_not_found")
 	s.want("admin", "PUT", "/nodes/can-1/company", `{"company":"main"}`, 404, "node_not_found")
+	s.want("admin", "PUT", "/nodes/can-1/company", `{"company":"`+s.companyID("can")+`"}`, 404, "node_not_found")
 	if s.MaySignal(Address(s.ids["admin"], "x"), "can-1") {
 		t.Error("the server's admin can connect without permission")
 	}
@@ -368,7 +373,7 @@ func TestLimitsAreShownToTheMember(t *testing.T) {
 	s := newServer(t)
 	s.Quota = &quota.Quota{
 		Limits: quota.Limits{Computers: 10, Accounts: 5, Storage: 1000}, Companies: s.Companies, Users: s.Users,
-		Stored: []func([]string) (int64, error){func(of []string) (int64, error) { return int64(len(of)) * 100, nil }},
+		Stored: []func(string, []string) (int64, error){func(_ string, of []string) (int64, error) { return int64(len(of)) * 100, nil }},
 	}
 	s.signUp("can")
 	own := s.want("can", "GET", "/companies", "", 200, "")["companies"].([]any)[0].(map[string]any)
@@ -380,5 +385,71 @@ func TestLimitsAreShownToTheMember(t *testing.T) {
 		if c := c.(map[string]any); c["limits"] != nil || c["storage"] != nil {
 			t.Errorf("shown to who runs the server: %v", c)
 		}
+	}
+}
+
+// What somebody leaves behind who signed up does not fall to who runs the server.
+func TestAClosedCompanyIsNobodyElses(t *testing.T) {
+	s := newServer(t)
+	s.signUp("can")
+	firm := s.companyID("can")
+	can, _ := s.Users.Get(s.ids["can"])
+	if err := s.Users.Remove(can.ID); err != nil {
+		t.Fatal(err)
+	}
+	closed := ""
+	s.Closed = func(company string) { closed = company }
+	s.AccountChanged(can, nil)
+	if !s.Nodes.Blocked("key-can-1") || closed != firm {
+		t.Fatalf("can's computer is not blocked, or the company not closed: %q", closed)
+	}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set(auth.CtxUserID, s.ids["admin"])
+	if s.Caller(c).Manages(firm) {
+		t.Error("the server's admin manages what is left of can's company")
+	}
+	if !s.Caller(c).Manages(s.beta) {
+		t.Error("the server's admin does not manage beta")
+	}
+	// Even if a computer of it came back, it would be out of reach.
+	if err := s.Nodes.Unblock(node.BlockID("key-can-1"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if s.MayUse(s.ids["admin"], "can-1") {
+		t.Error("the server's admin uses can's computer")
+	}
+}
+
+func TestAnAccountForMeetingsOnlyLosesWhatWasShared(t *testing.T) {
+	s := newServer(t)
+	s.signUp("can")
+	s.want("can", "POST", "/sharing/grants", `{"number":"`+s.number("ayse")+`","all":true,"hours":0}`, 201, "")
+	s.told = nil
+	before, after, err := s.Users.Update(s.ids["ayse"], auth.Change{Access: &auth.Access{Role: auth.RoleMeeting}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.AccountChanged(before, after)
+	if s.MayConnect(s.ids["ayse"], "can-1") {
+		t.Error("ayse still connects")
+	}
+	if !slices.Contains(s.told, "can-1") {
+		t.Errorf("can's computer was not told: %v", s.told)
+	}
+}
+
+// The number says whose it is, not the whole email.
+func TestGivingDoesNotTellTheEmail(t *testing.T) {
+	s := newServer(t)
+	s.signUp("can")
+	s.signUp("ece")
+	made := s.want("can", "POST", "/sharing/grants", `{"number":"`+s.number("ece")+`","all":true,"hours":0}`, 201, "")["grants"].([]any)
+	for _, list := range [][]any{made, s.sharing("can")["given"].([]any)} {
+		if to := list[0].(map[string]any)["to"].(map[string]any); to["name"] != "ece" || to["email"] != "ec***@x.com" {
+			t.Errorf("can learns %v", to)
+		}
+	}
+	if to := s.sharing("ece")["received"].([]any)[0].(map[string]any)["to"].(map[string]any); to["email"] != "ece@x.com" {
+		t.Errorf("ece sees %v", to)
 	}
 }

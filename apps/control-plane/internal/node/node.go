@@ -177,6 +177,15 @@ func (r *Registry) PublicKey(nodeID string) (string, bool) {
 	return n.PublicKey, true
 }
 
+// KeyID names the key pair of a node, for its tokens (auth.Manager.SetNodeKey).
+func (r *Registry) KeyID(nodeID string) (string, bool) {
+	key, ok := r.PublicKey(nodeID)
+	if !ok {
+		return "", false
+	}
+	return BlockID(key), true
+}
+
 // UseCompanies installs the saved companies. Call it before Load.
 func (r *Registry) UseCompanies(c *companies.Store) {
 	r.mu.Lock()

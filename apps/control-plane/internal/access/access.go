@@ -40,6 +40,8 @@ type Guard struct {
 	// Shared is called after permissions or requests changed: who may connect
 	// to nodes may be somebody else now, and users see something new.
 	Shared func(nodes, users []string)
+	// Closed is called after the company of somebody who signed up was deleted.
+	Closed func(company string)
 	Log    *zap.SugaredLogger
 }
 
@@ -373,8 +375,12 @@ func (g *Guard) removeCompany(id, by string) error {
 	if !g.Users.CanStore() {
 		return companies.ErrNoStorage // the saved accounts were not loaded: some may be in it
 	}
+	signedUp := g.Companies.SignedUp(id)
 	if err := g.Companies.Remove(id); err != nil {
 		return err
+	}
+	if signedUp && g.Closed != nil {
+		g.Closed(id)
 	}
 	if err := g.Sharing.ForgetCompany(id); err != nil {
 		g.Log.Errorw("Could not delete the permissions of a deleted company", "company", id, "error", err)
@@ -397,11 +403,11 @@ func (g *Guard) move(nodeID, company, by string) error {
 	g.Companies.Edit.Lock()
 	defer g.Companies.Edit.Unlock()
 	from, ok := g.Nodes.Company(nodeID)
-	if ok && from == company {
-		return nil
-	}
 	if !ok || g.Companies.SignedUp(from) {
 		return node.ErrNodeNotFound // nobody takes the computers of who signed up
+	}
+	if from == company {
+		return nil
 	}
 	if err := g.Nodes.Move(nodeID, company, by); err != nil {
 		return err

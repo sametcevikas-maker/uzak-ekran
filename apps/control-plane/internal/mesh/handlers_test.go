@@ -99,7 +99,7 @@ func (e *testEnv) addNode(id string, tags ...string) string {
 	e.mu.Lock()
 	e.nodes[id] = NodeMeta{Name: id, Hostname: id + "-host", Tags: tags, Identity: "enroll-key-" + id}
 	e.mu.Unlock()
-	tok, _, err := e.auth.GenerateToken(id)
+	tok, _, err := e.auth.GenerateToken(id, "")
 	if err != nil {
 		e.t.Fatal(err)
 	}

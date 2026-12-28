@@ -81,6 +81,9 @@ type state struct {
 	// computers must not turn up in Main.
 	Nodes map[string]string `json:"nodes"`
 	Keys  map[string]string `json:"keys"`
+	// Closed are the deleted companies of those who signed up: what is left of
+	// them must not fall to who runs the server.
+	Closed []string `json:"closed,omitempty"`
 }
 
 // Store holds the companies.
@@ -126,7 +129,7 @@ func Load(settings Settings) (*Store, error) {
 func (s *Store) change(edit func(*state) error, commit func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := state{Companies: slices.Clone(s.state.Companies), Nodes: maps.Clone(s.state.Nodes), Keys: maps.Clone(s.state.Keys)}
+	next := state{Companies: slices.Clone(s.state.Companies), Nodes: maps.Clone(s.state.Nodes), Keys: maps.Clone(s.state.Keys), Closed: slices.Clone(s.state.Closed)}
 	if next.Nodes == nil {
 		next.Nodes = map[string]string{}
 	}
@@ -162,10 +165,13 @@ func (s *Store) save(st state) error {
 	return nil
 }
 
-// SignedUp reports whether a company was made by somebody signing up.
+// SignedUp reports whether a company was made by somebody signing up, also
+// when it is deleted by now.
 func (s *Store) SignedUp(id string) bool {
-	c, _ := s.Get(id)
-	return c.SignedUp
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	c, _ := s.state.get(id)
+	return c.SignedUp || slices.Contains(s.state.Closed, id)
 }
 
 // CanStore reports whether companies can be added.
@@ -305,6 +311,9 @@ func (s *Store) Remove(id string) error {
 		i := slices.IndexFunc(st.Companies, func(c Company) bool { return c.ID == id })
 		if i < 0 {
 			return ErrNotFound
+		}
+		if st.Companies[i].SignedUp {
+			st.Closed = append(st.Closed, id)
 		}
 		st.Companies = slices.Delete(st.Companies, i, i+1)
 		return nil

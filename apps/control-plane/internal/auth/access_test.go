@@ -277,3 +277,21 @@ func TestAChangeOfKindEndsTheOldTokens(t *testing.T) {
 		t.Fatalf("the renewed token reaches the accounts: %d", status)
 	}
 }
+
+// Only its owner can show that an email is theirs. Who runs the server may
+// vouch for it, somebody else's admin may not.
+func TestAnAccountACompanyAdds(t *testing.T) {
+	a := newAccountsAPI(t, &memSettings{values: map[string]string{}})
+	beta, err := a.firms.Add("Beta", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, admin, _ := a.login("admin@test.local", adminPass)
+	bossID, boss := a.must(admin, "boss@beta.com", `,"role":"company_admin","company":"`+beta.ID+`"`)
+	workerID, _ := a.must(boss, "worker@beta.com", "")
+	for id, unverified := range map[string]bool{bossID: false, workerID: true} {
+		if u, _ := a.users.Get(id); u.Unverified != unverified {
+			t.Errorf("%s: unverified %v", u.Email, u.Unverified)
+		}
+	}
+}

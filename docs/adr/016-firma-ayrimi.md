@@ -33,14 +33,14 @@ Tek kullanımlık anahtar ([ADR-006](006-tek-kullanimlik-kayit-anahtari.md)) bir
 
 ### İzin her istekte sunucunun kaydından okunur
 
-Token'da firma ya da izin taşınmaz: token 15 dakika yaşar, izin ise hemen kalkmalıdır.
+Token'da firma ya da izin taşınmaz: token 15 dakika yaşar, izin ise hemen kalkmalıdır. Bilgisayarın token'ı adına değil anahtarına bağlıdır; bilgisayar silinince, adını başkası alsa da, geçmez. Bu bağdan önce verilmiş token bir kez reddedilir, ajan kendiliğinden yeniden kaydolur.
 
 - `/nodes/:id…` yolları: görünmeyen bilgisayar 404, görünen ama yönetilemeyen 403. Silmek, ajanı güncellemek, etiketlemek, mesh onayı ve oturum kaydını silmek yönetim işidir.
 - **Sinyal**: kullanıcı yalnız izinli bilgisayara, bilgisayar yalnız ona izni olan kullanıcıya mesaj yollar. Göndereni sunucu yazar. Bilgisayardan bilgisayara sinyal kapalıdır: herhangi bir ajan token'ı başka bir bilgisayarın ekranını açabiliyordu (yalnız anahtarsız geliştirme kipinde açık).
 - **Mesh**: kurallar ne derse desin, iki bilgisayar aynı firmadaysa birbirini görür.
-- **Sohbet, toplantı daveti, kişi listesi**: aynı firma. Toplantıya kodla girmek herkese açık kalır (müşteriyle görüşme).
+- **Sohbet, toplantı daveti, kişi listesi**: aynı firma. Toplantıya kodla girmek herkese açık kalır (müşteriyle görüşme); yöneten dışarıdan gelenleri tek tek alıyorsa başka firmanın hesabı da kapıda bekler ([ADR-018](018-misafir-linki.md)). Orada başka firmadan gelen, kendi iş arkadaşları dışında kimsenin e-postasını görmez.
 - **Uyandırma**: paketi yalnız aynı firmanın bilgisayarı yollar.
-- **Özel mod**: ana firma dışındaki bilgisayarda yalnız sunucu yöneticisinin yazdığı adres kullanılır. Ajanın bildirdiği adrese gidilseydi bir müşteri ajanı sunucuyu kendi ağındaki başka adreslere bağlatabilirdi.
+- **Özel mod**: ana firma dışındaki bilgisayarda yalnız sunucu yöneticisinin yazdığı adres kullanılır. Ajanın bildirdiği adrese gidilseydi bir müşteri ajanı sunucuyu kendi ağındaki başka adreslere bağlatabilirdi. Kendi üye olanların ([ADR-017](017-uyelik-ve-id-ile-izin.md)) bilgisayarına sunucu yöneticisi de adres yazamaz; onlarda özel mod yoktur.
 
 ### İzin kalkınca açık oturum da kapanır
 

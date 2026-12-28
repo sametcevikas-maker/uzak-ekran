@@ -111,7 +111,8 @@ func (r *Registry) blockedCompany(id string) (string, bool) {
 // again under its old node ID and key, so its agent returns with its
 // signature alone, whatever enrollment key it still has. Tags and the mesh
 // approval are not restored. If another key took the node ID meanwhile (a
-// reinstalled computer), only the block is lifted.
+// reinstalled computer), only the block is lifted. ErrTooManyNodes: the
+// company has no room for it.
 func (r *Registry) Unblock(id, by string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -121,6 +122,9 @@ func (r *Registry) Unblock(id, by string) error {
 		}
 		var restored *Node
 		if _, taken := r.nodes[b.NodeID]; !taken {
+			if r.fullLocked(r.companies.OfNode(key)) {
+				return ErrTooManyNodes
+			}
 			restored = r.newNode(b.NodeID, key, b.Hostname)
 			restored.Online = false
 			restored.LastSeen = b.BlockedAt
