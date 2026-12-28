@@ -338,6 +338,15 @@ public sealed class MeshdSupervisorTests : IDisposable
     }
 
     [Fact]
+    public void TokenFileLeavesNoCopyWhenItCannotReplace()
+    {
+        var path = Path.Combine(_dir, "node.token");
+        Directory.CreateDirectory(path); // like a file that is being read, on every system
+        Assert.ThrowsAny<Exception>(() => TokenFile.Write(path, "abc"));
+        Assert.False(File.Exists(path + ".new"));
+    }
+
+    [Fact]
     public void TokenFileSkipsUnchangedToken()
     {
         var path = Path.Combine(_dir, "node.token");

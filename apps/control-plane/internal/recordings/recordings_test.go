@@ -261,6 +261,7 @@ func TestPlay(t *testing.T) {
 func TestAnAnswerOfTheWrongLengthIsNotPassedOn(t *testing.T) {
 	f := newFixture(t)
 	path := f.link()
+	f.agents.Wait() // the status of the list's answer comes before the next one
 	f.extra = 1
 	_, body := f.call(http.MethodGet, path)
 	if !strings.HasSuffix(string(body), "unexpected EOF") || len(body) > 100 {

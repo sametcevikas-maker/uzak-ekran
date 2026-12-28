@@ -30,7 +30,17 @@ public static class TokenFile
         }
         var tmp = path + ".new";
         File.WriteAllText(tmp, token + "\n", new UTF8Encoding(false));
-        File.Move(tmp, path, overwrite: true);
+        try
+        {
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Windows does not replace a file that somebody reads just now. The
+            // next renewal does; until then no second copy of the token stays.
+            File.Delete(tmp);
+            throw;
+        }
         return true;
     }
 }
