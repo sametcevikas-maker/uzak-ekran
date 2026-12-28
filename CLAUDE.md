@@ -15,7 +15,7 @@ apps/
 │   │   ├── UzakEkran.Agent.Encode/    # VP8 (libvpx) + H.264 (MediaFoundation MFT, donanım önce), Opus ses, ABR
 │   │   ├── UzakEkran.Agent.Input/     # SendInput + Clipboard/ (pano senkronu)
 │   │   ├── UzakEkran.Agent.Network/   # WebRTC (SIPSorcery), ControlPlaneAuthClient
-│   │   ├── UzakEkran.Agent.Synergy/   # KVM: kenar geçişi, imleç aktarımı, düzen, kısayol
+│   │   ├── UzakEkran.Agent.Synergy/   # Fare ve klavye öbür PC'ye geçer (ADR-021): KvmController karar verir, WindowsKvmComputer kancalar; bağlantı Network/KvmLinks'te
 │   │   ├── UzakEkran.Agent.FileTransfer/ # Dosya transferi protokol v2, BLAKE3
 │   │   ├── UzakEkran.Agent.Mesh/      # meshd.exe'yi başlatır, düğüm token'ını verir (MeshdSupervisor); meshd.exe+wintun.dll gömülü (bundle/, paketle.ps1); eski C# mesh kodu taslak/'ta
 │   │   ├── UzakEkran.Agent.Recording/ # Oturum kaydı: gönderilen H.264/VP8 akışını MP4/WebM'e yazar (ADR-009)
@@ -27,18 +27,15 @@ apps/
 │   ├── tests/              # Desktop, Encode, FileTransfer, Input, Mesh, Synergy (xUnit)
 │   └── taslak/             # Kenara alınmış taslak kod (derlenmez)
 ├── agent-macos/            # Swift iskeleti
-├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007); internal/recordings: kayıtları ajandan okuyup oynatıcıya verir; internal/meetings: toplantılar (ADR-010): izin, yazışma, LiveKit sinyalinin aktarılması; internal/recorder: toplantı kaydı (ADR-013), odaya gizli girer, VP8'i olduğu gibi, sesi karıştırıp WebM'e yazar; internal/calendar: tekrar kuralları ve iCalendar (ADR-014); internal/links: süreli imzalı dosya adresi; internal/companies + internal/access: firmalar ve kimin hangi bilgisayarı kullanıp yöneteceği (ADR-016); internal/sharing: 9 haneli ID'ler, hesaplar arası istek ve izin (ADR-017); internal/mailer: SMTP; internal/quota: kendi üye olanların bilgisayar, hesap ve dosya sınırı; internal/ice: panele STUN/TURN adresi ve süreli kimlik; internal/chat: sohbet, dosya, arama (ADR-011), kendi WebSocket'i `/api/v1/chat/live`; internal/push: kapalı panele Web Push (ADR-020)
+├── control-plane/          # Go: REST (Gin) + gRPC + Socket.IO + /api/v1/ws, JWT; internal/desktop: özel mod (guacd ile RDP, ADR-007); internal/recordings: kayıtları ajandan okuyup oynatıcıya verir; internal/meetings: toplantılar (ADR-010): izin, yazışma, LiveKit sinyalinin aktarılması; internal/recorder: toplantı kaydı (ADR-013), odaya gizli girer, VP8'i olduğu gibi, sesi karıştırıp WebM'e yazar; internal/calendar: tekrar kuralları ve iCalendar (ADR-014); internal/links: süreli imzalı dosya adresi; internal/companies + internal/access: firmalar ve kimin hangi bilgisayarı kullanıp yöneteceği (ADR-016); internal/sharing: 9 haneli ID'ler, hesaplar arası istek ve izin (ADR-017); internal/mailer: SMTP; internal/quota: kendi üye olanların bilgisayar, hesap ve dosya sınırı; internal/ice: panele STUN/TURN adresi ve süreli kimlik; internal/chat: sohbet, dosya, arama (ADR-011), kendi WebSocket'i `/api/v1/chat/live`; internal/push: kapalı panele Web Push (ADR-020); internal/kvm: hangi bilgisayar hangisinin yanında, ajanları buluşturma (ADR-021)
 ├── derp/                   # Go DERP relay + STUN (paketler: key, stun, derpproto, derpclient, derpserver)
 ├── meshd/                  # Go mesh VPN servisi: wireguard-go + magicbind (NAT delme, DERP yedeği); meshctl, /metrics; phones/: WireGuard uygulamasıyla bağlanan telefonlar (ADR-012); packaging/ (systemd); ADR-004
 └── panel/                  # Web Dashboard (Next.js 14, React 18)
     ├── src/app/            # App Router pages
     ├── public/sw.js        # Bildirimleri gösterir (ADR-020); `fetch` dinlemez, eklemeyin: eski panel önbellekte kalır
-    ├── src/components/     # WebRTCProvider, ConnectionModal, FileTransferPanel, ClipboardPanel, Synergy*, PrivateDesktop/PrivateScreen (özel mod), meeting/ (toplantı ve arama penceresi: livekit-client yalnız burada), chat/ (sohbet, gelen arama)
-    ├── src/lib/            # clipboard/, filetransfer/ (BLAKE3), synergy/ protokolleri
+    ├── src/components/     # WebRTCProvider, ConnectionModal, FileTransferPanel, ClipboardPanel, KvmView/KvmDesk (Çoklu Ekran), PrivateDesktop/PrivateScreen (özel mod), meeting/ (toplantı ve arama penceresi: livekit-client yalnız burada), chat/ (sohbet, gelen arama)
+    ├── src/lib/            # clipboard/, filetransfer/ (BLAKE3) protokolleri; desk.ts (Çoklu Ekran geometrisi)
     └── src/store/          # Zustand state management; sohbet ayrı store'da (chat.ts, saklanmaz)
-
-packages/
-└── synergy/                # Synergy protokolü (TypeScript)
 
 infra/
 ├── docker/                 # docker-compose + Prometheus/Grafana/Loki ayarları
@@ -115,7 +112,7 @@ docker build -t uzakekran-panel apps/panel
 # Tests
 dotnet test apps/agent-windows/UzakEkran.Agent.sln
 npm ci --legacy-peer-deps            # depo kökünde
-cd apps/panel && npm test && npm run test:filetransfer && npm run test:clipboard && npm run test:synergy
+cd apps/panel && npm test && npm run test:filetransfer && npm run test:clipboard
 cd apps/control-plane && go test ./...
 cd apps/derp && go test ./... && cd ../meshd && go test ./...
 apps/meshd/scripts/e2e-control.sh   # control plane + DERP + iki meshd uçtan uca (sudo varsa Linux TUN adımı da)
@@ -178,5 +175,6 @@ apps/meshd/scripts/paketle.sh <sürüm>      # Linux/macOS tar.gz (meshd, meshct
 - Her bilgisayar ve hesap bir firmanındır (ADR-016). Bilgisayarla ilgili yeni yol ya da ajan iletisi `access.Guard`'a sormalı: `/nodes/:id…` yolunu `use` ya da `manage` grubuna koy, listeyi `Visible` ile süz, sinyali `relay` ile geçir. İzin her istekte okunur, token'a yazma. Sunucu yöneticisine açılan bilgisayar yolu da `use` grubundan geçer: üyenin bilgisayarına o da dokunamaz. Firmaya ait saklanan şey (kayıt gibi) firmayı kendi içinde taşır, sahibinin bugünkü firmasına bakma
 - Üye olan herkes kendi firmasının yöneticisidir (ADR-017, `UZEK_SIGNUP`, varsayılan kapalı). Sunucuda yer tutan yeni bir özellik `quota.Quota`'ya sormalı. ID ile verilen izin yalnız bağlanmak içindir: bağlantı `MayConnect`'e, geri kalan her şey `MayUse`'a sorar. "Sunucu yöneticisi her şeyi görür" varsayma: üyelerin bilgisayarlarını görmez
 - Panelde control plane'e doğrudan bağlanan kod adresi `lib/controlPlane.ts`'ten alır (https sayfasında kendi adresi)
+- Bilgisayardan bilgisayara sinyal kapalıdır; tek istisna `kvm-signal`, o da yalnız aynı masadaki açık bilgisayarlar arasında (`internal/kvm`). Fare ve klavye olayları sunucudan geçmez; onlar için SIPSorcery veri kanalı kullanma (13-25 ms geciktirir), `KvmLinks` RTP izinden yollar (ADR-021)
 - Sinyal sunucusu control plane içinde (panel Socket.IO, ajan `/api/v1/ws`); STUN/TURN adreslerini panel `GET /api/v1/ice-servers`'tan alır
 - Kiralık sunucuda (`infra/sunucu`) yeni bir servis portu yayınlarsan `127.0.0.1:` ile yayınla: Docker'ın portu ufw'yi aşar. İstek gövdesi 1 MB ile sınırlı (`internal/limit`), büyük yükleme yolunu main.go'daki istisnaya ekle. Dışarıya açılacak control plane yolu Caddyfile'a yazılır. Ayar dosyası eklersen `sunucu.sh`'deki `UZEK_CONFIG_HASH`'e de ekle

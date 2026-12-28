@@ -12,7 +12,7 @@ const NAV_ITEMS = [
   { id: 'meetings', label: 'Toplantılar', icon: Video },
   { id: 'transfers', label: 'Dosya Transferleri', icon: Download },
   { id: 'clipboard', label: 'Ortak Pano', icon: Clipboard },
-  { id: 'synergy', label: 'Çoklu Ekran', icon: Monitor },
+  { id: 'kvm', label: 'Çoklu Ekran', icon: Monitor },
   { id: 'mesh', label: 'Mesh Ağı', icon: Network },
   { id: 'enrollment', label: 'Cihaz Kaydı', icon: KeyRound },
   { id: 'screenshots', label: 'Ekran Görüntüleri', icon: Camera },

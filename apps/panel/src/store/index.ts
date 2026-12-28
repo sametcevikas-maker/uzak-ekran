@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import { persist, devtools } from 'zustand/middleware';
 import type { Company, Computer, ConnectionState, FileTransfer, ClipboardItem, Screenshot, Notification, Settings, AuthState } from '@/types';
-import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
 import type { MeshAccess } from '@/lib/meshAccess';
 import type { TouchMode } from '@/hooks/useTouchControl';
 import type { MeetingList, MeetingPrefs } from '@/lib/meetings';
@@ -70,17 +69,6 @@ interface AppState {
   settings: Settings;
   updateSettings: (settings: Partial<Settings>) => void;
 
-  // Synergy
-  synergyConfig: SynergyConfig | null;
-  setSynergyConfig: (config: SynergyConfig) => void;
-  updateSynergyConfig: (config: Partial<SynergyConfig>) => void;
-  synergyLayout: ScreenLayout | null;
-  setSynergyLayout: (layout: ScreenLayout) => void;
-  synergyPeers: SynergyPeerState[];
-  setSynergyPeers: (peers: SynergyPeerState[]) => void;
-  synergyEnabled: boolean;
-  setSynergyEnabled: (enabled: boolean) => void;
-
   // Mesh access (node approval), from GET /mesh/nodes
   meshAccess: MeshAccess | null;
   meshAccessError: string | null;
@@ -90,7 +78,7 @@ interface AppState {
   // UI State
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
-  activeView: 'computers' | 'sharing' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'synergy' | 'mesh' | 'enrollment' | 'recordings' | 'meetings' | 'chat';
+  activeView: 'computers' | 'sharing' | 'settings' | 'transfers' | 'clipboard' | 'screenshots' | 'kvm' | 'mesh' | 'enrollment' | 'recordings' | 'meetings' | 'chat';
   setActiveView: (view: AppState['activeView']) => void;
   selectedComputerId: string | null;
   setSelectedComputerId: (id: string | null) => void;
@@ -178,23 +166,6 @@ const defaultAuth: AuthState = {
   token: null,
   refreshToken: null,
   authenticated: false,
-};
-
-const defaultSynergyConfig: SynergyConfig = {
-  enabled: false,
-  layout: {
-    screens: [],
-    currentScreenId: '',
-    version: 1,
-  },
-  hotkey: {
-    modifiers: ['ctrl', 'alt', 'shift'],
-    key: 'M',
-  },
-  edgeThreshold: 5,
-  warpEnabled: true,
-  focusFollowsMouse: true,
-  debounceMs: 50,
 };
 
 export const useAppStore = create<AppState>()(
@@ -291,18 +262,6 @@ export const useAppStore = create<AppState>()(
         settings: defaultSettings,
         updateSettings: (settings) => set((state) => ({ settings: { ...state.settings, ...settings } })),
 
-        // Synergy
-        synergyConfig: defaultSynergyConfig,
-        setSynergyConfig: (config) => set({ synergyConfig: config }),
-        updateSynergyConfig: (config) => set((state) => ({ synergyConfig: state.synergyConfig ? { ...state.synergyConfig, ...config } : null })),
-        synergyLayout: null,
-        setSynergyLayout: (layout) => set({ synergyLayout: layout }),
-        synergyPeers: [],
-        setSynergyPeers: (peers: SynergyPeerState[] | ((prev: SynergyPeerState[]) => SynergyPeerState[])) =>
-          set((state) => ({ synergyPeers: typeof peers === 'function' ? peers(state.synergyPeers) : peers })),
-        synergyEnabled: false,
-        setSynergyEnabled: (enabled) => set({ synergyEnabled: enabled }),
-
         // Mesh access
         meshAccess: null,
         meshAccessError: null,
@@ -355,8 +314,6 @@ export const useAppStore = create<AppState>()(
           auth: state.auth,
           // Sensitive items stay in memory only.
           clipboardHistory: state.clipboardHistory.filter((i) => !i.secret).slice(0, 20),
-          synergyLayout: state.synergyLayout,
-          synergyConfig: state.synergyConfig,
           privateVideo: state.privateVideo,
           touchMode: state.touchMode,
           touchHintSeen: state.touchHintSeen,

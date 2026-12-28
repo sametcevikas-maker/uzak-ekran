@@ -23,8 +23,9 @@ public class WindowsKvmComputerTests(ITestOutputHelper output)
         IKvmComputer pc = computer;
         var (usable, screens) = computer.Look();
         output.WriteLine($"usable {usable}, screens {string.Join(", ", screens.Screens)}, cursor {pc.Cursor}");
+        if (Environment.GetEnvironmentVariable("UZEK_EXPECT_DESKTOP") == "1")
+            Assert.True(usable && screens.Any, "this machine should have a usable desktop");
         Skip.IfNot(usable && screens.Any, "no desktop");
-        // GitHub's machine has a desktop: there this must run.
 
         using var input = new InputInjector(NullLogger<InputInjector>.Instance, Options.Create(new InputConfig()));
         var links = new Recorder();

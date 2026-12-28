@@ -622,9 +622,21 @@ yerlerini doldurun ve hukukçuya okutun; doldurulunca giriş ekranında kendili�
 
 ### 2a. Çoklu Ekran (KVM)
 
-- Panelde **Çoklu Ekran** görünümünde bilgisayarların ekranlarını sürükleyerek yan yana dizin; komşuluk dokunan kenarlardan hesaplanır ve bağlı ajanlara gönderilir
-- Fare ekran kenarına gelince kontrol komşu bilgisayara geçer; klavye de onu izler
-- Aç/kapat kısayolu: `Ctrl+Alt+Shift+M` (`Agent:Synergy:Hotkey`)
+Yan yana duran bilgisayarları tek fare ve klavyeyle kullanırsınız. İki bilgisayarda da ajanın bu özelliği taşıyan sürümü kurulu ve oturum açık olmalı.
+
+**Kurma (bir kez):**
+1. Panelde **Çoklu Ekran** sayfasını açın, yan yana duran bilgisayarları seçin. İkincisini seçince geçiş açılır
+2. Bilgisayarları masanızda durdukları gibi sürükleyin. Durumları **Hazır** olunca sayfayı kapatabilirsiniz
+
+**Kullanma:**
+- Fareyi ekranın kenarında biraz daha itin, öbür bilgisayarda devam eder. Klavye de imlecin olduğu bilgisayarda çalışır
+- Ekranın köşelerinden ve bir şey sürüklerken geçilmez
+- `Ctrl+Alt+Shift+M` geçişi o bilgisayarda durdurur, imleç öbür taraftaysa geri getirir. Yeniden basınca açılır
+- Öbür bilgisayar kilitlenir, kapanır ya da bağlantısı koparsa fare kendi bilgisayarına döner
+
+**Geçmiyorsa** sayfada bilgisayarın altındaki yazıya bakın. Bilgisayarların birbirine doğrudan ulaşması gerekir (aynı ağ, Tailscale ya da mesh). Kilitli ekrana, yönetici izni (UAC) sorusuna ve Windows Uzak Masaüstü oturumuna geçilmez. Kopyaladığınız şey fareyle birlikte geçmez.
+
+Bir bilgisayarın ikinci monitörünü görmek ayrı bir şeydir: uzak ekranda üstteki monitör simgesi.
 
 ### 2b. Ses
 

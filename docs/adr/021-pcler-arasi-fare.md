@@ -1,7 +1,7 @@
 # ADR-021: Fare ve klavye ekran kenarından öbür bilgisayara geçer (KVM)
 
 **Durum**: Kabul edildi — 28 Aralık 2026
-**Kod**: `apps/control-plane/internal/kvm`, `UzakEkran.Agent.Synergy`, `UzakEkran.Agent.Network/KvmLinks.cs`, `apps/panel/src/components/SynergyView.tsx`
+**Kod**: `apps/control-plane/internal/kvm`, `UzakEkran.Agent.Synergy`, `UzakEkran.Agent.Network/KvmLinks.cs`, `apps/panel/src/components/KvmView.tsx`
 
 ---
 
@@ -13,7 +13,7 @@ Yan yana duran bilgisayarları tek fare ve klavyeyle kullanmak: imleç bir ekran
 - İmlecin yeri 16 ms'de bir soruluyordu; yerel fare ve klavye tutulmadığı için aynı tuş iki bilgisayarda birden çalışırdı.
 - Düzen ancak panelden iki bilgisayara da bağlıyken gönderilebiliyordu ve o tarayıcıda duruyordu.
 
-O kod kaldırıldı, yerine aşağıdaki yazıldı.
+O kod (`packages/synergy` ve paneldeki karşılığıyla birlikte) kaldırıldı, yerine aşağıdaki yazıldı.
 
 ## Kararlar
 
@@ -67,6 +67,8 @@ Masa kapatılınca ya da bilgisayar masadan çıkınca ajanlar bağlantıyı ken
 - Bir bilgisayarın başındaki kişi, masadaki öbür bilgisayarları da kullanır. Panelde bunun için ayrı onay yoktur: iki bilgisayarı da kullanabilen biri onları yan yana koymuştur.
 - Doğrudan yol gerekir (aynı ağ, Tailscale ya da mesh). Panel oturumlarının TURN sunucusu ajanlar arasında kullanılmaz.
 - Ajan yönetici olarak çalışmıyorsa, yönetici olarak açılmış bir pencere öndeyken Windows kancaya haber vermez. `kur.ps1` ile kurulan ajan yönetici olarak çalışır.
-- `Ctrl+Alt+Del` ve `Win+L` hep fareyi tutan bilgisayarda çalışır.
+- `Ctrl+Alt+Del` hep fareyi tutan bilgisayarda çalışır, Windows onu kancaya vermez. `Win+L` için de aynısını bekliyoruz, gerçek PC'de denenmedi.
+- Windows Uzak Masaüstü ile açılmış oturumda geçiş çalışmaz; o oturumun faresi zaten başka bir bilgisayardan gelir.
+- Bir ekranın her kenarında tek komşu olur. Aynı kenara iki bilgisayar konursa kenarı uzun olan kazanır, öbürüne onun üzerinden geçilir; hiçbir yerden ulaşılamayan bilgisayarı sayfa yazar.
 - Ham fare hareketi okuyan oyunlar mutlak konumu beklemez; onlarda öbür bilgisayardan oynamak düzgün çalışmayabilir.
 - Pano geçişle taşınmaz (sıradaki adım).
