@@ -33,7 +33,8 @@ public interface IInputInjection : IDisposable
     /// Injects a mouse wheel event.
     /// </summary>
     /// <param name="delta">Wheel delta (positive = up, negative = down).</param>
-    void InjectMouseWheel(int delta);
+    /// <param name="horizontal">Whether it is the horizontal wheel (positive = right).</param>
+    void InjectMouseWheel(int delta, bool horizontal = false);
 
     /// <summary>
     /// Injects a key down event.

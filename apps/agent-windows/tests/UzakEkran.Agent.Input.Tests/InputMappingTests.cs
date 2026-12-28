@@ -1,4 +1,5 @@
 using System.Linq;
+using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Input;
 using Xunit;
 
@@ -90,4 +91,18 @@ public class InputMappingTests
             Assert.Equal(extended, InputMapping.IsExtendedKey(vk));
         }
     }
+
+    [Fact]
+    public void Pause_GoesByVirtualKey_ItsScanCodeIsNumLock()
+    {
+        Assert.True(InputMapping.IsKeyOnly(0x13));
+        Assert.False(InputMapping.IsKeyOnly(0x90));
+        Assert.False(InputMapping.IsKeyOnly(0x41));
+    }
+
+    [Theory]
+    [InlineData(MouseButton.XButton1, 1)]
+    [InlineData(MouseButton.XButton2, 2)]
+    [InlineData(MouseButton.Left, 0)]
+    public void XButtonData_SaysWhichButton(MouseButton button, uint data) => Assert.Equal(data, InputMapping.XButtonData(button));
 }

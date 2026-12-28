@@ -6,8 +6,6 @@ import { useAppStore } from '@/store';
 import { FAST_MOVE_LABEL, FAST_MOVE_OPTIONS, markFastChannelReady } from '@/lib/mouseMoves';
 import { parseRecordingStatus, recordingControl, recordingEndNotice, type RecordingStatus } from '@/lib/recordings';
 import type { ConnectionState, FileTransfer, ClipboardItem } from '@/types';
-import type { SynergyConfig, ScreenLayout, SynergyPeerState } from '@/lib/synergy/types';
-import { deserialize, serialize, SynergyMessageType } from '@/lib/synergy/protocol';
 import {
   CLIPBOARD_CHUNK,
   CLIPBOARD_SYNC,
@@ -86,10 +84,6 @@ interface WebRTCContextValue {
   requestClipboard: (computerId: string) => void;
   /** Reads this browser's clipboard (text, HTML, PNG) and sends it to the computer. */
   sendLocalClipboard: (computerId: string) => Promise<boolean>;
-  // Synergy methods
-  sendSynergy: (computerId: string, data: ArrayBuffer) => void;
-  sendSynergyLayout: (computerId: string, layout: ScreenLayout) => void;
-  sendSynergyConfig: (computerId: string, config: SynergyConfig) => void;
 }
 
 const WebRTCContext = createContext<WebRTCContextValue | null>(null);
@@ -249,10 +243,6 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
 
     const clipboardChannel = pc.createDataChannel('clipboard', { ordered: true });
     setupDataChannel(computerId, clipboardChannel);
-
-    // Create Synergy data channel
-    const synergyChannel = pc.createDataChannel('synergy', { ordered: true });
-    setupDataChannel(computerId, synergyChannel);
 
     // Connect to signaling server via Socket.IO
     const socketUrl = signalingUrl.replace(/\/$/, '');
@@ -640,9 +630,6 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       case 'clipboard':
         handleClipboardMessage(computerId, msgType, new Uint8Array(buffer, 1));
         break;
-      case 'synergy':
-        handleSynergyMessage(computerId, new Uint8Array(buffer));
-        break;
     }
   };
 
@@ -671,77 +658,6 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
   };
 
   const setRecording = (computerId: string, on: boolean) => sendData(computerId, 'input', recordingControl(on));
-
-  const handleSynergyMessage = (computerId: string, data: Uint8Array) => {
-    try {
-      const result = deserialize(data);
-      if (!result) return;
-
-      const { type, payload, messageId } = result;
-      const parsedPayload = JSON.parse(payload);
-
-      console.log(`Synergy message from ${computerId}:`, SynergyMessageType[type], parsedPayload);
-
-      // Update store based on message type
-      switch (type) {
-        case SynergyMessageType.CursorPosition: {
-          // Update peer cursor position
-          useAppStore.setState((state) => ({
-            synergyPeers: state.synergyPeers.map((p): SynergyPeerState =>
-              p.computerId === computerId
-                ? { ...p, cursorPosition: { x: parsedPayload.x, y: parsedPayload.y }, lastSeen: Date.now() }
-                : p
-            ),
-          }));
-          break;
-        }
-        case SynergyMessageType.ScreenSwitch: {
-          // Update layout with new current screen
-          const currentLayout = useAppStore.getState().synergyLayout;
-          if (currentLayout) {
-            useAppStore.setState({
-              synergyLayout: {
-                ...currentLayout,
-                // Not a layout edit: keep the version so the agent's next layout still applies.
-                currentScreenId: parsedPayload.toScreenId,
-              },
-            });
-          }
-          break;
-        }
-        case SynergyMessageType.LayoutSync: {
-          // Update layout from peer
-          // The agent saves a layout with a higher version; an older one is stale.
-          const incoming = parsedPayload.layout as ScreenLayout | undefined;
-          const current = useAppStore.getState().synergyLayout;
-          if (incoming && (!current || incoming.version >= current.version)) {
-            useAppStore.setState({ synergyLayout: incoming });
-          }
-          break;
-        }
-        case SynergyMessageType.ConfigUpdate: {
-          // Update config from peer
-          if (parsedPayload.config) {
-            useAppStore.setState({ synergyConfig: parsedPayload.config });
-          }
-          break;
-        }
-        case SynergyMessageType.Heartbeat: {
-          // Update peer last seen
-          useAppStore.setState((state) => ({
-            synergyPeers: state.synergyPeers.map((p): SynergyPeerState =>
-              p.computerId === computerId
-                ? { ...p, lastSeen: parsedPayload.timestamp }
-                : p
-            ),
-          }));
-          break;
-        }
-      }
-    } catch (e) {
-      console.error('Failed to handle Synergy message:', e);
-    }
-  };
 
   const handleFileMessage = (computerId: string, msgType: number, payload: Uint8Array) => {
     const state = fileTransferStatesRef.current.get(computerId);
@@ -1255,15 +1171,6 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     sendClipboardFiles,
     requestClipboard,
     sendLocalClipboard,
-    // Synergy
-    sendSynergy: (computerId: string, data: ArrayBuffer) => sendData(computerId, 'synergy', data),
-    // The agent only accepts framed Synergy v2 messages (version, type, length, message id).
-    sendSynergyLayout: (computerId: string, layout: ScreenLayout) => {
-      sendData(computerId, 'synergy', serialize(SynergyMessageType.LayoutSync, { layout }));
-    },
-    sendSynergyConfig: (computerId: string, config: SynergyConfig) => {
-      sendData(computerId, 'synergy', serialize(SynergyMessageType.ConfigUpdate, { config }));
-    },
   };
 
   return (

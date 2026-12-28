@@ -24,7 +24,7 @@ import { ClipboardPanel } from '@/components/ClipboardPanel';
 import { ScreenshotPanel } from '@/components/ScreenshotPanel';
 import { RecordingsPanel } from '@/components/RecordingsPanel';
 import { InviteModal } from '@/components/InviteModal';
-import { SynergyView } from '@/components/SynergyView';
+import { KvmView } from '@/components/KvmView';
 import { MeshAccessPanel } from '@/components/MeshAccessPanel';
 import { MeshView } from '@/components/MeshView';
 import { EnrollmentPanel } from '@/components/EnrollmentPanel';
@@ -141,7 +141,7 @@ export default function Dashboard() {
           {activeView === 'clipboard' && <ClipboardPanel />}
           {activeView === 'screenshots' && <ScreenshotPanel />}
           {activeView === 'recordings' && <RecordingsPanel />}
-          {activeView === 'synergy' && <SynergyView />}
+          {activeView === 'kvm' && <KvmView />}
           {activeView === 'enrollment' && <EnrollmentPanel />}
           {activeView === 'mesh' && (
             <div className="space-y-6">

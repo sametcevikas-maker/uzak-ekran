@@ -38,7 +38,7 @@
 | 📁 **Dosya Aktarımı** | Kaldığı yerden devam eden, BLAKE3 doğrulamalı transfer; uzak dosya gezgini, Explorer "Gönder" menüsü |
 | 📋 **Ortak Pano** | Metin, HTML, RTF ve görsel; ajandan kopyalanan dosyalar panelde liste olarak |
 | 🔒 **Özel Mod** | Karşı ekran kilitliyken yalnız sizin gördüğünüz Windows oturumu; giriş ekranındaki bilgisayara da bağlanır (Windows Pro) |
-| 🖱️ **Çoklu Ekran (KVM)** | Ekran kenarından diğer bilgisayara geçiş: **henüz çalışmıyor** (yalnız düzen editörü var) |
+| 🖱️ **Çoklu Ekran (KVM)** | Tek fare ve klavyeyle ekran kenarından öbür bilgisayara geçiş |
 | 🔐 **Güvenli Bağlantı** | Panelde kullanıcı girişi; ajan kaydı **ECDSA P-256** imzalı; JWT erişim/yenileme token'ları |
 | 🌐 **NAT Traversal** | STUN/TURN, ICE (All/Relay/NoHost) destekli |
 | ⏻ **Uyandırma** | Uyuyan bilgisayarı kartındaki "Uyandır" düğmesiyle açar; aynı ağda açık bir bilgisayar gerekir |
@@ -626,12 +626,21 @@ yerlerini doldurun ve hukukçuya okutun; doldurulunca giriş ekranında kendili�
 
 ### 2a. Çoklu Ekran (KVM)
 
-**Bu özellik henüz çalışmıyor; açmayın.** Fare bir bilgisayardan diğerine geçmez, aynı
-bilgisayarın öbür kenarına zıplar. Açtıysanız o bilgisayarda `Ctrl+Alt+Shift+M` kapatır.
+Yan yana duran bilgisayarları tek fare ve klavyeyle kullanırsınız. İki bilgisayarda da ajanın bu özelliği taşıyan sürümü kurulu ve oturum açık olmalı.
 
-- Panelde **Çoklu Ekran** görünümünde bilgisayarların ekranlarını sürükleyerek yan yana dizin; komşuluk dokunan kenarlardan hesaplanır ve bağlı ajanlara gönderilir
-- Bir bilgisayarın ikinci monitörünü görmek ayrı bir şeydir: uzak ekranda üstteki monitör simgesi
-- Aç/kapat kısayolu: `Ctrl+Alt+Shift+M` (`Agent:Synergy:Hotkey`)
+**Kurma (bir kez):**
+1. Panelde **Çoklu Ekran** sayfasını açın, yan yana duran bilgisayarları seçin. İkincisini seçince geçiş açılır
+2. Bilgisayarları masanızda durdukları gibi sürükleyin. Durumları **Hazır** olunca sayfayı kapatabilirsiniz
+
+**Kullanma:**
+- Fareyi ekranın kenarında biraz daha itin, öbür bilgisayarda devam eder. Klavye de imlecin olduğu bilgisayarda çalışır
+- Ekranın köşelerinden ve bir şey sürüklerken geçilmez
+- `Ctrl+Alt+Shift+M` geçişi o bilgisayarda durdurur, imleç öbür taraftaysa geri getirir. Yeniden basınca açılır
+- Öbür bilgisayar kilitlenir, kapanır ya da bağlantısı koparsa fare kendi bilgisayarına döner
+
+**Geçmiyorsa** sayfada bilgisayarın altındaki yazıya bakın. Bilgisayarların birbirine doğrudan ulaşması gerekir (aynı ağ, Tailscale ya da mesh). Kilitli ekrana, yönetici izni (UAC) sorusuna ve Windows Uzak Masaüstü oturumuna geçilmez. Kopyaladığınız şey fareyle birlikte geçmez.
+
+Bir bilgisayarın ikinci monitörünü görmek ayrı bir şeydir: uzak ekranda üstteki monitör simgesi.
 
 ### 2b. Ses
 

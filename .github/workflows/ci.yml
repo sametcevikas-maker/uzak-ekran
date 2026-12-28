@@ -100,7 +100,6 @@ jobs:
         run: |
           npm run test:filetransfer
           npm run test:clipboard
-          npm run test:synergy
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
@@ -557,8 +556,14 @@ jobs:
       - name: Build solution
         run: dotnet build apps/agent-windows/UzakEkran.Agent.sln --configuration Release --no-restore
 
-      - name: Run Synergy Integration Tests
-        run: dotnet test apps/agent-windows/tests/UzakEkran.Agent.Synergy.Tests/UzakEkran.Agent.Synergy.Tests.csproj --filter "FullyQualifiedName~SynergyIntegrationTests" --configuration Release --no-build --logger trx --results-directory apps/agent-windows/TestResults
+      # İki ajan, aralarında gerçek WebRTC bağlantısı: fare ve klavye geçişi (ADR-021)
+      - name: Run two-agent mouse and keyboard tests
+        run: dotnet test apps/agent-windows/tests/UzakEkran.Agent.Tests/UzakEkran.Agent.Tests.csproj --filter "FullyQualifiedName~KvmServiceTests" --configuration Release --no-build --logger trx --logger "console;verbosity=detailed" --results-directory apps/agent-windows/TestResults
+
+      - name: Run mouse and keyboard hook tests on the real desktop
+        env:
+          UZEK_EXPECT_DESKTOP: '1' # yoksa kullanılabilir masaüstü bulamayan test atlanırdı
+        run: dotnet test apps/agent-windows/tests/UzakEkran.Agent.Synergy.Tests/UzakEkran.Agent.Synergy.Tests.csproj --filter "FullyQualifiedName~WindowsKvmComputerTests" --configuration Release --no-build --logger trx --logger "console;verbosity=detailed" --results-directory apps/agent-windows/TestResults
 
       - name: Upload integration test results
         uses: actions/upload-artifact@v4

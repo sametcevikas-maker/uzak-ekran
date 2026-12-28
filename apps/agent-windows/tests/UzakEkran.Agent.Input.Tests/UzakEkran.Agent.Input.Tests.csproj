@@ -13,7 +13,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\UzakEkran.Agent.Input\UzakEkran.Agent.Input.csproj" />
-    <ProjectReference Include="..\..\src\UzakEkran.Agent.Synergy\UzakEkran.Agent.Synergy.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.9.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.Extensions.Options" Version="8.0.2" />

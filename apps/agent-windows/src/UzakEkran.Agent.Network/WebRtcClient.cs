@@ -22,9 +22,6 @@ using UzakEkran.Agent.Encode;
 using UzakEkran.Agent.Input;
 using UzakEkran.Agent.Input.Clipboard;
 using UzakEkran.Agent.FileTransfer;
-using UzakEkran.Agent.Synergy;
-using UzakEkran.Agent.Synergy.Models;
-using UzakEkran.Agent.Synergy.Protocol;
 using EncodeIVideoEncoder = UzakEkran.Agent.Core.Abstractions.IVideoEncoder;
 using CoreMouseButton = UzakEkran.Agent.Core.Abstractions.MouseButton;
 using IAudioEncoder = UzakEkran.Agent.Core.Abstractions.IAudioEncoder;
@@ -35,7 +32,7 @@ namespace UzakEkran.Agent.Network;
 /// WebRTC client for peer-to-peer connections via control plane signaling.
 /// Uses SIPSorcery for WebRTC implementation with SharpDX for media.
 /// </summary>
-public sealed class WebRtcClient : IDisposable, ISynergyTransport
+public sealed class WebRtcClient : IDisposable
 {
     private readonly ILogger<WebRtcClient> _logger;
     private readonly NetworkConfig _config;
@@ -74,7 +71,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     private readonly ConcurrentDictionary<string, FileTransferState> _fileTransfers = new();
     private readonly EncodeIVideoEncoder? _videoEncoder;
     private readonly BitrateController? _bitrateController;
-    private SynergyManager? _synergyManager;
+    private KvmService? _kvm;
     private readonly ISessionRecorder? _sessionRecorder;
     private uint _rtpTimestamp = 0;
     private CapturerVideoSource? _videoSource;
@@ -86,12 +83,20 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
 
     public event Action<string>? Connected;
     public event Action<string>? Disconnected;
-    public event Action<string, byte[]>? DataReceived;
 
-    /// <summary>
-    /// Connects incoming "synergy" data-channel messages to the KVM manager.
-    /// </summary>
-    public void AttachSynergyManager(SynergyManager manager) => _synergyManager = manager;
+    /// <summary>Lets the mouse of this computer cross to the ones beside it.</summary>
+    public void AttachKvm(KvmService kvm)
+    {
+        _kvm = kvm;
+        kvm.InfoChanged += () => _ = SendKvmInfoAsync();
+        kvm.SignalReady += (computer, payload) => _ = SendSignalingMessage(new SignalingMessage
+        {
+            Type = "kvm-signal",
+            PeerId = _nodeId,
+            Payload = payload,
+            Target = computer,
+        });
+    }
 
     private SelfUpdate? _selfUpdate;
     private UpdateStatus? _reportedUpdate;
@@ -108,64 +113,6 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
     /// <summary>Lets the panel list, watch and delete this computer's recordings.</summary>
     public void AttachRecordings(IRecordingLibrary library) =>
         _recordings = new RecordingRequests(library, _httpClient, GetAccessTokenAsync, _logger);
-
-    /// <summary>
-    /// Send Synergy data via the "synergy" data channel
-    /// </summary>
-    public void SendSynergyData(byte[] data)
-    {
-        if (!_dataChannels.TryGetValue("synergy", out var channel))
-        {
-            _logger.LogWarning("Synergy data channel not found");
-            return;
-        }
-
-        try
-        {
-            channel.send(data);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to send Synergy data");
-        }
-    }
-
-    /// <summary>
-    /// Sends Synergy protocol data (implements ISynergyTransport)
-    /// </summary>
-    public void Send(byte[] data)
-    {
-        SendSynergyData(data);
-    }
-
-    /// <summary>
-    /// Sends data to the remote peer (async) - implements ISynergyTransport
-    /// </summary>
-    public async Task SendAsync(string peerId, byte[] data, CancellationToken ct = default)
-    {
-        if (!_dataChannels.TryGetValue("synergy", out var channel))
-        {
-            _logger.LogWarning("Synergy data channel not found for SendAsync");
-            return;
-        }
-
-        try
-        {
-            if (channel.readyState == RTCDataChannelState.open)
-            {
-                channel.send(data);
-            }
-            else
-            {
-                _logger.LogWarning("Synergy channel not open, readyState: {State}", channel.readyState);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to send data async to {PeerId}", peerId);
-        }
-        await Task.CompletedTask;
-    }
 
     /// <summary>
     /// Sends Mesh VPN control data via the "meshvpn" data channel
@@ -196,7 +143,6 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         HttpClient httpClient,
         EncodeIVideoEncoder? videoEncoder = null,
         BitrateController? bitrateController = null,
-        SynergyManager? synergyManager = null,
         ControlPlaneAuthClient? authClient = null,
         ClipboardSyncService? clipboardSync = null,
         FileTransferService? fileTransfer = null,
@@ -214,7 +160,6 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         _httpClient = httpClient;
         _videoEncoder = videoEncoder;
         _bitrateController = bitrateController;
-        _synergyManager = synergyManager;
         _sessionRecorder = sessionRecorder;
         if (_sessionRecorder != null)
         {
@@ -329,6 +274,7 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             await SendAgentInfoAsync();
             _ = SendNetworksAsync(newConnection: true);
             await SendRecordingInfoAsync();
+            await SendKvmInfoAsync();
 
             // Initialize WebRTC peer connection
             await InitializePeerConnectionAsync();
@@ -516,10 +462,6 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
         var clipboardChannel = await _peerConnection.createDataChannel("clipboard", new RTCDataChannelInit { ordered = true });
         SetupDataChannel(clipboardChannel);
 
-        // Create data channel for Synergy (KVM switching)
-        var synergyChannel = await _peerConnection.createDataChannel("synergy", new RTCDataChannelInit { ordered = true });
-        SetupDataChannel(synergyChannel);
-
         // Create data channel for Mesh VPN control messages
         var meshVpnChannel = await _peerConnection.createDataChannel("meshvpn", new RTCDataChannelInit { ordered = true });
         SetupDataChannel(meshVpnChannel);
@@ -672,9 +614,6 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
             if (data == null || data.Length == 0) return;
 
             _logger.LogTrace("onmessage: label={Label}, protocol={Protocol}, data.Length={Length}", channel.label, protocol, data.Length);
-
-            // ISynergyTransport aboneleri için
-            DataReceived?.Invoke(_peerId, data);
 
             // Check if it's text (string) or binary payload
             if (protocol == DataChannelPayloadProtocols.WebRTC_String || protocol == DataChannelPayloadProtocols.WebRTC_String_Partial)
@@ -864,9 +803,6 @@ public sealed class WebRtcClient : IDisposable, ISynergyTransport
                     break;
                 case "clipboard":
                     HandleClipboardMessage(msgType, payload);
-                    break;
-                case "synergy":
-                    HandleSynergyMessage(data);
                     break;
                 case "meshvpn":
                     HandleMeshVpnMessage(data);
@@ -1233,64 +1169,6 @@ private void HandleFileEnd(byte[] payload)
         }
     }
 
-    private void HandleSynergyMessage(byte[] data)
-    {
-        if (_synergyManager == null)
-        {
-            _logger.LogDebug("Synergy manager not available, ignoring synergy message");
-            return;
-        }
-
-        try
-        {
-            // Parse the synergy protocol message
-            // Format: version(1) + type(1) + payloadLength(4) + messageId(36) + payload
-            if (data.Length < 42)
-            {
-                _logger.LogWarning("Synergy message too short: {Length} bytes", data.Length);
-                return;
-            }
-
-            var version = data[0];
-            if (version != 2) // PROTOCOL_VERSION
-            {
-                _logger.LogWarning("Unsupported Synergy protocol version: {Version}", version);
-                return;
-            }
-
-            var type = (SynergyMessageType)data[1];
-
-            // Read payload length (big-endian)
-            var payloadLength = (data[2] << 24) | (data[3] << 16) | (data[4] << 8) | data[5];
-
-            if (data.Length < 42 + payloadLength)
-            {
-                _logger.LogWarning("Synergy message payload truncated: expected {Expected}, got {Actual}",
-                    42 + payloadLength, data.Length);
-                return;
-            }
-
-            // Read message ID (36 bytes)
-            var msgIdBytes = new byte[36];
-            Array.Copy(data, 6, msgIdBytes, 0, 36);
-            var messageId = System.Text.Encoding.UTF8.GetString(msgIdBytes, 0, 36).TrimEnd('\0');
-
-            // Read payload
-            var payloadBytes = new byte[payloadLength];
-            Array.Copy(data, 42, payloadBytes, 0, payloadLength);
-
-            _logger.LogDebug("Received Synergy message: Type={Type}, MessageId={MessageId}, PayloadLength={Length}",
-                type, messageId, payloadLength);
-
-            // Route to SynergyManager
-            _ = _synergyManager.HandleMessageAsync(type, payloadBytes, messageId);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to handle Synergy message");
-        }
-    }
-
     private void HandleMeshVpnMessage(byte[] data)
     {
         try
@@ -1425,6 +1303,19 @@ private void HandleFileEnd(byte[] payload)
                 if (fromServer && string.IsNullOrEmpty(msg.PeerId) && msg.Payload is { } wake)
                 {
                     _ = HandleWake(wake);
+                }
+                break;
+            case "kvm-desk":
+                if (fromServer && string.IsNullOrEmpty(msg.PeerId) && msg.Payload is { } desk)
+                {
+                    _kvm?.SetDesk(desk);
+                }
+                break;
+            case "kvm-signal":
+                // The control plane passes it on only between computers on one desk.
+                if (fromServer && !string.IsNullOrEmpty(msg.PeerId) && msg.Payload is { } kvmSignal)
+                {
+                    _kvm?.Signal(msg.PeerId, kvmSignal);
                 }
                 break;
             case "allowed-users":
@@ -1975,6 +1866,7 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
                     await SendAgentInfoAsync();
                     _ = SendNetworksAsync(newConnection: true);
                     await SendRecordingInfoAsync();
+                    await SendKvmInfoAsync();
 
                     // Reset reconnect delay on successful reconnect
                     reconnectDelay = TimeSpan.FromMilliseconds(100);
@@ -2097,6 +1989,12 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
     private async Task SendRecordingInfoAsync()
     {
         if (_recordings != null) await SendSignalingMessage(new { type = "recording-info" });
+    }
+
+    /// <summary>Tells the control plane this computer's monitors; the answer is its desk.</summary>
+    private async Task SendKvmInfoAsync()
+    {
+        if (_kvm != null) await SendSignalingMessage(_kvm.Info());
     }
 
     /// <summary>Another computer on this network is asleep and the panel wants it.</summary>

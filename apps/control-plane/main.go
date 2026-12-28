@@ -38,6 +38,7 @@ import (
 	"uzek.local/control-plane/internal/derp"
 	"uzek.local/control-plane/internal/desktop"
 	"uzek.local/control-plane/internal/ice"
+	"uzek.local/control-plane/internal/kvm"
 	"uzek.local/control-plane/internal/limit"
 	"uzek.local/control-plane/internal/mailer"
 	"uzek.local/control-plane/internal/meetings"
@@ -826,7 +827,7 @@ const testPageHTML = `<!DOCTYPE html>
 // only, so that no peer may have it relayed to them.
 func serverOnly(msgType string) bool {
 	switch msgType {
-	case "update", "desktop-release", "wake", "recording-request", "allowed-users", "signal-refused",
+	case "update", "desktop-release", "wake", "recording-request", "allowed-users", "signal-refused", "kvm-desk",
 		"peer-connected", "peer-disconnected":
 		return true
 	}
@@ -1255,6 +1256,14 @@ func main() {
 	// Watching the recordings on the computers (internal/recordings).
 	recorded := recordings.New(registry, recordings.Options{SendToAgent: sendToAgent, May: guard.MayUse, Log: log})
 
+	// One mouse and keyboard for computers beside each other (internal/kvm).
+	desks, err := kvm.New(registry, kvm.Options{
+		Settings: accountSettings, SendToAgent: sendToAgent, SameCompany: guard.SameCompany, Visible: guard.Visible, Log: log,
+	})
+	if err != nil {
+		log.Errorw("Starting without how the computers stand beside each other", "error", err)
+	}
+
 	// Private mode: Windows Remote Desktop in the panel (internal/desktop).
 	desktops := desktop.New(registry, desktop.Options{
 		GuacdAddr:      cfg.Desktop.GuacdAddr,
@@ -1276,6 +1285,7 @@ func main() {
 		meshStore.Remove(id)
 		guard.Forget(id)
 		signedIn.Forget(id)
+		desks.Forget(id)
 		tellAllowed(id) // nobody
 		desktops.Recheck()
 		bridge.mu.RLock()
@@ -1289,6 +1299,7 @@ func main() {
 
 	guard.Moved = func(id string) {
 		meshStore.Changed()
+		desks.Forget(id)
 		tellAllowed(id)
 		desktops.Recheck()
 	}
@@ -1305,7 +1316,11 @@ func main() {
 	// (WebSocket), if the sender may send it there. Who sent it and what it is
 	// the receiver learns from the server, not from the message.
 	relay := func(from, target, msgType string, msg map[string]interface{}) bool {
-		if serverOnly(msgType) || !guard.MaySignal(from, target) {
+		allowed := guard.MaySignal
+		if msgType == kvm.SignalType {
+			allowed = desks.MaySignal
+		}
+		if serverOnly(msgType) || !allowed(from, target) {
 			return false
 		}
 		forwarded := make(map[string]interface{}, len(msg)+2)
@@ -1597,6 +1612,7 @@ func main() {
 		defer func() {
 			if !agents.remove(nodeID, ws) {
 				registry.MarkOffline(nodeID)
+				desks.Disconnected(nodeID)
 			}
 		}()
 
@@ -1639,7 +1655,8 @@ func main() {
 			}
 
 			if desktops.HandleAgentMessage(nodeID, msgType, msg) || updates.HandleAgentMessage(nodeID, msgType, msg) ||
-				wakes.HandleAgentMessage(nodeID, msgType, msg) || recorded.HandleAgentMessage(nodeID, msgType, msg) {
+				wakes.HandleAgentMessage(nodeID, msgType, msg) || recorded.HandleAgentMessage(nodeID, msgType, msg) ||
+				desks.HandleAgentMessage(nodeID, msgType, msg) {
 				continue
 			}
 			if msgType == "join" {
@@ -1847,6 +1864,7 @@ func main() {
 		desktops.RegisterRoutes(use, use.Group("", guard.Operators), router.Group("/api/v1"))
 		updates.RegisterRoutes(users, manage)
 		wakes.RegisterRoutes(use)
+		desks.RegisterRoutes(users)
 		ice.RegisterRoutes(users, cfg.ICE)
 
 		fromAgents := router.Group("/api/v1")

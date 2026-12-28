@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UzakEkran.Agent.Core.Abstractions;
 
 namespace UzakEkran.Agent.Input;
 
@@ -50,6 +51,20 @@ public static class InputMapping
         0x90 => true,                         // Num Lock
         0xA3 or 0xA5 => true,                 // right Ctrl, right Alt
         _ => false,
+    };
+
+    /// <summary>
+    /// Keys that no single scan code stands for: Pause's own one means Num Lock.
+    /// They are injected by virtual key.
+    /// </summary>
+    public static bool IsKeyOnly(ushort virtualKey) => virtualKey == 0x13;
+
+    /// <summary>MOUSEINPUT.mouseData of a button: which X button it is, 0 for the others.</summary>
+    public static uint XButtonData(MouseButton button) => button switch
+    {
+        MouseButton.XButton1 => 1,
+        MouseButton.XButton2 => 2,
+        _ => 0,
     };
 
     /// <summary>
