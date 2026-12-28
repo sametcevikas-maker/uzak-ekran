@@ -15,7 +15,7 @@ tarihler ve kalan süre tahminleri için:
 | 0 Temel altyapı | Hafta 1-2 | 1-10 Ara 2026 | 🟡 Büyük ölçüde tamam | ~1 hafta |
 | 1 Core Mesh VPN | Hafta 3-5 | 10-12 Ara 2026 | 🟡 Windows ve Linux'ta uçtan uca ve paketli; iki PC arası NAT saha testi geçti; yeni düğüme yönetici onayı ve tek kullanımlık kayıt anahtarı var | 1-2 gün (+ Mac'te deneme) |
 | 2 Remote Desktop Core | Hafta 6-10 | 1-7 Ara 2026 (+12-19 Ara düzeltmeler) | 🟡 Windows, H.264 donanım ve VP8 + ses + fare/klavye panelden uçtan uca çalışıyor (evin dışından Tailscale ile de); ABR sahada denenmedi | 2-3 gün |
-| 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | ✅ Windows'ta tamam | ~1 hafta |
+| 3 KVM & Pano | Hafta 11-13 | 10-11 Ara 2026 | 🟡 Pano çalışıyor; PC'ler arası fare geçişi (KVM) çalışmıyor | 1-2 hafta |
 | 4 Dosya Transferi | Hafta 14-16 | 10-11 Ara 2026 | ✅ Çekirdek tamam | ~1 hafta |
 | 5 Gelişmiş Özellikler | Hafta 17-22 | 11 Ara 2026 (ajan kodu; 13 Ara ses bağlandı) | 🟡 Kısmi (ses sahada doğrulandı) | 3-5 hafta |
 | 6 Otomatik Güncelleme | Hafta 23-25 | 26 Ara 2026 (panelden güncelleme) | 🟡 Panelden güncelleme ve geri alma var, sahada denenmedi | ~1 hafta |
@@ -42,7 +42,7 @@ kalan iş yaklaşık **10-14 hafta** olarak tahmin ediliyor.
 
 - **Mesh VPN**: WireGuard tabanlı P2P, DERP relay fallback (Tailscale benzeri)
 - **Remote Desktop**: GPU-accelerated capture, düşük gecikme, çoklu platform (Windows/macOS/Linux/Web)
-- **KVM**: Tek klavye/fare ile çoklu bilgisayar kontrolü, clipboard sync (Synergy benzeri)
+- **KVM**: Tek klavye/fare ile çoklu bilgisayar kontrolü (Synergy benzeri; fare geçişi henüz çalışmıyor), clipboard sync
 - **Dosya Transferi**: Sürükle-bırak, resume, progress
 - **Otomatik Güncelleme**: Panelden güncelleme, doğrulanan paketler, geri alma; ileride delta güncelleme
 
@@ -250,10 +250,10 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [x] Panel telefonda: dokunma hareketleri, ekran klavyesi, küçük ekran düzeni, ana ekrana ekleme (22 Ara; taklit telefonla test edildi, gerçek telefonda denenmedi)
 - [ ] Latency Optimization (ABR var; gecikme ölçümü, FEC yok)
 
-### ✅ Faz 3: KVM & Clipboard Sync (plan: Hafta 11-13 · gerçek: 10-11 Ara 2026)
+### 🟡 Faz 3: KVM & Clipboard Sync (plan: Hafta 11-13 · gerçek: 10-11 Ara 2026)
 - [x] Synergy Protocol v2 (C# ajan + TS `packages/synergy`)
-- [x] Edge-based switching (kenar, köşe, eşik)
-- [x] Relative mouse warp
+- [ ] Edge-based switching (kenar, köşe, eşik): kenar algılama yazıldı, öbür bilgisayara iletim yok, çalışmıyor
+- [ ] Relative mouse warp (aynı nedenle)
 - [x] Unified Clipboard: Text, RTF, HTML, Images (dosyalar Faz 4 dosya transferiyle)
 - [x] Clipboard Loop Prevention (origin + sıra numarası + yankı bastırma)
 - [x] Secret Detection (Windows'un "ExcludeClipboardContentFromMonitorProcessing" / "CanIncludeInClipboardHistory" işaretleri; varsayılan olarak gönderilmez)

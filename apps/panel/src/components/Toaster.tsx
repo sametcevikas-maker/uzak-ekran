@@ -5,6 +5,38 @@ import { useAppStore } from '@/store';
 import type { Notification } from '@/types';
 import { X, CheckCircle, AlertCircle, AlertTriangle, Info } from 'lucide-react';
 
+/**
+ * How long a toast stays before it closes itself; 0 means until it is closed.
+ * One left on screen covers what is under it, such as the button that takes a file.
+ */
+function lifetime({ type, action }: Notification) {
+  if (type === 'error') return 0;
+  if (action) return 30_000;
+  return type === 'warning' ? 10_000 : 6_000;
+}
+
+/** Closes its toast when the time is up. Draws nothing: the toast keeps this component's styles. */
+function AutoDismiss({ notification, dismiss }: { notification: Notification; dismiss: (id: string) => void }) {
+  const ms = lifetime(notification);
+  const { id } = notification;
+  useEffect(() => {
+    if (!ms) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(timer);
+      // Nobody reads a page that is not on screen: the clock starts when it is.
+      if (document.visibilityState !== 'hidden') timer = setTimeout(() => dismiss(id), ms);
+    };
+    arm();
+    document.addEventListener('visibilitychange', arm);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', arm);
+    };
+  }, [id, ms, dismiss]);
+  return null;
+}
+
 export function Toaster() {
   const { notifications, removeNotification } = useAppStore();
   // A meeting that fills the page has its buttons, hanging up among them, at the bottom.
@@ -43,6 +75,7 @@ export function Toaster() {
           key={notification.id}
           className={`flex items-start gap-3 p-4 rounded-lg border shadow-lg animate-slide-in ${getBgColor(notification.type)}`}
         >
+          <AutoDismiss notification={notification} dismiss={removeNotification} />
           {getIcon(notification.type)}
           <div className="flex-1 min-w-0">
             <p className="font-medium text-foreground">{notification.title}</p>
