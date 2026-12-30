@@ -379,6 +379,7 @@ public sealed class WebRtcClient : IDisposable
         _localCandidates = candidateHold;
         var peerConnection = new RTCPeerConnection(config);
         _peerConnection = peerConnection;
+        if (!SctpBurst.Raise(peerConnection)) _logger.LogWarning("Could not raise the data channel burst; downloads will be slow");
 
         var iceChecks = new IceCheckLog();
         var iceChannel = peerConnection.GetRtpChannel();
@@ -408,7 +409,7 @@ public sealed class WebRtcClient : IDisposable
             {
                 if (_audioSender != null && ReferenceEquals(_audioPeerConnection, peerConnection))
                 {
-                    _audioSender.Start((duration, sample) => peerConnection.SendAudio(duration, sample));
+                    _audioSender.Start((duration, sample) => SendAudioFrame(peerConnection, duration, sample));
                 }
                 // A modifier left down by an earlier session (or before an agent restart)
                 // would make every key of this session a shortcut.
@@ -479,7 +480,7 @@ public sealed class WebRtcClient : IDisposable
             videoSource.Seed(lastFrame);
         }
         videoSource.SetFrameRate(_config.TargetFrameRate, _config.TargetBitrateKbps);
-        var videoTrack = new MediaStreamTrack(videoSource.GetVideoSourceFormats(), MediaStreamStatusEnum.SendOnly);
+        var videoTrack = new MediaStreamTrack(SDPMediaTypesEnum.video, false, videoSource.GetVideoSourceFormats().Select(VideoCodecNegotiation.ToSdp).ToList(), MediaStreamStatusEnum.SendOnly);
         _videoTrack = videoTrack;
 
         await videoSource.InitialiseVideoSourceDevice();
@@ -1403,6 +1404,7 @@ private void HandleFileEnd(byte[] payload)
             var playoutDelayId = UseZeroPlayoutDelay(offer.sdp);
 
             _logger.LogInformation("Applying WebRTC offer from {PeerId}", _peerId);
+            offer.sdp = SdpCandidates.WithoutEnd(offer.sdp);
             var applied = _peerConnection.setRemoteDescription(offer);
             if (applied != SetDescriptionResultEnum.OK)
             {
@@ -1413,8 +1415,7 @@ private void HandleFileEnd(byte[] payload)
 
             var answer = _peerConnection.createAnswer(new RTCAnswerOptions());
             _peerConnection.setLocalDescription(answer);
-            // The browser only asks for keyframes (PLI/FIR) if our SDP says we take them.
-            var answerSdp = SdpCandidates.MoveToFirstSection(SdpFeedback.AddKeyframeRequests(answer.sdp));
+            var answerSdp = answer.sdp;
             if (playoutDelayId is int pdId)
             {
                 answerSdp = PlayoutDelay.AddToAnswer(answerSdp, pdId);
@@ -1455,7 +1456,7 @@ private void HandleFileEnd(byte[] payload)
         var format = source.SelectFormatForOffer(sdp);
         var offered = string.Join(", ", VideoCodecNegotiation.OfferedVideoCodecs(sdp));
         track.Capabilities.Clear();
-        track.Capabilities.Add(new SDPAudioVideoMediaFormat(format));
+        track.Capabilities.Add(VideoCodecNegotiation.ToSdp(format));
         _logger.LogInformation("Video codec for this session: {Codec} (the panel offered: {Offered})", format.Codec, offered);
     }
 
@@ -1493,22 +1494,30 @@ private void HandleFileEnd(byte[] payload)
     /// Sends an encoded frame, stamped <paramref name="elapsedRtpUnits"/> (90 kHz) after the
     /// previous one.
     /// <para>
-    /// SIPSorcery stamps a frame with the track's RTP clock and only then advances that clock, by
-    /// the duration passed with the frame. The time since the previous frame has to be added first,
-    /// so that timestamps match the capture times even when the screen is still for a while. The
-    /// clock has no public setter; sending an empty VP8 frame advances it and sends no packet,
-    /// whatever the codec of the session. SendVideo with an empty sample does the same in a VP8
-    /// session only: in an H.264 session it does nothing, so every frame had the same timestamp
-    /// and the browser decoded all of them but showed only a few a second.
+    /// The timestamp is given with the frame: SendVideo, which takes a duration, adds a pause of
+    /// more than 0.25 s to its clock by itself. The agent counts pauses too (the screen is often
+    /// still), so each of them would count twice.
     /// </para>
     /// </summary>
     public static void SendVideoFrame(RTPSession session, uint elapsedRtpUnits, byte[] sample)
     {
-        if (elapsedRtpUnits > 0)
+        if (session.VideoStream?.LocalTrack is { } track)
         {
-            session.VideoStream?.SendVp8Frame(elapsedRtpUnits, 0, Array.Empty<byte>());
+            session.SendVideoAt(track.Timestamp + elapsedRtpUnits, sample);
         }
-        session.SendVideo(0, sample);
+    }
+
+    /// <summary>
+    /// Sends sound that lasts <paramref name="durationRtpUnits"/> (48 kHz) after what was sent
+    /// before it; an empty sample is silence and sends no packet. SendAudio would count pauses
+    /// twice, see <see cref="SendVideoFrame"/>.
+    /// </summary>
+    public static void SendAudioFrame(RTPSession session, uint durationRtpUnits, byte[] sample)
+    {
+        if (session.AudioStream?.LocalTrack is { } track)
+        {
+            session.SendAudioAt(track.Timestamp, durationRtpUnits, sample);
+        }
     }
 
     /// <summary>
@@ -1534,10 +1543,11 @@ private void HandleFileEnd(byte[] payload)
 
     /// <summary>
     /// The agent's audio track: Opus only. The rtpmap is always opus/48000/2 (RFC 7587); the
-    /// answer takes the panel's payload type and fmtp, so stereo=1 from the panel stays.
+    /// answer takes the panel's payload type. Whether the browser plays stereo is up to its own
+    /// offer; sprop-stereo tells it that stereo may come.
     /// </summary>
     public static MediaStreamTrack CreateAudioTrack() =>
-        new(new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2, "minptime=10;useinbandfec=1"), MediaStreamStatusEnum.SendOnly);
+        new(new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2, "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1"), MediaStreamStatusEnum.SendOnly);
 
 public async Task<bool> InitiateConnectionAsync(string targetPeerId)
 {
@@ -1555,13 +1565,12 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         var offer = _peerConnection.createOffer(new RTCOfferOptions());
         await _peerConnection.setLocalDescription(offer);
 
-        // Send offer to target peer via signaling; with keyframe-request feedback (see SdpFeedback).
-        var sentOffer = new RTCSessionDescriptionInit { type = offer.type, sdp = SdpFeedback.AddKeyframeRequests(offer.sdp) };
+        // Send offer to target peer via signaling
         await SendSignalingMessage(new SignalingMessage
         {
             Type = "offer",
             PeerId = _nodeId,
-            Payload = JsonSerializer.SerializeToElement(sentOffer, SessionDescriptionJsonOptions),
+            Payload = JsonSerializer.SerializeToElement(offer, SessionDescriptionJsonOptions),
             Target = targetPeerId
         });
 
@@ -1587,6 +1596,7 @@ public async Task<bool> InitiateConnectionAsync(string targetPeerId)
         var answer = JsonSerializer.Deserialize<RTCSessionDescriptionInit>(msg.Payload.Value.GetRawText(), SessionDescriptionJsonOptions);
         if (answer != null)
         {
+            answer.sdp = SdpCandidates.WithoutEnd(answer.sdp);
             _peerConnection.setRemoteDescription(answer);
             _remoteDescriptionSet = true;
             ApplyPendingIceCandidates();
