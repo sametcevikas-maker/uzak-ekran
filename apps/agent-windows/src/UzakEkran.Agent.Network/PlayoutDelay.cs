@@ -12,7 +12,7 @@ namespace UzakEkran.Agent.Network;
 /// time computed from its jitter estimate and expected decode time. For a remote desktop,
 /// where the picture answers the user's own mouse, that wait is pure lag. A zero playout delay
 /// tells Chrome to decode and draw each frame the moment it is complete (its low-latency
-/// renderer). SIPSorcery 10 neither parses this extension from the offer nor answers it, so
+/// renderer). SIPSorcery neither parses this extension from the offer nor answers it, so
 /// <see cref="FindId"/> reads its id from the offer, <see cref="AddToAnswer"/> writes the
 /// extmap into the answer and <see cref="Extension"/> puts the 3 bytes on every video packet.
 /// </summary>

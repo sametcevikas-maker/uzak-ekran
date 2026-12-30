@@ -245,7 +245,7 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
 
     private void Describe(Link link, RTCSdpType type, string sdp)
     {
-        var result = link.Connection.setRemoteDescription(new RTCSessionDescriptionInit { type = type, sdp = sdp });
+        var result = link.Connection.setRemoteDescription(new RTCSessionDescriptionInit { type = type, sdp = SdpCandidates.WithoutEnd(sdp) });
         if (result != SetDescriptionResultEnum.OK) _logger.LogWarning("{Type} from {Computer} not accepted: {Result}", type, link.Id, result);
         var early = link.Early;
         link.Early = null;

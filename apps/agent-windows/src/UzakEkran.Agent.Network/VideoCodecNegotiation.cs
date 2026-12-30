@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using SIPSorcery.Net;
 using SIPSorceryMedia.Abstractions;
 
 namespace UzakEkran.Agent.Network;
@@ -21,6 +22,18 @@ public static class VideoCodecNegotiation
     /// the agent send a higher level (1080p) than it would receive.
     /// </summary>
     public const string H264Parameters = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f";
+
+    /// <summary>
+    /// What the browser may ask for when it lost video. A keyframe (PLI, FIR): without these its
+    /// decoder waits for the next periodic keyframe and the picture freezes for seconds. Not the
+    /// lost packets again (nack), nor the reports about each packet (transport-cc) that the agent
+    /// does not read.
+    /// </summary>
+    private static readonly string[] Feedback = { "nack pli", "ccm fir" };
+
+    /// <summary>A video format as the agent puts it in an offer or answer.</summary>
+    public static SDPAudioVideoMediaFormat ToSdp(VideoFormat format) =>
+        new SDPAudioVideoMediaFormat(format).WithUpdatedRtcpFeedbackMessages(Feedback);
 
     /// <summary>The SDP format the agent offers for a codec name ("h264" or "vp8").</summary>
     public static VideoFormat FormatFor(string codec) => codec.ToLowerInvariant() switch

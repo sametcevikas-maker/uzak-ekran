@@ -276,10 +276,10 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
    kaydolamaz (yalnız geliştirmede `UZEK_ALLOW_OPEN_ENROLLMENT=true`). Anahtarsız çalışan bir kurulum bu sürüme
    yükseltilmeden önce [docs/KAYIT_ANAHTARI.md](docs/KAYIT_ANAHTARI.md)'deki geçiş adımları
    uygulanmalı.
-8. **Bilgisayardan dosya indirme yavaş.** Konteynerde 3 MB 17 sn sürdü (~180 KB/s); aradaki yol
-   uzadıkça daha da yavaşlar. Neden SIPSorcery 10.0.17'nin SCTP göndericisi (tıkanıklık penceresi
-   büyümüyor). 10.0.24 aynı denemede ~20 MB/s verdi, ama SDP ve ICE davranışını da değiştiriyor
-   (ajan testlerinden 4'ü kalıyor): ayrı bir iş olarak, gerçek PC'de denenerek yükseltilmeli.
+8. ~~**Bilgisayardan dosya indirme yavaş.**~~ 30 Aralık'ta düzeltildi: 100 Mbit/s, 20 ms'lik bir
+   hatta (konteynerde) 100 MB, yaklaşık 9 dakika yerine 10 saniyede iniyor. SIPSorcery 10.0.17'nin
+   SCTP göndericisinin tıkanıklık penceresi büyümüyordu; 11.0.1'e geçildi ve orada kalan "bir
+   seferde 4 paket" sınırı yükseltildi (`SctpBurst`). Gerçek PC'de henüz denenmedi.
 
 ### 🎯 Sıradaki adımlar (öncelik sırasıyla)
 
