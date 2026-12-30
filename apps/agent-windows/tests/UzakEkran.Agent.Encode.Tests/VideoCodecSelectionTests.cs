@@ -78,7 +78,7 @@ public class VideoCodecSelectionTests
         using var source = new CapturerVideoSource(new FakeCapturer(), NullLogger.Instance, encoders);
         var sdp = browserHasH264 ? ChromeOffer() : OfferWithoutH264();
 
-        using var pc = new RTCPeerConnection(new RTCConfiguration());
+        using var pc = PeerConnections.Create(new RTCConfiguration());
         var track = new MediaStreamTrack(source.GetVideoSourceFormats(), MediaStreamStatusEnum.SendOnly);
         pc.addTrack(track);
         var negotiated = new List<VideoFormat>();

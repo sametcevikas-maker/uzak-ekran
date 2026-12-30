@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -15,6 +16,7 @@ using UzakEkran.Agent.Core.Abstractions;
 using UzakEkran.Agent.Core.Models;
 using UzakEkran.Agent.Network;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace UzakEkran.Agent.Tests;
 
@@ -24,6 +26,10 @@ namespace UzakEkran.Agent.Tests;
 public class SignalingReconnectTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
+
+    private readonly ITestOutputHelper _output;
+
+    public SignalingReconnectTests(ITestOutputHelper output) => _output = output;
 
     /// <summary>
     /// Regression (18 Dec 2026): the control plane dropped the agent's socket, the agent
@@ -517,7 +523,7 @@ public class SignalingReconnectTests
     /// <summary>A connection that offers what the panel does: video first, then audio.</summary>
     private static RTCPeerConnection CreatePanel()
     {
-        var panel = new RTCPeerConnection(null);
+        var panel = PeerConnections.Create(null);
         panel.addTrack(new MediaStreamTrack(new VideoFormat(VideoCodecsEnum.VP8, 96), MediaStreamStatusEnum.RecvOnly));
         panel.addTrack(new MediaStreamTrack(new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2), MediaStreamStatusEnum.RecvOnly));
         return panel;
@@ -538,7 +544,7 @@ public class SignalingReconnectTests
         Assert.Contains("a=candidate:", firstSection);
     }
 
-    private static WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null, ICapturer? capturer = null, Func<bool>? inRemoteDesktop = null, IInputInjection? input = null, ISessionRecorder? recorder = null)
+    private WebRtcClient CreateClient(ILogger<WebRtcClient>? logger = null, ICapturer? capturer = null, Func<bool>? inRemoteDesktop = null, IInputInjection? input = null, ISessionRecorder? recorder = null)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var agent = new AgentConfig
@@ -550,7 +556,7 @@ public class SignalingReconnectTests
         var auth = new ControlPlaneAuthClient(agent, new HttpClient(new TokenIssuer()), NullLogger.Instance);
 
         return new WebRtcClient(
-            logger ?? NullLogger<WebRtcClient>.Instance,
+            logger ?? new OutputLogger(_output),
             Options.Create(new NetworkConfig { StunServers = string.Empty }),
             capturer ?? new FakeCapturer(),
             input ?? DispatchProxy.Create<IInputInjection, NoInput>(),
@@ -558,6 +564,35 @@ public class SignalingReconnectTests
             authClient: auth,
             sessionRecorder: recorder,
             inRemoteDesktop: inRemoteDesktop);
+    }
+
+    /// <summary>
+    /// The agent's log, shown with a test that fails. On 28 Dec 2026 the agent did not answer an
+    /// offer in time on the build server, and nothing told why: HandleOffer logs what goes wrong
+    /// and the tests threw the log away.
+    /// </summary>
+    private sealed class OutputLogger : ILogger<WebRtcClient>
+    {
+        private readonly ITestOutputHelper _output;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+        public OutputLogger(ITestOutputHelper output) => _output = output;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Debug;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (!IsEnabled(logLevel)) return;
+            try
+            {
+                _output.WriteLine($"{_clock.ElapsedMilliseconds,6} ms {logLevel}: {formatter(state, exception)}{(exception == null ? "" : Environment.NewLine + exception)}");
+            }
+            catch (InvalidOperationException)
+            {
+                // The test is over; a loop of its agent is still ending.
+            }
+        }
     }
 
     /// <summary>Counts the peer connections the agent closes.</summary>

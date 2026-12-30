@@ -212,7 +212,7 @@ public sealed class KvmLinks : IKvmLinks, IDisposable
 
     private Link Create(string id, string session)
     {
-        var connection = new RTCPeerConnection(WebRtcClient.BuildRtcConfiguration(_config, _logger));
+        var connection = PeerConnections.Create(WebRtcClient.BuildRtcConfiguration(_config, _logger), _logger);
         connection.addTrack(new MediaStreamTrack(new AudioFormat(SDPWellKnownMediaFormatsEnum.PCMU), MediaStreamStatusEnum.SendRecv));
         var link = new Link(id, session, connection, new EventStream(
             e => Received?.Invoke(id, e),

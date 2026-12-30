@@ -28,11 +28,11 @@ public class SdpCandidatesTests
     [Fact]
     public async Task AnAnswer_HasItsCandidatesInTheFirstSection()
     {
-        using var panel = new RTCPeerConnection(null);
+        using var panel = PeerConnections.Create(null);
         panel.addTrack(new MediaStreamTrack(new List<VideoFormat> { new(VideoCodecsEnum.VP8, 96) }, MediaStreamStatusEnum.RecvOnly));
         panel.addTrack(new MediaStreamTrack(new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2), MediaStreamStatusEnum.RecvOnly));
         await panel.createDataChannel("input");
-        using var agent = new RTCPeerConnection(null);
+        using var agent = PeerConnections.Create(null);
         agent.addTrack(new MediaStreamTrack(new List<VideoFormat> { new(VideoCodecsEnum.VP8, 96) }, MediaStreamStatusEnum.SendOnly));
         agent.addTrack(WebRtcClient.CreateAudioTrack());
         await agent.createDataChannel("input");

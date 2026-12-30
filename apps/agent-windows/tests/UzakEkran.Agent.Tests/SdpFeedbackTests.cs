@@ -34,7 +34,7 @@ public class SdpFeedbackTests
     [InlineData("h264", 103)]
     public void TheBrowserMayAskForLostPacketsAndKeyframes(string codec, int payloadType)
     {
-        using var pc = new RTCPeerConnection(null);
+        using var pc = PeerConnections.Create(null);
         pc.addTrack(new MediaStreamTrack(SDPMediaTypesEnum.video, false,
             new List<SDPAudioVideoMediaFormat> { VideoCodecNegotiation.ToSdp(VideoCodecNegotiation.FormatFor(codec)) }, MediaStreamStatusEnum.SendOnly));
         Assert.Equal(SetDescriptionResultEnum.OK,

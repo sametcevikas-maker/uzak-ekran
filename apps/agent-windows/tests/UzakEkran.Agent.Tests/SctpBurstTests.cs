@@ -11,7 +11,7 @@ public class SctpBurstTests
     [Fact]
     public void Raise_ReachesTheLibrarysSender()
     {
-        using var connection = new RTCPeerConnection(null);
+        using var connection = PeerConnections.Create(null);
 
         Assert.True(SctpBurst.Raise(connection));
 
