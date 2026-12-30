@@ -197,7 +197,8 @@ public class SignalingReconnectTests
             using var earlier = CreatePanel();
             await OfferAsync(connection, "user:a:1", earlier);
 
-            // The agent sends its checks to every address it was given.
+            // The agent sends its checks to the addresses it was given: here only this one, since it
+            // stops checking once it has reached the panel itself.
             using var address = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
             var port = ((IPEndPoint)address.Client.LocalEndPoint!).Port;
             await connection.SendAsync(JsonSerializer.Serialize(new
@@ -207,7 +208,7 @@ public class SignalingReconnectTests
                 payload = new { candidate = $"candidate:1 1 udp 2113937151 127.0.0.1 {port} typ host", sdpMid = "0", sdpMLineIndex = 0 },
             }));
             using var panel = CreatePanel();
-            await OfferAsync(connection, "user:a:2", panel);
+            await OfferAsync(connection, "user:a:2", panel, withAddresses: false);
 
             using var cts = new CancellationTokenSource(Timeout);
             var packet = (await address.ReceiveAsync(cts.Token)).Buffer;
@@ -532,9 +533,11 @@ public class SignalingReconnectTests
     /// Sends the panel's offer and waits for the agent's answer. Its first media section must
     /// have the agent's addresses: a browser reads them from no other.
     /// </summary>
-    private static async Task OfferAsync(PanelSide connection, string peerId, RTCPeerConnection panel)
+    private static async Task OfferAsync(PanelSide connection, string peerId, RTCPeerConnection panel, bool withAddresses = true)
     {
-        var offer = new { type = "offer", sdp = panel.createOffer().sdp };
+        var sdp = panel.createOffer().sdp;
+        if (!withAddresses) sdp = string.Join("\r\n", sdp.Split("\r\n").Where(l => !l.StartsWith("a=candidate:", StringComparison.Ordinal)));
+        var offer = new { type = "offer", sdp };
         await connection.SendAsync(JsonSerializer.Serialize(new { type = "offer", peerId, payload = offer }));
         var answer = await connection.ReceiveAsync("answer");
         var firstSection = answer.GetProperty("payload").GetProperty("sdp").GetString()!.Split("m=")[1];

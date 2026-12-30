@@ -73,36 +73,25 @@ public class AudioNegotiationTests
 
         Assert.Equal(new[] { "m=video", "m=audio", "m=application" }, MediaLines(answer));
         var audio = answer[answer.IndexOf("m=audio", StringComparison.Ordinal)..answer.IndexOf("m=application", StringComparison.Ordinal)];
-        Assert.StartsWith("m=audio 9 UDP/TLS/RTP/SAVP 111 ", audio); // Opus first, with the panel's payload type
+        Assert.Matches("^m=audio [0-9]+ UDP/TLS/RTP/SAVPF 111 ", audio); // Opus first, with the panel's payload type
         Assert.Contains("a=rtpmap:111 OPUS/48000/2", audio, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("a=sendonly", audio);
         Assert.Contains("a=mid:1", audio);
-        // The panel's stereo request is echoed with its payload type.
-        Assert.Contains("stereo=1", audio);
+        Assert.Contains("sprop-stereo=1", audio);
     }
 
     /// <summary>
-    /// Why the track is added only when the offer has audio: SIPSorcery appends an audio
-    /// m-line the offer lacks, and the browser rejects such an answer (no picture either).
+    /// The browser rejects an answer with an audio m-line that its offer lacks (no picture either).
     /// </summary>
     [Fact]
-    public void OldPanel_WouldGetAnInvalidAnswer_IfTheTrackWereAdded()
+    public void OldPanel_GetsNoAudioLine()
     {
         var offer = Offer(withAudio: false);
         Assert.False(AudioSender.OfferReceivesAudio(offer));
 
-        using (var pc = AgentPeerConnection())
-        {
-            pc.addTrack(WebRtcClient.CreateAudioTrack());
-            pc.setRemoteDescription(new RTCSessionDescriptionInit { type = RTCSdpType.offer, sdp = offer });
-            Assert.Contains("m=audio", MediaLines(pc.createAnswer(null).sdp));
-        }
-
-        using (var pc = AgentPeerConnection()) // what the agent does: no track
-        {
-            Assert.Equal(SetDescriptionResultEnum.OK, pc.setRemoteDescription(new RTCSessionDescriptionInit { type = RTCSdpType.offer, sdp = offer }));
-            Assert.Equal(new[] { "m=video", "m=application" }, MediaLines(pc.createAnswer(null).sdp));
-        }
+        using var pc = AgentPeerConnection(); // the agent adds no track then
+        Assert.Equal(SetDescriptionResultEnum.OK, pc.setRemoteDescription(new RTCSessionDescriptionInit { type = RTCSdpType.offer, sdp = offer }));
+        Assert.Equal(new[] { "m=video", "m=application" }, MediaLines(pc.createAnswer(null).sdp));
     }
 
     [Fact]

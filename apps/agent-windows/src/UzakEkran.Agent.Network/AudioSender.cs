@@ -92,9 +92,8 @@ public sealed class AudioSender : IDisposable
 
     /// <summary>
     /// True when the panel's SDP offer has an audio section the agent can answer with its
-    /// track. An older panel offers no audio: then no audio track may be added, because
-    /// SIPSorcery would answer with an m-line the offer does not have and the browser would
-    /// reject the whole answer.
+    /// track. An older panel offers no audio, and would reject the whole answer if it had an
+    /// m-line that the offer does not have.
     /// </summary>
     public static bool OfferReceivesAudio(string? sdp)
     {
