@@ -239,7 +239,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [x] Encoder Pipeline: VP8 (libvpx, yazılım)
 - [x] Kayıp tabanlı ABR: alıcının RTCP raporları bit hızı denetleyicisine bağlı (PR #36; sahada denenmedi)
 - [x] Encoder Pipeline: H.264 donanım (MediaFoundation; sahada 28-30 fps)
-- [x] WebRTC Integration (SIPSorcery + tarayıcı WebRTC, DataChannel'lar; PLI/FIR ile anahtar kare isteği)
+- [x] WebRTC Integration (SIPSorcery + tarayıcı WebRTC, DataChannel'lar; kaybolan paketi yeniden isteme (NACK), PLI/FIR ile anahtar kare isteği)
 - [x] Input Injection: Windows SendInput (Unicode dahil; panelden mutlak fare konumu, sağ/orta tık, özel tuşlar)
 - [x] Web Client Panel (giriş, bilgisayar listesi, bağlantı penceresi)
 - [x] Panelden diğer PC'ye uçtan uca görüntü ve girdi testi (12 Ara; düzeltmeler PR #17, #19, #20)

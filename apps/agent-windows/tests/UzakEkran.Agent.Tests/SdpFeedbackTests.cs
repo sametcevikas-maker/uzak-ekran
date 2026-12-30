@@ -27,11 +27,12 @@ public class SdpFeedbackTests
     /// <summary>
     /// Regression: the agent's answer offered only transport-cc, so the browser never sent
     /// PLI and the picture froze for 3-10 s after a lost packet (until the periodic keyframe).
+    /// With PLI alone it still froze for 3-4 s: Chrome waits that long before it asks.
     /// </summary>
     [Theory]
     [InlineData("vp8", 96)]
     [InlineData("h264", 103)]
-    public void TheBrowserMayAskForKeyframes_AndNothingElse(string codec, int payloadType)
+    public void TheBrowserMayAskForLostPacketsAndKeyframes(string codec, int payloadType)
     {
         using var pc = new RTCPeerConnection(null);
         pc.addTrack(new MediaStreamTrack(SDPMediaTypesEnum.video, false,
@@ -39,8 +40,9 @@ public class SdpFeedbackTests
         Assert.Equal(SetDescriptionResultEnum.OK,
             pc.setRemoteDescription(new RTCSessionDescriptionInit { type = RTCSdpType.offer, sdp = BrowserOffer }));
 
+        Assert.True(pc.VideoStream.IsNackAgreed); // SIPSorcery keeps what it sends, to send it again
         var feedback = pc.createAnswer(null).sdp.Split("\r\n").Where(l => l.StartsWith("a=rtcp-fb:", StringComparison.Ordinal));
 
-        Assert.Equal(new[] { $"a=rtcp-fb:{payloadType} ccm fir", $"a=rtcp-fb:{payloadType} nack pli" }, feedback.Order());
+        Assert.Equal(new[] { $"a=rtcp-fb:{payloadType} ccm fir", $"a=rtcp-fb:{payloadType} nack", $"a=rtcp-fb:{payloadType} nack pli" }, feedback.Order());
     }
 }

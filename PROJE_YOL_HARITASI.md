@@ -467,7 +467,7 @@ yöntem: [apps/meshd/scripts/saha/BENIOKU.md](apps/meshd/scripts/saha/BENIOKU.md
 | **2.9** | Linux: `uinput` + `libei` (Wayland) | Linux | Relative/absolute motion, scroll, touch | ⬜ |
 | **2.10** | macOS: `CGEventPost` + VirtualHID (karabiner-element style) | macOS | Secure input, permission persistence | 🧱 Swift iskeleti |
 | **2.11** | **Web Client Panel** (React + TypeScript) | Web | WebRTC viewer, toolbar, connection management | ✅ Next.js panel: giriş, bilgisayar listesi, bağlantı penceresi |
-| **2.12** | **Latency Optimization**: NACK/PLI, FEC, jitter buffer, congestion control | All | Sub-50ms LAN, <150ms WAN target | 🟡 Kayıp tabanlı ABR var; gecikme ölçümü ve FEC yok |
+| **2.12** | **Latency Optimization**: NACK/PLI, FEC, jitter buffer, congestion control | All | Sub-50ms LAN, <150ms WAN target | 🟡 Kayıp tabanlı ABR var; kaybolan görüntü paketi yeniden yollanır (NACK, PR #93); gecikme ölçümü ve FEC yok |
 
 **Performans Hedefleri:** (henüz ölçülmedi; VP8 ile iki PC arasında ölçülecek)
 | Metrik | LAN | WAN (Same Region) | WAN (Cross-Region) |

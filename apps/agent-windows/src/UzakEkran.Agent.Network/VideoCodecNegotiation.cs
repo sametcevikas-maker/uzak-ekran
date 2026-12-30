@@ -24,12 +24,13 @@ public static class VideoCodecNegotiation
     public const string H264Parameters = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f";
 
     /// <summary>
-    /// What the browser may ask for when it lost video. A keyframe (PLI, FIR): without these its
-    /// decoder waits for the next periodic keyframe and the picture freezes for seconds. Not the
-    /// lost packets again (nack), nor the reports about each packet (transport-cc) that the agent
-    /// does not read.
+    /// What the browser may ask for when it lost video. The lost packets again (nack): SIPSorcery
+    /// resends them, so the picture goes on after about a round trip. A keyframe (PLI, FIR), for
+    /// when that is too late: without these its decoder waits for the next periodic keyframe and
+    /// the picture freezes for seconds. Not the reports about each packet (transport-cc), which
+    /// the agent does not read.
     /// </summary>
-    private static readonly string[] Feedback = { "nack pli", "ccm fir" };
+    private static readonly string[] Feedback = { "nack", "nack pli", "ccm fir" };
 
     /// <summary>A video format as the agent puts it in an offer or answer.</summary>
     public static SDPAudioVideoMediaFormat ToSdp(VideoFormat format) =>
