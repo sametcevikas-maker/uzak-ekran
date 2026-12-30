@@ -564,6 +564,73 @@ public class SignalingReconnectTests
     }
 
     /// <summary>
+    /// GEÇİCİ: 28 Aralık 2026 hatasını Windows'ta arar. UZEK_TEKRAR_DK dakika boyunca teklif
+    /// yollar; cevap gelmezse ajanın ve SIPSorcery'nin kaydıyla düşer. Değişken yoksa bir şey yapmaz.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Tekrar_HerTeklifCevapAlir(bool connect)
+    {
+        if (!double.TryParse(Environment.GetEnvironmentVariable("UZEK_TEKRAR_DK"), out var minutes)) return;
+        SIPSorcery.LogFactory.Set(TraceLog.Instance);
+        var total = Stopwatch.StartNew();
+        int offers = 0, problems = 0;
+        long slowest = 0;
+        while (total.Elapsed.TotalMinutes < minutes)
+        {
+            TraceLog.Lines.Clear();
+            var offer = Stopwatch.StartNew();
+            using var server = new SignalingServer();
+            var client = CreateClient(TraceLog.Instance);
+            try
+            {
+                var accepted = server.AcceptAsync();
+                Assert.True(await client.ConnectAsync("test-node", server.Url).WaitAsync(Timeout));
+                using var connection = await accepted;
+                await connection.ReceiveAsync("join");
+                for (var i = 0; i < 3; i++)
+                {
+                    using var panel = CreatePanel();
+                    offer.Restart();
+                    if (connect) await ConnectAsync(connection, panel);
+                    else await OfferAsync(connection, "user:a:" + i, panel);
+                    offers++;
+                    slowest = Math.Max(slowest, offer.ElapsedMilliseconds);
+                }
+            }
+            catch (Exception ex)
+            {
+                problems++;
+                _output.WriteLine($"=== {offers}. teklif, {offer.ElapsedMilliseconds} ms: {ex}");
+                foreach (var line in TraceLog.Lines) _output.WriteLine(line);
+                if (problems >= 3) break;
+            }
+            finally
+            {
+                await client.DisposeAsync();
+            }
+        }
+        _output.WriteLine($"{offers} teklif, {problems} sorun, en yavaş {slowest} ms");
+        Assert.Equal(0, problems);
+    }
+
+    private sealed class TraceLog : ILoggerFactory, ILogger<WebRtcClient>
+    {
+        public static readonly TraceLog Instance = new();
+        public static readonly System.Collections.Concurrent.ConcurrentQueue<string> Lines = new();
+        public ILogger CreateLogger(string categoryName) => this;
+        public void AddProvider(ILoggerProvider provider) { }
+        public void Dispose() { }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Debug;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel)) Lines.Enqueue($"{DateTime.UtcNow:HH:mm:ss.fff} t{Environment.CurrentManagedThreadId} {logLevel}: {formatter(state, exception)} {exception}");
+        }
+    }
+
+    /// <summary>
     /// The agent's log, shown with a test that fails. On 28 Dec 2026 the agent did not answer an
     /// offer in time on the build server, and nothing told why: HandleOffer logs what goes wrong
     /// and the tests threw the log away.
