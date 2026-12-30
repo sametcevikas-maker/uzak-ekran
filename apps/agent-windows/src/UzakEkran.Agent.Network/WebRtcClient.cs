@@ -377,7 +377,7 @@ public sealed class WebRtcClient : IDisposable
         _remoteDescriptionSet = false;
         var candidateHold = new LocalCandidateHold<RTCIceCandidate>();
         _localCandidates = candidateHold;
-        var peerConnection = new RTCPeerConnection(config);
+        var peerConnection = PeerConnections.Create(config, _logger);
         _peerConnection = peerConnection;
 
         var iceChecks = new IceCheckLog();

@@ -522,7 +522,7 @@ public class SignalingReconnectTests
     /// <summary>A connection that offers what the panel does: video first, then audio.</summary>
     private static RTCPeerConnection CreatePanel()
     {
-        var panel = new RTCPeerConnection(null);
+        var panel = PeerConnections.Create(null);
         panel.addTrack(new MediaStreamTrack(new VideoFormat(VideoCodecsEnum.VP8, 96), MediaStreamStatusEnum.RecvOnly));
         panel.addTrack(new MediaStreamTrack(new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2), MediaStreamStatusEnum.RecvOnly));
         return panel;

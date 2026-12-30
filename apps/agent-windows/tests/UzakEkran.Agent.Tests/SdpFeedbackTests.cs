@@ -29,7 +29,7 @@ public class SdpFeedbackTests
     [Fact]
     public void SipSorceryAnswer_GetsKeyframeRequests()
     {
-        using var pc = new RTCPeerConnection(null);
+        using var pc = PeerConnections.Create(null);
         pc.addTrack(new MediaStreamTrack(new List<VideoFormat> { new(VideoCodecsEnum.VP8, 96) }, MediaStreamStatusEnum.SendOnly));
         Assert.Equal(SetDescriptionResultEnum.OK,
             pc.setRemoteDescription(new RTCSessionDescriptionInit { type = RTCSdpType.offer, sdp = BrowserOffer }));

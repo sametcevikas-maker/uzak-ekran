@@ -51,7 +51,7 @@ public class AudioNegotiationTests
 
     private static RTCPeerConnection AgentPeerConnection()
     {
-        var pc = new RTCPeerConnection(null);
+        var pc = PeerConnections.Create(null);
         pc.addTrack(new MediaStreamTrack(new List<VideoFormat> { new(VideoCodecsEnum.VP8, 96) }, MediaStreamStatusEnum.SendOnly));
         pc.createDataChannel("input").Wait();
         return pc;
