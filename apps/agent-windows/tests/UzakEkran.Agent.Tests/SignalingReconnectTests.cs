@@ -574,6 +574,7 @@ public class SignalingReconnectTests
     {
         if (!double.TryParse(Environment.GetEnvironmentVariable("UZEK_TEKRAR_DK"), out var minutes)) return;
         SIPSorcery.LogFactory.Set(TraceLog.Instance);
+        TraceLog.Refusals = 0;
         var total = Stopwatch.StartNew();
         int offers = 0, problems = 0;
         long slowest = 0;
@@ -611,7 +612,7 @@ public class SignalingReconnectTests
                 await client.DisposeAsync();
             }
         }
-        _output.WriteLine($"{offers} teklif, {problems} sorun, en yavaş {slowest} ms");
+        _output.WriteLine($"{offers} teklif, {problems} sorun, {TraceLog.Refusals} port reddi, en yavaş {slowest} ms");
         Assert.Equal(0, problems);
     }
 
@@ -619,6 +620,7 @@ public class SignalingReconnectTests
     {
         public static readonly TraceLog Instance = new();
         public static readonly System.Collections.Concurrent.ConcurrentQueue<string> Lines = new();
+        public static int Refusals;
         public ILogger CreateLogger(string categoryName) => this;
         public void AddProvider(ILoggerProvider provider) { }
         public void Dispose() { }
@@ -626,6 +628,7 @@ public class SignalingReconnectTests
         public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Debug;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
+            if (exception is SocketException { SocketErrorCode: SocketError.NoBufferSpaceAvailable }) Interlocked.Increment(ref Refusals);
             if (IsEnabled(logLevel)) Lines.Enqueue($"{DateTime.UtcNow:HH:mm:ss.fff} t{Environment.CurrentManagedThreadId} {logLevel}: {formatter(state, exception)} {exception}");
         }
     }

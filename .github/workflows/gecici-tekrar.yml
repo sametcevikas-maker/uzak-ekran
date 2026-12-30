@@ -34,6 +34,9 @@ jobs:
             Start-Process dotnet -PassThru -NoNewWindow -RedirectStandardOutput "tekrar-$_.txt" -ArgumentList 'test','apps/agent-windows/tests/UzakEkran.Agent.Tests','--configuration','Release','--no-build','--filter','FullyQualifiedName~Tekrar_','--logger','"console;verbosity=detailed"'
           }
           $isler | ForEach-Object { $null = $_.Handle }
-          $isler | Wait-Process
-          Get-Content tekrar-*.txt | Where-Object { $_ -notmatch '^\[WebRtcClient\]' }
-          if ($isler | Where-Object { $_.ExitCode -ne 0 }) { exit 1 }
+          $son = (Get-Date).AddMinutes(16)
+          while ((Get-Date) -lt $son -and ($isler | Where-Object { -not $_.HasExited })) { Start-Sleep 5 }
+          $asili = @($isler | Where-Object { -not $_.HasExited })
+          if ($asili) { "ASILI KALAN SÜREÇ: $($asili.Count)" }
+          Get-ChildItem tekrar-*.txt | ForEach-Object { "##### $($_.Name)"; Get-Content $_ } | Where-Object { $_ -notmatch '^\[WebRtcClient\]' }
+          if ($asili -or ($isler | Where-Object { $_.ExitCode -ne 0 })) { exit 1 }
