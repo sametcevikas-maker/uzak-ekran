@@ -227,7 +227,7 @@ control_url: "http://127.0.0.1:$cpPort"
     if ($metrics -cnotmatch "(?m)^uzakmesh_peers 1$") { Fail "/metrics eş sayısını vermedi" }
 
     Write-Host "== telefon ekleme (WireGuard uygulaması yerine telefontaklidi)"
-    if ((Run "telefon" $meshctl @("-addr", $aApi, "telefon", "ekle", "e2e-telefon", "-state", "$w/state-a", "-anahtar", $enrollKey, "-adres", "127.0.0.1:$phonePort", "-metin")) -ne 0) { Fail "telefon eklenemedi" }
+    if ((Run "telefon" $meshctl @("-addr", $aApi, "telefon", "ekle", "e2e-telefon", "-state", "$w/state-a", "-anahtar", $enrollKey, "-adres", "ev.example.com:$phonePort", "-metin")) -ne 0) { Fail "telefon eklenemedi" }
 
     Write-Host "== A yeniden başlatılıyor: bağdaştırıcı kalkmalı, aynı adres geri gelmeli"
     Stop-Process -Id $a.Id -Force
@@ -236,7 +236,7 @@ control_url: "http://127.0.0.1:$cpPort"
     $aConf.windows_firewall_app = $phoneExe
     $aConf | ConvertTo-Json | Set-Content -Encoding ASCII (Join-Path $work "a.json")
     $a = Start-Bg "meshd-a2" $meshd @("-config", (Join-Path $work "a.json"))
-    if (-not (WaitPeers $aApi 1)) { Fail "yeniden başlayan A eşini görmedi" }
+    if (-not (WaitPeers $aApi 2)) { Fail "yeniden başlayan A eşlerini (B ve telefon) görmedi" }
     $aIp2 = ((Status $aApi).addresses[0] -split '/')[0]
     if ($aIp2 -ne $aIp) { Fail "A yeni adres aldı ($aIp -> $aIp2)" }
     $guid2 = (Get-NetAdapter -Name $ifname).InterfaceGuid
