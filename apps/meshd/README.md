@@ -72,7 +72,7 @@ gerekir):
 
 | Sistem | Aygıt | Adres ve rota | Not |
 |--------|-------|---------------|-----|
-| Windows | Wintun (`wintun.dll` meshd.exe'nin yanında) | winipcfg (IP Helper API) | Ada bağlı sabit GUID: yeniden başlatmada aynı bağdaştırıcı ve ağ profili. Güvenlik duvarı: meshd.exe'ye gelen UDP ve bağdaştırıcıda ping her zaman açılır; bağdaştırıcıya gelen her bağlantıyı açan kural yalnız `windows_firewall: true` ile eklenir |
+| Windows | Wintun (`wintun.dll` meshd.exe'nin yanında) | winipcfg (IP Helper API) | Ada bağlı sabit GUID: yeniden başlatmada aynı bağdaştırıcı ve ağ profili. Güvenlik duvarı: meshd.exe'ye gelen UDP ve bağdaştırıcıda ping her zaman açılır, `windows_firewall_app` verilirse o programın UDP'si de; bağdaştırıcıya gelen her bağlantıyı açan kural yalnız `windows_firewall: true` ile eklenir |
 | Linux | `/dev/net/tun` | iproute2 (`ip`) | |
 | macOS | utun (ad çekirdekçe seçilir) | `ifconfig`, `route` | Mac'te denenmedi |
 
@@ -81,8 +81,10 @@ tamamı yönlendirilmez, çünkü bu aralığı operatör NAT'ı (CGNAT) ve Tail
 IPv6 kapalı bir sistemde meshd IPv4 ile devam eder.
 
 Windows'ta `windows_firewall` kapalıyken (varsayılan) bağdaştırıcı "tanımlanmamış ağ"
-(genel profil) sayılır: mesh'ten yalnız ping ve güvenlik duvarının genel ağlarda izin
-verdiği servisler erişilebilir. Mesh ACL'i her durumda meshd'nin paket filtresinde uygulanır.
+(genel profil) sayılır: mesh'ten yalnız ping, `windows_firewall_app`'teki program ve güvenlik
+duvarının genel ağlarda izin verdiği servisler erişilebilir. Windows ajanı oraya kendini yazar:
+uzak ekranın görüntüsünü alacak telefonun adresini ajan bilmez, ilk paket telefondan gelmelidir.
+Mesh ACL'i her durumda meshd'nin paket filtresinde uygulanır.
 
 `state_dir` açılışta kısıtlanır; içinde özel anahtarlar ve düğüm token'ı var. Linux/macOS'ta
 0700. Windows'ta yalnız SYSTEM ve Administrators erişir ve meshd yönetici olarak çalışıyorsa
@@ -99,7 +101,8 @@ Testler:
   `E2E_PAKET=<linux-amd64 arşivi>` ile paketlenmiş meshd systemd servisi olarak kurulup
   denenir (CI'da; makinedeki `/etc/uzakmesh`'i siler, yalnız atılacak makinelerde açın).
 - `scripts/e2e-windows.ps1` (yönetici): Wintun bağdaştırıcısı, /32 rotalar, güvenlik duvarı
-  kuralı, Windows ping'i iki yönde, yeniden başlatmada aynı adres ve GUID. CI'da
+  kuralı, Windows ping'i iki yönde, yeniden başlatmada aynı adres ve GUID, telefondan gelen
+  UDP'nin yalnız `windows_firewall_app`'teki programa geçmesi. CI'da
   "Mesh Windows E2E" işi çalıştırır.
 
 ## Durum, meshctl ve ölçümler
@@ -288,6 +291,7 @@ olur. DERP yolunu görmek için B'nin UDP portunu güvenlik duvarında kapatın.
 | `mtu` | Varsayılan 1280 |
 | `tun` | `userspace` (varsayılan) ya da sistem TUN aygıtının adı (`UzakMesh`, `uzakmesh0`) |
 | `windows_firewall` | Windows'ta bağdaştırıcıya gelen her bağlantıyı açan kural (varsayılan `false`; ping ve meshd'nin UDP'si her zaman açık) |
+| `windows_firewall_app` | Windows'ta bağdaştırıcıdan gelen UDP'si açılacak programın tam yolu (ajan kendini yazar; boşsa kural yok) |
 | `derp_url`, `derp_insecure` | Ev DERP sunucusu (control plane ile isteğe bağlı: haritadakini geçersiz kılar); `insecure` yalnız test için TLS doğrulamasını kapatır |
 | `stun_servers` | Dış adresi öğrenmek için STUN sunucuları |
 | `status_addr` | Yerel API (`/status`, `/metrics`, `/ping?ip=`); boşsa kapalı, port doluysa meshd onsuz çalışır |

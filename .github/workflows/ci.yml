@@ -236,6 +236,13 @@ jobs:
             apps/control-plane/go.sum
             apps/derp/go.sum
 
+      # Like a PC at home: the runner may come with it off, and then nothing is blocked.
+      - name: Windows firewall on, for public networks
+        shell: powershell
+        run: |
+          Get-NetFirewallProfile | Format-Table Name, Enabled, DefaultInboundAction, NotifyOnListen
+          Set-NetFirewallProfile -Name Public -Enabled True -DefaultInboundAction Block -NotifyOnListen False
+
       - name: Mesh end-to-end test (Wintun)
         shell: powershell
         run: apps/meshd/scripts/e2e-windows.ps1

@@ -74,4 +74,18 @@ describe('ConnectionModal receive stats', () => {
     expect(screen.getByText('Bağlanıyor...')).toBeInTheDocument();
     expect(screen.queryByText(/1920x1080/)).not.toBeInTheDocument();
   });
+
+  it('says which way the picture takes', async () => {
+    let frames = 0;
+    const pc = fakePc(() => new Map<string, unknown>([
+      ...Array.from(videoStats(Date.now(), (frames += 20)).entries()),
+      ['P', { id: 'P', type: 'candidate-pair', nominated: true, state: 'succeeded', remoteCandidateId: 'R' }],
+      ['R', { id: 'R', type: 'remote-candidate', candidateType: 'host', address: '100.64.0.1' }],
+    ]));
+    (useWebRTC as jest.Mock).mockReturnValue(webrtc(pc, 'connected'));
+    render(<ConnectionModal />);
+    await tick();
+    await tick();
+    expect(screen.getByText(/yol: mesh/)).toBeInTheDocument();
+  });
 });

@@ -49,6 +49,16 @@ public sealed class MeshdSupervisor : BackgroundService
     /// <summary>Whether the agent may create the Wintun adapter (elevated administrator or SYSTEM).</summary>
     internal Func<bool> IsElevated { get; set; } = () => Environment.IsPrivilegedProcess;
 
+    /// <summary>
+    /// The agent's own program, whose UDP (the remote screen) may come in on the mesh adapter.
+    /// Windows takes that adapter for a public network, where nothing is let in otherwise. Null
+    /// where the agent runs inside another program (dotnet.exe): that one gets no rule.
+    /// </summary>
+    internal string? AgentPath { get; set; } = OwnProgram(Environment.ProcessPath);
+
+    internal static string? OwnProgram(string? processPath) =>
+        "UzakEkran.Agent.exe".Equals(Path.GetFileName(processPath), StringComparison.OrdinalIgnoreCase) ? processPath : null;
+
     /// <summary>The meshd.exe that runs, once found.</summary>
     public string? MeshdPath { get; private set; }
 
@@ -121,7 +131,7 @@ public sealed class MeshdSupervisor : BackgroundService
             MeshdPath = meshd.Path;
             tokenFile = Path.Combine(stateDir, "node.token");
             configFile = Path.Combine(stateDir, "meshd.json");
-            File.WriteAllText(configFile, MeshdConfigFile.Build(_config, controlUrl, stateDir, tokenFile, Environment.MachineName));
+            File.WriteAllText(configFile, MeshdConfigFile.Build(_config, controlUrl, stateDir, tokenFile, Environment.MachineName, AgentPath));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidDataException)
         {

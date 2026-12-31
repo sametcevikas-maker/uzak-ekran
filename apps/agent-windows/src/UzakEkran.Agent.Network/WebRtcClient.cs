@@ -567,7 +567,7 @@ public sealed class WebRtcClient : IDisposable
             if (pair != null)
             {
                 // The local side is the socket bound to the any address; the panel's address
-                // shows the route (100.64.0.0/10 = Tailscale).
+                // shows the route (100.64.0.0/10 = the mesh or Tailscale).
                 _logger.LogInformation("ICE connected: panel at {Remote} ({RemoteType}), local port {LocalPort}",
                     pair.RemoteCandidate?.DestinationEndPoint, pair.RemoteCandidate?.type, pair.LocalCandidate?.port);
             }
@@ -1404,7 +1404,7 @@ private void HandleFileEnd(byte[] payload)
             var playoutDelayId = UseZeroPlayoutDelay(offer.sdp);
 
             _logger.LogInformation("Applying WebRTC offer from {PeerId}", _peerId);
-            offer.sdp = SdpCandidates.WithoutEnd(offer.sdp);
+            offer.sdp = SdpHeaderExtensions.WithoutTransportSequence(SdpCandidates.WithoutEnd(offer.sdp));
             var applied = _peerConnection.setRemoteDescription(offer);
             if (applied != SetDescriptionResultEnum.OK)
             {

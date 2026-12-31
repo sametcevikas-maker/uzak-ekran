@@ -366,7 +366,7 @@ Bilgisayarda uzak ekranın üst çubuğunda soldan sağa:
 |-------|-------|
 | ✕ | Bağlantıyı kapatır |
 | Hoparlör | Uzak bilgisayarın sesini açar/kapatır |
-| Grafik | Bağlantı istatistiklerini gösterir/gizler |
+| Grafik | Bağlantı istatistiklerini gösterir/gizler (görüntünün hangi yoldan geldiği, kare hızı, kayıp) |
 | Köşeler | Tarayıcıyı tam ekran yapar (çıkış: `Esc`) |
 | Kırmızı nokta | Kaydı başlatır/durdurur ([Oturum Kaydı](#2c-oturum-kaydı)) |
 | Kamera | Ekran görüntüsünü PNG olarak indirir; sayfa yenilenene kadar **Ekran Görüntüleri**'nde de durur |
@@ -962,8 +962,8 @@ Erişim kuralları panel yöneticisinin ACL'idir (`POST /api/v1/policy`; etiketl
 `PUT /api/v1/nodes/<id>/tags`); Mesh Ağı sayfası geçerli kuralları özetler. Varsayılan
 kural onaylı bilgisayarların hepsini birbirine açar; kural listesi boşsa hiçbir trafiğe
 izin verilmez. Windows'ta mesh bağdaştırıcısı "genel ağ" sayılır: mesh'ten gelen
-bağlantılara yalnız ping açıktır, diğer servisler (SMB, RDP) Windows güvenlik duvarının
-genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
+bağlantılara yalnız ping ve ajanın kendisi (uzak ekran) açıktır, diğer servisler (SMB, RDP)
+Windows güvenlik duvarının genel ağ kurallarına uyar. Bağdaştırıcıya gelen her şeyi açmak için
 `"Mesh": { "WindowsFirewall": true }` (ACL yine uygulanır).
 
 #### Telefon ve tableti mesh'e ekleme
@@ -988,6 +988,9 @@ açık olabilir; WireGuard açıkken Tailscale kapanır.
    sağlayıcınız ortak IP (CGNAT) veriyorsa bu yol çalışmaz.
 6. Uygulamada bağlantıyı açın ve tarayıcıda `http://<sunucunun mesh adresi>:3000` adresine gidin.
    Açılmıyorsa sunucunun güvenlik duvarında bu porta ve 8080'e (canlı bağlantı) izin verin.
+   Uzak ekranın hangi yoldan geldiği, görüntünün altındaki istatistik satırında yazar (`yol: mesh`,
+   `yerel ağ`, `Tailscale`...). Evdeyken görüntü çoğu zaman mesh'e girmeden, doğrudan gelir; yalnız
+   mesh'i denemek için adresin sonuna `/?yol=mesh` ekleyin.
    Toplantı ve aramaların görüntüsü ile sesi bu adresten geçmez; sunucunun toplantı adresi başka bir ağdaysa
    o ağdan bağlanın.
 

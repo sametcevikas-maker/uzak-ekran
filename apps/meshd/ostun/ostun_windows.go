@@ -54,7 +54,12 @@ func open(opts Options) (tun.Device, Router, error) {
 			r.logf("ostun: IPv6 on %s: %v (IPv6 disabled?); mesh IPv6 addresses are not used", opts.Name, err)
 		}
 	}
-	if err := firewallRules(opts.Name, opts.Firewall); err != nil {
+	err = firewallRules(opts.Name, opts.FirewallApp, opts.Firewall)
+	if err != nil && opts.FirewallApp != "" {
+		r.logf("ostun: firewall rule for %s: %v (its UDP may be blocked on the mesh)", opts.FirewallApp, err)
+		err = firewallRules(opts.Name, "", opts.Firewall)
+	}
+	if err != nil {
 		r.logf("ostun: firewall rules: %v (direct paths and inbound mesh traffic may be blocked)", err)
 	}
 	return dev, r, nil
@@ -155,37 +160,15 @@ func adapterGUID(name string) windows.GUID {
 	return g
 }
 
-// firewallRules adds (or replaces) this adapter's Windows firewall rules:
-// inbound UDP to meshd.exe (direct WireGuard paths between peers) and ICMP
-// echo on the mesh adapter (ping, for diagnosis) always; with all, also every
-// inbound connection on the mesh adapter (meshd's packet filter has already
-// applied the mesh ACL to what arrives there). Without all, Windows treats
-// the adapter as an unidentified (public) network: only services the
-// firewall allows there are reachable from the mesh.
-func firewallRules(ifname string, all bool) error {
-	if strings.ContainsAny(ifname, "'\"`$;") {
-		return fmt.Errorf("interface name %q not allowed in a firewall rule", ifname)
-	}
+// firewallRules runs firewallScript for this meshd.
+func firewallRules(ifname, app string, all bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	if strings.ContainsAny(exe, "'`$;") {
-		return fmt.Errorf("meshd path %q not allowed in a firewall rule", exe)
-	}
-	script := fmt.Sprintf(
-		"$ErrorActionPreference='Stop';"+
-			"foreach ($n in @('UzakEkran-Mesh-In-%[1]s','UzakEkran-Mesh-UDP-%[1]s','UzakEkran-Mesh-ICMP4-%[1]s','UzakEkran-Mesh-ICMP6-%[1]s')) { Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue | Remove-NetFirewallRule };"+
-			"New-NetFirewallRule -Name 'UzakEkran-Mesh-UDP-%[1]s' -DisplayName 'Uzak Ekran Mesh %[1]s (WireGuard UDP)' "+
-			"-Direction Inbound -Program '%[2]s' -Protocol UDP -Action Allow -Profile Any | Out-Null;"+
-			"New-NetFirewallRule -Name 'UzakEkran-Mesh-ICMP4-%[1]s' -DisplayName 'Uzak Ekran Mesh %[1]s (ping)' "+
-			"-Direction Inbound -InterfaceAlias '%[1]s' -Protocol ICMPv4 -IcmpType 8 -Action Allow -Profile Any | Out-Null;"+
-			"New-NetFirewallRule -Name 'UzakEkran-Mesh-ICMP6-%[1]s' -DisplayName 'Uzak Ekran Mesh %[1]s (ping IPv6)' "+
-			"-Direction Inbound -InterfaceAlias '%[1]s' -Protocol ICMPv6 -IcmpType 128 -Action Allow -Profile Any | Out-Null", ifname, exe)
-	if all {
-		script += fmt.Sprintf(";New-NetFirewallRule -Name 'UzakEkran-Mesh-In-%[1]s' -DisplayName 'Uzak Ekran Mesh %[1]s (gelen)' "+
-			"-Description 'meshd: mesh ACL meshd paket filtresinde uygulanir' "+
-			"-Direction Inbound -InterfaceAlias '%[1]s' -Action Allow -Profile Any | Out-Null", ifname)
+	script, err := firewallScript(ifname, exe, app, all)
+	if err != nil {
+		return err
 	}
 	// Full path: meshd usually runs as SYSTEM, and PATH must not pick the shell.
 	ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")

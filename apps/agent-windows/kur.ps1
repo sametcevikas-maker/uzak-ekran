@@ -193,6 +193,8 @@ if ($Kaldir) {
     # Pencerenin ayarları ve paneldeki oturumu da kullanıcıya ait; bu kullanıcınınki silinir.
     Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA "UzakEkran") -ErrorAction SilentlyContinue
     Get-NetFirewallRule -DisplayName $FirewallKuralAdi -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    # meshd'nin mesh bağdaştırıcısı için eklediği kurallar (apps/meshd/ostun/firewall.go)
+    Get-NetFirewallRule -Name "UzakEkran-Mesh-*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     $yedek = Join-Path $env:ProgramData "UzakEkran\appsettings-kaldirilan-$(Get-Date -Format yyyyMMdd-HHmmss).json"
     $ayar = Join-Path $Hedef "appsettings.json"
     if (Test-Path $ayar) {

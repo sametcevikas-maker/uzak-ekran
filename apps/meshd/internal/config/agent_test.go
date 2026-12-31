@@ -17,6 +17,7 @@ func TestLoadAgentWrittenConfig(t *testing.T) {
   "token_file": "` + filepath.ToSlash(filepath.Join(dir, "node.token")) + `",
   "tun": "UzakMesh",
   "windows_firewall": true,
+  "windows_firewall_app": "C:\\Program Files\\UzakEkran\\UzakEkran.Agent.exe",
   "status_addr": "127.0.0.1:41112",
   "listen_port": 0,
   "hostname": "PC1",
@@ -30,7 +31,7 @@ func TestLoadAgentWrittenConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Userspace() || c.TUN != "UzakMesh" || !*c.WindowsFirewall || c.TokenFile == "" || c.Hostname != "PC1" {
+	if c.Userspace() || c.TUN != "UzakMesh" || !*c.WindowsFirewall || c.WindowsFirewallApp != `C:\Program Files\UzakEkran\UzakEkran.Agent.exe` || c.TokenFile == "" || c.Hostname != "PC1" {
 		t.Fatalf("unexpected config: %+v", c)
 	}
 }

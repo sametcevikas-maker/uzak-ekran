@@ -26,6 +26,7 @@ import { parseUriList } from '@/lib/filetransfer/uriList';
 import { refreshComputers } from '@/hooks/useComputerList';
 import { TOUCH_QUERY } from '@/hooks/useMediaQuery';
 import { DISPLAY_LIST, parseDisplayList } from '@/lib/displays';
+import { candidateAddress, meshAddressesIn, onlyMesh, withCandidatesOnly } from '@/lib/connectionPath';
 import { DEFAULT_ICE_SERVERS, iceServers } from '@/lib/iceServers';
 import { withSmoothPlayback } from '@/lib/lowLatency';
 import { preferStereoOpus } from '@/lib/opusSdp';
@@ -145,6 +146,10 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     const pc = new RTCPeerConnection({ iceServers: DEFAULT_ICE_SERVERS, bundlePolicy: 'max-bundle' });
     // Set before the offer: looking for ways begins with it.
     const serversToUse = iceServers();
+    // A panel opened to try the mesh: the computer's mesh addresses once it has answered, the only
+    // ones used then. Its own addresses it keeps to itself, or the agent would find another way.
+    const meshOnly = onlyMesh();
+    let usable: ReadonlySet<string> = new Set();
 
     peerConnectionsRef.current.set(computerId, pc);
     dataChannelsRef.current.set(computerId, new Map());
@@ -192,7 +197,7 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     };
 
     pc.onicecandidate = (event) => {
-      if (event.candidate) {
+      if (event.candidate && !meshOnly) {
         const socket = signalingSocketsRef.current.get(computerId);
         if (socket?.connected) {
           socket.emit('ice-candidate', {
@@ -271,6 +276,7 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
     // home network kept only the home router's public address and never connected.
     const pendingCandidates: RTCIceCandidateInit[] = [];
     const addRemoteCandidate = async (candidate: RTCIceCandidateInit) => {
+      if (meshOnly && !usable.has(candidateAddress(candidate.candidate ?? '') ?? '')) return;
       try {
         await pc.addIceCandidate(new RTCIceCandidate(normalizeRemoteCandidate(candidate)));
       } catch (error) {
@@ -310,11 +316,12 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
         // to the resend on reconnect; the next "connect" sends it instead.
         const description = pc.localDescription;
         if (!socket.connected || !description) return;
+        const sdp = window.matchMedia?.(TOUCH_QUERY)?.matches ? withSmoothPlayback(description.sdp) : description.sdp;
         socket.emit('offer', {
           target: computerId,
           payload: {
             type: description.type,
-            sdp: window.matchMedia?.(TOUCH_QUERY)?.matches ? withSmoothPlayback(description.sdp) : description.sdp,
+            sdp: meshOnly ? withCandidatesOnly(sdp, new Set()) : sdp,
           },
         });
       } catch (error) {
@@ -359,8 +366,18 @@ export function WebRTCProvider({ children }: { children: ReactNode }) {
       // A second answer to the same offer (it may be sent again after a
       // signaling reconnect) has nothing to apply to.
       if (!msg.payload || pc.signalingState !== 'have-local-offer') return;
+      let answer = msg.payload as RTCSessionDescriptionInit;
+      if (meshOnly) {
+        usable = meshAddressesIn(answer.sdp ?? '');
+        if (usable.size === 0) {
+          updateConnection(computerId, { status: 'failed', error: "Yalnız mesh deneniyor, ama bu bilgisayarın mesh adresi yok." });
+          closeSession(computerId, pc);
+          return;
+        }
+        answer = { ...answer, sdp: withCandidatesOnly(answer.sdp ?? '', usable) };
+      }
       try {
-        await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
+        await pc.setRemoteDescription(new RTCSessionDescription(answer));
       } catch (error) {
         console.error('Could not apply WebRTC answer from', computerId, error);
         return;

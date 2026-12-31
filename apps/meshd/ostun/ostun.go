@@ -23,10 +23,13 @@ type Options struct {
 	MTU  int
 	// Firewall lets every inbound connection on the device through the
 	// Windows firewall (meshd's own packet filter applies the mesh ACL).
-	// Without it only ping and meshd's own UDP are let in; other services
-	// follow the firewall's public-network rules. Ignored elsewhere.
+	// Without it only ping, meshd's own UDP and FirewallApp are let in; other
+	// services follow the firewall's public-network rules. Ignored elsewhere.
 	Firewall bool
-	Logf     func(format string, args ...any)
+	// FirewallApp is the full path of a program whose UDP the Windows firewall
+	// lets in on the device (empty: none).
+	FirewallApp string
+	Logf        func(format string, args ...any)
 }
 
 // Router puts addresses and routes on the device. It implements
