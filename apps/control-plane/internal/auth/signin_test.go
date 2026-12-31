@@ -155,6 +155,20 @@ func TestAKnownDeviceIsLimitedToo(t *testing.T) {
 	if status, _ := a.browser("192.0.2.2").login(u.Email, newPass); status != http.StatusOK {
 		t.Errorf("another device: %d", status)
 	}
+	// Right ones cost the server a password hash as well.
+	busy := a.browser("192.0.2.3")
+	busy.login(u.Email, newPass)
+	for i := range maxSignInsPerAddress {
+		if status, _ := busy.login(u.Email, newPass); status != http.StatusOK {
+			t.Fatalf("sign-in %d: %d", i, status)
+		}
+	}
+	if status, _ := busy.login(u.Email, newPass); status != http.StatusTooManyRequests {
+		t.Errorf("one more sign-in: %d", status)
+	}
+	if status, _ := a.browser("192.0.2.3").login(u.Email, newPass); status != http.StatusOK {
+		t.Errorf("another device at its address: %d", status)
+	}
 }
 
 // Tickets and device tokens open nothing by themselves.

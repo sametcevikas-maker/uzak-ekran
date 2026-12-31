@@ -18,7 +18,7 @@ import (
 
 const (
 	maxEmail             = 254 // RFC 5321
-	maxSignInsPerAddress = 60  // in 15 minutes; an office shares one address
+	maxSignInsPerAddress = 60  // in 15 minutes; an office shares one address, a known device has its own
 
 	// triesAtOnce bounds the wrong passwords one visitor types for an email in
 	// 15 minutes.
@@ -193,9 +193,10 @@ func codesGuessedMail() (subject, text string) {
 func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o SignInOptions) {
 	s := &signIns{
 		m: m, users: users, mail: o.Mail, log: o.Log,
-		// All sign-ins of one address from devices not known, whatever the email:
-		// each costs a password hash, and one address could otherwise try a common
-		// password on everybody.
+		// All sign-ins of one address, whatever the email and however they end: each
+		// costs a password hash, and one address could otherwise try a common
+		// password on everybody. A known device counts by itself, so that nobody
+		// else at its address can keep it out.
 		perAddress: limit.New(maxSignInsPerAddress, 15*time.Minute),
 		atOnce:     limit.New(triesAtOnce, 15*time.Minute),
 		perDay:     limit.New(triesPerDay, 24*time.Hour),
@@ -229,15 +230,15 @@ func (s *signIns) login(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": ErrBadCredentials.Error()})
 		return
 	}
-	email, address := normalizeEmail(req.Email), limit.Address(c.ClientIP())
+	email, place := normalizeEmail(req.Email), limit.Address(c.ClientIP())
 	// An email without an account is counted, and refused, like any other.
-	visitor, everybody := address+"|"+email, "email|"+email
+	visitor, everybody := place+"|"+email, "email|"+email
 	owner, exists := s.users.byAddress(email)
 	known := false
 	if exists {
 		if id, _ := s.m.device(c, owner); id != "" {
-			known = true
-			visitor, everybody = "device|"+id, "device|"+id
+			known, place = true, "device|"+id
+			visitor, everybody = place, place
 		}
 	}
 	if s.perDay.Blocked(everybody) {
@@ -246,7 +247,7 @@ func (s *signIns) login(c *gin.Context) {
 	}
 	// Counted before the password is looked at and taken back when it is right:
 	// many tries at once get no more than the limits.
-	if s.atOnce.Blocked(visitor) || !known && !s.perAddress.Take(address) || !s.atOnce.Take(visitor) || !s.perDay.Take(everybody) {
+	if s.atOnce.Blocked(visitor) || !s.perAddress.Take(place) || !s.atOnce.Take(visitor) || !s.perDay.Take(everybody) {
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try again later", "code": "too_many_tries"})
 		return
 	}
