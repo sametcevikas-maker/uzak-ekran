@@ -251,6 +251,18 @@ function Get-HesapAnahtari {
     $adim = "giriş"
     try {
         $oturum = Invoke-Sunucu "$Sunucu/api/v1/auth/login" @{ email = $Posta; password = $sifre }
+        $adim = "kod"
+        # İki adımlı giriş açıksa şifre yalnız bir bilet verir (ADR-022).
+        while ($oturum.PSObject.Properties["ticket"]) {
+            $girilen = Read-Host "Telefonunuzdaki uygulamanın kodu (ya da bir kurtarma kodu)"
+            try {
+                $oturum = Invoke-Sunucu "$Sunucu/api/v1/auth/login/code" @{ ticket = $oturum.ticket; code = $girilen }
+            } catch {
+                $yanit = $_.Exception.PSObject.Properties["Response"]
+                if (-not $girilen -or -not $yanit -or -not $yanit.Value -or [int]$yanit.Value.StatusCode -ne 400) { throw }
+                Write-Host "Kod yanlış ya da daha önce kullanıldı. Uygulamada yeni kod çıkınca onu yazın."
+            }
+        }
         $adim = "anahtar"
         $anahtar = Invoke-Sunucu "$Sunucu/api/v1/enrollment-keys" @{ label = [string]$env:COMPUTERNAME; expires_in = 3600 } $oturum.access_token
     } catch {
@@ -258,7 +270,10 @@ function Get-HesapAnahtari {
         $kod = if ($yanit -and $yanit.Value) { [int]$yanit.Value.StatusCode } else { 0 }
         $neden = switch ("$adim $kod") {
             "giriş 401" { "e-posta ya da şifre hatalı." }
-            "giriş 429" { "çok fazla hatalı deneme yapıldı; 15 dakika sonra yeniden deneyin." }
+            "giriş 429" { "çok fazla hatalı deneme yapıldı; 15 dakika sonra, olmazsa yarın yeniden deneyin." }
+            "kod 400" { "kod girilmedi." }
+            "kod 410" { "süre doldu; komutu yeniden çalıştırın." }
+            "kod 429" { "bugün çok fazla yanlış kod yazıldı; yarın yeniden deneyin ya da panelden şifrenizi değiştirin." }
             "anahtar 403" { "bu hesap bilgisayar ekleyemez; firmanızın yöneticisinden kayıt anahtarı isteyin." }
             "anahtar 409" { "sunucuda kalıcı depolama kapalı; tek kullanımlık anahtar verilemiyor." }
             "anahtar 422" { "bu hesap en çok kaç bilgisayar ekleyebiliyorsa o kadarını eklemiş; önce panelden kullanmadığınız birini silin." }

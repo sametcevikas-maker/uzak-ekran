@@ -6,6 +6,7 @@ import { CompaniesSection } from '@/components/CompaniesSection';
 import { MemberUsage } from '@/components/MemberUsage';
 import { OwnPassword } from '@/components/OwnPassword';
 import { PushSettings } from '@/components/PushSettings';
+import { TwoFactorSettings } from '@/components/TwoFactorSettings';
 import { useCompanies } from '@/hooks/useCompanies';
 import { ROLES, roleOf } from '@/lib/accounts';
 import { useChatStore } from '@/store/chat';
@@ -54,6 +55,7 @@ export function SettingsPanel() {
           )}
         </dl>
         <OwnPassword />
+        <TwoFactorSettings />
       </section>
 
       {company?.limits && <MemberUsage company={company} limits={company.limits} />}

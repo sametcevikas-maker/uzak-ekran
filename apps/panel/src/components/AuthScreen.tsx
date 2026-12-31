@@ -5,6 +5,7 @@ import { Building2, User } from 'lucide-react';
 import { CodeField, Field, Problem, Submit } from '@/components/AuthFields';
 import { ForgotPassword } from '@/components/ForgotPassword';
 import { NoticeLink } from '@/components/NoticeLink';
+import { SecondStep } from '@/components/SecondStep';
 import { AuthError, FormError, login } from '@/lib/auth';
 import { passwordProblem } from '@/lib/password';
 import { signUp, signUpState, verifySignUp, type SignUpForm } from '@/lib/signup';
@@ -16,6 +17,8 @@ export function AuthScreen() {
   const [forgot, setForgot] = useState(false);
   // Typed once, for whichever form comes next.
   const [email, setEmail] = useState('');
+  // Set when the password was right and the account wants a code too.
+  const [ticket, setTicket] = useState('');
 
   useEffect(() => {
     let gone = false;
@@ -39,15 +42,17 @@ export function AuthScreen() {
           </div>
           <h1 className="text-2xl font-bold">UzakEkran Panel</h1>
           <p className="text-muted-foreground mt-1">
-            {forgot
-              ? 'Hesabınıza yeni şifre verin'
-              : joining
-                ? 'Hesabınızı açın, bilgisayarlarınızı ekleyin'
-                : 'Giriş yaparak bilgisayarlarınızı yönetin'}
+            {ticket
+              ? 'İki adımlı giriş'
+              : forgot
+                ? 'Hesabınıza yeni şifre verin'
+                : joining
+                  ? 'Hesabınızı açın, bilgisayarlarınızı ekleyin'
+                  : 'Giriş yaparak bilgisayarlarınızı yönetin'}
           </p>
         </div>
 
-        {offers.open && !forgot && (
+        {offers.open && !forgot && !ticket && (
           <div className="mb-6 flex gap-1 rounded-lg bg-muted p-1" role="group" aria-label="Giriş ya da üyelik">
             <button type="button" aria-pressed={!joining} onClick={() => setJoining(false)} className={tab(!joining)}>
               Giriş yap
@@ -58,14 +63,22 @@ export function AuthScreen() {
           </div>
         )}
 
-        {forgot ? (
-          <ForgotPassword email={email} onEmail={setEmail} onBack={() => setForgot(false)} />
+        {ticket ? (
+          <SecondStep
+            ticket={ticket}
+            onBack={() => {
+              setTicket('');
+              setForgot(false);
+            }}
+          />
+        ) : forgot ? (
+          <ForgotPassword email={email} onEmail={setEmail} onTicket={setTicket} onBack={() => setForgot(false)} />
         ) : offers.open && joining ? (
           <Join />
         ) : (
-          <SignIn email={email} onEmail={setEmail} onForgot={offers.reset ? () => setForgot(true) : undefined} />
+          <SignIn email={email} onEmail={setEmail} onTicket={setTicket} onForgot={offers.reset ? () => setForgot(true) : undefined} />
         )}
-        {offers.notice && (
+        {offers.notice && !ticket && (
           <div className="mt-4 text-center text-xs text-muted-foreground">
             {offers.open && joining && !forgot && 'Üye olmadan önce okuyun: '}
             <NoticeLink />
@@ -76,7 +89,14 @@ export function AuthScreen() {
   );
 }
 
-function SignIn({ email, onEmail, onForgot }: { email: string; onEmail: (email: string) => void; onForgot?: () => void }) {
+interface SignInProps {
+  email: string;
+  onEmail: (email: string) => void;
+  onTicket: (ticket: string) => void;
+  onForgot?: () => void;
+}
+
+function SignIn({ email, onEmail, onTicket, onForgot }: SignInProps) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -86,7 +106,8 @@ function SignIn({ email, onEmail, onForgot }: { email: string; onEmail: (email: 
     setLoading(true);
     setError('');
     try {
-      await login(email, password);
+      const ticket = await login(email, password);
+      if (ticket) onTicket(ticket);
     } catch (err) {
       setError(err instanceof AuthError ? err.message : 'Giriş başarısız. Lütfen tekrar deneyin.');
       setPassword('');

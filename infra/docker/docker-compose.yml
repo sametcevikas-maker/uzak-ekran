@@ -149,8 +149,9 @@ services:
   # Web Panel
   panel:
     build:
-      context: ../../apps/panel
-      dockerfile: Dockerfile
+      # Depo kökü: sürümleri sabitleyen package-lock.json orada.
+      context: ../..
+      dockerfile: apps/panel/Dockerfile
       # Next.js adresleri derleme sırasında sabitler; çalışma anı ortam
       # değişkenleri etkisizdir. Adres değişirse imajı yeniden derleyin
       # (docker compose build panel).

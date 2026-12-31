@@ -18,7 +18,7 @@ export interface TokenResponse {
   access_token: string;
   refresh_token: string;
   expires_in: number;
-  user: { id: string; email: string; name: string; role: string; company?: string; builtin?: boolean };
+  user: { id: string; email: string; name: string; role: string; company?: string; builtin?: boolean; two_factor?: boolean };
 }
 
 function toUser(u: TokenResponse['user']): User {
@@ -29,7 +29,7 @@ function toUser(u: TokenResponse['user']): User {
     role: u.role,
     company: u.company,
     builtin: u.builtin,
-    twoFactorEnabled: false,
+    twoFactorEnabled: !!u.two_factor,
     createdAt: new Date().toISOString(),
   };
 }
@@ -67,7 +67,13 @@ export async function submitForm(
   return answer;
 }
 
-async function post(path: string, body: unknown): Promise<TokenResponse> {
+/** What a password alone gets from an account with two-step sign-in. */
+interface CodeNeeded {
+  two_factor: true;
+  ticket: string;
+}
+
+async function post<T = TokenResponse>(path: string, body: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
@@ -81,7 +87,13 @@ async function post(path: string, body: unknown): Promise<TokenResponse> {
   if (!res.ok) {
     let message = 'Giriş başarısız. Lütfen tekrar deneyin.';
     if (res.status === 401) message = 'E-posta veya şifre hatalı.';
-    if (res.status === 429) message = 'Çok fazla hatalı deneme. Lütfen 15 dakika sonra tekrar deneyin.';
+    if (res.status === 429) {
+      const code = ((await res.json().catch(() => null)) as { code?: string } | null)?.code;
+      message =
+        code === 'too_many_today'
+          ? 'Bu hesap için son 24 saatte çok fazla yanlış şifre denendi. Daha önce giriş yaptığınız bir cihazdan girin ya da yarın tekrar deneyin.'
+          : 'Çok fazla hatalı deneme. Lütfen 15 dakika sonra tekrar deneyin.';
+    }
     if (res.status >= 500) message = 'Sunucu hatası. Lütfen daha sonra tekrar deneyin.';
     throw new AuthError(message, res.status);
   }
@@ -97,8 +109,19 @@ export function applyTokens(data: TokenResponse) {
   });
 }
 
-export async function login(email: string, password: string): Promise<void> {
-  applyTokens(await post('/auth/login', { email, password }));
+/**
+ * Signs in with what a password got. An account with two-step sign-in is not signed in yet:
+ * then this returns the ticket that signInWithCode takes.
+ */
+export function signedIn(answer: TokenResponse | CodeNeeded): string | null {
+  if ('ticket' in answer) return answer.ticket;
+  applyTokens(answer);
+  return null;
+}
+
+/** Signs in, or returns a ticket for signInWithCode. */
+export async function login(email: string, password: string): Promise<string | null> {
+  return signedIn(await post<TokenResponse | CodeNeeded>('/auth/login', { email, password }));
 }
 
 /** Seconds-since-epoch `exp` claim of a JWT, or null if it cannot be read. */

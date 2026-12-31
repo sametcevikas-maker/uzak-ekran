@@ -11,7 +11,13 @@ foreach ($ad in "Invoke-Sunucu", "Get-HesapAnahtari") {
     . ([ScriptBlock]::Create($islev.Extent.Text))
 }
 $script:sifre = ""
-function Read-Host { param([string]$Prompt, [switch]$AsSecureString) ConvertTo-SecureString $script:sifre -AsPlainText -Force }
+$script:kodlar = @()
+function Read-Host {
+    param([string]$Prompt, [switch]$AsSecureString)
+    if ($AsSecureString) { return ConvertTo-SecureString $script:sifre -AsPlainText -Force }
+    $ilk, $script:kodlar = $script:kodlar
+    return $ilk
+}
 
 $port = Get-Random -Minimum 20000 -Maximum 40000
 $sunucu = Start-Job -ArgumentList $port -ScriptBlock {
@@ -29,7 +35,12 @@ $sunucu = Start-Job -ArgumentList $port -ScriptBlock {
             # Türkçe harfli şifre bozulmadan gelmeli: ş, ğ, İ (kod noktalarıyla: bu işin betiği başka kodlamayla okunabilir)
             $dogru = [string][char]0x15F + [char]0x11F + [char]0x130 + "-123456"
             if ($govde.password -cne $dogru) { $kod = 401 }
+            elseif ($govde.email -like "iki-adim*") { $kod = 202; $yanit = @{ two_factor = $true; ticket = $govde.email } }
             else { $yanit = @{ access_token = $govde.email } }
+        } elseif ($c.Request.Url.AbsolutePath -eq "/api/v1/auth/login/code") {
+            if ($govde.ticket -like "*gec@ornek.com") { $kod = 410 }
+            elseif ($govde.code -ne "123456") { $kod = 400 }
+            else { $yanit = @{ access_token = $govde.ticket } }
         } elseif ($c.Request.Headers["Authorization"] -eq "Bearer uye@ornek.com") { $kod = 403 }
         elseif ($c.Request.Headers["Authorization"] -eq "Bearer dolu@ornek.com") { $kod = 422 }
         else { $kod = 201; $yanit = @{ key = "UZK-" + $govde.expires_in + "-" + $c.Request.Headers["Authorization"] } }
@@ -49,6 +60,11 @@ try {
     $anahtar = Get-HesapAnahtari -Sunucu $adres -Posta "ali@ornek.com"
     if ($anahtar -cne "UZK-3600-Bearer ali@ornek.com") { throw "anahtar: $anahtar" }
 
+    # İki adımlı giriş: yanlış kod yeniden sorulur
+    $script:kodlar = "000000", "123456"
+    $anahtar = Get-HesapAnahtari -Sunucu $adres -Posta "iki-adim@ornek.com"
+    if ($anahtar -cne "UZK-3600-Bearer iki-adim@ornek.com") { throw "iki adımlı giriş: $anahtar" }
+
     function Test-Hata {
         param([string]$Adres, [string]$Posta, [string]$Beklenen)
         $hata = ""
@@ -58,6 +74,9 @@ try {
     }
     Test-Hata $adres "uye@ornek.com" "bilgisayar ekleyemez"
     Test-Hata $adres "dolu@ornek.com" "panelden kullan"
+    Test-Hata $adres "iki-adim@ornek.com" "kod girilmedi"
+    $script:kodlar = , "123456"
+    Test-Hata $adres "iki-adim-gec@ornek.com" "doldu"
     Test-Hata "http://localhost:1" "ali@ornek.com" "bilgisayar eklenemedi"
     $script:sifre = "yanlis-sifre"
     Test-Hata $adres "ali@ornek.com" "hatal"

@@ -40,6 +40,8 @@ export interface Account extends Access {
   phone?: string;
   /** It was made without showing that the email is theirs. */
   unverified: boolean;
+  /** Signing in takes a code besides the password. */
+  twoFactor: boolean;
 }
 
 export interface Accounts {
@@ -71,6 +73,7 @@ const MESSAGES: Record<string, string> = {
   company_not_found: 'Firma bulunamadı (silinmiş olabilir).',
   signed_up: 'Kendisi üye olan bir hesabın firması değiştirilemez. Bilgisayarlarına ID ile izin isteyin.',
   not_admin: 'Bunu yalnız yönetici yapabilir.',
+  not_on: 'İki adımlı giriş zaten kapalı.',
   storage_required: 'Hesap eklemek için sunucuda kalıcı depolama açık olmalı.',
   storage: 'Sunucu veritabanına yazamadı; değişiklik yapılmadı.',
 };
@@ -116,6 +119,7 @@ interface ApiAccount {
   builtin?: boolean;
   phone?: string;
   unverified?: boolean;
+  two_factor?: boolean;
 }
 
 const toAccount = (u: ApiAccount): Account => ({
@@ -129,6 +133,7 @@ const toAccount = (u: ApiAccount): Account => ({
   builtin: !!u.builtin,
   phone: u.phone,
   unverified: !!u.unverified,
+  twoFactor: !!u.two_factor,
 });
 
 /** The name somebody was given, '' for an account that only has an email. */
@@ -178,6 +183,11 @@ export async function updateAccount(id: string, { access, ...rest }: AccountChan
 
 export async function deleteAccount(id: string): Promise<void> {
   await request(`/auth/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** Lets somebody who lost their phone and recovery codes in with the password alone. */
+export async function turnTwoFactorOff(id: string): Promise<void> {
+  await request(`/auth/users/${encodeURIComponent(id)}/two-factor`, { method: 'DELETE' });
 }
 
 /** The company that is always there: of who runs the server. */

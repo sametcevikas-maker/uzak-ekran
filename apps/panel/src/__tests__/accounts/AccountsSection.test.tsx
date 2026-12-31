@@ -51,7 +51,8 @@ beforeEach(() => {
       return answer({}, 201);
     }
     if (method === 'PUT') users = users.map((u) => (u.id === id ? { ...u, ...body } : u));
-    if (method === 'DELETE') users = users.filter((u) => u.id !== id);
+    if (method === 'DELETE' && url.endsWith('/two-factor')) users = users.map((u) => (u.id === id ? { ...u, two_factor: false } : u));
+    else if (method === 'DELETE') users = users.filter((u) => u.id !== id);
     return answer({ ok: true });
   }) as unknown as typeof fetch;
 });
@@ -210,6 +211,17 @@ describe('AccountsSection', () => {
     expect(screen.getAllByRole('button', { name: /: düzenle/ }).map((b) => b.getAttribute('aria-label'))).toEqual(['ben@test: düzenle', 'veli@test: düzenle']);
     expect(screen.queryByRole('radio', { name: /Sunucu yöneticisi/ })).toBeNull();
     expect(screen.queryByLabelText('Firması')).toBeNull();
+  });
+
+  it('lets somebody in who lost their phone', async () => {
+    users.push({ id: 'u_1', email: 'ayse@example.com', role: 'member', company: 'main', two_factor: true });
+    render(<AccountsSection />);
+    expect(await screen.findByText(/iki adımlı giriş açık/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ayse@example.com: İki adımlı girişi kapat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Evet, kapat' }));
+    await waitFor(() => expect(screen.queryByText(/iki adımlı giriş açık/)).toBeNull());
+    expect(sent('DELETE').map((c) => c.url)).toEqual(['/auth/users/u_1/two-factor']);
+    expect(screen.getByText('ayse@example.com')).toBeInTheDocument();
   });
 
   it('shows why an account was not added', async () => {

@@ -5,8 +5,16 @@ import { CodeField, Field, Problem, Submit } from '@/components/AuthFields';
 import { FormError } from '@/lib/auth';
 import { forgotPassword, passwordProblem, resetPassword } from '@/lib/password';
 
+interface ForgotPasswordProps {
+  email: string;
+  onEmail: (email: string) => void;
+  /** The password is changed, but the account wants a code too. */
+  onTicket: (ticket: string) => void;
+  onBack: () => void;
+}
+
 /** Gives an account a new password with a code sent to its email, and signs in. */
-export function ForgotPassword({ email, onEmail, onBack }: { email: string; onEmail: (email: string) => void; onBack: () => void }) {
+export function ForgotPassword({ email, onEmail, onTicket, onBack }: ForgotPasswordProps) {
   // Set while the mailed code is awaited.
   const [pending, setPending] = useState<string | null>(null);
   const [code, setCode] = useState('');
@@ -38,7 +46,10 @@ export function ForgotPassword({ email, onEmail, onBack }: { email: string; onEm
     if (!pending) return void send();
     const problem = passwordProblem(password, repeat);
     if (problem) return setError(problem);
-    void act(() => resetPassword(pending, code, password));
+    void act(async () => {
+      const ticket = await resetPassword(pending, code, password);
+      if (ticket) onTicket(ticket);
+    });
   };
 
   return (
