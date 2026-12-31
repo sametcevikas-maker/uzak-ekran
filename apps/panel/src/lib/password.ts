@@ -1,4 +1,4 @@
-import { applyTokens, FormError, getValidAccessToken, replaceSession, submitForm, type TokenResponse } from '@/lib/auth';
+import { FormError, getValidAccessToken, replaceSession, signedIn, submitForm, type TokenResponse } from '@/lib/auth';
 
 // A new password: with a code from a mail, or with the old one.
 
@@ -28,9 +28,9 @@ export async function forgotPassword(email: string): Promise<string> {
   return ((await submitForm('/auth/password/forgot', { email }, MESSAGES, FALLBACK)) as { id: string }).id;
 }
 
-/** Sets a password with the mailed code, and signs in. */
-export async function resetPassword(id: string, code: string, password: string): Promise<void> {
-  applyTokens((await submitForm('/auth/password/reset', { id, code, password }, MESSAGES, FALLBACK)) as TokenResponse);
+/** Sets a password with the mailed code, and signs in, or returns a ticket for signInWithCode. */
+export async function resetPassword(id: string, code: string, password: string): Promise<string | null> {
+  return signedIn((await submitForm('/auth/password/reset', { id, code, password }, MESSAGES, FALLBACK)) as TokenResponse);
 }
 
 /** Changes the password of who is signed in. All their other sessions end. */

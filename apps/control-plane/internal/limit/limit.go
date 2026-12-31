@@ -46,7 +46,11 @@ func (l *Limiter) Blocked(key string) bool {
 func (l *Limiter) Add(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := time.Now()
+	l.add(key, time.Now())
+}
+
+// add is Add for who holds l.mu.
+func (l *Limiter) add(key string, now time.Time) {
 	if now.Sub(l.sweep) > l.window {
 		l.sweep = now
 		for k := range l.events {
@@ -56,13 +60,28 @@ func (l *Limiter) Add(key string) {
 	l.events[key] = append(l.recent(key, now), now)
 }
 
-// Take is Add unless key is Blocked; it reports whether there was room.
+// Take is Add unless key is Blocked; it reports whether there was room. Many
+// at once get no more than the limit.
 func (l *Limiter) Take(key string) bool {
-	if l.Blocked(key) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if len(l.recent(key, now)) >= l.max {
 		return false
 	}
-	l.Add(key)
+	l.add(key, now)
 	return true
+}
+
+// Undo takes back key's last event.
+func (l *Limiter) Undo(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if n := len(l.events[key]); n > 1 {
+		l.events[key] = l.events[key][:n-1]
+	} else {
+		delete(l.events, key)
+	}
 }
 
 // Reset forgets key's events.

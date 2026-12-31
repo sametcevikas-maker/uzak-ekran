@@ -1,6 +1,6 @@
 package auth
 
-// Six digits sent to an email show that it is somebody's own.
+// Digits sent to an email show that it is somebody's own.
 
 import (
 	"crypto/rand"
@@ -19,6 +19,11 @@ const (
 
 	codeTries  = 5
 	maxPending = 1000
+
+	signUpDigits = 6
+	// resetDigits: anybody may have codes sent for an account, and guess them, day
+	// after day. The right one takes the account over.
+	resetDigits = 8
 )
 
 // pending is what waits for a mailed code: a sign-up, or a new password.
@@ -94,10 +99,10 @@ func (w *waiting) take(id, code string) (p *pending, known bool) {
 	return nil, true
 }
 
-func newCode() (string, error) {
-	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+func newCode(digits int) (string, error) {
+	n, err := rand.Int(rand.Reader, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits)), nil))
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%06d", n), nil
+	return fmt.Sprintf("%0*d", digits, n), nil
 }

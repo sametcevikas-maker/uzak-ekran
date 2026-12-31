@@ -15,6 +15,7 @@ import {
   loadCompanies,
   MAIN_COMPANY,
   ROLES,
+  turnTwoFactorOff,
   updateAccount,
   type Account,
   type AccountChange,
@@ -125,7 +126,7 @@ export function AccountsSection() {
                 <div className="min-w-0">
                   <p className="font-medium break-all">{u.email}</p>
                   <p className="text-sm text-muted-foreground break-words">
-                    {[givenName(u), labelOf(u.company), ROLES[u.role].label, computersOf(u), u.phone, u.unverified && 'e-postası doğrulanmadı', u.builtin && 'sunucu ayarında tanımlı']
+                    {[givenName(u), labelOf(u.company), ROLES[u.role].label, computersOf(u), u.phone, u.unverified && 'e-postası doğrulanmadı', u.twoFactor && 'iki adımlı giriş açık', u.builtin && 'sunucu ayarında tanımlı']
                       .filter(Boolean)
                       .join(' · ')}
                   </p>
@@ -141,6 +142,15 @@ export function AccountsSection() {
                     >
                       Düzenle
                     </button>
+                    {u.id !== me?.id && u.twoFactor && (
+                      <ConfirmButton
+                        label="İki adımlı girişi kapat"
+                        confirmLabel="Evet, kapat"
+                        name={u.email}
+                        disabled={busy}
+                        onConfirm={() => void act(() => turnTwoFactorOff(u.id), `${u.email} artık yalnız şifresiyle girebilir.`)}
+                      />
+                    )}
                     {u.id !== me?.id && (
                       <ConfirmButton
                         label="Sil"

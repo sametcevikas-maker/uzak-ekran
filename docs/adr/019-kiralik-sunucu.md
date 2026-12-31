@@ -60,6 +60,8 @@ Güvenlik gözden geçirmesinde (27 Aralık) bulundu, hepsi iki kurulum için de
 | Mesh'teki bir bilgisayar sunucunun kapsayıcı ağına paket yollayabilirdi | meshd kendi adresine gelmeyen paketi düşürür |
 | Ajanın ve toplantının oturum anahtarı vekilin hata kayıtlarına düşebilirdi | Kayıtta gizlenir |
 
+Kalan üç eksik (iki adımlı giriş, çok adresten tek hesaba şifre denemesi, panel imajının kilit dosyasız derlenmesi) 31 Aralık'ta kapandı: [ADR-022](022-iki-adimli-giris.md).
+
 28 Aralık'ta firma ayrımı, üyelik, ID ile izin ve misafir linki birlikte sınandı: gerçek control plane ve LiveKit'e karşı, sekiz ayrı yetkiyle (girişsiz, misafir, yalnız toplantı, başka firmanın üyesi ve yöneticisi, sunucu yöneticisi, bilgisayar token'ı…) bütün REST yolları ve sinyal bağlantıları denendi. Bulunan eksikler düzeltildi ve kalıcı teste bağlandı; değişen kurallar ilgili ADR'lerdedir (010, 013, 016, 017, 018).
 
 ### Kurmak, güncellemek ve dönmek tek betik
@@ -83,6 +85,4 @@ Veri tek dosyayla taşınır, sırlar taşınmaz. Ajanlar yeni sunucuda kendi an
 - Tek makine: kapanırsa her şey durur. Yedek aynı makinededir, başka yere kopyalamak işletene aittir.
 - Yalnız IPv4 ve yalnız x86_64.
 - Ajan güncellemesi herkese açık GitHub release'inden iniyor ([ADR-008](008-ajan-kendini-gunceller.md)); depo gizliye alınmadan önce bunun yeri değişmeli.
-- Panel imajı bağımlılıkları kilit dosyasız kuruyor (`apps/panel/Dockerfile`; kilit depo kökünde): her derleme npm'deki en yeni uyumlu sürümü alır. Üyelik açılmadan önce düzeltilmeli.
-- Ağları farklı çok sayıda adresten tek hesaba yapılan şifre denemesi yavaşlatılmaz; iki adımlı giriş yok.
 - Üyeliği herkese açmak için [ADR-017](017-uyelik-ve-id-ile-izin.md)'nin listesindeki öbür maddeler hâlâ gerekli.

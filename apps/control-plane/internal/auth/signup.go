@@ -5,7 +5,6 @@ package auth
 // before stays out of their reach, and what they add out of everybody else's.
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -39,7 +38,7 @@ type SignUpOptions struct {
 	Companies *companies.Store
 	// Mail sends the code that shows an email is theirs. Nil: accounts are made
 	// at once and marked unverified.
-	Mail func(ctx context.Context, to, subject, text string) error
+	Mail Mail
 	// Notice is shown to people before they sign up.
 	Notice Notice
 	// Added is called with every new account.
@@ -49,8 +48,6 @@ type SignUpOptions struct {
 	Removed func(*User)
 	Log     *zap.SugaredLogger
 }
-
-const signature = "\n\nUzak Ekran"
 
 // Mails repeat nothing that a stranger typed: whoever asks for one chooses who
 // gets it. over, when not nil, is the account that signing up replaces.
@@ -149,12 +146,7 @@ func RegisterSignUpRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o Si
 			o.Added(p.user)
 		}
 		o.Log.Infow("Somebody signed up", "account", p.user.ID, "company", p.user.Company, "kind", p.kind, "verified", !p.user.Unverified)
-		pair, err := m.GenerateUserToken(p.user)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
-			return
-		}
-		c.JSON(http.StatusCreated, tokenResponse(pair, p.user))
+		m.welcome(c, http.StatusCreated, p.user)
 	}
 
 	g.GET("/auth/signup", func(c *gin.Context) {
@@ -242,7 +234,7 @@ func RegisterSignUpRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o Si
 			p.user = nil
 			subject, text = takenMail()
 		} else {
-			if p.code, err = newCode(); err != nil {
+			if p.code, err = newCode(signUpDigits); err != nil {
 				fail(c, err)
 				return
 			}

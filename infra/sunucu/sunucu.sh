@@ -12,6 +12,9 @@
 #                                     toplantı kayıtlarını da) yedekler; her gece kendiliğinden çalışır
 #   sudo ./sunucu.sh geri-yukle <yedek.tar.gz>
 #                                     yedeği ya da eski sunucudan taşınan veriyi yükler
+#   sudo ./sunucu.sh iki-adimi-kapat [e-posta]
+#                                     telefonunu ve kurtarma kodlarını kaybeden (e-posta
+#                                     yazılmazsa yönetici) yalnız şifreyle girer
 #   sudo ./sunucu.sh guncelle         yeni sürümü indirir, yedek alır ve kurar
 #   sudo ./sunucu.sh geri-al          son güncellemeden önceki sürüme döner
 set -euo pipefail
@@ -189,13 +192,25 @@ baslat() {
 
 # ------------------------------------------------------------------ control plane
 
+# Alt kabuklarda ($(...), boru) alınan anahtar kaybolur: istek yapan komutlar önce
+# giris çağırır, yoksa iki adımlı girişin kodu her istekte yeniden sorulurdu.
 TOKEN=
 giris() {
 	[ -z "$TOKEN" ] || return 0
-	TOKEN=$(EPOSTA=$(ayar UZEK_ADMIN_EMAIL) PAROLA=$(ayar UZEK_ADMIN_PASSWORD) \
+	local yanit bilet kod
+	yanit=$(EPOSTA=$(ayar UZEK_ADMIN_EMAIL) PAROLA=$(ayar UZEK_ADMIN_PASSWORD) \
 		jq -n '{email: env.EPOSTA, password: env.PAROLA}' |
-		curl -fsS --max-time 15 -H 'Content-Type: application/json' -d @- "$API/auth/login" | jq -r .access_token) ||
-		dur "Panele yönetici olarak girilemedi: docker compose logs control-plane"
+		curl -fsS --max-time 15 -H 'Content-Type: application/json' -d @- "$API/auth/login") ||
+		dur "Panele yönetici olarak girilemedi. Yukarıda 429 yazıyorsa hesaba çok yanlış şifre denenmiş: 'docker compose restart control-plane' sayacı sıfırlar, sonra yeniden deneyin. Değilse: docker compose logs control-plane"
+	# Yöneticinin iki adımlı girişi açıksa şifre yalnız bir bilet verir (docs/adr/022).
+	bilet=$(jq -r '.ticket // empty' <<<"$yanit")
+	if [ -n "$bilet" ]; then
+		read -rp "Yönetici hesabının iki adımlı giriş kodu: " kod </dev/tty || dur "Yönetici hesabında iki adımlı giriş açık: bu komutu terminalden çalıştırın."
+		yanit=$(BILET=$bilet KOD=$kod jq -n '{ticket: env.BILET, code: env.KOD}' |
+			curl -fsS --max-time 15 -H 'Content-Type: application/json' -d @- "$API/auth/login/code") ||
+			dur "Kod kabul edilmedi. Uygulamada yeni kod çıkınca yeniden deneyin."
+	fi
+	TOKEN=$(jq -r .access_token <<<"$yanit")
 }
 
 istek() { # yöntem yol [gövde]
@@ -225,6 +240,7 @@ mesh_onayla() { # düğüm kimliği [etiket]
 mesh_kur() {
 	bilgi "Sunucu mesh ağına ekleniyor"
 	local kimlik="" i
+	giris
 	# Kimlik meshd'nin kendi klasöründedir; ilk kurulumda henüz yoktur.
 	kimlik=$(dc --profile mesh run --rm --no-deps -T --entrypoint cat meshd /var/lib/uzakmesh/node_id 2>/dev/null | tr -d '\r\n' || true)
 	if [ -z "$kimlik" ] || ! istek GET "/nodes/$kimlik" >/dev/null 2>&1; then
@@ -334,6 +350,7 @@ telefon() {
 	ekle)
 		local ad=${2:-} kimlik
 		[[ $ad =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,30}$ ]] || dur "Telefona harf, rakam ve tireden oluşan bir ad verin, örn. samet-iphone"
+		giris
 		dc exec -T meshd meshctl telefon ekle "$ad" -anahtar "$(kayit_anahtari "telefon: $ad")" -adres "$(ayar UZEK_DOMAIN)" -sunucu
 		kimlik=$(telefon_kimligi "$ad")
 		# Onayı burada vermek ek bir yetki değildir: karekodu yalnız root üretebilir.
@@ -344,6 +361,7 @@ telefon() {
 		local ad=${2:-} kimlik
 		kimlik=$(telefon_kimligi "$ad")
 		[ -n "$kimlik" ] || dur "\"$ad\" adında telefon yok. Telefonlar: sudo ./sunucu.sh telefon"
+		giris
 		dc exec -T meshd meshctl telefon sil "$ad" >/dev/null
 		# Kaydı da silinir: anahtarı ele geçse bile yeniden katılamaz. Eski bir yedeğe
 		# dönülünce sunucu telefonu tanımıyor olabilir; o zaman silinecek kayıt yoktur.
@@ -432,6 +450,17 @@ geri_yukle() {
 	durum
 }
 
+iki_adimi_kapat() {
+	kurulu_olmali
+	local eposta=${1:-$(ayar UZEK_ADMIN_EMAIL)} cikti sonuc=0
+	# Çalışan control plane kimde açık olduğunu bellekte tutar, değişikliği görmezdi.
+	dc stop control-plane
+	cikti=$(dc run --rm --no-deps -T control-plane -config /app/config.yaml -two-factor-off "$eposta" 2>&1) || sonuc=$?
+	baslat
+	[ "$sonuc" = 0 ] || dur "$eposta için iki adımlı giriş kapatılamadı: $(tail -1 <<<"$cikti")"
+	echo "$eposta artık yalnız şifresiyle girebilir."
+}
+
 depo() { git -c safe.directory='*' "$@"; }
 
 guncelle() {
@@ -472,7 +501,7 @@ ana() {
 	local komut=${1:-}
 	[ $# -eq 0 ] || shift
 	case $komut in
-	kur | durum | telefon | yedekle | geri-yukle | guncelle | geri-al)
+	kur | durum | telefon | yedekle | geri-yukle | iki-adimi-kapat | guncelle | geri-al)
 		[ "$(id -u)" = 0 ] || dur "Yönetici yetkisi gerekli: sudo ./sunucu.sh $komut"
 		"${komut//-/_}" "$@"
 		;;

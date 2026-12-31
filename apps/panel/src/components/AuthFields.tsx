@@ -1,3 +1,6 @@
+'use client';
+
+import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 
 // What the forms about an account share.
@@ -27,16 +30,28 @@ export function Field({ label, optional, hint, ...input }: { label: string; opti
   );
 }
 
-export function CodeField({ value, onChange }: { value: string; onChange: (code: string) => void }) {
+export function CodeField({
+  label = 'Doğrulama kodu',
+  value,
+  onChange,
+  focus = true,
+  digits = 6,
+}: {
+  label?: string;
+  value: string;
+  onChange: (code: string) => void;
+  focus?: boolean;
+  digits?: number;
+}) {
   return (
     <Field
-      label="Doğrulama kodu"
+      label={label}
       value={value}
-      onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))}
+      onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, digits))}
       inputMode="numeric"
       autoComplete="one-time-code"
-      placeholder="123456"
-      autoFocus
+      placeholder={'12345678'.slice(0, digits)}
+      autoFocus={focus}
     />
   );
 }
@@ -47,5 +62,39 @@ export function Submit({ busy, disabled, children }: { busy: boolean; disabled?:
       {busy && <Loader2 className="w-4 h-4 animate-spin" />}
       {children}
     </button>
+  );
+}
+
+/** The second step: the code of the phone's app or, without the phone, a recovery code. */
+export function SecondStepField({ value, onChange, focus }: { value: string; onChange: (code: string) => void; focus?: boolean }) {
+  const [recovery, setRecovery] = useState(false);
+  return (
+    <div className="space-y-2">
+      {recovery ? (
+        <Field
+          label="Kurtarma kodu"
+          value={value}
+          onChange={(e) => onChange(e.target.value.slice(0, 20))}
+          hint="İki adımlı girişi açarken sakladığınız kodlardan biri. Her biri bir kez kullanılır."
+          placeholder="abcde-fghij"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          autoFocus
+        />
+      ) : (
+        <CodeField label="Uygulamadaki kod" value={value} onChange={onChange} focus={focus} />
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          setRecovery(!recovery);
+          onChange('');
+        }}
+        className="text-sm text-primary hover:underline"
+      >
+        {recovery ? 'Uygulamadaki kodu yaz' : 'Telefonum yanımda değil'}
+      </button>
+    </div>
   );
 }

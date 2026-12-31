@@ -59,7 +59,7 @@ describe('a forgotten password', () => {
     expect(sent).toEqual([{ path: '/auth/password/forgot', method: 'POST', body: { email: 'ayse@b.c' }, token: undefined }]);
     expect(screen.getByText(/bir hesap varsa/)).toBeInTheDocument();
 
-    type('Doğrulama kodu', '123456');
+    type('Doğrulama kodu', '12345678');
     typeNew('yeni-sifre-1', 'yeni-sifre-2');
     await submit();
     expect(screen.getByRole('alert')).toHaveTextContent('İki şifre aynı değil');
@@ -73,7 +73,7 @@ describe('a forgotten password', () => {
 
     answers['/auth/password/reset'] = () => answer(tokens);
     await submit();
-    expect(sent[2]).toMatchObject({ path: '/auth/password/reset', body: { id: 'p1', code: '123456', password: 'yeni-sifre-1' } });
+    expect(sent[2]).toMatchObject({ path: '/auth/password/reset', body: { id: 'p1', code: '12345678', password: 'yeni-sifre-1' } });
     expect(useAppStore.getState().auth).toMatchObject({ authenticated: true, token: fresh, refreshToken: 'r2' });
   });
 

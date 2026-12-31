@@ -1,0 +1,12 @@
+# Panel imajının bağlamı depo köküdür; yalnız gerekenler gönderilir.
+*
+!package.json
+!package-lock.json
+!apps/panel
+**/node_modules
+**/.next
+**/coverage
+**/junit.xml
+**/*.log
+# Yerel ortam dosyaları imaja girmemeli (adresleri derleme argümanları verir)
+**/.env*

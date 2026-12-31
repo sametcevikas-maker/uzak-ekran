@@ -5,8 +5,19 @@ import { CodeField, Field, Problem, Submit } from '@/components/AuthFields';
 import { FormError } from '@/lib/auth';
 import { forgotPassword, passwordProblem, resetPassword } from '@/lib/password';
 
+// Of the code in the mail; resetDigits in the control plane.
+const DIGITS = 8;
+
+interface ForgotPasswordProps {
+  email: string;
+  onEmail: (email: string) => void;
+  /** The password is changed, but the account wants a code too. */
+  onTicket: (ticket: string) => void;
+  onBack: () => void;
+}
+
 /** Gives an account a new password with a code sent to its email, and signs in. */
-export function ForgotPassword({ email, onEmail, onBack }: { email: string; onEmail: (email: string) => void; onBack: () => void }) {
+export function ForgotPassword({ email, onEmail, onTicket, onBack }: ForgotPasswordProps) {
   // Set while the mailed code is awaited.
   const [pending, setPending] = useState<string | null>(null);
   const [code, setCode] = useState('');
@@ -38,7 +49,10 @@ export function ForgotPassword({ email, onEmail, onBack }: { email: string; onEm
     if (!pending) return void send();
     const problem = passwordProblem(password, repeat);
     if (problem) return setError(problem);
-    void act(() => resetPassword(pending, code, password));
+    void act(async () => {
+      const ticket = await resetPassword(pending, code, password);
+      if (ticket) onTicket(ticket);
+    });
   };
 
   return (
@@ -46,14 +60,14 @@ export function ForgotPassword({ email, onEmail, onBack }: { email: string; onEm
       {pending ? (
         <>
           <p className="text-sm text-muted-foreground">
-            <span className="break-all font-medium text-foreground">{email.trim()}</span> adresiyle açılmış bir hesap varsa oraya 6 haneli bir kod
+            <span className="break-all font-medium text-foreground">{email.trim()}</span> adresiyle açılmış bir hesap varsa oraya {DIGITS} haneli bir kod
             gönderdik. Gelmediyse istenmeyen posta klasörüne de bakın.
           </p>
           <Problem text={error} />
-          <CodeField value={code} onChange={setCode} />
+          <CodeField value={code} onChange={setCode} digits={DIGITS} />
           <Field label="Yeni şifre" type="password" value={password} onChange={(e) => setPassword(e.target.value)} hint="En az 8 karakter" autoComplete="new-password" />
           <Field label="Yeni şifre (tekrar)" type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" />
-          <Submit busy={busy} disabled={code.length !== 6}>
+          <Submit busy={busy} disabled={code.length !== DIGITS}>
             Şifreyi değiştir ve gir
           </Submit>
         </>

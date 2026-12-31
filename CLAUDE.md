@@ -107,7 +107,7 @@ npm run dev
 # Docker build (sunucu tarafı imajları)
 docker build -t uzakekran-control-plane apps/control-plane
 docker build -t uzakekran-derp apps/derp
-docker build -t uzakekran-panel apps/panel
+docker build -t uzakekran-panel -f apps/panel/Dockerfile .   # depo kökünden: kilit dosyası orada
 
 # Tests
 dotnet test apps/agent-windows/UzakEkran.Agent.sln
@@ -174,6 +174,7 @@ apps/meshd/scripts/paketle.sh <sürüm>      # Linux/macOS tar.gz (meshd, meshct
 - Hesabı olmayan toplantı misafirinin izni token değildir ve yalnız `/api/v1/guests/…` altında geçer (ADR-018): misafire yeni bir şey açılacaksa yol oraya eklenir. Misafir odaya LiveKit verisi gönderemez; LiveKit üst verisine e-posta gibi kişisel bilgi yazma, odadaki herkes okur
 - Her bilgisayar ve hesap bir firmanındır (ADR-016). Bilgisayarla ilgili yeni yol ya da ajan iletisi `access.Guard`'a sormalı: `/nodes/:id…` yolunu `use` ya da `manage` grubuna koy, listeyi `Visible` ile süz, sinyali `relay` ile geçir. İzin her istekte okunur, token'a yazma. Sunucu yöneticisine açılan bilgisayar yolu da `use` grubundan geçer: üyenin bilgisayarına o da dokunamaz. Firmaya ait saklanan şey (kayıt gibi) firmayı kendi içinde taşır, sahibinin bugünkü firmasına bakma
 - Üye olan herkes kendi firmasının yöneticisidir (ADR-017, `UZEK_SIGNUP`, varsayılan kapalı). Sunucuda yer tutan yeni bir özellik `quota.Quota`'ya sormalı. ID ile verilen izin yalnız bağlanmak içindir: bağlantı `MayConnect`'e, geri kalan her şey `MayUse`'a sorar. "Sunucu yöneticisi her şeyi görür" varsayma: üyelerin bilgisayarlarını görmez
+- Giriş `internal/auth/signin.go`'da (ADR-022): oturumu yalnız `welcome` verir, ikinci adımı olan hesaba önce `askCode` sorar. Oturum açan yeni bir yol eklersen ikisini kullan; `User.second` doluysa şifre yetmez. Yeni şifre ya da kod sorusu `limit.Limiter.Take` ile bakmadan önce sayılır. İki adım `settings`'in `two_factor` satırında, hesap satırlarına yazma: önceki sürüm onu siler
 - Panelde control plane'e doğrudan bağlanan kod adresi `lib/controlPlane.ts`'ten alır (https sayfasında kendi adresi)
 - Bilgisayardan bilgisayara sinyal kapalıdır; tek istisna `kvm-signal`, o da yalnız aynı masadaki açık bilgisayarlar arasında (`internal/kvm`). Fare ve klavye olayları sunucudan geçmez; onlar için SIPSorcery veri kanalı kullanma (13-25 ms geciktirir), `KvmLinks` RTP izinden yollar; pano aynı bağlantının veri kanalından gider (ADR-021)
 - Sinyal sunucusu control plane içinde (panel Socket.IO, ajan `/api/v1/ws`); STUN/TURN adreslerini panel `GET /api/v1/ice-servers`'tan alır

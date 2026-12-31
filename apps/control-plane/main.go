@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -835,12 +836,13 @@ func serverOnly(msgType string) bool {
 }
 
 func main() {
-	var configPath, backupDir string
+	var configPath, backupDir, twoFactorOff string
 	var hashPassword, resetSavedPolicy bool
 	flag.StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
 	flag.BoolVar(&resetSavedPolicy, "reset-saved-policy", false, "Delete the policy saved from the panel (storage.path database) so config.yaml's policy applies again, and exit")
 	flag.BoolVar(&hashPassword, "hash-password", false, "Read a password from stdin, print its bcrypt hash for auth.users[].password_hash, and exit")
 	flag.StringVar(&backupDir, "backup", "", "Copy the databases (storage.path and those next to it) into this directory, also while the server runs, and exit")
+	flag.StringVar(&twoFactorOff, "two-factor-off", "", "Turn two-step sign-in off for the account with this email, for somebody who lost the phone and the recovery codes, and exit. Stop the server first: it would not notice")
 	flag.Parse()
 
 	if hashPassword {
@@ -892,6 +894,30 @@ func main() {
 			log.Fatalw("Cannot delete the saved policy", "error", err)
 		}
 		log.Infow("Saved policy deleted; the policy section of config.yaml applies at the next start", "path", cfg.Storage.Path)
+		return
+	}
+
+	if twoFactorOff != "" {
+		if cfg.Storage.Path == "" {
+			log.Fatalw("storage.path / UZEK_DB_PATH is not set: no account has two-step sign-in")
+		}
+		db, err := store.Open(cfg.Storage.Path)
+		if err != nil {
+			log.Fatalw("Cannot open the database", "path", cfg.Storage.Path, "error", err)
+		}
+		defer db.Close()
+		users, err := auth.NewUserStore(cfg.Auth.Users, os.Getenv("UZEK_ADMIN_EMAIL"), os.Getenv("UZEK_ADMIN_PASSWORD"), log)
+		if err != nil {
+			log.Fatalw("Failed to load panel users", "error", err)
+		}
+		if _, err := users.Load(db, log); err != nil {
+			log.Fatalw("Saved panel accounts not loaded", "error", err)
+		}
+		u, err := users.TurnTwoFactorOff(twoFactorOff)
+		if err != nil {
+			log.Fatalw("Two-step sign-in not changed", "email", twoFactorOff, "error", err)
+		}
+		log.Infow("Two-step sign-in is off; the password alone signs in from the next start on", "email", u.Email)
 		return
 	}
 
@@ -1017,7 +1043,9 @@ func main() {
 		log.Fatalw("Failed to load panel users", "error", err)
 	}
 	if accountSettings != nil {
-		if n, err := userStore.Load(accountSettings, log); err != nil {
+		if n, err := userStore.Load(accountSettings, log); errors.Is(err, auth.ErrTwoFactorUnreadable) {
+			log.Fatalw("Accounts with two-step sign-in would open with a password alone", "error", err)
+		} else if err != nil {
 			// The built-in accounts keep working; adding accounts stays off.
 			log.Errorw("Saved panel accounts not loaded", "error", err)
 		} else if n > 0 {
@@ -1754,18 +1782,9 @@ func main() {
 		closeSignaling(before.ID)
 	}
 
-	// Panel login/refresh (public) and /auth/me
-	auth.RegisterUserRoutes(router.Group("/api/v1"), authMgr, userStore, log)
-	auth.RegisterAccountRoutes(router.Group("/api/v1"), authMgr, userStore, auth.AccountOptions{
-		Companies:   companyStore,
-		NodeCompany: registry.Company,
-		Room:        limits.MoreAccounts,
-		Changed:     accountChanged,
-		Log:         log,
-	})
-
-	// Mail: codes for signing up and for new passwords (ADR-017)
-	var mail func(ctx context.Context, to, subject, text string) error
+	// Mail: codes for signing up and for new passwords (ADR-017), and news about an
+	// account to its owner (ADR-022)
+	var mail auth.Mail
 	if cfg.Mail.Addr != "" {
 		sender, err := mailer.New(mailer.Options{Addr: cfg.Mail.Addr, User: cfg.Mail.User, Password: cfg.Mail.Password, From: cfg.Mail.From})
 		if err != nil {
@@ -1773,6 +1792,17 @@ func main() {
 		}
 		mail = sender.Send
 	}
+	// Panel login/refresh (public), /auth/me and two-step sign-in
+	auth.RegisterUserRoutes(router.Group("/api/v1"), authMgr, userStore, auth.SignInOptions{Mail: mail, Log: log})
+	auth.RegisterAccountRoutes(router.Group("/api/v1"), authMgr, userStore, auth.AccountOptions{
+		Companies:   companyStore,
+		NodeCompany: registry.Company,
+		Room:        limits.MoreAccounts,
+		Changed:     accountChanged,
+		Mail:        mail,
+		Log:         log,
+	})
+
 	auth.RegisterPasswordRoutes(router.Group("/api/v1"), authMgr, userStore, auth.PasswordOptions{
 		Mail: mail,
 		// Whoever knew the old password is out: their token is no longer valid,

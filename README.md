@@ -278,6 +278,7 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [x] Üyelik eksikleri: şifremi unuttum, şifre değiştirme, üye başına sınır, KVKK aydınlatma metni taslağı (ADR-017, 28 Ara; üyenin kendi hesabını silmesi yok)
 - [x] Üyelik, firma, ID ile izin ve misafir linkinin yetki sınaması, bulunan eksiklerin düzeltilmesi (28 Ara; konteynerde)
 - [x] Kiralık sunucu paketi: tek komutla https, panel, DERP, TURN, toplantı ve telefon geçidi; eski sunucudan veri taşıma ([ADR-019](docs/adr/019-kiralik-sunucu.md), [kurulum](docs/SUNUCU_KURULUMU.md), 27 Ara; gerçek sunucuda denenmedi)
+- [x] İki adımlı giriş (doğrulama uygulaması, kurtarma kodları) ve çok adresten yapılan şifre denemelerine sınır ([ADR-022](docs/adr/022-iki-adimli-giris.md), 31 Ara; gerçek telefonda denenmedi)
 - [x] Firmalar ve hesap başına bilgisayar izni: sunucu yöneticisi, firma yöneticisi, kullanıcı, yalnız toplantı ([ADR-016](docs/adr/016-firma-ayrimi.md), 27 Ara; gerçek bilgisayarda denenmedi)
 - [ ] Device Posture / Audit Log (yalnızca modeller)
 - [x] Özel mod: karşı ekran kilitliyken yalnız panelden görülen Windows oturumu, giriş ekranındaki bilgisayara da bağlanır; Windows Uzak Masaüstü + guacd ([ADR-007](docs/adr/007-ozel-mod-windows-uzak-masaustu.md), 23 Ara; gerçek Windows'ta çalıştı, Windows Home'da yok)
