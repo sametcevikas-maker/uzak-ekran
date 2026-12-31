@@ -304,6 +304,7 @@ public sealed class MeshdSupervisorTests : IDisposable
         Assert.Equal(tokenFile, root.GetProperty("token_file").GetString());
         Assert.Equal(state, root.GetProperty("state_dir").GetString());
         Assert.Equal("UzakMesh", root.GetProperty("tun").GetString());
+        Assert.False(root.TryGetProperty("windows_firewall_app", out _)); // the tests are not the agent
         Assert.False(root.TryGetProperty("derp_url", out _));
         Assert.Equal(MeshdState.Running, sup.State);
 
@@ -361,12 +362,24 @@ public sealed class MeshdSupervisorTests : IDisposable
     public void ConfigFileHasOnlyKeysMeshdKnows()
     {
         var cfg = new MeshConfig { DerpUrl = "wss://derp.example.com/derp", DerpInsecure = true, ListenPort = 41641 };
-        var json = MeshdConfigFile.Build(cfg, "https://cp", "/s", "/s/node.token", "pc1");
+        var json = MeshdConfigFile.Build(cfg, "https://cp", "/s", "/s/node.token", "pc1", @"C:\Program Files\UzakEkran\UzakEkran.Agent.exe");
         using var doc = JsonDocument.Parse(json);
         var keys = doc.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(k => k).ToArray();
         // apps/meshd/internal/config rejects unknown keys.
-        var known = new[] { "control_url", "derp_insecure", "derp_url", "hostname", "listen_port", "state_dir", "status_addr", "token_file", "tun", "windows_firewall" };
+        var known = new[] { "control_url", "derp_insecure", "derp_url", "hostname", "listen_port", "state_dir", "status_addr", "token_file", "tun", "windows_firewall", "windows_firewall_app" };
         Assert.Equal(known, keys);
         Assert.Equal(41641, doc.RootElement.GetProperty("listen_port").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("UzakEkran.Agent.exe", true)]
+    [InlineData("uzakekran.agent.exe", true)]
+    [InlineData("dotnet.exe", false)]
+    [InlineData("testhost.exe", false)]
+    public void OnlyTheAgentsOwnProgramGetsAFirewallRule(string file, bool own)
+    {
+        var path = Path.Combine(Path.GetTempPath(), file);
+        Assert.Equal(own ? path : null, MeshdSupervisor.OwnProgram(path));
+        Assert.Null(MeshdSupervisor.OwnProgram(null));
     }
 }

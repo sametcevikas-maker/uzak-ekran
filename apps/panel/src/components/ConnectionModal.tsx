@@ -14,6 +14,7 @@ import {
   type InboundVideoCounters,
   type ReceiveSummary,
 } from '@/lib/receiveStats';
+import { connectionPath, onlyMesh } from '@/lib/connectionPath';
 import { playWithoutBuffering } from '@/lib/lowLatency';
 import { FAST_MOVE_LABEL, MouseMoveSender } from '@/lib/mouseMoves';
 import { TOUCH_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
@@ -142,14 +143,16 @@ export function ConnectionModal() {
   // keyframe, or no packets at all.
   const [showStatsChoice, setShowStats] = useState<boolean | null>(null);
   // On a phone the line would cover a good part of the picture.
-  const showStats = showStatsChoice ?? !touchDevice;
+  const showStats = showStatsChoice ?? (!touchDevice || onlyMesh());
   const [receive, setReceive] = useState<ReceiveSummary | null>(null);
   const [audioReceive, setAudioReceive] = useState<AudioReceiveSummary | null>(null);
+  const [path, setPath] = useState<string | null>(null);
   useEffect(() => {
     // A new session starts from nothing: figures left from the previous one made a
     // stuck "Bağlanıyor..." look like a session that was receiving video.
     setReceive(null);
     setAudioReceive(null);
+    setPath(null);
     if (!pc || !showStats) return;
     let prev: InboundVideoCounters | null = null;
     let prevAudio: InboundAudioCounters | null = null;
@@ -165,6 +168,7 @@ export function ConnectionModal() {
         }
         const counters = inboundVideoCounters(stats);
         if (stopped || !counters) return;
+        setPath(connectionPath(stats));
         setReceive(summarizeReceive(prev, counters));
         prev = counters;
       } catch {
@@ -495,6 +499,7 @@ export function ConnectionModal() {
 
         {showStats && receive && connection?.status === 'connected' && (
           <div className="absolute bottom-2 left-2 z-10 rounded bg-black/60 px-2 py-1 font-mono text-xs text-white pointer-events-none">
+            {path && <>yol: {path} · </>}
             {receive.width}x{receive.height} · {receive.fps} fps · {receive.kbps} kbps · kayıp {receive.lostPackets} (%{receive.lostPercent}) ·
             kare isteği {receive.pli} · tam kare {receive.keyFrames} · donma {receive.freezes} ({receive.freezeSeconds} sn)
             {receive.rttMs > 0 && <> · gidiş-dönüş {receive.rttMs} ms</>} · tampon {receive.bufferMs} ms · çözme {receive.decodeMs} ms
@@ -521,7 +526,7 @@ export function ConnectionModal() {
               <div className="w-16 h-16 mx-auto mb-4 border-4 border-primary/30 border-t-primary rounded-full animate-spin" />
               <p className="text-lg text-white">
                 {connection?.reconnecting ? 'Bağlantı koptu, yeniden bağlanıyor...' :
-                 connection?.status === 'connecting' ? 'Bağlanıyor...' :
+                 connection?.status === 'connecting' ? (onlyMesh() ? 'Yalnız mesh üzerinden bağlanıyor...' : 'Bağlanıyor...') :
                  connection?.status === 'failed' ? 'Bağlantı başarısız' :
                  'Bağlantı bekleniyor...'}
               </p>

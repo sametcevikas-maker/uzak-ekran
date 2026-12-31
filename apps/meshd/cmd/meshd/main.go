@@ -267,10 +267,11 @@ func newEngine(cfg *config.Config, ec engine.Config) (*engine.Engine, *netstack.
 	}
 	ec.MTU = mtu
 	dev, router, err := ostun.Open(ostun.Options{
-		Name:     cfg.TUN,
-		MTU:      mtu,
-		Firewall: *cfg.WindowsFirewall,
-		Logf:     log.Printf,
+		Name:        cfg.TUN,
+		MTU:         mtu,
+		Firewall:    *cfg.WindowsFirewall,
+		FirewallApp: cfg.WindowsFirewallApp,
+		Logf:        log.Printf,
 	})
 	if err != nil {
 		return nil, nil, err

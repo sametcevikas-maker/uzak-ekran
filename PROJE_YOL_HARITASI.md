@@ -246,11 +246,15 @@ Zorunlu kontroller (dal koruması): **Windows Agent Tests**, **Web Panel Tests**
      50 ms'lik benzetimde TCP 205'ten 435 Mbit/s'ye çıktı). Gerçek PC'lerde ölçülmedi.
    - Telefon ve tablet: resmi WireGuard uygulaması bir PC'nin meshd'si üzerinden mesh'e giriyor
      ([ADR-012](docs/adr/012-telefon-gecidi.md)). 27 Aralık'ta iPhone aynı Wi-Fi'da Windows
-     geçide bağlandı ve paneli mesh adresinden açtı. Dışarıdan bağlantı, modemde port yönlendirme
-     ve görüntünün mesh'ten geçmesi denenmedi.
+     geçide bağlandı ve paneli mesh adresinden açtı. Dışarıdan bağlantı ve modemde port
+     yönlendirme denenmedi.
+   - Uzak ekranın görüntüsü mesh'ten geçiyor (31 Aralık, laboratuvar): önceden Windows güvenlik
+     duvarı mesh bağdaştırıcısında ajana gelen paketi tutuyordu. Paneldeki istatistik satırı yolu
+     yazar (`yol: mesh`), `?yol=mesh` ile açılan panel yalnız mesh'i kullanır. Gerçek PC ve iPhone
+     arasında denenecek.
    - Ajan yönetici olarak (servis ya da yükseltilmiş) çalışmıyorsa mesh kapalı kalır.
-     Windows'ta mesh bağdaştırıcısına gelen bağlantılar varsayılan olarak yalnız ping'e
-     açık (`Agent:Mesh:WindowsFirewall`). Mesh, control plane'de kayıt anahtarı
+     Windows'ta mesh bağdaştırıcısına gelen bağlantılar varsayılan olarak yalnız ping'e ve
+     ajanın UDP'sine açık (`Agent:Mesh:WindowsFirewall`). Mesh, control plane'de kayıt anahtarı
      (`UZEK_ENROLLMENT_KEY`) tanımlı değilse kapalıdır.
    - macOS kodu bir Mac'te denenmedi; deb/rpm/msi paketi ve imzalama yok (Faz 6).
 3. **Bağlanmamış Faz 5 parçaları.** Yazıcı servisini panelden ya da control plane'den tetikleyen

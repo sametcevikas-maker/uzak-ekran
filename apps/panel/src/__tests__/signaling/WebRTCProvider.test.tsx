@@ -674,6 +674,48 @@ describe('WebRTCProvider ICE candidates', () => {
   });
 });
 
+describe('WebRTCProvider that may use only the mesh', () => {
+  const candidate = (address: string) => `1560480682 1 udp 2113937663 ${address} 53306 typ host generation 0`;
+  const answer = (...addresses: string[]) => ['v=0', ...addresses.map((a) => `a=candidate:${candidate(a)}`), ''].join('\r\n');
+
+  beforeEach(() => window.history.replaceState(null, '', '/?yol=mesh'));
+  afterEach(() => window.history.replaceState(null, '', '/'));
+
+  const open = async () => {
+    renderProvider();
+    const { socket, pc } = await connect();
+    act(() => socket.serverUp());
+    await flush();
+    return { socket, pc };
+  };
+
+  it("uses the computer's mesh addresses and tells it none of its own", async () => {
+    const { socket, pc } = await open();
+    act(() => pc.onicecandidate?.({ candidate: { candidate: `candidate:${candidate('192.168.1.40')}`, sdpMid: '0' } }));
+    expect(socket.emitted.filter((e) => e.event === 'ice-candidate')).toHaveLength(0);
+
+    act(() => socket.fire('ice-candidate', { type: 'ice-candidate', peerId: COMPUTER, payload: { candidate: candidate('192.168.1.27'), sdpMid: '0', sdpMLineIndex: 0 } }));
+    act(() => socket.fire('answer', { type: 'answer', payload: { type: 'answer', sdp: answer('192.168.1.27', '100.64.0.1') } }));
+    await flush();
+    act(() => socket.fire('ice-candidate', { type: 'ice-candidate', peerId: COMPUTER, payload: { candidate: candidate('100.64.0.1'), sdpMid: '0', sdpMLineIndex: 0 } }));
+    act(() => socket.fire('ice-candidate', { type: 'ice-candidate', peerId: COMPUTER, payload: { candidate: candidate('100.79.207.62'), sdpMid: '0', sdpMLineIndex: 0 } }));
+    await flush();
+
+    expect(pc.remoteDescription?.sdp).toBe(answer('100.64.0.1'));
+    expect(pc.addIceCandidate.mock.calls.map(([c]) => c.candidate)).toEqual([`candidate:${candidate('100.64.0.1')}`]);
+  });
+
+  it('says so when the computer is not in the mesh', async () => {
+    const { socket, pc } = await open();
+    act(() => socket.fire('answer', { type: 'answer', payload: { type: 'answer', sdp: answer('192.168.1.27', '100.79.207.62') } }));
+    await flush();
+
+    expect(status()).toBe('failed');
+    expect(ctx.connections.get(COMPUTER)?.error).toMatch(/mesh adresi yok/);
+    expect(pcs()).toHaveLength(1);
+  });
+});
+
 describe('WebRTCProvider mouse moves', () => {
   // Regression: only channels the agent opened were registered, so the panel's own
   // "input-move" was never found and every move took the reliable channel.

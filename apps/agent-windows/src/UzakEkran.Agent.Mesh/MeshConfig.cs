@@ -40,8 +40,9 @@ public sealed class MeshConfig
 
     /// <summary>
     /// Adds a Windows firewall rule that lets every inbound connection in on the mesh
-    /// adapter (meshd applies the mesh ACL itself). Off: only ping and meshd's own UDP are
-    /// let in; other services follow the firewall's rules for public networks.
+    /// adapter (meshd applies the mesh ACL itself). Off: only ping, meshd's own UDP and the
+    /// agent's (the remote screen) are let in; other services follow the firewall's rules for
+    /// public networks.
     /// </summary>
     public bool WindowsFirewall { get; set; }
 

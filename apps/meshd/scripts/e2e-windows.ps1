@@ -13,6 +13,8 @@
     3. Windows'un kendi ping'i bağdaştırıcıdan geçip B'ye ulaşır.
     4. B, A'nın adresine ping atar (gelen trafik güvenlik duvarından geçer).
     5. A kapanınca bağdaştırıcı kalkar; A yeniden başlayınca aynı adresi alır ve ping yine geçer.
+    6. A'ya bağlanan telefonun UDP'si windows_firewall_app'teki programa ulaşır, başka programa ulaşmaz
+       (uzak ekran görüntüsünün yolu; "ulaşmaz" yalnız Windows güvenlik duvarı açıksa denetlenir).
   Sonunda süreçler durdurulur ve testin güvenlik duvarı kuralları silinir.
 
 .EXAMPLE
@@ -29,10 +31,12 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
-$work = Join-Path ([IO.Path]::GetTempPath()) ("uzak-mesh-e2e-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+# GitHub'da Temp yolu kısa addır (RUNNER~1); güvenlik duvarı kuralı programın asıl yolunu ister.
+$temp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
+$work = Join-Path $temp ("uzak-mesh-e2e-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Path $work | Out-Null
 $ifname = "UzakMeshE2E"
-$cpPort = 18080; $derpPort = 18081; $stunPort = 13478
+$cpPort = 18080; $derpPort = 18081; $stunPort = 13478; $phonePort = 13820
 $aApi = "127.0.0.1:18181"; $bApi = "127.0.0.1:18182"
 $procs = New-Object System.Collections.ArrayList
 
@@ -41,7 +45,7 @@ $verifyKey = Rand 24; $enrollKey = Rand 12; $adminPass = Rand 12; $jwt = Rand 32
 
 function Stop-All {
     foreach ($p in $procs) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
-    foreach ($n in @("UzakEkran-Mesh-In-$ifname", "UzakEkran-Mesh-UDP-$ifname", "UzakEkran-Mesh-ICMP4-$ifname", "UzakEkran-Mesh-ICMP6-$ifname")) {
+    foreach ($n in @("UzakEkran-Mesh-In-$ifname", "UzakEkran-Mesh-App-$ifname", "UzakEkran-Mesh-UDP-$ifname", "UzakEkran-Mesh-ICMP4-$ifname", "UzakEkran-Mesh-ICMP6-$ifname")) {
         Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     }
 }
@@ -56,6 +60,25 @@ function Start-Bg([string]$name, [string]$exe, [string[]]$arguments) {
         -RedirectStandardOutput (Join-Path $work "$name.out.log") -RedirectStandardError (Join-Path $work "$name.log")
     [void]$procs.Add($p)
     return $p
+}
+# Bitmesini bekler; çıktı <ad>.out.log ve <ad>.log dosyalarında.
+function Run([string]$name, [string]$exe, [string[]]$arguments) {
+    $p = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -NoNewWindow -Wait `
+        -RedirectStandardOutput (Join-Path $work "$name.out.log") -RedirectStandardError (Join-Path $work "$name.log")
+    return $p.ExitCode
+}
+# UDP'ye yanıt veren bir program başlatır, dinlediği portu döndürür.
+function Start-Listener([string]$name, [string]$exe) {
+    Start-Bg $name $exe @("-dinle") | Out-Null
+    for ($i = 0; $i -lt 50; $i++) {
+        $port = "$(Get-Content (Join-Path $work "$name.out.log") -ErrorAction SilentlyContinue)".Trim()
+        if ($port) { return $port }
+        Start-Sleep -Milliseconds 100
+    }
+    Fail "$name dinlemeye başlamadı"
+}
+function PhoneUdp([string]$name, [string]$port, [string]$timeout) {
+    return (Run $name $phoneExe @("-endpoint", "127.0.0.1:$phonePort", "-timeout", $timeout, "-udp", $port, (Join-Path $work "telefon.out.log"), $aIp)) -eq 0
 }
 function Status([string]$api) {
     try { return Invoke-RestMethod -UseBasicParsing -TimeoutSec 3 "http://$api/status" } catch {
@@ -92,7 +115,10 @@ try {
     & (Join-Path $PSScriptRoot "windows-hazirla.ps1") -Cikti (Join-Path $work "bin") -GoExe $GoExe -Surum e2e
     Push-Location (Join-Path $root "apps\control-plane"); & $GoExe build -o (Join-Path $work "control-plane.exe") .; $c1 = $LASTEXITCODE; Pop-Location
     Push-Location (Join-Path $root "apps\derp"); & $GoExe build -o (Join-Path $work "derp.exe") .; $c2 = $LASTEXITCODE; Pop-Location
-    if ($c1 -ne 0 -or $c2 -ne 0) { Fail "derleme başarısız" }
+    $phoneExe = Join-Path $work "telefontaklidi.exe"; $otherExe = Join-Path $work "baska-program.exe"
+    Push-Location (Join-Path $root "apps\meshd"); & $GoExe build -o $phoneExe ./scripts/telefontaklidi; $c3 = $LASTEXITCODE; Pop-Location
+    if ($c1 -ne 0 -or $c2 -ne 0 -or $c3 -ne 0) { Fail "derleme başarısız" }
+    Copy-Item $phoneExe $otherExe
     $meshd = Join-Path $work "bin\meshd.exe"
     $w = $work.Replace('\', '/')
 
@@ -141,8 +167,8 @@ private_key_file: "$w/derp.key"
 control_url: "http://127.0.0.1:$cpPort"
 "@ | Set-Content -Encoding ASCII (Join-Path $work "derp.yaml")
 
-    @{ state_dir = "$w/state-a"; hostname = "e2e-a"; control_url = "http://127.0.0.1:$cpPort"; status_addr = $aApi; tun = $ifname } |
-        ConvertTo-Json | Set-Content -Encoding ASCII (Join-Path $work "a.json")
+    $aConf = @{ state_dir = "$w/state-a"; hostname = "e2e-a"; control_url = "http://127.0.0.1:$cpPort"; status_addr = $aApi; tun = $ifname; phone_port = $phonePort }
+    $aConf | ConvertTo-Json | Set-Content -Encoding ASCII (Join-Path $work "a.json")
     @{ state_dir = "$w/state-b"; hostname = "e2e-b"; control_url = "http://127.0.0.1:$cpPort"; status_addr = $bApi } |
         ConvertTo-Json | Set-Content -Encoding ASCII (Join-Path $work "b.json")
 
@@ -174,7 +200,9 @@ control_url: "http://127.0.0.1:$cpPort"
     foreach ($n in @("UzakEkran-Mesh-UDP-$ifname", "UzakEkran-Mesh-ICMP4-$ifname")) {
         if (-not (Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue)) { Fail "güvenlik duvarı kuralı $n yok" }
     }
-    if (Get-NetFirewallRule -Name "UzakEkran-Mesh-In-$ifname" -ErrorAction SilentlyContinue) { Fail "windows_firewall kapalıyken her şeyi açan kural eklenmiş" }
+    foreach ($n in @("UzakEkran-Mesh-In-$ifname", "UzakEkran-Mesh-App-$ifname")) {
+        if (Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue) { Fail "istenmeyen güvenlik duvarı kuralı $n eklenmiş" }
+    }
     $guid1 = (Get-NetAdapter -Name $ifname).InterfaceGuid
 
     Write-Host "== Windows ping'i A -> B (bağdaştırıcı üzerinden)"
@@ -198,19 +226,40 @@ control_url: "http://127.0.0.1:$cpPort"
     $metrics = (Invoke-WebRequest -UseBasicParsing "http://$aApi/metrics").Content
     if ($metrics -cnotmatch "(?m)^uzakmesh_peers 1$") { Fail "/metrics eş sayısını vermedi" }
 
+    Write-Host "== telefon ekleme (WireGuard uygulaması yerine telefontaklidi)"
+    if ((Run "telefon" $meshctl @("-addr", $aApi, "telefon", "ekle", "e2e-telefon", "-state", "$w/state-a", "-anahtar", $enrollKey, "-adres", "ev.example.com:$phonePort", "-metin")) -ne 0) { Fail "telefon eklenemedi" }
+
     Write-Host "== A yeniden başlatılıyor: bağdaştırıcı kalkmalı, aynı adres geri gelmeli"
     Stop-Process -Id $a.Id -Force
     for ($i = 0; $i -lt 50; $i++) { if (-not (Get-NetAdapter -Name $ifname -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 200 }
     if (Get-NetAdapter -Name $ifname -ErrorAction SilentlyContinue) { Fail "meshd kapanınca $ifname kalktı olmalıydı" }
+    $aConf.windows_firewall_app = $phoneExe
+    $aConf | ConvertTo-Json | Set-Content -Encoding ASCII (Join-Path $work "a.json")
     $a = Start-Bg "meshd-a2" $meshd @("-config", (Join-Path $work "a.json"))
-    if (-not (WaitPeers $aApi 1)) { Fail "yeniden başlayan A eşini görmedi" }
+    if (-not (WaitPeers $aApi 2)) { Fail "yeniden başlayan A eşlerini (B ve telefon) görmedi" }
     $aIp2 = ((Status $aApi).addresses[0] -split '/')[0]
     if ($aIp2 -ne $aIp) { Fail "A yeni adres aldı ($aIp -> $aIp2)" }
     $guid2 = (Get-NetAdapter -Name $ifname).InterfaceGuid
     if ($guid2 -ne $guid1) { Fail "bağdaştırıcı GUID'i değişti ($guid1 -> $guid2)" }
     if (-not (SysPing $bIp)) { Fail "yeniden başlatmadan sonra ping geçmedi" }
 
-    Write-Host "TAMAM: Windows mesh uçtan uca testi geçti (Wintun, /32 rotalar, iki yönde ping, yeniden başlatma)"
+    Write-Host "== telefondan UDP: windows_firewall_app'teki programa geçmeli, başkasına geçmemeli"
+    $rule = Get-NetFirewallRule -Name "UzakEkran-Mesh-App-$ifname" -ErrorAction SilentlyContinue
+    if (-not $rule) { Fail "windows_firewall_app kuralı eklenmedi" }
+    $ruleApp = ($rule | Get-NetFirewallApplicationFilter).Program
+    $ruleIf = ($rule | Get-NetFirewallInterfaceFilter).InterfaceAlias
+    $ruleProto = ($rule | Get-NetFirewallPortFilter).Protocol
+    if ($ruleApp -ne $phoneExe -or "$ruleIf" -ne $ifname -or $ruleProto -ne "UDP") { Fail "kural beklenenden geniş ya da farklı: $ruleApp, $ruleIf, $ruleProto" }
+    $appPort = Start-Listener "dinle" $phoneExe
+    if (-not (PhoneUdp "udp-izinli" $appPort "20s")) { Fail "telefonun UDP'si izin verilen programa ulaşmadı" }
+    $category = (Get-NetConnectionProfile -InterfaceAlias $ifname -ErrorAction SilentlyContinue).NetworkCategory
+    Write-Host "bağdaştırıcının ağ türü: $category"
+    if ((Get-NetFirewallProfile -Name Public).Enabled -eq "True") {
+        $otherPort = Start-Listener "dinle-baska" $otherExe
+        if (PhoneUdp "udp-izinsiz" $otherPort "5s") { Fail "telefonun UDP'si izin verilmeyen programa da ulaştı" }
+    } else { Write-Host "UYARI: genel ağlar için Windows güvenlik duvarı kapalı; başka programa geçmediği denenmedi" }
+
+    Write-Host "TAMAM: Windows mesh uçtan uca testi geçti (Wintun, /32 rotalar, iki yönde ping, yeniden başlatma, telefondan UDP)"
 }
 finally {
     Stop-All

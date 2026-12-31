@@ -32,11 +32,15 @@ type Config struct {
 	// machine uses. A TUN device needs administrator (root) rights.
 	TUN string `json:"tun"`
 	// WindowsFirewall adds a Windows firewall rule that lets every inbound
-	// connection in on the TUN device (default false: only ping and meshd's
-	// own UDP are let in, other services follow the firewall's rules for
-	// public networks; the mesh ACL is applied by meshd's packet filter
-	// either way).
+	// connection in on the TUN device (default false: only ping, meshd's own
+	// UDP and WindowsFirewallApp are let in, other services follow the
+	// firewall's rules for public networks; the mesh ACL is applied by
+	// meshd's packet filter either way).
 	WindowsFirewall *bool `json:"windows_firewall"`
+	// WindowsFirewallApp is the full path of a program whose UDP is let in on
+	// the TUN device: the Windows agent, whose remote screen a peer that the
+	// agent cannot reach first (a phone) otherwise never gets.
+	WindowsFirewallApp string `json:"windows_firewall_app"`
 
 	DERPURL      string   `json:"derp_url"`
 	DERPInsecure bool     `json:"derp_insecure"`
