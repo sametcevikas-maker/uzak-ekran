@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,9 @@ const (
 	// refusedEmail is one the mail server takes nothing for.
 	refusedEmail = "refused@example.com"
 )
+
+// resetCode is the one in a mail about a new password.
+var resetCode = regexp.MustCompile(`\b\d{8}\b`)
 
 func newPasswordAPI(t *testing.T, mail bool) *passwordAPI {
 	t.Helper()
@@ -120,7 +124,7 @@ func TestForgottenPassword(t *testing.T) {
 		t.Fatalf("forgot: %d %v", status, body)
 	}
 	mail := a.mail()
-	code := sixDigits.FindString(mail)
+	code := resetCode.FindString(mail)
 	if !strings.HasPrefix(mail, u.Email+"\n") || code == "" || strings.Contains(mail, "Ayşe") {
 		t.Fatalf("mail: %s", mail)
 	}
@@ -150,7 +154,7 @@ func TestForgottenPassword(t *testing.T) {
 	if len(a.changed) != 1 || a.changed[0] != u.ID {
 		t.Errorf("Changed: %v", a.changed)
 	}
-	if mail := a.mail(); !strings.HasPrefix(mail, u.Email+"\n") || sixDigits.MatchString(mail) {
+	if mail := a.mail(); !strings.HasPrefix(mail, u.Email+"\n") || resetCode.MatchString(mail) {
 		t.Errorf("notice: %s", mail)
 	}
 	// The sessions from before are over, the new one is not.
@@ -204,7 +208,7 @@ func TestForgottenPasswordTellsStrangersNothing(t *testing.T) {
 	if status, _ := a.forgot("admin@test.local"); status != http.StatusAccepted {
 		t.Errorf("builtin: %d", status)
 	}
-	if mail := a.mail(); sixDigits.MatchString(mail) {
+	if mail := a.mail(); resetCode.MatchString(mail) {
 		t.Errorf("a code for a builtin account: %s", mail)
 	}
 	if status, body := a.forgot("ayse"); status != http.StatusBadRequest || body["code"] != "invalid_email" {
@@ -244,7 +248,7 @@ func TestDeletedAccountIsNotReset(t *testing.T) {
 	a := newPasswordAPI(t, true)
 	u := a.member("ayse@example.com")
 	_, body := a.forgot(u.Email)
-	code := sixDigits.FindString(a.mail())
+	code := resetCode.FindString(a.mail())
 	if err := a.users.Remove(u.ID); err != nil {
 		t.Fatal(err)
 	}

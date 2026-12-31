@@ -9,7 +9,8 @@ on:
       - apps/control-plane/**
       - apps/derp/**
       - apps/meshd/**
-      - apps/panel/Dockerfile
+      - apps/panel/Dockerfile*
+      - package-lock.json
       - .github/workflows/sunucu.yml
 
 concurrency:

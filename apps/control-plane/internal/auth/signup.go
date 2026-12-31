@@ -234,7 +234,7 @@ func RegisterSignUpRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o Si
 			p.user = nil
 			subject, text = takenMail()
 		} else {
-			if p.code, err = newCode(); err != nil {
+			if p.code, err = newCode(signUpDigits); err != nil {
 				fail(c, err)
 				return
 			}

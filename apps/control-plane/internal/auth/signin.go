@@ -27,10 +27,16 @@ const (
 	// devices together that never signed in to it, wherever they are. A device
 	// that did has as many of its own, so that strangers cannot lock anybody out.
 	triesPerDay = 20
+	// knownPerDay bounds those of an account's known devices together: one that
+	// signed in can make itself any number of devices.
+	knownPerDay = 60
 	// codesPerDay bounds the wrong codes of an account in a day, whatever device
 	// they come from: only who has the password gets to try one, and a new
 	// password starts the count anew. Three codes of a million fit at a time.
 	codesPerDay = 20
+	// codesInAll bounds them whatever the password: who reads the owner's mail
+	// can replace it again and again.
+	codesInAll = 60
 
 	// ticketTime is how long somebody has to type the code after the password.
 	ticketTime = 10 * time.Minute
@@ -40,6 +46,9 @@ const (
 	deviceTime = 365 * 24 * time.Hour
 	// deviceCookie goes before the account's ID in the cookie's name.
 	deviceCookie = "uzek_device_"
+	// earlierDevices is the one device that all are which last signed in with an
+	// earlier password: the owner's, but maybe also those of who made them change it.
+	earlierDevices = "earlier|"
 )
 
 // SignInOptions configure RegisterUserRoutes.
@@ -56,32 +65,35 @@ type signIns struct {
 	mail  Mail
 	log   *zap.SugaredLogger
 
-	perAddress, atOnce, perDay, codes *limit.Limiter
+	perAddress, atOnce, perDay, known, codes, allCodes *limit.Limiter
 	// told keeps the mails about guessing to one a day.
 	told *limit.Limiter
 }
 
 // device returns what names the device of a request, if it signed in to the
-// account before, and when it has to be told apart anew.
-func (m *Manager) device(c *gin.Context, u *User) (id string, until time.Time) {
+// account before, and whether it needs no new cookie yet.
+func (m *Manager) device(c *gin.Context, u *User) (id string, fresh bool) {
 	raw, err := c.Cookie(deviceCookie + u.ID)
 	if err != nil {
-		return "", time.Time{}
+		return "", false
 	}
 	claims, err := m.parse(raw)
 	if err != nil || claims.Type != TypeDevice || claims.Subject != u.ID {
-		return "", time.Time{}
+		return "", false
 	}
-	return claims.ID, claims.ExpiresAt.Time
+	if claims.Password != u.passwordVersion {
+		return earlierDevices + u.ID, false
+	}
+	return claims.ID, time.Until(claims.ExpiresAt.Time) > deviceTime/2
 }
 
 // remember makes the device of a request one that signed in to the account. It
 // allows nothing: only its wrong passwords are counted apart.
 func (m *Manager) remember(c *gin.Context, u *User) {
-	if id, until := m.device(c, u); id != "" && time.Until(until) > deviceTime/2 {
+	if _, fresh := m.device(c, u); fresh {
 		return
 	}
-	base := Claims{Kind: u.kind()}
+	base := Claims{Kind: u.kind(), Password: u.passwordVersion}
 	base.Subject = u.ID
 	raw, err := m.sign(base, TypeDevice, deviceTime, time.Now())
 	if err != nil {
@@ -133,7 +145,7 @@ func (s *signIns) ticketOwner(ticket string) (*User, bool) {
 // when it is refused.
 func (s *signIns) checkCode(c *gin.Context, u *User, code string) bool {
 	key := u.ID + "|" + strconv.Itoa(u.passwordVersion)
-	if !s.codes.Take(key) {
+	if s.codes.Blocked(key) || !s.allCodes.Take(u.ID) || !s.codes.Take(key) {
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many wrong codes, try again tomorrow", "code": "too_many_codes"})
 		return false
 	}
@@ -143,13 +155,15 @@ func (s *signIns) checkCode(c *gin.Context, u *User, code string) bool {
 	}
 	if !ok {
 		s.log.Warnw("Wrong two-step sign-in code", "account", u.ID, "ip", c.ClientIP())
-		if s.codes.Blocked(key) {
+		if s.codes.Blocked(key) || s.allCodes.Blocked(u.ID) {
+			s.log.Warnw("Too many wrong codes: none is taken for a day", "account", u.ID)
 			s.tell(u, "codes", codesGuessedMail)
 		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": errBadCode.Error(), "code": "bad_code"})
 		return false
 	}
 	s.codes.Undo(key)
+	s.allCodes.Undo(u.ID)
 	return true
 }
 
@@ -173,7 +187,7 @@ func (send Mail) twoFactorChanged(log *zap.SugaredLogger, u *User) {
 
 func passwordGuessedMail() (subject, text string) {
 	return "Uzak Ekran hesabınıza yanlış şifreyle girilmeye çalışılıyor",
-		"Merhaba,\n\nUzak Ekran hesabınız için son 24 saatte çok sayıda yanlış şifre denendi. Bu yüzden hesabınıza bir süre yalnız daha önce giriş yaptığınız cihazlardan girilebilir.\n\nDeneyen siz değilseniz şifreniz bulunmuş değil. Kolay ya da başka yerde de kullandığınız bir şifreyse değiştirin; panelde Ayarlar'dan iki adımlı girişi de açabilirsiniz." + signature
+		"Merhaba,\n\nUzak Ekran hesabınız için son 24 saatte çok sayıda yanlış şifre denendi. Bu yüzden yeni cihazlardan bir süre giriş yapılamayabilir.\n\nDeneyen siz değilseniz şifreniz bulunmuş değil. Kolay ya da başka yerde de kullandığınız bir şifreyse değiştirin; panelde Ayarlar'dan iki adımlı girişi de açabilirsiniz." + signature
 }
 
 func codesGuessedMail() (subject, text string) {
@@ -200,7 +214,9 @@ func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o Sign
 		perAddress: limit.New(maxSignInsPerAddress, 15*time.Minute),
 		atOnce:     limit.New(triesAtOnce, 15*time.Minute),
 		perDay:     limit.New(triesPerDay, 24*time.Hour),
+		known:      limit.New(knownPerDay, 24*time.Hour),
 		codes:      limit.New(codesPerDay, 24*time.Hour),
+		allCodes:   limit.New(codesInAll, 24*time.Hour),
 		told:       limit.New(1, 24*time.Hour),
 	}
 	g.POST("/auth/login", s.login)
@@ -241,26 +257,33 @@ func (s *signIns) login(c *gin.Context) {
 			visitor, everybody = place, place
 		}
 	}
-	if s.perDay.Blocked(everybody) {
+	usedUp := func() bool { return s.perDay.Blocked(everybody) || known && s.known.Blocked(owner.ID) }
+	if usedUp() {
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts today", "code": "too_many_today"})
 		return
 	}
 	// Counted before the password is looked at and taken back when it is right:
 	// many tries at once get no more than the limits.
-	if s.atOnce.Blocked(visitor) || !s.perAddress.Take(place) || !s.atOnce.Take(visitor) || !s.perDay.Take(everybody) {
+	if s.atOnce.Blocked(visitor) || !s.perAddress.Take(place) || !s.atOnce.Take(visitor) || !s.perDay.Take(everybody) || known && !s.known.Take(owner.ID) {
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try again later", "code": "too_many_tries"})
 		return
 	}
 	u, err := s.users.Authenticate(req.Email, req.Password)
 	if err != nil {
 		s.log.Warnw("Login failed", "email", email, "ip", c.ClientIP(), "known device", known)
-		if exists && !known && s.perDay.Blocked(everybody) {
-			s.tell(owner, "password", passwordGuessedMail)
+		if usedUp() {
+			s.log.Warnw("Too many wrong passwords: no more are taken for a day", "email", email, "known device", known)
+			if exists && (!known || s.known.Blocked(owner.ID)) {
+				s.tell(owner, "password", passwordGuessedMail)
+			}
 		}
 		c.JSON(http.StatusUnauthorized, gin.H{"error": ErrBadCredentials.Error()})
 		return
 	}
 	s.perDay.Undo(everybody)
+	if known {
+		s.known.Undo(owner.ID)
+	}
 	if u.second != nil {
 		s.atOnce.Undo(visitor)
 		s.log.Infow("Password right, code asked for", "user", u.ID, "ip", c.ClientIP())

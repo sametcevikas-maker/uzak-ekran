@@ -70,6 +70,10 @@
 - **Yetki sınaması (28 Aralık):** firma ayrımı, üyelik, ID ile izin ve misafir linki internete açılmadan önce
   birlikte sınandı; bütün yollar sekiz ayrı yetkiyle denendi, bulunan eksikler düzeltilip teste bağlandı
   ([ADR-019](docs/adr/019-kiralik-sunucu.md)).
+- **İki adımlı giriş (31 Aralık, [ADR-022](docs/adr/022-iki-adimli-giris.md)):** isteyen hesap girerken telefonundaki
+  doğrulama uygulamasının kodunu da istiyor. Çok adresten tek hesaba yapılan şifre denemeleri günde 20 ile sınırlı,
+  sahibinin tanınan cihazları bundan etkilenmiyor. Panel imajı artık kilit dosyasıyla derleniyor. Konteynerde
+  bilgisayar ve iPhone görünümüyle, önceki sürüme dönüş dahil uçtan uca denendi; gerçek telefonda denenmedi.
 - **E-postayla üyelik ve ID ile izin (27 Aralık, [ADR-017](docs/adr/017-uyelik-ve-id-ile-izin.md)):** isteyen
   kişisel ya da kurumsal hesabını kendisi açıyor, aynı hesabın bilgisayarları doğrudan, ayrı hesaplarınki ID ile
   izin alınarak bağlanıyor. Bilgisayar `kur.cmd -Eposta` ile, kayıt anahtarı üretmeden ekleniyor. Üyelik

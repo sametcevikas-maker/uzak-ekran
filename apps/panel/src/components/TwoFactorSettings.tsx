@@ -163,6 +163,7 @@ export function TwoFactorSettings() {
             <strong>Bu kodları şimdi saklayın; bir daha gösterilmez.</strong> Telefonunuz yanınızda değilse ya da kaybolursa onun kodu yerine bunlardan
             biriyle girersiniz. Her biri bir kez kullanılır.
           </p>
+          <p className="text-sm text-muted-foreground">Açık oturumlar kapanmadı. Şifrenizi başkası biliyor olabilirse şifrenizi de değiştirin.</p>
           <ul className="grid grid-cols-2 gap-x-6 gap-y-1 rounded-lg bg-muted p-4 font-mono text-sm">
             {step.codes.map((c) => (
               <li key={c}>{c}</li>

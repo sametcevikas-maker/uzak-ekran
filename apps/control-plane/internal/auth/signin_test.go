@@ -116,7 +116,7 @@ func TestManyAddressesGuessingOnePassword(t *testing.T) {
 	if status != http.StatusAccepted {
 		t.Fatalf("forgot: %d", status)
 	}
-	code := sixDigits.FindString(a.mail())
+	code := resetCode.FindString(a.mail())
 	if status, body = stranger.do(http.MethodPost, "/auth/password/reset", "", map[string]any{"id": body["id"], "code": code, "password": otherPass}); status != http.StatusOK {
 		t.Fatalf("reset: %d %v", status, body)
 	}
@@ -168,6 +168,57 @@ func TestAKnownDeviceIsLimitedToo(t *testing.T) {
 	}
 	if status, _ := a.browser("192.0.2.3").login(u.Email, newPass); status != http.StatusOK {
 		t.Errorf("another device at its address: %d", status)
+	}
+}
+
+// Whoever has a session, or had one, can have any number of devices.
+func TestManyKnownDevicesGuessingOnePassword(t *testing.T) {
+	a := newPasswordAPI(t, true)
+	u := a.owner("ayse@example.com")
+	access, refresh := a.session(u.Email, newPass)
+	devices := func(n int) (all []*browser) {
+		for range n {
+			b := a.browser("198.51.100.1")
+			if status, _ := b.do(http.MethodPost, "/auth/refresh", "", map[string]string{"refresh_token": refresh}); status != http.StatusOK || len(b.cookies) != 1 {
+				t.Fatalf("refresh: %d %v", status, b.cookies)
+			}
+			all = append(all, b)
+		}
+		return all
+	}
+	guess := func(all []*browser) (tries int) {
+		for _, b := range all {
+			for range triesAtOnce {
+				if status, _ := b.login(u.Email, "wrong"); status == http.StatusUnauthorized {
+					tries++
+				}
+			}
+		}
+		return tries
+	}
+
+	stolen := devices(30)
+	home := a.browser("192.0.2.1")
+	status, body := home.do(http.MethodPut, "/auth/password", access, map[string]string{"current": newPass, "password": otherPass})
+	if status != http.StatusOK || len(home.cookies) != 1 {
+		t.Fatalf("new password: %d %v", status, body)
+	}
+	a.mail() // about that
+	// Those from before the new password count as one.
+	if tries := guess(stolen); tries != triesAtOnce {
+		t.Errorf("devices from before the new password: %d tries", tries)
+	}
+	a.noMail()
+
+	refresh = body["refresh_token"].(string)
+	if tries := guess(devices(30)); tries != knownPerDay-triesAtOnce {
+		t.Errorf("devices of the account: %d tries", tries)
+	}
+	if mail := a.mail(); !strings.HasPrefix(mail, u.Email+"\n") || !strings.Contains(mail, "yanlış şifre") {
+		t.Errorf("mail: %s", mail)
+	}
+	if status, body := a.browser("192.0.2.2").login(u.Email, otherPass); status != http.StatusOK {
+		t.Errorf("a new device: %d %v", status, body)
 	}
 }
 
@@ -380,7 +431,7 @@ func TestAMailIsNoSecondStep(t *testing.T) {
 	b := a.browser("192.0.2.1")
 	_, ticket := b.login(u.Email, newPass)
 	_, body := b.do(http.MethodPost, "/auth/password/forgot", "", map[string]string{"email": u.Email})
-	code := sixDigits.FindString(a.mail())
+	code := resetCode.FindString(a.mail())
 	status, body := b.do(http.MethodPost, "/auth/password/reset", "", map[string]any{"id": body["id"], "code": code, "password": otherPass})
 	if status != http.StatusAccepted || body["access_token"] != nil {
 		t.Fatalf("reset: %d %v", status, body)
@@ -423,6 +474,24 @@ func TestCodesCannotBeGuessed(t *testing.T) {
 	}
 	if status, _ := b.code(body["ticket"], recovery[0]); status != http.StatusOK {
 		t.Errorf("after the new password: %d", status)
+	}
+	// But not again and again.
+	password, wrong := otherPass, codesPerDay
+	for i := range 5 {
+		_, body = b.login(u.Email, password)
+		for range codesPerDay {
+			if status, _ = b.code(body["ticket"], "123"); status == http.StatusBadRequest {
+				wrong++
+			}
+		}
+		current := password
+		password = fmt.Sprintf("yet-another-password-%d", i)
+		if status, tokens = b.do(http.MethodPut, "/auth/password", tokens["access_token"].(string), map[string]string{"current": current, "password": password}); status != http.StatusOK {
+			t.Fatalf("password %d: %d %v", i, status, tokens)
+		}
+	}
+	if wrong != codesInAll {
+		t.Errorf("%d wrong codes were taken in a day", wrong)
 	}
 }
 

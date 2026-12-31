@@ -173,7 +173,7 @@ func RegisterPasswordRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o 
 		inAll.Add("")
 		perEmail.Add(email)
 
-		code, err := newCode()
+		code, err := newCode(resetDigits)
 		if err != nil {
 			fail(c, err)
 			return

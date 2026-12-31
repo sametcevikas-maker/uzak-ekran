@@ -30,15 +30,27 @@ export function Field({ label, optional, hint, ...input }: { label: string; opti
   );
 }
 
-export function CodeField({ label = 'Doğrulama kodu', value, onChange, focus = true }: { label?: string; value: string; onChange: (code: string) => void; focus?: boolean }) {
+export function CodeField({
+  label = 'Doğrulama kodu',
+  value,
+  onChange,
+  focus = true,
+  digits = 6,
+}: {
+  label?: string;
+  value: string;
+  onChange: (code: string) => void;
+  focus?: boolean;
+  digits?: number;
+}) {
   return (
     <Field
       label={label}
       value={value}
-      onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))}
+      onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, digits))}
       inputMode="numeric"
       autoComplete="one-time-code"
-      placeholder="123456"
+      placeholder={'12345678'.slice(0, digits)}
       autoFocus={focus}
     />
   );

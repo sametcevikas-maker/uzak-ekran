@@ -53,6 +53,10 @@ Yarıda kesilirse ya da `.env` değişirse aynı `kur` komutu yeniden çalışt�
 
 Panel oturumları taşınmaz, herkes yeniden giriş yapar. `.env`'deki yönetici parolası yeni sunucununkidir; panelden eklenen hesapların parolaları aynı kalır.
 
+## Yönetici hesabını korumak
+
+Panel internete açılınca şifrenizi herkes deneyebilir. İlk girişten sonra **Ayarlar → Profil → İki adımlı girişi aç**'a basın ([nasıl](../KULLANIM_KILAVUZU.md#9a-iki-adımlı-giriş)). Açıkken `sunucu.sh`'nin panele giren komutları (`kur`, `telefon ekle`…) kodu terminalde sorar.
+
 ## Üyeliği açmak
 
 Üyelik kapalı gelir. Açmadan önce kalan işler [ADR-017](adr/017-uyelik-ve-id-ile-izin.md)'de.
@@ -73,6 +77,7 @@ Metindeki **Google STUN satırı kalsın**: panel dış adresini bu sunucudan ö
 | `yedekle` | Veritabanlarını `/var/backups/uzak-ekran/` altına yazar. Her gece 04:00'te kendiliğinden çalışır, son 14 yedek durur |
 | `yedekle --hepsi` | Gönderilen dosyalar ve toplantı kayıtlarıyla birlikte; kendiliğinden silinmez |
 | `geri-yukle <dosya>` | Yedeği yükler; önce şu anki veriyi yedekler. O yedekten sonra eklenen telefonlar silinip yeniden eklenmeli |
+| `iki-adimi-kapat [e-posta]` | Telefonunu ve kurtarma kodlarını kaybeden hesabın iki adımlı girişini kapatır; e-posta yazılmazsa yöneticininkini. Panel birkaç saniye durur |
 | `guncelle` | Yeni sürümü indirir, yedek alır, derler, başlatır |
 | `geri-al` | Son güncellemeden önceki sürüme döner |
 

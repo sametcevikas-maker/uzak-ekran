@@ -535,6 +535,32 @@ de bilgisayarları birbirine erişemez.
 
 ---
 
+### 9a. İki adımlı giriş
+
+Açarsanız girerken şifrenizden sonra telefonunuzdaki bir uygulamanın 6 haneli kodu da sorulur. Şifrenizi öğrenen biri
+hesabınıza giremez.
+
+1. Telefonunuzda bir doğrulama uygulaması olsun: Google Authenticator, Microsoft Authenticator ya da iPhone'un kendi
+   **Şifreler** uygulaması.
+2. Panelde **Ayarlar → Profil → İki adımlı girişi aç**'a basıp şifrenizi yazın.
+3. Karekodu uygulamayla okutun. Panel zaten o telefonda açıksa **buradan açın**'a dokunun.
+4. Uygulamanın gösterdiği kodu yazıp **Aç**'a basın.
+5. Çıkan 10 kurtarma kodunu telefonunuzdan başka bir yere saklayın. Bir daha gösterilmez.
+
+- Açık oturumlarınız kapanmaz; kod bir sonraki girişte sorulur. Şifrenizi başkası biliyor olabilirse şifrenizi de
+  değiştirin: o, bütün oturumları kapatır.
+- **Telefonunuz yanınızda değilse** kod ekranında **Telefonum yanımda değil**'e basıp kurtarma kodlarından birini
+  yazın. Her biri bir kez kullanılır; azalınca **Ayarlar → Profil → Yeni kurtarma kodları** ile yenileyin.
+- **Kodlar da kaybolduysa** hesabınızı yöneten kişi **Ayarlar → Giriş hesapları**'ndan kapatır. Sunucu ayarındaki
+  yönetici hesabı için sunucuda bir komut gerekir ([ADR-022](docs/adr/022-iki-adimli-giris.md#telefon-kaybolursa)).
+- Kod hep yanlış çıkıyorsa telefonun saatini otomatiğe alın.
+- `kur.cmd -Eposta` ile bilgisayar eklerken de kod sorulur.
+
+**Çok deneme:** aynı yerden 5 yanlış şifreden sonra 15 dakika beklenir. Bir hesaba bir günde, daha önce hiç girilmemiş
+cihazlardan toplam 20 yanlış şifre denenirse o hesaba 24 saat yalnız daha önce giriş yapılmış cihazlardan girilir.
+
+---
+
 ### 10. Üye olmak ve ID ile bağlanmak
 
 **Üye olmak:** giriş ekranında **Üye ol**'a basın, **Kişisel** ya da **Kurumsal**'ı seçin (kurumsalda firma adı
@@ -551,7 +577,7 @@ Panel şifrenizi sorar ve bilgisayarı hesabınıza ekler. Hazır komut panelde 
 eklenen bilgisayarlar birbirine izin istemeden bağlanır. Başka bir hesapta kayıtlı bilgisayarı önce o hesabın
 panelinden silin.
 
-**Şifrenizi unuttuysanız:** giriş ekranında **Şifremi unuttum**'a basıp e-postanızı yazın, gelen 6 haneli kodla yeni
+**Şifrenizi unuttuysanız:** giriş ekranında **Şifremi unuttum**'a basıp e-postanızı yazın, gelen 8 haneli kodla yeni
 şifre verin. Yazı görünmüyorsa sunucuda posta ayarı yoktur; yöneticinize başvurun. **Şifreyi değiştirmek:**
 **Ayarlar → Profil → Şifreyi değiştir**. İkisinde de öbür cihazlardaki oturumlar ve açık bağlantılar kapanır.
 
@@ -1033,6 +1059,7 @@ telefonu da** silin: telefonların mesh anahtarları o bilgisayarda durur.
 | Telefon takvimi değişiklikleri göstermiyor | Telefon sunucuya ulaşamıyor ya da henüz yeniden okumadı | Tailscale'i açın; iPhone'da Takvim → Takvimler sayfasını aşağı çekin |
 | Uzak Ekran penceresi: `Panele ulaşılamıyor` | Sunucu kapalı ya da ağ (Tailscale) bağlı değil | Bağlantı gelince kendiliğinden açılır; adres değiştiyse **Panel adresi** |
 | Uzak Ekran penceresi: `Bir Windows bileşeni eksik` | WebView2 kurulu değil | **İndir**, kurun, **Yeniden dene** |
+| Girişte `Bu hesap için son 24 saatte çok fazla yanlış şifre denendi` | Tanınmayan cihazlardan 20 yanlış şifre denendi, belki siz değilsiniz | Daha önce giriş yaptığınız cihazdan girin ya da **Şifremi unuttum**; bkz. [İki adımlı giriş](#9a-iki-adımlı-giriş) |
 | Uzak Ekran penceresi kapalıyken arama çalmıyor | Programdan çıkılmış ya da giriş yapılmamış | Saatin yanında simge var mı bakın; üzerine gelince `giriş yapılmadı` yazıyorsa açıp giriş yapın |
 | Telefona bildirim gelmiyor | İzin kapalı, panel ana ekrandan açılmamış ya da sunucu bildirim hizmetine ulaşamıyor | Zil düğmesinden **Deneme gönder**: hata varsa nedenini yazar. "Ulaştı" yazıyorsa iPhone'da Ayarlar → Bildirimler → UzakEkran ve Odak modunu denetleyin; "ulaşmadı" yazıyorsa **Bu cihazda kapat** deyip yeniden açın |
 | Bildirime dokununca panel açılmıyor | Telefon panel adresine ulaşamıyor | Panel yalnız Tailscale ağındaysa Tailscale'i açın |

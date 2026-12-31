@@ -37,11 +37,12 @@ Posta TLS'siz gönderilmez (465'te doğrudan, öbür portlarda STARTTLS zorunlu;
 
 ### Şifre postadaki kodla yenilenir, Ayarlar'dan değişir
 
-`UZEK_SMTP_*` ayarlıysa giriş ekranında "Şifremi unuttum" vardır; üyelik kapalıyken de. Kod üyeliktekiyle aynıdır (15 dakika, 5 deneme). Bir e-postaya saatte 3, bir IP'den 10, toplam 100 istek kabul edilir. E-posta kayıtlı olmasa da cevap aynıdır; posta arka planda gittiği için cevabın süresi de bir şey söylemez.
+`UZEK_SMTP_*` ayarlıysa giriş ekranında "Şifremi unuttum" vardır; üyelik kapalıyken de. Kod 8 hanelidir, gerisi üyeliktekiyle aynıdır (15 dakika, 5 deneme). Bir e-postaya saatte 3, bir IP'den 10, toplam 100 istek kabul edilir. E-posta kayıtlı olmasa da cevap aynıdır; posta arka planda gittiği için cevabın süresi de bir şey söylemez.
 
 - Giriş yapmış kişi şifresini **Ayarlar → Profil**'den, şu ankini yazarak değiştirir.
 - Şifre değişince o hesabın bütün token'ları geçersiz olur: token'daki `pwv` hesabın şifre sürümüyle karşılaştırılır. Açık ekran, özel mod, sohbet ve sinyal bağlantıları kapanır, sahibine haber postası gider. Şifreyi çalan birini dışarı atmanın yolu budur. Süren bir toplantıdan çıkarmaz.
 - Kodla yenilemek e-postayı doğrulanmış da yapar.
+- Hesapta iki adımlı giriş açıksa yeni şifreden sonra kod da sorulur ([ADR-022](022-iki-adimli-giris.md)).
 - Sunucu ayarındaki yönetici hesabının şifresi yalnız orada değişir; kod istenirse postada bu yazar.
 
 ### Üye başına sınır vardır

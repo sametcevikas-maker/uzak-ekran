@@ -12,6 +12,7 @@ Ek servis gerekmez.
 | Panelden silinip engellenen bilgisayarların açık anahtarları | `blocked_nodes` tablosu |
 | Panelden kaydedilen politika (ACL kuralları, `tag_owners`, subnet router, exit node) | `settings` tablosu, `policy` anahtarı |
 | Panelden eklenen giriş hesapları (parola özetiyle) | `settings` tablosu (`panel_users`); "yalnız toplantı" hesapları (`meeting_users`) ve bilgisayarları kısıtlı ya da başka firmadan olanlar (`company_users`) ayrı satırda: eski sürüm onları tanımaz, giremezler |
+| İki adımlı girişi açık hesaplar: doğrulama uygulamasının sırrı, kurtarma kodlarının SHA-256 özeti ([ADR-022](adr/022-iki-adimli-giris.md)) | `settings` tablosu, `two_factor` anahtarı; okunamazsa control plane açılmaz |
 | Firmalar; hangi bilgisayarın ve anahtarın hangi firmanın olduğu | `settings` tablosu, `companies` anahtarı |
 | Hesap ve bilgisayar ID'leri, bağlanma istekleri ve başka hesaplara verilen izinler | `settings` tablosu, `sharing` anahtarı (ADR-017); üyelik kodları saklanmaz |
 | Hangi bilgisayardaki pencerede hangi hesabın açık olduğu | `settings` tablosu, `signed_in` anahtarı; yalnız gösterilir |
@@ -26,6 +27,7 @@ Ek servis gerekmez.
 | Saklanmaz | Neden |
 |-----------|-------|
 | Yönetici hesabı, JWT sırrı, ortak kayıt anahtarı | config.yaml / ortam değişkenleri |
+| Yanlış şifre ve kod sayaçları | bellekte; yeniden başlatınca sıfırlanır |
 | Mesh adresleri, düğüm anahtarları, mesh onayları | `mesh.state_file` (kendi JSON dosyası; değişmedi) |
 | Çevrim içi durumu, uç noktalar | geçici; ajan bağlanınca yeniden dolar |
 

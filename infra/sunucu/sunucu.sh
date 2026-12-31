@@ -201,7 +201,7 @@ giris() {
 	yanit=$(EPOSTA=$(ayar UZEK_ADMIN_EMAIL) PAROLA=$(ayar UZEK_ADMIN_PASSWORD) \
 		jq -n '{email: env.EPOSTA, password: env.PAROLA}' |
 		curl -fsS --max-time 15 -H 'Content-Type: application/json' -d @- "$API/auth/login") ||
-		dur "Panele yönetici olarak girilemedi: docker compose logs control-plane"
+		dur "Panele yönetici olarak girilemedi. Yukarıda 429 yazıyorsa hesaba çok yanlış şifre denenmiş: 'docker compose restart control-plane' sayacı sıfırlar, sonra yeniden deneyin. Değilse: docker compose logs control-plane"
 	# Yöneticinin iki adımlı girişi açıksa şifre yalnız bir bilet verir (docs/adr/022).
 	bilet=$(jq -r '.ticket // empty' <<<"$yanit")
 	if [ -n "$bilet" ]; then
