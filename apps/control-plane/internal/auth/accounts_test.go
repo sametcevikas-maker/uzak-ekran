@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -53,6 +54,7 @@ type accountsAPI struct {
 	changed []*User // as they are now
 	firms   *companies.Store
 	nodes   map[string]string // company by node ID
+	send    Mail              // nil: mails go nowhere
 }
 
 func newAccountsAPI(t *testing.T, settings SettingsStore) *accountsAPI {
@@ -75,7 +77,13 @@ func newAccountsAPI(t *testing.T, settings SettingsStore) *accountsAPI {
 		}
 	}
 	a.m.SetUsers(users)
-	RegisterUserRoutes(a.router.Group("/api/v1"), a.m, users, log)
+	mail := func(ctx context.Context, to, subject, text string) error {
+		if a.send == nil {
+			return nil
+		}
+		return a.send(ctx, to, subject, text)
+	}
+	RegisterUserRoutes(a.router.Group("/api/v1"), a.m, users, SignInOptions{Mail: mail, Log: log})
 	RegisterAccountRoutes(a.router.Group("/api/v1"), a.m, users, AccountOptions{
 		Companies:   a.firms,
 		NodeCompany: func(id string) (string, bool) { c, ok := a.nodes[id]; return c, ok },
@@ -89,7 +97,8 @@ func newAccountsAPI(t *testing.T, settings SettingsStore) *accountsAPI {
 				a.changed = append(a.changed, after)
 			}
 		},
-		Log: log,
+		Mail: mail,
+		Log:  log,
 	})
 	return a
 }

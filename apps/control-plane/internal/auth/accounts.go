@@ -167,6 +167,11 @@ func (u *User) row() string {
 // changes. On an error nothing is kept, so that a list that cannot be read is
 // never overwritten. A saved account whose email is also built in is ignored.
 func (s *UserStore) Load(settings SettingsStore, log *zap.SugaredLogger) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadTwoFactor(settings); err != nil {
+		return 0, err
+	}
 	// The strictest row first: should an email be in two rows, it counts.
 	rows := []string{companyAccountsKey, accountsKey, guestsKey}
 	saved := map[string][]savedAccount{}
@@ -185,8 +190,6 @@ func (s *UserStore) Load(settings SettingsStore, log *zap.SugaredLogger) (int, e
 		saved[key] = list
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.settings = settings
 	n := 0
 	for _, row := range rows {
@@ -203,7 +206,7 @@ func (s *UserStore) Load(settings SettingsStore, log *zap.SugaredLogger) (int, e
 				Phone: a.Phone, Unverified: a.Unverified, passwordVersion: a.PasswordVersion,
 			}
 			u.set(access)
-			s.add(u)
+			s.addSaved(u)
 			n++
 		}
 	}
@@ -214,7 +217,8 @@ func (u *User) set(a Access) {
 	u.Role, u.AllComputers, u.Computers = a.Role, a.AllComputers, a.Computers
 }
 
-// save writes the panel-added accounts; the caller holds s.mu.
+// save writes the panel-added accounts, and every second step; the caller holds
+// s.mu.
 func (s *UserStore) save() error {
 	rows := map[string][]savedAccount{accountsKey: {}, guestsKey: {}, companyAccountsKey: {}}
 	for _, u := range s.byID {
@@ -243,6 +247,11 @@ func (s *UserStore) save() error {
 		}
 		values[key] = string(raw)
 	}
+	second, err := s.twoFactorRow()
+	if err != nil {
+		return err
+	}
+	values[twoFactorKey] = second
 	if err := s.settings.SetSettings(values); err != nil {
 		return fmt.Errorf("saving accounts: %w", err)
 	}
@@ -535,7 +544,9 @@ type AccountOptions struct {
 	// was deleted (after is nil). It closes what the account may no longer use,
 	// and tells the others.
 	Changed func(before, after *User)
-	Log     *zap.SugaredLogger
+	// Mail tells people that an admin turned their two-step sign-in off.
+	Mail Mail
+	Log  *zap.SugaredLogger
 }
 
 // RegisterAccountRoutes mounts /auth/users on the given group: an admin
@@ -589,6 +600,8 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 			status, code = http.StatusNotFound, "account_not_found"
 		case errors.Is(err, ErrBuiltin):
 			status, code = http.StatusConflict, "builtin_account"
+		case errors.Is(err, errNotOn):
+			status, code = http.StatusConflict, "not_on"
 		case errors.Is(err, companies.ErrNotFound):
 			status, code = http.StatusNotFound, "company_not_found"
 		default:
@@ -775,5 +788,25 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		}
 		log.Infow("Panel account deleted", "account", u.ID, "by", by.ID)
 		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	// Somebody lost the phone and the recovery codes. They still need their
+	// password; an admin does it for themselves in the settings, with a code.
+	r.DELETE("/:id/two-factor", func(c *gin.Context) {
+		by, ok := manager(c)
+		if !ok {
+			return
+		}
+		u, ok := managed(c, by, false)
+		if !ok {
+			return
+		}
+		u, err := users.turnOff(u.ID)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		o.Mail.twoFactorChanged(o.Log, u)
+		log.Infow("Two-step sign-in changed", "account", u.ID, "on", false, "by", by.ID)
+		c.JSON(http.StatusOK, gin.H{"user": u})
 	})
 }

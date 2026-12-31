@@ -5,7 +5,6 @@ package auth
 // account has.
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
-	"golang.org/x/crypto/bcrypt"
 
 	"uzek.local/control-plane/internal/limit"
 )
@@ -23,9 +21,6 @@ const (
 	resetsPerEmail   = 3
 	resetsPerAddress = 10
 	resetsInAll      = 100
-
-	// mailTimeout bounds the mails nobody waits for.
-	mailTimeout = time.Minute
 )
 
 // setPassword gives a panel-added account a new password. verified: its email
@@ -91,7 +86,7 @@ func changedMail() (subject, text string) {
 // PasswordOptions configure RegisterPasswordRoutes.
 type PasswordOptions struct {
 	// Mail sends the codes. Nil: a forgotten password cannot be replaced.
-	Mail func(ctx context.Context, to, subject, text string) error
+	Mail Mail
 	// Changed is called after an account's password changed: its tokens are not
 	// valid any more, and what it has open has to be closed.
 	Changed func(user string)
@@ -105,13 +100,12 @@ type PasswordOptions struct {
 //	PUT  /auth/password         {current, password}   who is signed in
 //
 // The first answers the same {id} for every email. The others answer like a
-// sign-in.
+// sign-in: the second asks for a code where the account has a second step.
 func RegisterPasswordRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o PasswordOptions) {
 	codes := newWaiting()
 	perEmail := limit.New(resetsPerEmail, time.Hour)
 	perAddress := limit.New(resetsPerAddress, time.Hour)
 	inAll := limit.New(resetsInAll, time.Hour)
-	wrong := limit.New(5, 15*time.Minute)
 
 	fail := func(c *gin.Context, err error) {
 		switch {
@@ -131,22 +125,8 @@ func RegisterPasswordRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o 
 		}
 	}
 
-	// send mails without letting anybody wait: how long it takes, or that it
-	// failed, would tell a stranger that the email has an account.
-	send := func(to, subject, text string) {
-		if o.Mail == nil {
-			return
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), mailTimeout)
-			defer cancel()
-			if err := o.Mail(ctx, to, subject, text); err != nil {
-				o.Log.Errorw("Could not send a mail about a password", "error", err)
-			}
-		}()
-	}
-
-	// replace sets the password and signs in with it.
+	// replace sets the password and signs in with it. A mail is no second step: an
+	// account that has one still asks for its code.
 	replace := func(c *gin.Context, id, password string, verified bool) {
 		u, err := users.setPassword(id, password, verified)
 		if err != nil {
@@ -158,13 +138,13 @@ func RegisterPasswordRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o 
 		}
 		o.Log.Infow("Password changed", "account", u.ID, "by mail", verified, "ip", c.ClientIP())
 		subject, text := changedMail()
-		send(u.Email, subject, text)
-		pair, err := m.GenerateUserToken(u)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
+		o.Mail.later(o.Log, u.Email, subject, text)
+		if verified && u.second != nil {
+			m.remember(c, u) // whoever reads the account's mail is no stranger who guesses
+			m.askCode(c, u)
 			return
 		}
-		c.JSON(http.StatusOK, tokenResponse(pair, u))
+		m.welcome(c, http.StatusOK, u)
 	}
 
 	g.POST("/auth/password/forgot", func(c *gin.Context) {
@@ -213,7 +193,7 @@ func RegisterPasswordRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o 
 			if p.user != nil {
 				subject, text = resetMail(u, code)
 			}
-			send(u.Email, subject, text)
+			o.Mail.later(o.Log, u.Email, subject, text)
 		}
 		c.JSON(http.StatusAccepted, gin.H{"id": id, "expires_in": int(codeTTL.Seconds())})
 	})
@@ -263,16 +243,9 @@ func RegisterPasswordRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o 
 		case !goodPassword(req.Password):
 			fail(c, ErrBadPassword)
 			return
-		case wrong.Blocked(u.ID):
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try again later", "code": "too_many_tries"})
+		case !users.checkOwnPassword(c, u, req.Current):
 			return
 		}
-		if bcrypt.CompareHashAndPassword(u.passwordHash, []byte(req.Current)) != nil {
-			wrong.Add(u.ID)
-			c.JSON(http.StatusForbidden, gin.H{"error": "the current password is wrong", "code": "wrong_password"})
-			return
-		}
-		wrong.Reset(u.ID)
 		replace(c, u.ID, req.Password, false)
 	})
 }

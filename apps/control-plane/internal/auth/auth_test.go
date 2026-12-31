@@ -134,7 +134,7 @@ func setupRouter(t *testing.T) (*gin.Engine, *Manager) {
 	m := newTestManager(t)
 	r := gin.New()
 	g := r.Group("/api/v1")
-	RegisterUserRoutes(g, m, newTestStore(t), zap.NewNop().Sugar())
+	RegisterUserRoutes(g, m, newTestStore(t), SignInOptions{Log: zap.NewNop().Sugar()})
 	admin := r.Group("/api/v1", m.GinMiddleware(), RequireKind(KindUser))
 	admin.GET("/nodes", func(c *gin.Context) { c.Status(http.StatusOK) })
 	return r, m

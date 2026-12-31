@@ -40,6 +40,7 @@ func newPasswordAPI(t *testing.T, mail bool) *passwordAPI {
 		}
 	}
 	RegisterPasswordRoutes(a.router.Group("/api/v1"), a.m, a.users, o)
+	a.send = o.Mail
 	return a
 }
 

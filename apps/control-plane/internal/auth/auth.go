@@ -27,10 +27,14 @@ var (
 )
 
 // Token types. An access token is used to call APIs; a refresh token can only
-// be exchanged for a new token pair.
+// be exchanged for a new token pair. A ticket shows that somebody knew the
+// password of an account that asks for a code too, a device token that a browser
+// signed in to an account before (signin.go).
 const (
 	TypeAccess  = "access"
 	TypeRefresh = "refresh"
+	TypeTicket  = "ticket"
+	TypeDevice  = "device"
 )
 
 // Subject kinds. A node is an agent running on a computer; a user is a person

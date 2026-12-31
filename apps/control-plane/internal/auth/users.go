@@ -46,6 +46,9 @@ type User struct {
 	// passwordVersion grows with every new password, which ends the sessions
 	// from before it.
 	passwordVersion int
+	// TwoFactor: signing in takes a code besides the password (twofactor.go).
+	TwoFactor bool `json:"two_factor"`
+	second    *twoFactor
 }
 
 // DisplayName is what other people see: the name, or the part of the address
@@ -95,6 +98,11 @@ type UserStore struct {
 	byID    map[string]*User
 	// settings keeps the panel-added accounts; nil without storage.
 	settings SettingsStore
+	// secondOf holds the saved second steps of accounts that are not here: a
+	// built-in one may come back with the server's settings.
+	secondOf map[string]twoFactor
+	// wrongOwn counts the wrong passwords of who is signed in already.
+	wrongOwn *limit.Limiter
 }
 
 // dummyHash is compared against when the email is unknown, so a missing
@@ -109,8 +117,8 @@ func userID(email string) string {
 }
 
 // passwordCost is bcrypt's; the same for everybody, so that the time a refusal
-// takes does not tell which emails have an account.
-const passwordCost = 12
+// takes does not tell which emails have an account. Only the tests lower it.
+var passwordCost = 12
 
 // HashPassword returns a bcrypt hash suitable for auth.users[].password_hash.
 func HashPassword(password string) (string, error) {
@@ -125,7 +133,7 @@ func HashPassword(password string) (string, error) {
 // when both set, add (or override) one admin user with a plain password that
 // is hashed in memory at startup.
 func NewUserStore(users []config.UserConfig, bootstrapEmail, bootstrapPassword string, log *zap.SugaredLogger) (*UserStore, error) {
-	s := &UserStore{byEmail: map[string]*User{}, byID: map[string]*User{}}
+	s := &UserStore{byEmail: map[string]*User{}, byID: map[string]*User{}, wrongOwn: limit.New(triesAtOnce, 15*time.Minute)}
 	for i, uc := range users {
 		email := normalizeEmail(uc.Email)
 		if email == "" || uc.PasswordHash == "" {
@@ -200,6 +208,21 @@ func (s *UserStore) Authenticate(email, password string) (*User, error) {
 	return u, nil
 }
 
+// checkOwnPassword asks who is signed in for the password again, before the
+// account changes. It answers the request when it is refused.
+func (s *UserStore) checkOwnPassword(c *gin.Context, u *User, password string) bool {
+	if !s.wrongOwn.Take(u.ID) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try again later", "code": "too_many_tries"})
+		return false
+	}
+	if bcrypt.CompareHashAndPassword(u.passwordHash, []byte(password)) != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "the current password is wrong", "code": "wrong_password"})
+		return false
+	}
+	s.wrongOwn.Reset(u.ID)
+	return true
+}
+
 // ---- HTTP handlers ----
 
 func tokenResponse(pair *TokenPair, u *User) gin.H {
@@ -210,108 +233,4 @@ func tokenResponse(pair *TokenPair, u *User) gin.H {
 		"expires_in":    pair.ExpiresIn,
 		"user":          u,
 	}
-}
-
-const (
-	maxEmail             = 254 // RFC 5321
-	maxSignInsPerAddress = 60  // in 15 minutes; an office shares one address
-)
-
-// RegisterUserRoutes mounts /auth/login, /auth/refresh (public) and
-// /auth/me (needs a user access token) on the given group.
-func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, log *zap.SugaredLogger) {
-	limiter := limit.New(5, 15*time.Minute)
-	// All sign-ins of one address, whatever the email: each costs a password
-	// hash, and one address could otherwise try a common password on everybody.
-	perAddress := limit.New(maxSignInsPerAddress, 15*time.Minute)
-
-	g.POST("/auth/login", func(c *gin.Context) {
-		var req struct {
-			Email    string `json:"email" binding:"required"`
-			Password string `json:"password" binding:"required"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "email and password are required"})
-			return
-		}
-		if len(req.Email) > maxEmail {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": ErrBadCredentials.Error()})
-			return
-		}
-		address := limit.Address(c.ClientIP())
-		key := address + "|" + normalizeEmail(req.Email)
-		if limiter.Blocked(key) || !perAddress.Take(address) {
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try again later"})
-			return
-		}
-		u, err := users.Authenticate(req.Email, req.Password)
-		if err != nil {
-			limiter.Add(key)
-			log.Warnw("Login failed", "email", normalizeEmail(req.Email), "ip", c.ClientIP())
-			c.JSON(http.StatusUnauthorized, gin.H{"error": ErrBadCredentials.Error()})
-			return
-		}
-		limiter.Reset(key)
-		pair, err := m.GenerateUserToken(u)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
-			return
-		}
-		log.Infow("Login succeeded", "user", u.ID, "ip", c.ClientIP())
-		c.JSON(http.StatusOK, tokenResponse(pair, u))
-	})
-
-	g.POST("/auth/refresh", func(c *gin.Context) {
-		var req struct {
-			RefreshToken string `json:"refresh_token" binding:"required"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "refresh_token is required"})
-			return
-		}
-		claims, err := m.ValidateRefreshToken(req.RefreshToken)
-		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
-			return
-		}
-		switch claims.Kind {
-		case KindUser, KindMeeting:
-			// The user must still exist, with the password they signed in with.
-			u, ok := users.current(claims)
-			if !ok {
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
-				return
-			}
-			pair, err := m.GenerateUserToken(u)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
-				return
-			}
-			c.JSON(http.StatusOK, tokenResponse(pair, u))
-		case KindNode:
-			access, refresh, err := m.RefreshToken(req.RefreshToken)
-			if errors.Is(err, ErrInvalidToken) {
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
-				return
-			}
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
-				return
-			}
-			c.JSON(http.StatusOK, gin.H{"node_id": claims.NodeID, "access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": int64(m.tokenTTL.Seconds())})
-		default:
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
-		}
-	})
-
-	g.GET("/auth/me", m.GinMiddleware(), RequireKind(KindUser, KindMeeting), func(c *gin.Context) {
-		v, _ := c.Get(CtxClaims)
-		claims := v.(*Claims)
-		u, ok := users.Get(claims.Subject)
-		if !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "user no longer exists"})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"user": u})
-	})
 }
