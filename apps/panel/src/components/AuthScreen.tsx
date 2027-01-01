@@ -7,6 +7,7 @@ import { ForgotPassword } from '@/components/ForgotPassword';
 import { NoticeLink } from '@/components/NoticeLink';
 import { SecondStep } from '@/components/SecondStep';
 import { AuthError, FormError, login } from '@/lib/auth';
+import { justDeleted } from '@/lib/leave';
 import { passwordProblem } from '@/lib/password';
 import { signUp, signUpState, verifySignUp, type SignUpForm } from '@/lib/signup';
 
@@ -19,6 +20,9 @@ export function AuthScreen() {
   const [email, setEmail] = useState('');
   // Set when the password was right and the account wants a code too.
   const [ticket, setTicket] = useState('');
+  const [deleted, setDeleted] = useState(false);
+
+  useEffect(() => setDeleted(justDeleted()), []);
 
   useEffect(() => {
     let gone = false;
@@ -51,6 +55,12 @@ export function AuthScreen() {
                   : 'Giriş yaparak bilgisayarlarınızı yönetin'}
           </p>
         </div>
+
+        {deleted && (
+          <p role="status" className="mb-6 rounded-lg border border-border bg-muted p-3 text-center text-sm">
+            Hesabınız silindi.
+          </p>
+        )}
 
         {offers.open && !forgot && !ticket && (
           <div className="mb-6 flex gap-1 rounded-lg bg-muted p-1" role="group" aria-label="Giriş ya da üyelik">

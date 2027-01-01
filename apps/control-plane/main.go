@@ -1772,8 +1772,21 @@ func main() {
 		desktops.Recheck()
 		guard.AccountChanged(before, after)
 		if after == nil {
-			go meetingRooms.AccountRemoved(before.ID)
-			go chats.AccountRemoved(before.ID)
+			// What those who signed up leave behind, and nobody else is part of, is
+			// deleted: the server's admin gets none of it (ADR-017).
+			member := companyStore.SignedUp(before.Company)
+			go func() {
+				meetingRooms.AccountRemoved(before.ID)
+				if member {
+					meetingRooms.Forget(before.ID)
+				}
+			}()
+			go func() {
+				chats.AccountRemoved(before.ID)
+				if member {
+					chats.Forget(before.ID)
+				}
+			}()
 			pushes.Forget(before.ID)
 		} else if (before.Role == auth.RoleMeeting) == (after.Role == auth.RoleMeeting) {
 			return
@@ -1793,7 +1806,13 @@ func main() {
 		mail = sender.Send
 	}
 	// Panel login/refresh (public), /auth/me and two-step sign-in
-	auth.RegisterUserRoutes(router.Group("/api/v1"), authMgr, userStore, auth.SignInOptions{Mail: mail, Log: log})
+	auth.RegisterUserRoutes(router.Group("/api/v1"), authMgr, userStore, auth.SignInOptions{
+		Mail:      mail,
+		Log:       log,
+		Companies: companyStore,
+		Removed:   func(u *auth.User) { accountChanged(u, nil) },
+		Computers: func(company string) int { return len(registry.InCompany(company)) },
+	})
 	auth.RegisterAccountRoutes(router.Group("/api/v1"), authMgr, userStore, auth.AccountOptions{
 		Companies:   companyStore,
 		NodeCompany: registry.Company,

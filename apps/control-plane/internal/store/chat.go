@@ -174,6 +174,26 @@ func (c *Chats) ChatsOf(user string) ([]chat.Chat, error) {
 	return c.chats(`SELECT `+chatColumns+` FROM chats c JOIN members m ON m.chat_id = c.id AND m.user_id = ? AND m.gone = 0`, user)
 }
 
+// ChatsWith implements chat.Store.
+func (c *Chats) ChatsWith(user string) ([]chat.Chat, error) {
+	return c.chats(`SELECT `+chatColumns+` FROM chats c JOIN members m ON m.chat_id = c.id AND m.user_id = ?`, user)
+}
+
+// DeleteChat implements chat.Store. Its members, messages and files go with it.
+func (c *Chats) DeleteChat(id string) error {
+	_, err := c.db.Exec(`DELETE FROM chats WHERE id = ?`, id)
+	return err
+}
+
+// FilesOf implements chat.Store.
+func (c *Chats) FilesOf(id string) ([]string, error) {
+	rows, err := c.db.Query(`SELECT id FROM files WHERE chat_id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	return scanAll(rows, func(file *string) error { return rows.Scan(file) })
+}
+
 // SetTitle implements chat.Store.
 func (c *Chats) SetTitle(id, title string) error {
 	_, err := c.db.Exec(`UPDATE chats SET title = ? WHERE id = ?`, title, id)
@@ -326,7 +346,8 @@ func (c *Chats) FilesSizeOf(users []string) (size int64, err error) {
 	if err != nil {
 		return 0, err
 	}
-	err = c.db.QueryRow(`SELECT coalesce(sum(size), 0) FROM files WHERE user_id IN (SELECT value FROM json_each(?))`, string(ids)).Scan(&size)
+	err = c.db.QueryRow(`SELECT coalesce(sum(size), 0) FROM files WHERE chat_id IN
+		(SELECT chat_id FROM members WHERE user_id IN (SELECT value FROM json_each(?)))`, string(ids)).Scan(&size)
 	return size, err
 }
 

@@ -3,6 +3,7 @@
 import { isOperator, useAppStore } from '@/store';
 import { AccountsSection } from '@/components/AccountsSection';
 import { CompaniesSection } from '@/components/CompaniesSection';
+import { DeleteAccount } from '@/components/DeleteAccount';
 import { MemberUsage } from '@/components/MemberUsage';
 import { OwnPassword } from '@/components/OwnPassword';
 import { PushSettings } from '@/components/PushSettings';
@@ -56,6 +57,7 @@ export function SettingsPanel() {
         </dl>
         <OwnPassword />
         <TwoFactorSettings />
+        <DeleteAccount />
       </section>
 
       {company?.limits && <MemberUsage company={company} limits={company.limits} />}

@@ -506,12 +506,46 @@ func TestFiles(t *testing.T) {
 	}
 }
 
+func TestWhatNobodyIsLeftOfIsDeleted(t *testing.T) {
+	a := newAPI(t)
+	can := a.add("can@test.local", "Can", false)
+	pair, shared := a.between(a.ayse, can), a.between(a.samet, a.ayse)
+	for _, id := range []string{pair, shared} {
+		file := a.upload(a.ayse, id, "dosya", "", "12345")
+		a.want(201, "", a.ayse, "POST", "/chats/"+id+"/messages", `{"text":"bak","files":["`+file+`"]}`)
+	}
+	remove := func(u *auth.User) {
+		t.Helper()
+		if err := a.users.Remove(u.ID); err != nil {
+			t.Fatal(err)
+		}
+		a.chats.AccountRemoved(u.ID)
+		a.chats.Forget(u.ID)
+	}
+	remove(a.ayse)
+	if n := a.onDisk(); n != 2 {
+		t.Fatalf("%d files, want both: somebody is still in each conversation", n)
+	}
+	// What the deleted account sent still takes room of those it was sent to.
+	if size, err := a.chats.Stored([]string{can.ID}); err != nil || size != 5 {
+		t.Errorf("Can's conversations take %d: %v", size, err)
+	}
+	remove(can)
+	if _, err := a.db.Chat(pair); !errors.Is(err, chat.ErrNotFound) {
+		t.Errorf("the conversation nobody is left of: %v", err)
+	}
+	if n := a.onDisk(); n != 1 {
+		t.Errorf("%d files, want the one that Samet still reads", n)
+	}
+	a.reads(a.samet, shared, "bak")
+}
+
 func TestFilesOfAFullCompany(t *testing.T) {
 	a := newAPI(t)
 	id := a.between(a.samet, a.ayse)
 	first := a.upload(a.ayse, id, "a", "", strings.Repeat("x", 900))
 	a.want(507, "quota", a.ayse, "POST", "/chats/"+id+"/files?name=b", strings.Repeat("x", 301))
-	// Only hers count.
+	// The limit is hers: Samet has none.
 	a.upload(a.samet, id, "c", "", strings.Repeat("x", 301))
 	a.want(204, "", a.ayse, "DELETE", "/files/"+first, "")
 	a.upload(a.ayse, id, "b", "", strings.Repeat("x", 301))

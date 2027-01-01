@@ -685,6 +685,9 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		company := orDefault(req.Company, by.Company)
 		o.Companies.Edit.Lock()
 		defer o.Companies.Edit.Unlock()
+		if by, ok = manager(c); !ok { // they may have left meanwhile
+			return
+		}
 		if firm, ok := o.Companies.Get(company); !ok || !by.Manages(company) || firm.SignedUp && company != by.Company {
 			fail(c, companies.ErrNotFound)
 			return
@@ -732,6 +735,9 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 		}
 		o.Companies.Edit.Lock()
 		defer o.Companies.Edit.Unlock()
+		if by, ok = manager(c); !ok {
+			return
+		}
 		u, ok := managed(c, by, req.Company == nil && !given(req.accessJSON))
 		if !ok {
 			return
@@ -771,16 +777,26 @@ func RegisterAccountRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o A
 	})
 
 	r.DELETE("/:id", func(c *gin.Context) {
-		by, ok := manager(c)
+		// Checked and deleted in one go: an admin who leaves at the same moment
+		// must not take the company's other admin along.
+		by, u, ok := func() (*User, *User, bool) {
+			o.Companies.Edit.Lock()
+			defer o.Companies.Edit.Unlock()
+			by, ok := manager(c)
+			if !ok {
+				return nil, nil, false
+			}
+			u, ok := managed(c, by, false)
+			if !ok {
+				return nil, nil, false
+			}
+			if err := users.Remove(u.ID); err != nil {
+				fail(c, err)
+				return nil, nil, false
+			}
+			return by, u, true
+		}()
 		if !ok {
-			return
-		}
-		u, ok := managed(c, by, false)
-		if !ok {
-			return
-		}
-		if err := users.Remove(u.ID); err != nil {
-			fail(c, err)
 			return
 		}
 		if o.Changed != nil {

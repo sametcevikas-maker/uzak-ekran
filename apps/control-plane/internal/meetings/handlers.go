@@ -238,20 +238,10 @@ func (s *Service) deleteMeeting(c *gin.Context, u *auth.User) error {
 	if err != nil {
 		return err
 	}
-	if err := s.setLink(m.ID, false, false); err != nil {
+	if err := s.erase(c.Request.Context(), m.ID); err != nil {
 		return err
-	}
-	if err := s.store.DeleteMeeting(m.ID); err != nil {
-		return err
-	}
-	if err := s.dropPlan(m.ID); err != nil {
-		s.opts.Log.Warnw("Plan of a deleted meeting not deleted", "meeting", m.ID, "error", err)
 	}
 	s.opts.Log.Infow("Meeting deleted", "meeting", m.ID, "by", u.ID)
-	// Nobody gets into the room any more; whoever is in it is put out.
-	if err := s.closeRoom(c.Request.Context(), m.ID); err != nil {
-		s.opts.Log.Warnw("Room of a deleted meeting not closed", "meeting", m.ID, "error", err)
-	}
 	c.Status(http.StatusNoContent)
 	return nil
 }
