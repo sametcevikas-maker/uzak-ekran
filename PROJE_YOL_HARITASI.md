@@ -71,6 +71,9 @@
   üye kendi hesabını **Ayarlar → Profil**'den siliyor ve kimsede hesabı kalmayan sohbetler dosyalarıyla gidiyor;
   günlükler kiralık sunucuda bir yıl sonra siliniyor; yeni bilgisayarın kurulum paketi panelden iniyor. Konteynerde
   gerçek control plane ve panelle uçtan uca denendi; gerçek bilgisayarda ve gerçek sunucuda denenmedi.
+- **Toplantıda arka plan bulanıklaştırma (2 Ocak 2027, [ADR-010](docs/adr/010-toplanti.md)):** toplantı ve
+  aramada kişi kendi kamerasının arka planını bulanıklaştırıyor; işlem tarayıcıda yapılıyor. Konteynerde gerçek
+  LiveKit'le uçtan uca denendi; gerçek iPhone'da, gerçek kamerayla ve Windows penceresinde denenmedi.
 - **Yetki sınaması (28 Aralık):** firma ayrımı, üyelik, ID ile izin ve misafir linki internete açılmadan önce
   birlikte sınandı; bütün yollar sekiz ayrı yetkiyle denendi, bulunan eksikler düzeltilip teste bağlandı
   ([ADR-019](docs/adr/019-kiralik-sunucu.md)).

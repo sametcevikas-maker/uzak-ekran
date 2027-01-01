@@ -1,10 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, Loader2, Mic, MicOff, Video, VideoOff, X } from 'lucide-react';
+import { AlertTriangle, Aperture, Loader2, Mic, MicOff, Video, VideoOff, X } from 'lucide-react';
 import { createLocalAudioTrack, createLocalVideoTrack, VideoPresets, type LocalAudioTrack, type LocalVideoTrack } from 'livekit-client';
 import { DeviceChoice, isMirrored, Picture, SoundLevel, type DeviceKind } from '@/components/meeting/media';
 import type { Entrance } from '@/hooks/useEnterRoom';
+import { BLUR_FAILED, blurSupported, setBlur } from '@/lib/backgroundBlur';
 import { deviceProblem, devicesAllowed, initials, personColor } from '@/lib/meetings';
 import { useAppStore } from '@/store';
 
@@ -128,6 +129,30 @@ export function Lobby({
   const microphone = useDevice(prefs.microphone && !problem, prefs.microphoneId, openMicrophone, 'Mikrofon');
   const camera = useDevice(prefs.camera && !problem, prefs.cameraId, openCamera, 'Kamera');
 
+  const blur = !!prefs.blur && blurSupported();
+  const [blurring, setBlurring] = useState(false);
+  const [blurProblem, setBlurProblem] = useState('');
+  useEffect(() => {
+    const track = camera.track;
+    if (!track) return;
+    let gone = false;
+    setBlurring(blur);
+    setBlur(track, blur).then(
+      () => {
+        if (!gone) setBlurring(false);
+      },
+      () => {
+        if (gone) return;
+        setBlurring(false);
+        setBlurProblem(`${BLUR_FAILED}. Katılırsanız arka planınız net görünür.`);
+        setPrefs({ blur: false });
+      },
+    );
+    return () => {
+      gone = true;
+    };
+  }, [camera.track, blur, setPrefs]);
+
   // They can still be switched while somebody waits to be let in.
   const tracks = useRef<ReturnType<Entrance['take']>>({});
   tracks.current = { microphone: microphone.track ?? undefined, camera: camera.track ?? undefined };
@@ -183,7 +208,23 @@ export function Lobby({
                   <DeviceToggle on={prefs.camera} onClick={() => setPrefs({ camera: !prefs.camera })} label="Kamera" On={Video} Off={VideoOff} />
                 </div>
               )}
-              {[microphone.problem, camera.problem].filter(Boolean).map((text) => (
+              {allowed && blurSupported() && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBlurProblem('');
+                      setPrefs({ blur: !blur });
+                    }}
+                    aria-pressed={blur}
+                    className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm ${blur ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'bg-secondary hover:bg-secondary/80'}`}
+                  >
+                    {blurring ? <Loader2 className="h-4 w-4 animate-spin" /> : <Aperture className="h-4 w-4" />}
+                    Arka planı bulanıklaştır
+                  </button>
+                </div>
+              )}
+              {[microphone.problem, camera.problem, blurProblem].filter(Boolean).map((text) => (
                 <p key={text} role="alert" className="flex items-start gap-2 text-sm text-yellow-400">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   {text}

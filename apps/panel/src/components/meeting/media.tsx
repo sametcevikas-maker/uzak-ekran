@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { createAudioAnalyser, Room, supportsAudioOutputSelection, type LocalAudioTrack, type Track } from 'livekit-client';
+import { createAudioAnalyser, Room, supportsAudioOutputSelection, type LocalAudioTrack, type LocalVideoTrack, type Track } from 'livekit-client';
 
 /** A camera or a shared screen, over all of the element around it. Its sound, if any, plays elsewhere (Sound). */
 export function Picture({ track, mirrored, whole, label }: { track: Track; mirrored?: boolean; whole?: boolean; label?: string }) {
@@ -42,7 +42,12 @@ export function Sound({ track }: { track: Track }) {
 }
 
 /** Your own camera looks like a mirror; a phone's back camera does not. */
-export const isMirrored = (track: Track) => track.mediaStreamTrack.getSettings?.().facingMode !== 'environment';
+export function isMirrored(track: Track) {
+  // With the background blurred, what is shown no longer says which camera it came from.
+  const camera = track as Partial<Pick<LocalVideoTrack, 'getSourceTrackSettings'>> & Track;
+  const settings = camera.getSourceTrackSettings ? camera.getSourceTrackSettings() : track.mediaStreamTrack.getSettings?.();
+  return settings?.facingMode !== 'environment';
+}
 
 /** A bar that moves while the microphone hears something. */
 export function SoundLevel({ track }: { track: LocalAudioTrack }) {

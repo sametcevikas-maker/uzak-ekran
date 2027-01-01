@@ -67,6 +67,17 @@ O güne kadar her panel hesabı bütün bilgisayarlara bağlanabiliyordu. Toplan
 
 Toplantılar `uzek.db`'nin yanında `meetings.db`'de durur. Eski bir control plane, tanımadığı şema sürümünü açmaz (ADR-005); tablo `uzek.db`'ye eklenseydi önceki sürüme dönülemezdi. Aynı nedenle "yalnız toplantı" hesapları ayrı bir ayar satırındadır: eski sürüm onları görmez, tam yetkili üye sanmaz.
 
+### Arka planı tarayıcı bulanıklaştırır
+
+Toplantı ve aramada kişi kendi kamerasının arka planını bulanıklaştırabilir. Görüntü cihazdan bulanık çıkar; sunucu ve karşıdakiler net arka planı hiç almaz.
+
+- LiveKit'in `@livekit/track-processors` paketi kullanılır: MediaPipe görüntüde kişiyi bulur (`selfie_segmenter` modeli, Apache-2.0), ekran kartı gerisini bulanıklaştırır. Yalnız açıldığında yüklenir.
+- Model ve WebAssembly dosyalarını panel kendisi verir (`/mediapipe/…`, `scripts/mediapipe.mjs`); paketin varsayılanı olan jsDelivr ve Google adreslerine gidilmez.
+- **Bulanıklaştırma istenmişse net görüntü gönderilmez.** Kamera, ilk bulanık kare çıktıktan sonra yayınlanır. Başlamazsa (dosyalar inmezse, ekran kartı olmazsa, 30 sn içinde kare çıkmazsa) kamera açılmaz ve kişiye söylenir. Kapalı kameraya sonradan açılırsa eski kamera değil yenisi yayınlanır. Toplantı sürerken açılırken o ana kadar giden net görüntü sürer.
+- Safari'de (iPhone) görüntü akışı API'leri olmadığından paket `canvas.captureStream` yolunu kullanır. WebGL2'si olmayan eski tarayıcılarda (iOS 17 öncesi) düğme görünmez.
+- Seçim cihazda saklanır. Bir kare 50 ms'den uzun sürüyorsa bir kez uyarı gösterilir.
+- Hazır resimli arka plan yoktur.
+
 ### https gerekir
 
 Tarayıcılar kamera, mikrofon ve ekran paylaşımını yalnız https'te (ve `localhost`'ta) açar. Http ile açılan panelde toplantıya izleyerek ve yazarak katılınır; panel nedenini söyler ve https adresine bağlantı verir (`UZEK_PUBLIC_PANEL_URL`).
@@ -77,7 +88,7 @@ Https sayfası, imaja derlenmiş `http://…:8080` adresine bağlanamaz. Panel h
 
 - Uçtan uca şifreleme yoktur: görüntü ve ses tarayıcı ile LiveKit arasında şifrelidir, sunucu açıp dağıtır.
 - Tek LiveKit sunucusu. Yayılan tek IP (`node_ip`) olduğundan katılanların hepsi o adrese ulaşabilmelidir.
-- Arka plan bulanıklaştırma yoktur. Hesapsız misafir [ADR-018](018-misafir-linki.md)'dedir.
+- Arka plan bulanıklaştırma saç ve parmak kenarlarında kusurlu olabilir; gizlilik için tam güvence değildir. Hesapsız misafir [ADR-018](018-misafir-linki.md)'dedir.
 - Kayıt [ADR-013](013-toplanti-kaydi.md)'te, tekrarlayan toplantılar ve takvim [ADR-014](014-takvim.md)'tedir.
 - iPhone ve iPad'de tarayıcıdan ekran paylaşılamaz (izlenir).
 - Bilgisayarın sesi, toplantının kendi sesini geri göndermemek için yalnız tarayıcı bunu ayırabiliyorsa paylaşılır (`restrictOwnAudio`); öbürlerinde sekme sesi paylaşılır.
@@ -85,3 +96,5 @@ Https sayfası, imaja derlenmiş `http://…:8080` adresine bağlanamaz. Panel h
 ## Doğrulama
 
 Gerçek LiveKit 1.14.1, control plane ve panelle konteynerde, üç Chromium (biri telefon boyutunda, biri "yalnız toplantı" hesabıyla) ile denendi: karşılıklı görüntü ve ses, ekran paylaşımı, yazışma, el kaldırma, susturma, çıkarma, sayfa yenileme, http'den izleme, https yönlendirmesi. Control plane ve LiveKit toplantı sırasında yeniden başlatıldı; katılanlar kendiliğinden geri döndü. Kamera ve mikrofon sahteydi. Bilgisayar paylaşma gerçek `WebRtcClient` ile, sahte bir ekranla denendi; gerçek Windows bilgisayarla denenmedi.
+
+Bulanıklaştırma (2 Ocak 2027) aynı düzenekte, bir kişi fotoğrafından yapılan sahte kamerayla denendi: karşı tarafa giden her karede arka planın bulanık, kişinin net olduğu; kamera kapatıp açma, sayfa yenileme, Safari'nin `canvas` yolu, dar telefon ekranı ve modelin yüklenememesi. Ekran kartı yazılımla taklit edildi (SwiftShader); **gerçek iPhone'da, gerçek kamerayla ve Windows penceresinde denenmedi.**

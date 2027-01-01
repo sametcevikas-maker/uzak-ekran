@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Room, ScreenSharePresets, type DisconnectReason, type LocalAudioTrack, type LocalVideoTrack } from 'livekit-client';
+import { blurFailed, blurWanted, setBlur } from '@/lib/backgroundBlur';
 import { deviceProblem, MeetingError, meetingServerUrl } from '@/lib/meetings';
 import { useAppStore } from '@/store';
 
@@ -49,11 +50,14 @@ export function useEnterRoom(ticket: (name: string, signal: AbortSignal) => Prom
   const current = useRef<Room | null>(null);
   const open = useRef(true);
   const asking = useRef<AbortController | null>(null);
+  // A camera that is not sent yet: no room closes it.
+  const preparing = useRef<LocalVideoTrack | null>(null);
   useEffect(() => {
     open.current = true;
     return () => {
       open.current = false;
       asking.current?.abort();
+      preparing.current?.stop();
       void current.current?.disconnect();
       current.current = null;
     };
@@ -97,6 +101,23 @@ export function useEnterRoom(ticket: (name: string, signal: AbortSignal) => Prom
       setJoined(null);
       dropped.current(reason);
     });
+    // Nobody may see the room behind this person, so the blur comes before the camera is sent.
+    if (tracks.camera && blurWanted()) {
+      preparing.current = tracks.camera;
+      try {
+        await setBlur(tracks.camera, true);
+      } catch {
+        tracks.camera.stop();
+        tracks.camera = undefined;
+        if (open.current) blurFailed('Bu yüzden kameranız açılmadı. Açarsanız arka planınız net görünür.');
+      }
+      preparing.current = null;
+      if (!open.current || current.current !== room) {
+        closeTracks(tracks);
+        setBusy(false);
+        return false;
+      }
+    }
     for (const [track, what] of [[tracks.microphone, 'Mikrofon'], [tracks.camera, 'Kamera']] as const) {
       if (!track) continue;
       room.localParticipant.publishTrack(track).catch((err: unknown) => {

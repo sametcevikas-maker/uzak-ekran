@@ -728,6 +728,10 @@ Kenar çubuğundaki **Toplantılar** sayfasından açılır.
   konuşunca yeşil çubuk oynar.
 - Odada: mikrofon, kamera, ekran paylaşma, el kaldırma, tepki, yazışma, katılanlar. Bir görüntünün
   köşesindeki raptiye onu büyütür.
+- **Arka planı bulanıklaştır** (girmeden önce kameranın altında, odada kamera düğmesinin yanındaki yuvarlak
+  diyafram simgesi) arkanızdaki odayı bulanık gösterir. Seçim o cihazda hatırlanır ve aramalarda da geçer.
+  Bulanıklaştırma başlatılamazsa kameranız açılmaz, size söylenir. Eski cihazları yorabilir; iOS 17 öncesi
+  iPhone'da düğme görünmez. Saç ve parmak kenarlarında kusursuz değildir.
 - **Küçült** toplantıyı köşeye alır; bu sırada paneli ve uzak bilgisayarları kullanırsınız. Küçük pencere
   sürüklenir.
 - **Ekran paylaş** bu cihazın ekranını, bir pencereyi, bir sekmeyi ya da [bilgisayarlarınızdan
