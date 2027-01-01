@@ -83,7 +83,19 @@ func newAccountsAPI(t *testing.T, settings SettingsStore) *accountsAPI {
 		}
 		return a.send(ctx, to, subject, text)
 	}
-	RegisterUserRoutes(a.router.Group("/api/v1"), a.m, users, SignInOptions{Mail: mail, Log: log})
+	RegisterUserRoutes(a.router.Group("/api/v1"), a.m, users, SignInOptions{
+		Mail: mail, Log: log, Companies: a.firms,
+		Removed: func(u *User) { a.removed = append(a.removed, u.ID) },
+		Computers: func(company string) int {
+			n := 0
+			for _, of := range a.nodes {
+				if of == company {
+					n++
+				}
+			}
+			return n
+		},
+	})
 	RegisterAccountRoutes(a.router.Group("/api/v1"), a.m, users, AccountOptions{
 		Companies:   a.firms,
 		NodeCompany: func(id string) (string, bool) { c, ok := a.nodes[id]; return c, ok },

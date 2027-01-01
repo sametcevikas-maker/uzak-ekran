@@ -81,6 +81,8 @@ Metindeki **Google STUN satırı kalsın**: panel dış adresini bu sunucudan ö
 | `guncelle` | Yeni sürümü indirir, yedek alır, derler, başlatır |
 | `geri-al` | Son güncellemeden önceki sürüme döner |
 
+Günlükler (kim ne zaman hangi adresten girdi, servis hataları) sunucunun journald günlüğündedir: `docker compose logs` ya da `sudo journalctl CONTAINER_NAME=uzak-ekran-control-plane-1`. Süresi dolan kendiliğinden silinir; süre 365 gündür, `.env`'de `UZEK_LOG_DAYS` ile değişir (sunucunun kendi günlükleri de aynı süreye uyar). journald en çok diskin onda biri kadar (en çok 4 GB) yer tutar; dolarsa en eskiler süresi dolmadan silinir. Saklama süresi için yasal yükümlülüğünüzü (5651 sayılı kanun) hukukçuya sorun. Yedekler kendiliğinden yalnız sayıyla azalır (aşağıdaki tablo).
+
 Yedekler sunucunun kendi diskindedir. Sunucu kaybolursa onlar da kaybolur; ara sıra başka yere kopyalayın: `scp root@panel.ornek.com:/var/backups/uzak-ekran/*.tar.gz .`
 
 ## Bir şey çalışmıyorsa

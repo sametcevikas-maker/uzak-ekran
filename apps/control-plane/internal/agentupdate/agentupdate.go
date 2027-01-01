@@ -1,4 +1,5 @@
-// Package agentupdate lets a panel user update a computer's agent (docs/adr/008).
+// Package agentupdate lets a panel user update a computer's agent (docs/adr/008)
+// and download the agent for a new computer.
 //
 // The control plane only ever tells the agent a version number. The computer
 // downloads that release from GitHub by itself and verifies it there.
@@ -85,7 +86,7 @@ type Service struct {
 	client *http.Client
 
 	releaseMu sync.Mutex
-	latest    string
+	latest    Release
 	checkAt   time.Time
 
 	stateMu sync.Mutex // one change of a node's update state at a time
@@ -105,21 +106,37 @@ func New(nodes Nodes, opts Options) *Service {
 	return &Service{opts: opts, nodes: nodes, client: &http.Client{Timeout: 10 * time.Second}}
 }
 
+// Release is the newest release of the agent.
+type Release struct {
+	// Version is "" when there is none or GitHub has never answered.
+	Version string
+	// DownloadURL is where a browser gets the package that is installed by hand,
+	// "" for a release from before it was published on its own.
+	DownloadURL string
+	// DownloadSize is the size of that package in bytes.
+	DownloadSize int64
+}
+
 // RegisterRoutes mounts the API on users, a group that only lets panel users in,
 // and on manage, one for who manages the computer :id.
 //
-//	GET  /agent-release      {version}: the newest release, "" when unknown
+//	GET  /agent-release      {version, download_url, download_size}: the newest
+//	                         release, "" when unknown
 //	POST /nodes/:id/update   {version}: update that computer's agent to it
 func (s *Service) RegisterRoutes(users, manage gin.IRoutes) {
 	users.GET("/agent-release", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"version": s.Latest(c.Request.Context())})
+		r := s.Newest(c.Request.Context())
+		c.JSON(http.StatusOK, gin.H{"version": r.Version, "download_url": r.DownloadURL, "download_size": r.DownloadSize})
 	})
 	manage.POST("/nodes/:id/update", s.update)
 }
 
-// Latest is the newest agent release, "" when there is none or GitHub has
-// never answered. GitHub allows 60 requests an hour without a token.
-func (s *Service) Latest(ctx context.Context) string {
+// Latest is the version of the newest agent release, "" when unknown.
+func (s *Service) Latest(ctx context.Context) string { return s.Newest(ctx).Version }
+
+// Newest is the newest agent release. GitHub allows 60 requests an hour without
+// a token.
+func (s *Service) Newest(ctx context.Context) Release {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 	now := s.opts.Now()
@@ -127,31 +144,31 @@ func (s *Service) Latest(ctx context.Context) string {
 		return s.latest
 	}
 	// A panel that gives up must not leave a half answer for the next one.
-	version, err := s.fetchLatest(context.WithoutCancel(ctx))
+	release, err := s.fetchLatest(context.WithoutCancel(ctx))
 	if err != nil {
 		s.opts.Log.Warnw("Could not look up the newest agent release", "error", err)
 		s.checkAt = now.Add(retryAfter)
 		return s.latest
 	}
-	s.latest, s.checkAt = version, now.Add(releaseTTL)
-	return version
+	s.latest, s.checkAt = release, now.Add(releaseTTL)
+	return release
 }
 
-func (s *Service) fetchLatest(ctx context.Context) (string, error) {
+func (s *Service) fetchLatest(ctx context.Context) (Release, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		s.opts.APIBase+"/repos/"+DefaultRepo+"/releases?per_page=30", nil)
 	if err != nil {
-		return "", err
+		return Release{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "uzak-ekran-control-plane")
 	res, err := s.client.Do(req)
 	if err != nil {
-		return "", err
+		return Release{}, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GitHub answered %s", res.Status)
+		return Release{}, fmt.Errorf("GitHub answered %s", res.Status)
 	}
 	var releases []struct {
 		Tag        string `json:"tag_name"`
@@ -159,21 +176,30 @@ func (s *Service) fetchLatest(ctx context.Context) (string, error) {
 		Prerelease bool   `json:"prerelease"`
 		Assets     []struct {
 			Name string `json:"name"`
+			Size int64  `json:"size"`
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 5<<20)).Decode(&releases); err != nil {
-		return "", err
+		return Release{}, err
 	}
-	newest := ""
+	var newest Release
 	for _, r := range releases {
 		version, ok := cutPrefix(r.Tag, "agent-v")
-		if !ok || r.Draft || r.Prerelease || !releaseVersion.MatchString(version) || number(version) <= number(newest) {
+		if !ok || r.Draft || r.Prerelease || !releaseVersion.MatchString(version) || number(version) <= number(newest.Version) {
 			continue
 		}
+		found := Release{}
 		for _, a := range r.Assets {
-			if a.Name == "uzakekran-agent-"+version+".zip" {
-				newest = version
+			switch a.Name {
+			case "uzakekran-agent-" + version + ".zip": // what guncelle.ps1 takes
+				found.Version = version
+			case "UzakEkran-Agent-" + version + "-win-x64.zip":
+				found.DownloadURL = "https://github.com/" + DefaultRepo + "/releases/download/" + r.Tag + "/" + a.Name
+				found.DownloadSize = a.Size
 			}
+		}
+		if found.Version != "" {
+			newest = found
 		}
 	}
 	return newest, nil

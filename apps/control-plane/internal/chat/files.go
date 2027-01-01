@@ -90,7 +90,8 @@ func (s *Service) room(size int64) error {
 	return nil
 }
 
-// Stored returns what the files of some users take, in bytes.
+// Stored returns what the files in the conversations of some users take, in
+// bytes: also those sent by somebody whose account is gone.
 func (s *Service) Stored(users []string) (int64, error) {
 	if s == nil {
 		return 0, nil

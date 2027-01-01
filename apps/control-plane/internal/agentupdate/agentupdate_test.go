@@ -33,8 +33,8 @@ func (f fakeNodes) UpdateMetadata(id string, changes map[string]string) error {
 }
 
 const releases = `[
- {"tag_name":"agent-v1.0.9","assets":[{"name":"uzakekran-agent-1.0.9.zip"}]},
- {"tag_name":"agent-v1.0.12","assets":[{"name":"uzakekran-agent-1.0.12.zip"}]},
+ {"tag_name":"agent-v1.0.9","assets":[{"name":"uzakekran-agent-1.0.9.zip"},{"name":"UzakEkran-Agent-1.0.9-win-x64.zip","size":9}]},
+ {"tag_name":"agent-v1.0.12","assets":[{"name":"uzakekran-agent-1.0.12.zip"},{"name":"UzakEkran-Agent-1.0.12-win-x64.zip","size":12}]},
  {"tag_name":"agent-v1.0.30","draft":true,"assets":[{"name":"uzakekran-agent-1.0.30.zip"}]},
  {"tag_name":"agent-v1.0.31","prerelease":true,"assets":[{"name":"uzakekran-agent-1.0.31.zip"}]},
  {"tag_name":"agent-v1.0.32","assets":[{"name":"something-else.zip"}]},
@@ -115,6 +115,20 @@ func (f *fixture) state() string {
 	return m[metaState] + " " + m[metaTarget] + " " + m[metaMessage]
 }
 
+// A release from before the package was published on its own has nothing to
+// download; the computers can still update to it.
+func TestNoDownloadWithoutThePackage(t *testing.T) {
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"tag_name":"agent-v1.0.5","assets":[{"name":"uzakekran-agent-1.0.5.zip"}]},
+			{"tag_name":"agent-v1.0.4","assets":[{"name":"uzakekran-agent-1.0.4.zip"},{"name":"UzakEkran-Agent-1.0.4-win-x64.zip","size":4}]}]`))
+	}))
+	defer github.Close()
+	s := New(fakeNodes{}, Options{APIBase: github.URL})
+	if got := s.Newest(context.Background()); got != (Release{Version: "1.0.5"}) {
+		t.Fatalf("Newest = %+v", got)
+	}
+}
+
 func TestLatestIsTheHighestPublishedRelease(t *testing.T) {
 	f := newFixture(t)
 	if got := f.s.Latest(context.Background()); got != "1.0.12" {
@@ -122,7 +136,8 @@ func TestLatestIsTheHighestPublishedRelease(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	f.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/agent-release", nil))
-	if w.Body.String() != `{"version":"1.0.12"}` {
+	want := `{"download_size":12,"download_url":"https://github.com/sametcevikas-maker/uzak-ekran/releases/download/agent-v1.0.12/UzakEkran-Agent-1.0.12-win-x64.zip","version":"1.0.12"}`
+	if w.Body.String() != want {
 		t.Fatalf("GET /agent-release = %s", w.Body)
 	}
 	if f.calls.Load() != 1 {

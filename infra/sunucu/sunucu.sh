@@ -167,6 +167,24 @@ guvenlik_duvari() {
 	done
 }
 
+# Günlükler journald'dadır (docker-compose.yml). Süresi dolanı o siler; sunucunun
+# kendi günlükleri de aynı yerdedir. journald günlükleri diskin en çok onda biri
+# (en çok 4 GB) kadar tutar: yer dolarsa en eskiler süreleri dolmadan silinir.
+gunluk_suresi() {
+	local gun
+	gun=$(ayar UZEK_LOG_DAYS)
+	gun=${gun:-365}
+	[[ $gun =~ ^[1-9][0-9]*$ ]] || dur "UZEK_LOG_DAYS \"$gun\" bir gün sayısı değil."
+	[ -d /run/systemd/system ] || { uyari "systemd yok: günlükler süresi dolunca silinmeyecek."; return 0; }
+	# Yukarıda konan umask 077 burada geçmesin: bu bir sır değil, herkes okuyabilsin.
+	(
+		umask 022
+		mkdir -p /etc/systemd/journald.conf.d
+		printf '[Journal]\nStorage=persistent\nMaxRetentionSec=%sday\nMaxFileSec=1day\n' "$gun" >/etc/systemd/journald.conf.d/uzak-ekran.conf
+	)
+	systemctl restart systemd-journald
+}
+
 derle() {
 	bilgi "Derleniyor (ilk seferde 5-15 dakika sürer)"
 	# Tek tek: küçük sunucuda hepsi birden belleğe sığmaz.
@@ -274,6 +292,7 @@ kur() {
 	adresleri_bul
 	bellegi_tamamla
 	guvenlik_duvari
+	gunluk_suresi
 	derle
 	baslat
 	mesh_kur

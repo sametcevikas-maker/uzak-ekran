@@ -607,6 +607,57 @@ func (s *Service) AccountRemoved(user string) {
 	}
 }
 
+// Forget deletes the meetings that nobody is left of after an account was
+// deleted: neither who set one up nor anybody invited or joined. Calls are the
+// chat's.
+func (s *Service) Forget(user string) {
+	if s == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	found, err := s.store.MeetingsOf(user, allMeetings)
+	for _, m := range found {
+		if _, isCall, _ := s.callOf(m.ID, user); isCall {
+			continue
+		}
+		people, e := s.store.People(m.ID)
+		if e != nil {
+			err = errors.Join(err, e)
+			continue
+		}
+		if slices.ContainsFunc(append(people, m.HostID), func(id string) bool {
+			_, known := s.users.Get(id)
+			return known
+		}) {
+			continue
+		}
+		err = errors.Join(err, s.erase(ctx, m.ID))
+	}
+	if err != nil {
+		s.opts.Log.Warnw("Could not delete the meetings of a deleted account", "user", user, "error", err)
+	}
+}
+
+// erase deletes a meeting with all that is known of it, and puts out whoever is
+// in it.
+func (s *Service) erase(ctx context.Context, id string) error {
+	if err := s.setLink(id, false, false); err != nil {
+		return err
+	}
+	if err := s.store.DeleteMeeting(id); err != nil {
+		return err
+	}
+	if err := s.dropPlan(id); err != nil {
+		s.opts.Log.Warnw("Plan of a deleted meeting not deleted", "meeting", id, "error", err)
+	}
+	// Nobody gets into the room any more.
+	if err := s.closeRoom(ctx, id); err != nil {
+		s.opts.Log.Warnw("Room of a deleted meeting not closed", "meeting", id, "error", err)
+	}
+	return nil
+}
+
 // view is a meeting as the panel shows it.
 type view struct {
 	ID       string    `json:"id"`

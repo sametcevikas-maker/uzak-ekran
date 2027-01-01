@@ -17,9 +17,10 @@ name: uzak-ekran
 x-ayar: &ayar
   uzak-ekran.ayar: ${UZEK_CONFIG_HASH:-}
 
+# Günlükler sistemin günlüğüne (journald) yazılır: kapsayıcı yenilense de kalır ve
+# süresi dolunca silinir (sunucu.sh, UZEK_LOG_DAYS). "docker compose logs" yine çalışır.
 x-log: &log
-  driver: json-file
-  options: {max-size: 20m, max-file: "5"}
+  driver: journald
 
 services:
   # https, sertifika (Let's Encrypt) ve yolların dağıtımı. Makinenin kendi ağında

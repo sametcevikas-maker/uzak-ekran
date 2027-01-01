@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"uzek.local/control-plane/internal/companies"
 	"uzek.local/control-plane/internal/limit"
 )
 
@@ -57,6 +58,14 @@ type SignInOptions struct {
 	// two-step sign-in was turned on or off.
 	Mail Mail
 	Log  *zap.SugaredLogger
+	// Companies lets those who signed up delete their own account (leave.go).
+	// Nil: nobody can.
+	Companies *companies.Store
+	// Removed is called with an account that deleted itself, to close what it had
+	// open and delete what goes with it.
+	Removed func(*User)
+	// Computers counts a company's computers. Nil: they are not told.
+	Computers func(company string) int
 }
 
 type signIns struct {
@@ -64,6 +73,10 @@ type signIns struct {
 	users *UserStore
 	mail  Mail
 	log   *zap.SugaredLogger
+
+	companies *companies.Store
+	removed   func(*User)
+	computers func(company string) int
 
 	perAddress, atOnce, perDay, known, codes, allCodes *limit.Limiter
 	// told keeps the mails about guessing to one a day.
@@ -201,12 +214,13 @@ func codesGuessedMail() (subject, text string) {
 //	POST /auth/login/code  {ticket, code}
 //	POST /auth/refresh     {refresh_token}
 //
-// and /auth/me and /auth/two-factor for who is signed in. Signing in to an
+// and /auth/me, /auth/two-factor and /auth/account (leave.go) for who is signed in. Signing in to an
 // account with a second step answers 202 {two_factor, ticket}; the ticket and a
 // code then get the session.
 func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o SignInOptions) {
 	s := &signIns{
 		m: m, users: users, mail: o.Mail, log: o.Log,
+		companies: o.Companies, removed: o.Removed, computers: o.Computers,
 		// All sign-ins of one address, whatever the email and however they end: each
 		// costs a password hash, and one address could otherwise try a common
 		// password on everybody. A known device counts by itself, so that nobody
@@ -231,6 +245,7 @@ func RegisterUserRoutes(g *gin.RouterGroup, m *Manager, users *UserStore, o Sign
 		c.JSON(http.StatusOK, gin.H{"user": u})
 	})
 	s.twoFactorRoutes(g)
+	s.leaveRoutes(g)
 }
 
 func (s *signIns) login(c *gin.Context) {

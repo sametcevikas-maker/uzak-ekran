@@ -108,6 +108,12 @@ type Store interface {
 	// ChatsOf lists the conversations a user is in now.
 	ChatsOf(user string) ([]Chat, error)
 	SetTitle(id, title string) error
+	// ChatsWith lists the conversations a user is or was in.
+	ChatsWith(user string) ([]Chat, error)
+	// DeleteChat deletes a conversation with its messages and what is known of
+	// its files. FilesOf lists the latter.
+	DeleteChat(id string) error
+	FilesOf(chat string) ([]string, error)
 	// SetMember adds somebody or brings them back.
 	SetMember(chat string, m Member) error
 	SetGone(chat, user string) error
@@ -132,7 +138,8 @@ type Store interface {
 	DeleteFile(id string) error
 	// UnsentFiles lists files uploaded before a time and never sent.
 	UnsentFiles(before time.Time) ([]string, error)
-	// FilesSize is what all files take, in bytes; FilesSizeOf those of some users.
+	// FilesSize is what all files take, in bytes; FilesSizeOf those in the
+	// conversations of some users, whoever sent them.
 	FilesSize() (int64, error)
 	FilesSizeOf(users []string) (int64, error)
 }
@@ -637,6 +644,32 @@ func (s *Service) AccountRemoved(user string) {
 	}
 	if err != nil {
 		s.opts.Log.Warnw("Could not take a deleted account out of its conversations", "user", user, "error", err)
+	}
+}
+
+// Forget deletes the conversations that nobody is left of, with their files,
+// after an account was deleted. Nobody could ever read them again. A
+// conversation in which somebody is still here stays as it is.
+func (s *Service) Forget(user string) {
+	if s == nil {
+		return
+	}
+	chats, err := s.store.ChatsWith(user)
+	for _, c := range chats {
+		if slices.ContainsFunc(c.Members, func(m Member) bool {
+			_, known := s.users.Get(m.UserID)
+			return known
+		}) {
+			continue
+		}
+		files, e := s.store.FilesOf(c.ID)
+		for _, id := range files {
+			s.dropFile(id)
+		}
+		err = errors.Join(err, e, s.store.DeleteChat(c.ID))
+	}
+	if err != nil {
+		s.opts.Log.Warnw("Could not delete the conversations of a deleted account", "user", user, "error", err)
 	}
 }
 

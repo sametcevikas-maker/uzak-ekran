@@ -460,9 +460,9 @@ func TestTicketsWorkOnceAndExpire(t *testing.T) {
 }
 
 func TestSessionRefusals(t *testing.T) {
-	closed, _ := net.Listen("tcp", "127.0.0.1:0")
-	closedAddr := closed.Addr().String()
-	closed.Close()
+	// Nothing listens there, and no listener of this test can be given the port:
+	// one just closed can be handed to the next, here the fake guacd.
+	const closedAddr = "127.0.0.1:1"
 	for name, tc := range map[string]struct {
 		opts   Options
 		meta   map[string]string

@@ -275,7 +275,8 @@ güvenlik duvarıyla kapatılıp açıldı. Betikler ve yöntem:
 - [ ] VPN Subnet Router / Exit Node
 - [ ] SSH/K8s Integration
 - [x] E-postayla üyelik (kişisel, kurumsal) ve hesaplar arasında ID ile bağlanma izni ([ADR-017](docs/adr/017-uyelik-ve-id-ile-izin.md), 27 Ara; varsayılan kapalı, gerçek bilgisayarda denenmedi)
-- [x] Üyelik eksikleri: şifremi unuttum, şifre değiştirme, üye başına sınır, KVKK aydınlatma metni taslağı (ADR-017, 28 Ara; üyenin kendi hesabını silmesi yok)
+- [x] Üyelik eksikleri: şifremi unuttum, şifre değiştirme, üye başına sınır, KVKK aydınlatma metni taslağı (ADR-017, 28 Ara)
+- [x] Üyenin kendi hesabını silmesi, günlüklerin süre dolunca silinmesi, kurulum paketini panelden indirme (ADR-017, 1 Oca 2027; gerçek bilgisayarda denenmedi)
 - [x] Üyelik, firma, ID ile izin ve misafir linkinin yetki sınaması, bulunan eksiklerin düzeltilmesi (28 Ara; konteynerde)
 - [x] Kiralık sunucu paketi: tek komutla https, panel, DERP, TURN, toplantı ve telefon geçidi; eski sunucudan veri taşıma ([ADR-019](docs/adr/019-kiralik-sunucu.md), [kurulum](docs/SUNUCU_KURULUMU.md), 27 Ara; gerçek sunucuda denenmedi)
 - [x] İki adımlı giriş (doğrulama uygulaması, kurtarma kodları) ve çok adresten yapılan şifre denemelerine sınır ([ADR-022](docs/adr/022-iki-adimli-giris.md), 31 Ara; gerçek telefonda denenmedi)

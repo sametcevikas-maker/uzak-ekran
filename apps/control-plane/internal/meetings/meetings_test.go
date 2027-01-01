@@ -660,3 +660,33 @@ func TestEmailsStayInTheCompany(t *testing.T) {
 		}
 	}
 }
+
+func TestMeetingsNobodyIsLeftOfAreDeleted(t *testing.T) {
+	a := newAPI(t)
+	ayse, can := a.add("ayse@test.local", false), a.add("can@test.local", false)
+	alone := a.create(ayse, `{"title":"Yalnız","starts_at":"2030-01-01T10:00:00Z","repeat":"weekly","zone":"Europe/Istanbul"}`)
+	together := a.create(ayse, `{"title":"Birlikte","invited":["`+can.ID+`"]}`)
+	remove := func(u *auth.User) {
+		t.Helper()
+		if err := a.users.Remove(u.ID); err != nil {
+			t.Fatal(err)
+		}
+		a.rooms.AccountRemoved(u.ID)
+		a.rooms.Forget(u.ID)
+	}
+	there := func(id string) bool {
+		_, err := a.db.Meeting(id)
+		return err == nil
+	}
+	remove(ayse)
+	if there(alone) || !there(together) {
+		t.Fatalf("alone %v, together %v", there(alone), there(together))
+	}
+	if plans, err := a.plans.Plans(); err != nil || len(plans) != 0 {
+		t.Errorf("plans left: %v %v", plans, err)
+	}
+	remove(can)
+	if there(together) {
+		t.Error("a meeting nobody is left of is still there")
+	}
+}

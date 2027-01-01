@@ -483,8 +483,10 @@ jobs:
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.name=="uzakekran-agent-win-x64") | .id')
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "uzakekran-agent-$SURUM.zip"
-          gh release create "agent-v$SURUM" "uzakekran-agent-$SURUM.zip" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "Ajan $SURUM" --notes "master $GITHUB_SHA"
+          # İçindeki kurulum paketi ayrıca yayınlanır: panel yeni bilgisayar için onu indirtir.
+          unzip -q "uzakekran-agent-$SURUM.zip" "UzakEkran-Agent-$SURUM-win-x64.zip"
+          gh release create "agent-v$SURUM" "uzakekran-agent-$SURUM.zip" "UzakEkran-Agent-$SURUM-win-x64.zip" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Ajan $SURUM" --notes "master $GITHUB_SHA"
 
   # ==========================================
   # Docker: sunucu tarafı imajları

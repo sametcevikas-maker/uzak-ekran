@@ -59,6 +59,13 @@ jobs:
           sudo ./sunucu.sh kur | tail -40
           sudo ./sunucu.sh durum
 
+      - name: Logs are in journald, for a set time
+        run: |
+          grep -x 'MaxRetentionSec=365day' /etc/systemd/journald.conf.d/uzak-ekran.conf
+          systemctl is-active systemd-journald
+          id=$(sudo docker compose ps -q control-plane)
+          test -n "$(sudo journalctl -q -o cat -n 1 CONTAINER_ID_FULL="$id")"
+
       - name: Phone, backup, restore
         run: |
           sudo ./sunucu.sh telefon ekle deneme-telefon | tail -4

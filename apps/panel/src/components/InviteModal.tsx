@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Check, Copy, KeyRound, Loader2, X } from 'lucide-react';
+import { AgentDownload } from '@/components/AgentDownload';
 import {
   accountInstallCommand,
   copyText,
@@ -116,6 +117,10 @@ export function InviteModal() {
           <button type="button" onClick={close} aria-label="Kapat" className="rounded-lg p-2 hover:bg-accent">
             <X className="w-5 h-5" />
           </button>
+        </div>
+
+        <div className="mb-4">
+          <AgentDownload />
         </div>
 
         {!created ? (
