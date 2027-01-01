@@ -142,6 +142,13 @@ it('asks for the address when the computer never told it', async () => {
   expect(requests.filter((r) => r.method === 'GET')).toHaveLength(2);
 });
 
+it('asks for the address when the server sends null for the list', async () => {
+  answers['GET desktop'].body = { enabled: true, state: '', manual: '', addresses: null, reachable: '' };
+  render(<PrivateDesktop />);
+  await screen.findByText(/adresi bilinmiyor/);
+  expect(screen.getByLabelText('Bilgisayarın adresi')).toBeInTheDocument();
+});
+
 it('lets nobody but who runs the server set the address', async () => {
   answers['GET desktop'].body = { enabled: true, state: '', manual: '', addresses: [], reachable: '' };
   useAppStore.setState({ auth: signedIn('company_admin') });

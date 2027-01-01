@@ -50,6 +50,9 @@ func (s *Service) getTarget(c *gin.Context) {
 		return
 	}
 	addrs := s.addresses(c.Param("id"), meta)
+	if addrs == nil {
+		addrs = []string{} // [] in JSON, not null
+	}
 	body := gin.H{
 		"enabled":   s.Enabled(),
 		"state":     meta[metaState],

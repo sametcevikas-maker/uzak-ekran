@@ -82,7 +82,11 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
 
 const nodePath = (computerId: string) => `/nodes/${encodeURIComponent(computerId)}/desktop`;
 
-export const fetchTarget = (computerId: string) => request<PrivateTarget>(nodePath(computerId));
+export async function fetchTarget(computerId: string): Promise<PrivateTarget> {
+  const target = await request<PrivateTarget>(nodePath(computerId));
+  // Older servers send null when they know no address
+  return { ...target, addresses: target.addresses ?? [] };
+}
 
 /** Sets the computer's address; an empty one goes back to what its agent reports. */
 export const saveAddress = (computerId: string, address: string) =>
