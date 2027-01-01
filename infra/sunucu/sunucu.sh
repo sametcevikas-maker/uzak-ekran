@@ -176,8 +176,12 @@ gunluk_suresi() {
 	gun=${gun:-365}
 	[[ $gun =~ ^[1-9][0-9]*$ ]] || dur "UZEK_LOG_DAYS \"$gun\" bir gün sayısı değil."
 	[ -d /run/systemd/system ] || { uyari "systemd yok: günlükler süresi dolunca silinmeyecek."; return 0; }
-	mkdir -p /etc/systemd/journald.conf.d
-	printf '[Journal]\nStorage=persistent\nMaxRetentionSec=%sday\nMaxFileSec=1day\n' "$gun" >/etc/systemd/journald.conf.d/uzak-ekran.conf
+	# Yukarıda konan umask 077 burada geçmesin: bu bir sır değil, herkes okuyabilsin.
+	(
+		umask 022
+		mkdir -p /etc/systemd/journald.conf.d
+		printf '[Journal]\nStorage=persistent\nMaxRetentionSec=%sday\nMaxFileSec=1day\n' "$gun" >/etc/systemd/journald.conf.d/uzak-ekran.conf
+	)
 	systemctl restart systemd-journald
 }
 
