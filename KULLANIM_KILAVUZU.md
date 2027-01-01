@@ -117,7 +117,8 @@ npm run dev
 ### 2. PC2/PC3...'ye Ajanı Kurun
 ```powershell
 # Panelde "Cihaz Kaydı" > "Yeni anahtar": tek kullanımlık ANAHTAR (UZK-...) ve hazır komut verir.
-# Ajan paketini (UzakEkran-Agent-<sürüm>-win-x64.zip) açın ve klasöründe:
+# Ajan paketini (UzakEkran-Agent-<sürüm>-win-x64.zip) panelden indirin ("Cihaz Kaydı" > "Kurulum paketini indir"),
+# sağ tıklayıp "Tümünü ayıkla" deyin ve çıkan klasörde:
 .\kur.cmd -ControlPlaneUrl http://SUNUCU:8080 -KayitAnahtari ANAHTAR
 ```
 Ajan `%ProgramFiles%\UzakEkran` altına kurulur ve oturum açılışında kendiliğinden başlar
@@ -139,8 +140,8 @@ Ajan `%ProgramFiles%\UzakEkran` altına kurulur ve oturum açılışında kendil
 
 #### Seçenek A: Kurulum betiği (önerilen, günlük kullanım)
 
-Paket (`UzakEkran-Agent-<sürüm>-win-x64.zip`, CI'da "uzakekran-agent-win-x64" çıktısı ya da
-`paketle.ps1`) içinde `kur.cmd` ve `kur.ps1` gelir. Zip'i bir klasöre açın ve:
+Paket (`UzakEkran-Agent-<sürüm>-win-x64.zip`; panelde **Cihaz Kaydı → Kurulum paketini indir**, CI'da
+"uzakekran-agent-win-x64" çıktısı ya da `paketle.ps1`) içinde `kur.cmd` ve `kur.ps1` gelir. Zip'i bir klasöre açın ve:
 
 ```powershell
 # Yönetici izni ister (kendini yükseltir)
@@ -573,13 +574,22 @@ kapalıdır.
 .\kur.cmd -ControlPlaneUrl http://SUNUCU:8080 -Eposta siz@ornek.com
 ```
 
-Panel şifrenizi sorar ve bilgisayarı hesabınıza ekler. Hazır komut panelde **Ekle** penceresinde de yazar. Aynı hesaba
+Panel şifrenizi sorar ve bilgisayarı hesabınıza ekler. Paket ve hazır komut panelde **Cihaz Kaydı → Yeni anahtar**
+penceresinde de durur. Aynı hesaba
 eklenen bilgisayarlar birbirine izin istemeden bağlanır. Başka bir hesapta kayıtlı bilgisayarı önce o hesabın
 panelinden silin.
 
 **Şifrenizi unuttuysanız:** giriş ekranında **Şifremi unuttum**'a basıp e-postanızı yazın, gelen 8 haneli kodla yeni
 şifre verin. Yazı görünmüyorsa sunucuda posta ayarı yoktur; yöneticinize başvurun. **Şifreyi değiştirmek:**
 **Ayarlar → Profil → Şifreyi değiştir**. İkisinde de öbür cihazlardaki oturumlar ve açık bağlantılar kapanır.
+
+**Hesabınızı silmek:** **Ayarlar → Profil → Hesabımı sil**. Şifreniz (iki adımlı giriş açıksa kod da) sorulur; geri
+alınamaz. Düğme kendi üye olanlarda ve onların firmalarına eklenen hesaplarda görünür.
+
+- Firmanın son hesabıysanız bilgisayarlar, toplantı kayıtları ve ID ile verilen izinler de silinir.
+- Firmada başka hesap varsa ve tek yönetici sizseniz önce birini firma yöneticisi yapın ya da öbür hesapları silin.
+- Sohbet ve toplantılardan, karşı tarafta hesabı duran kimse kalmayanlar silinir; diğerleri karşı taraftakilerde durur.
+- "Yalnız toplantı" hesabının ayarlar sayfası yoktur; onu firma yöneticisi siler.
 
 **Sınırlar:** kendiniz üye olduysanız en çok 10 bilgisayar, 10 hesap ve 1 GB sohbet dosyası + toplantı kaydı
 tutabilirsiniz (sunucuyu işleten değiştirebilir). Ne kadar kullandığınız **Ayarlar → Üyelik kullanımı**'nda yazar;

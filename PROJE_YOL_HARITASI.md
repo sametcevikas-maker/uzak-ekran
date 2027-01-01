@@ -67,6 +67,10 @@
   linkle, program kurmadan tarayıcıdan katılıyor; toplantıyı yöneten onu kapıda içeri alıyor ya da geri
   çeviriyor. Misafir kayıtları, kişileri, bilgisayarları ve gelmeden önce yazılanları göremiyor, paylaşılan
   bilgisayarı kontrol edemiyor. Konteynerde gerçek LiveKit'le uçtan uca denendi; gerçek cihazda denenmedi.
+- **Hesap silme, günlük süresi, kurulum paketi (1 Ocak 2027, [ADR-017](docs/adr/017-uyelik-ve-id-ile-izin.md)):**
+  üye kendi hesabını **Ayarlar → Profil**'den siliyor ve kimsede hesabı kalmayan sohbetler dosyalarıyla gidiyor;
+  günlükler kiralık sunucuda bir yıl sonra siliniyor; yeni bilgisayarın kurulum paketi panelden iniyor. Konteynerde
+  gerçek control plane ve panelle uçtan uca denendi; gerçek bilgisayarda ve gerçek sunucuda denenmedi.
 - **Yetki sınaması (28 Aralık):** firma ayrımı, üyelik, ID ile izin ve misafir linki internete açılmadan önce
   birlikte sınandı; bütün yollar sekiz ayrı yetkiyle denendi, bulunan eksikler düzeltilip teste bağlandı
   ([ADR-019](docs/adr/019-kiralik-sunucu.md)).
@@ -79,8 +83,8 @@
   izin alınarak bağlanıyor. Bilgisayar `kur.cmd -Eposta` ile, kayıt anahtarı üretmeden ekleniyor. Üyelik
   varsayılan olarak kapalı. İki bağımsız hesap ve dört ajanla uçtan uca denendi; gerçek bilgisayarda denenmedi.
   28 Aralık'ta şifremi unuttum, şifre değiştirme, üye başına sınır ve KVKK aydınlatma metni taslağı eklendi.
-  Herkese açmadan önce kalanlar (sunucu ve alan adı, posta, metnin doldurulup hukukçuya okutulması, üyenin kendi
-  hesabını silmesi, günlük saklama süresi) ADR'de.
+  Herkese açmadan önce kalanlar (sunucu ve alan adı, posta, metnin doldurulup hukukçuya okutulması, yedek saklama
+  süresi) ADR'de.
 - **Kiralık sunucu paketi (27 Aralık, [ADR-019](docs/adr/019-kiralik-sunucu.md)):** boş bir Ubuntu sunucuya tek
   komutla https'li panel, control plane, DERP, TURN, toplantı medyası ve telefon geçidi kuruluyor; eski sunucunun
   verisi tek dosyayla taşınıyor. Doğrudan yol açılmayınca görüntü artık sunucudan geçiyor. Konteynerde baştan sona

@@ -101,11 +101,25 @@ Firmalara `kind` ve `signed_up`, hesaplara `phone` ve `unverified` alanları ekl
 1. İnternetten ulaşılan sunucu ve alan adı. Kurulumu hazır ([ADR-019](019-kiralik-sunucu.md)): https ve TURN dahil tek komut; sunucu henüz alınmadı.
 2. SMTP ayarı. Kendi alan adından gönderim için SPF ve DKIM kaydı.
 3. Aydınlatma metninin doldurulup hukukçuya okutulması; kullanım koşulları.
-4. Üyenin kendi hesabını silmesi. Bugün sunucuyu işleten siler (**Ayarlar → Giriş hesapları**).
-5. Günlüklerin ve yedeklerin saklama süresi: Docker ve Loki günlükleri bugün kendiliğinden silinmiyor, metin ise süre ister.
+4. ~~Üyenin kendi hesabını silmesi.~~ Yapıldı (1 Ocak 2027), aşağıda.
+5. Yedeklerin saklama süresi: gece yedekleri son 14'le sınırlı, elle `--hepsi` alınanlar kalıyor; metne yazılacak süreye karar verilmeli. Günlüklerin süresi yapıldı (aşağıda).
 6. Bağlantı adresi bulmak için Google'ın STUN sunucusu kullanılıyor. Kiralık sunucuda panel kendi sunucumuza soruyor; ajan (`StunServers`) ve mesh (`derp.stun_servers`) da geçince metindeki yurt dışı alıcılardan biri kalkar.
 7. DERP ve TURN trafiğinde üye başına sınır yok.
-8. Ajan kurulum paketini panelden indirme.
+8. ~~Ajan kurulum paketini panelden indirme.~~ Yapıldı (1 Ocak 2027), aşağıda.
+
+## Hesabını silmek, günlükler, kurulum paketi (1 Ocak 2027)
+
+**Kendi hesabını silmek** (`POST /api/v1/auth/account/delete`, `internal/auth/leave.go`):
+
+- Yalnız kendi üye olan firmaların hesapları. Sunucu yöneticisinin kurduğu firmanın hesaplarını o yönetir.
+- Şifre ve açıksa iki adımlı giriş kodu sorulur; denemeler girişteki sayaçlarla sayılır.
+- Başka hesap varken tek firma yöneticisi ayrılamaz. Son hesap giderse firma, bilgisayarları (engellenir), kayıtları ve izinleri silinir (yöneticinin silmesiyle aynı yol).
+- Üyenin hesabı kim silerse silsin: üyelerinden hiçbirinin hesabı kalmayan sohbet (dosyalarıyla) ve düzenleyeniyle davetlilerinden kimsenin hesabı kalmayan toplantı silinir. Öncekiler diskte kalıyordu. Silinen çalışanın duran sohbetteki dosyaları artık üye firmanın alan sınırına sayılır.
+- "Yalnız toplantı" hesabının panelde ayarlar sayfası yok; onu firma yöneticisi siler.
+
+**Günlükler:** kiralık sunucu paketinde kapsayıcı günlükleri journald'a yazılır; `sunucu.sh` saklama süresini ayarlar (`UZEK_LOG_DAYS`, boşsa 365). journald süreyi sunucunun bütün günlüklerine uygular ve diskin onda birini (en çok 4 GB) geçmez. `infra/docker`'da Loki 1 yıl sonra siler; Docker'ın kendi günlük dosyalarında süre yoktur (kapsayıcı yenilenince silinirler). 365 gün, 5651 sayılı kanunun yer sağlayıcılar için 1-2 yıl saklama istediği okumasına dayanır; hukukçu doğrulamalı.
+
+**Kurulum paketi:** CI her sürümde `UzakEkran-Agent-<sürüm>-win-x64.zip` dosyasını ayrıca yayınlar; panel adresini `GET /api/v1/agent-release` verir ve **Cihaz Kaydı** sayfasıyla **Yeni anahtar** penceresinde indirtir. Dosya GitHub'dan iner; program imzalı değildir.
 
 ## Sınırlar
 

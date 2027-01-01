@@ -42,10 +42,10 @@ Verileriniz satılmaz ve reklam için kullanılmaz.
 
 ## Ne kadar saklanıyor
 
-- Hesap, bilgisayar ve izin bilgileri: hesabınız durdukça. Hesabınız silinince bunlar da silinir; kurumsal üyelikte bilgisayarlar firmanın son hesabıyla birlikte silinir.
-- Sohbet, dosya, toplantı ve takvim kayıtları: siz silene kadar. Hesabınız silinse de karşı taraftakilerin sohbetinde ve toplantısında kalır; silinmesini bizden isteyebilirsiniz.
+- Hesap, bilgisayar ve izin bilgileri: hesabınız durdukça. Hesabınızı Ayarlar sayfasından kendiniz silebilirsiniz. Hesabınız silinince bunlar da silinir; bilgisayarlar firmanın (kişisel üyelikte sizin) son hesabıyla birlikte silinir.
+- Sohbet, dosya, toplantı ve takvim kayıtları: siz silene kadar. Hesabınız silinince, karşı tarafında hesabı duran kimse olmayan sohbet ve toplantılar da silinir; diğerleri karşı taraftakilerde kalır, silinmesini bizden isteyebilirsiniz.
 - Toplantı misafirinin adı ve giriş izni: toplantı bitene kadar, en çok 12 saat. Yazdıkları ve kaydı toplantıyla birlikte, toplantıyı açan silene kadar.
-- Güvenlik kayıtları: [DOLDURUN: süre].
+- Güvenlik kayıtları: [DOLDURUN: süre; sunucu paketi kendiliğinden 1 yıl (365 gün) sonra siler].
 - Yedekler: [DOLDURUN: süre].
 
 ## Haklarınız
