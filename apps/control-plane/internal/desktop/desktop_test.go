@@ -596,6 +596,27 @@ func TestSessionEndsWithTheRightToTheComputer(t *testing.T) {
 	}
 }
 
+// The panel reads the length of the list, so it must not be null.
+func TestUnknownAddressIsAnEmptyList(t *testing.T) {
+	reported := map[string]string{metaAddresses: "192.168.1.5", metaState: StateOn}
+	for name, tc := range map[string]struct {
+		meta  map[string]string
+		trust bool
+	}{
+		"nothing reported": {meta: map[string]string{}, trust: true},
+		"report not used":  {meta: reported, trust: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGateway(t, Options{TrustReported: func(string) bool { return tc.trust }})
+			g.nodes.meta["pc"] = tc.meta
+			_, body := g.call(t, "GET", "/nodes/pc/desktop", "")
+			if list, ok := body["addresses"].([]any); !ok || len(list) != 0 {
+				t.Fatalf("addresses = %#v, want []", body["addresses"])
+			}
+		})
+	}
+}
+
 func TestAnotherCompanysAgentDoesNotChooseTheAddress(t *testing.T) {
 	g := newGateway(t, Options{TrustReported: func(string) bool { return false }})
 	host, port, _ := net.SplitHostPort(rdpServer(t))
