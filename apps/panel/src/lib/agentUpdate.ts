@@ -91,16 +91,27 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   });
 }
 
-/** The newest agent release the control plane knows, "" when it cannot tell. */
-export async function fetchLatestAgent(): Promise<string> {
+export interface AgentRelease {
+  /** "" when the control plane cannot tell. */
+  version: string;
+  /** Where the package for a new computer is, "" when there is none. */
+  downloadUrl: string;
+  /** Bytes. */
+  downloadSize: number;
+}
+
+export const NO_RELEASE: AgentRelease = { version: '', downloadUrl: '', downloadSize: 0 };
+
+/** The newest agent release the control plane knows. */
+export async function fetchAgentRelease(): Promise<AgentRelease> {
   try {
     const res = await request('/agent-release', { method: 'GET' });
-    if (!res.ok) return '';
-    const body = (await res.json()) as { version?: string };
-    return body.version ?? '';
+    if (!res.ok) return NO_RELEASE;
+    const body = (await res.json()) as { version?: string; download_url?: string; download_size?: number };
+    return { version: body.version ?? '', downloadUrl: body.download_url ?? '', downloadSize: body.download_size ?? 0 };
   } catch {
     // Unreachable, or a control plane from before this feature.
-    return '';
+    return NO_RELEASE;
   }
 }
 

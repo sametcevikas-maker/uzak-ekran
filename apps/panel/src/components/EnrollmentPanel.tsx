@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Ban, KeyRound, Loader2, Monitor, Plus } from 'lucide-react';
+import { AgentDownload } from '@/components/AgentDownload';
 import { MoveComputerDialog } from '@/components/MoveComputerDialog';
 import { useCompanies } from '@/hooks/useCompanies';
 import { isOperator, useAppStore } from '@/store';
@@ -223,6 +224,8 @@ export function EnrollmentPanel() {
           eder.
         </Notice>
       )}
+
+      <AgentDownload />
 
       {enrollment && (
         <section className="rounded-xl border border-border bg-card p-6" aria-labelledby="enrollment-keys">

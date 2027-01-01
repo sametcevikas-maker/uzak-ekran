@@ -22,7 +22,7 @@ export function ComputerGrid() {
   const { disconnect, connections } = useWebRTC();
   const openComputer = useOpenComputer();
   const connectComputer = useConnectComputer();
-  const latestAgent = useAgentRelease();
+  const latestAgent = useAgentRelease().version;
   const [searchQuery, setSearchQuery] = useState('');
   const [showOffline, setShowOffline] = useState(true);
   const manager = useAppStore(mayManage);
