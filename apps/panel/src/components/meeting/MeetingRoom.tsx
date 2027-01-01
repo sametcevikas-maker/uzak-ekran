@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectionState, Track, type Participant, type Room } from 'livekit-client';
 import {
+  Aperture,
   Check,
   Circle,
   Hand,
@@ -36,7 +37,9 @@ import { COMPACT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { REACTIONS, useMeetingChat, useReactions, useRoomChanges, useScreenOn } from '@/hooks/useMeetingRoom';
 import { useGuests, type GuestList } from '@/hooks/useGuests';
 import { useMeetingRecording } from '@/hooks/useMeetingRecording';
+import { useRoomCamera } from '@/hooks/useRoomCamera';
 import { useComputerControl, useComputerShare, type ComputerShare } from '@/hooks/useSharedComputer';
+import { blurSupported } from '@/lib/backgroundBlur';
 import { chatName, endCall, type Chat } from '@/lib/chat';
 import { isMeshOnly } from '@/lib/computers';
 import { copyText } from '@/lib/enrollment';
@@ -107,6 +110,7 @@ export function MeetingRoom({
   const isHost = aboutOf(me).host;
   const handUp = !!handOf(me);
   const guests = useGuests(isHost && !chatId ? id : null, room);
+  const camera = useRoomCamera(room);
 
   // One of this person's computers, and whether they see it here too.
   const share = useComputerShare(room);
@@ -162,7 +166,7 @@ export function MeetingRoom({
   const toggleCamera = async () => {
     const on = !me.isCameraEnabled;
     remember({ camera: on });
-    await me.setCameraEnabled(on).catch((e: unknown) => failed('Kamera', e, deviceProblem(e, 'Kamera')));
+    await camera.turn(on).catch((e: unknown) => failed('Kamera', e, deviceProblem(e, 'Kamera')));
   };
   const stopSharing = () => (share.computer ? share.stop() : void shareScreen(false));
   const shareComputer = (computer: Computer) => {
@@ -413,7 +417,7 @@ export function MeetingRoom({
         )}
       </div>
 
-      <footer className={`relative flex shrink-0 items-center justify-center gap-2 px-2 py-3 compact:gap-1.5 compact:py-2 ${typing ? 'hidden' : ''}`}>
+      <footer className={`relative flex shrink-0 items-center justify-center gap-2 px-2 py-3 compact:gap-1 compact:py-2 ${typing ? 'hidden' : ''}`}>
         {menu && <div className="fixed inset-0 z-10" onClick={() => setMenu(null)} aria-hidden="true" />}
         {menu === 'share' && (
           <Popup>
@@ -484,6 +488,15 @@ export function MeetingRoom({
           <>
             <BarButton label={me.isMicrophoneEnabled ? 'Mikrofonu kapat' : 'Mikrofonu aç'} icon={me.isMicrophoneEnabled ? Mic : MicOff} off={!me.isMicrophoneEnabled} onClick={() => void toggleMicrophone()} />
             <BarButton label={me.isCameraEnabled ? 'Kamerayı kapat' : 'Kamerayı aç'} icon={me.isCameraEnabled ? Video : VideoOff} off={!me.isCameraEnabled} onClick={() => void toggleCamera()} />
+            {blurSupported() && (
+              <BarButton
+                label={camera.blur ? 'Arka planı netleştir' : 'Arka planı bulanıklaştır'}
+                icon={camera.busy ? Loader2 : Aperture}
+                spin={camera.busy}
+                on={camera.blur}
+                onClick={() => void camera.chooseBlur(!camera.blur)}
+              />
+            )}
           </>
         )}
         {sharingScreen || share.computer ? (
@@ -630,7 +643,7 @@ function Stage({
   );
 }
 
-function BarButton({ label, icon: Icon, on, off, badge = 0, onClick }: { label: string; icon: LucideIcon; on?: boolean; off?: boolean; badge?: number; onClick: () => void }) {
+function BarButton({ label, icon: Icon, on, off, spin, badge = 0, onClick }: { label: string; icon: LucideIcon; on?: boolean; off?: boolean; spin?: boolean; badge?: number; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -641,7 +654,7 @@ function BarButton({ label, icon: Icon, on, off, badge = 0, onClick }: { label: 
         off ? 'bg-red-600 text-white hover:bg-red-700' : on ? 'bg-primary text-primary-foreground' : 'bg-secondary hover:bg-secondary/70'
       }`}
     >
-      <Icon className="h-5 w-5" />
+      <Icon className={`h-5 w-5 ${spin ? 'animate-spin' : ''}`} />
       {badge > 0 && <Badge count={badge} />}
     </button>
   );

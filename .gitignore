@@ -96,3 +96,6 @@ apps/meshd/dist/
 
 # Aydınlatma metni (sunucuyu işletenin adı ve adresi yazılı)
 /infra/docker/metinler/aydinlatma.md
+
+# Panel: derlemede node_modules'tan kopyalanır (apps/panel/scripts/mediapipe.mjs)
+apps/panel/public/mediapipe/wasm/

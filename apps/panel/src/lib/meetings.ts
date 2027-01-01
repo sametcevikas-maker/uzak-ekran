@@ -85,6 +85,8 @@ export interface MeetingPrefs {
   microphoneId?: string;
   cameraId?: string;
   speakerId?: string;
+  /** What is behind this person is blurred in their camera. */
+  blur?: boolean;
   /** The page of meetings shows a calendar, not a list. */
   calendar?: boolean;
 }
